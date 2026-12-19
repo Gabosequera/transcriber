@@ -24,6 +24,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import sys
 from pathlib import Path
 
 import app_paths
@@ -61,6 +62,7 @@ _DEFAULTS = {
     # modelo de Whisper por defecto en TODAS las pestañas (Transcribir, Automático, wizard).
     # large-v3-turbo: calidad de large con velocidad muy superior. Se cambia en Ajustes.
     "whisper_model": "large-v3-turbo",
+    "diarization_model": "",  # vacío = predeterminado de la plataforma
     "huggingface_token": "",  # local only; never included in masters or run manifests
     # ancho del panel derecho de Automático (se cambia arrastrando el divisor)
     "automatico_panel_width": 292,
@@ -98,6 +100,12 @@ def cpu_physical() -> int:
 
 def cpu_name() -> str:
     """Nombre legible de la CPU (best-effort, multiplataforma)."""
+    if sys.platform == "darwin":
+        try:
+            return subprocess.check_output(["sysctl", "-n", "machdep.cpu.brand_string"],
+                                           text=True, timeout=2).strip()
+        except (OSError, subprocess.SubprocessError):
+            pass
     # Linux: /proc/cpuinfo
     try:
         for line in Path("/proc/cpuinfo").read_text().splitlines():
@@ -127,6 +135,16 @@ def ram_gb() -> tuple[float, float]:
 
 
 # ================================================================= detección GPU --
+def mps_available() -> bool:
+    if sys.platform != "darwin":
+        return False
+    try:
+        import torch
+        return torch.backends.mps.is_available()
+    except (ImportError, AttributeError, RuntimeError, OSError):
+        return False
+
+
 def torch_cuda_available() -> bool:
     """¿La build de torch instalada ve una GPU CUDA? (torch+cpu → False)."""
     try:

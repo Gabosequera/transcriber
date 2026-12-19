@@ -206,6 +206,7 @@ def transcribe(
     align_required: bool = False,
     want_diarization: bool = False,
     num_speakers: int | None = None,
+    diarization_model: str | None = None,
     output_stem: str | None = None,
     progress_cb=None,   # progress_cb(fraccion: float 0..1, eta_seg: float|None)
     log_cb=None,        # log_cb(texto: str)
@@ -219,7 +220,8 @@ def transcribe(
     stem = audio.stem if output_stem is None else output_stem.strip()
     if want_diarization:
         import diarization
-        diarization.check_access()
+        diarization_model = diarization_model or diarization.preferred_model()
+        diarization.check_access(diarization_model)
 
     def log(msg):
         if log_cb:
@@ -351,7 +353,7 @@ def transcribe(
     if want_diarization:
         import diarization
         try:
-            document = diarization.detect(audio, num_speakers=num_speakers, cancel=cancel,
+            document = diarization.detect(audio, model=diarization_model, num_speakers=num_speakers, cancel=cancel,
                                           log_cb=log,
                                           progress_cb=lambda fraction: progress_cb(fraction, None)
                                           if progress_cb else None)

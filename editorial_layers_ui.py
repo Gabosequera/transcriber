@@ -60,8 +60,7 @@ class LayerDetailBar:
               "disabled": ("DESACTIVADO", "#8b9790")}
     ORIGINS = {"silence": "#527cad", "ai": "#9471bd", "user": "#c58e43"}
     HINT = "doble click edita · E acepta · X activa/desactiva · Supr borra · click derecho: todo"
-    EMPTY = ("Capas · pasa el mouse por un item del timeline para ver su detalle · "
-             "arrastra en un carril para crear uno")
+    EMPTY = "Arrastra en Zonas IA para comentar  ·  Doble clic para editar  ·  Arrastra los bordes para ajustar"
 
     def __init__(self, parent, *, row, colors=None, column=0, padx=4, pady=(0, 4)):
         self.colors = {**self.COLORS, **(colors or {})}
@@ -98,8 +97,7 @@ class LayerDetailBar:
         width, height = canvas.winfo_width(), self.height
         if width < 40:
             return
-        _rounded(canvas, .5, .5, width - .5, height - .5, 6,
-                 fill=colors["surface"], outline=colors["border"])
+        canvas.create_rectangle(0, 0, width, height, fill=colors["surface"], outline="")
         cy = height / 2
         x = 12
         if self._current is None:
@@ -283,7 +281,9 @@ class LayersController:
                 item = None
             if item is None:
                 self.selected = alive[-1] if alive else None
-        self.snapshot()
+        # Never replace an existing AI request with a provisional pre-transcription context.
+        if self.store.master.get("schema") != "editorial-layer-context/1":
+            self.snapshot()
         self.w._refresh_plan_buttons()
         montage = getattr(self.w, "montage", None)
         if montage is not None:
@@ -378,7 +378,11 @@ class LayersController:
         start, span = editor.view
         self._lane_y[layer["layer_id"]] = y
         canvas.create_rectangle(g[0], y, sum(g), y + 34, fill="#191f1c", outline="#343c37")
+        author = layer["layer_id"] == "autor"
         parts=self.visible_parts(layer,start,start+span)
+        if author and not parts:
+            canvas.create_text(g[0]+8, y+22, anchor="w", fill="#cbb397",
+                               text="Arrastra aquí para comentar un tramo", font=("TkDefaultFont", 10))
         occupied=set()
         for item, index in parts:
             selected = self.is_selected(layer["layer_id"], item["item_id"])
@@ -403,14 +407,16 @@ class LayersController:
                 # Propuesto y aceptado se CORTAN igual: aceptar es solo la marca de revisión.
                 canvas.create_rectangle(a, y + 12, b, y + 31,
                     fill=color if item["state"] != "disabled" else "",
-                    stipple="gray50" if item["state"] == "proposed" else "",
+                    stipple="gray50" if item["state"] == "proposed" and not author else "",
                     outline="#ffffff" if selected else "#35a978" if accepted else color,
                     width=2 if selected or accepted else 1,
                     dash=(3, 2) if item["state"] == "disabled" else ())
                 if b - a > 45:
-                    canvas.create_text(a + 4, y + 21, anchor="w", fill="#ffffff",
+                    canvas.create_text(a + 4, y + 21, anchor="w",
+                        fill="#291b0c" if author and item["state"] != "disabled" else "#ffffff",
                         text=("✓ " if accepted else "") + ("↳ " if item.get("parent_id") else "")
-                             + item["label"][:int((b-a)/7)],
+                             + ((str(part["order"]+1)+" · " if "order" in part and layer["layer_id"] == "codex-shorts" else "")
+                                + item["label"])[:int((b-a)/7)],
                         font=("TkDefaultFont", 8))
                 elif accepted and b - a > 12:
                     canvas.create_text((a + b) / 2, y + 21, fill="#ffffff", text="✓",
@@ -421,7 +427,8 @@ class LayersController:
                     if primary and len(self.selection) > 1:   # el primario: punto en el borde superior
                         cx = (a + b) / 2
                         canvas.create_oval(cx - 3, y + 9, cx + 3, y + 15, fill="white", outline="")
-        canvas.create_text(g[0] + 4, y + 1, text=layer["name"], anchor="nw", fill="#aab6af",
+        canvas.create_text(g[0] + 4, y + 1, text="ZONAS IA" if author else layer["name"], anchor="nw",
+                           fill="#e9b977" if author else "#aab6af",
                            font=("TkDefaultFont", 8))
 
     # ---- herramientas de mouse (diseño §7/§8, Fase 6) ----
@@ -583,6 +590,13 @@ class LayersController:
         self.w.sel_cut = None
         editor._seleccionar(None)
         self.drag = None
+        # A normal drag on empty author space creates a draft. Shift keeps marquee selection.
+        if lid == "autor" and self.tool == "select" and not (hit or ctrl or shift):
+            self.clear_selection(lid)
+            self.drag = dict(kind="zone", lid=lid, y=y, t0=t, t1=t, x0=e.x, x1=e.x,
+                             subtract=False)
+            self._redraw()
+            return True
         if self.tool == "cut" and ctrl and not hit:
             return False                       # Ctrl + vacío = scrub (lo hace el editor)
         if self.tool == "cut" and not ctrl:
@@ -644,13 +658,14 @@ class LayersController:
         d["t1"], d["x1"], d["y1"] = t, e.x, getattr(e, "y", d.get("y1", 0))
         canvas.delete("layer-drag")
         y = d["y"]
-        if d["kind"] == "box":
+        if d["kind"] in ("box", "zone"):
             a, b = sorted((d["t0"], t))
             canvas.create_rectangle(editor._t2x(a, g), y + 10, editor._t2x(b, g), y + 33,
                                     outline="#ff6b6b" if d["subtract"] else "white",
                                     dash=(3, 2), tags="layer-drag")
             editor.status(f"{format_time(a)} → {format_time(b)} · "
-                          + ("suelta para restar" if d["subtract"] else "suelta para crear o estirar"))
+                          + ("suelta para comentar" if d["kind"] == "zone" else
+                             "suelta para restar" if d["subtract"] else "suelta para crear o estirar"))
         elif d["kind"] == "marquee":
             canvas.create_rectangle(d["x0"], d["y0"], e.x, d["y1"], outline="white",
                                     dash=(3, 2), tags="layer-drag")
@@ -693,7 +708,10 @@ class LayersController:
         editor.tl.delete("layer-drag")
         moved = abs(d.get("x1", d["x0"]) - d["x0"]) >= self.CLICK_PX
         try:
-            if d["kind"] == "box" and moved:
+            if d["kind"] == "zone" and moved:
+                a, b = sorted((d["t0"], d["t1"]))
+                self.zone_dialog(layers.new_item(a, b, label=""), create=True)
+            elif d["kind"] == "box" and moved:
                 self.apply_box(d["lid"], min(d["t0"], d["t1"]), max(d["t0"], d["t1"]),
                                subtract=d["subtract"])
             elif d["kind"] == "marquee" and moved:
@@ -1197,8 +1215,8 @@ class LayersController:
             if delete:
                 reg.borrar(mark)
             elif create:
-                mark = reg.agregar_region(a, b, decision=decision, prompt=item["comment"])
-                reg.editar(mark,label=item['label'])
+                mark = reg.agregar_region(a, b, decision=decision, prompt=item["comment"],
+                                          label=item["label"])
                 item["item_id"] = mark["id"]
             elif a == b:
                 if decision is not None:
@@ -1222,6 +1240,8 @@ class LayersController:
                     item["item_id"] = cut["cut_id"]
                 cut.update(**part, reason=item["comment"], enabled=item["state"] != "disabled",
                            accepted=item["state"] == "accepted", edited=True)
+                if cut.get("codex"):
+                    cut["title"] = item["label"]
                 editorial_trims.coalesce(document, lane=lane, actor_id=cut["cut_id"])   # solapes (§10)
             editorial_trims.save_document(self.w.trims_path, document)
             self.w.trims = document
@@ -1590,7 +1610,7 @@ class LayersController:
             ctrl = bool(int(getattr(e, "state", 0) or 0) & 0x4)
             if state[0] == "empty":
                 cursor = "arrow"
-            elif self.tool == "cut" and not ctrl:
+            elif (self.tool == "cut" or state[:2] == ("lane", "autor")) and not ctrl:
                 cursor = "crosshair"
             elif state[0] in ("start", "end"):
                 cursor = "sb_h_double_arrow"
@@ -1687,6 +1707,96 @@ class LayersController:
         import keymap
         return keymap.pretty_chords(action)
 
+    def zone_dialog(self, item, *, create=False):
+        """Draft in source time. Only Save changes the sidecar and undo history."""
+        if self.window is not None and self.window.winfo_exists():
+            self.window.lift()
+            return
+        editor = self.w.editor
+        if editor._playback_activo():
+            editor._stop_preview()
+            editor.btn_play.configure(text="▶")
+        source = editor.reg
+        if source is None:
+            raise ValueError("No se pudo abrir el archivo de marcas de este medio.")
+        win = self.window = ctk.CTkToplevel(self.w.f)
+        win.withdraw()
+        win.title("Zona para la IA")
+        parent = self.w.f.winfo_toplevel()
+        win.transient(parent)
+        win.geometry(f"510x404+{parent.winfo_rootx()+90}+{parent.winfo_rooty()+110}")
+        win.configure(fg_color="#141a17")
+        win.grid_columnconfigure((0, 1), weight=1, uniform="fields")
+        win.grid_rowconfigure(5, weight=1)
+        def label(row, text):
+            ctk.CTkLabel(win, text=text, anchor="w", text_color="#ced8d2",
+                         font=ctk.CTkFont(size=12, weight="bold")).grid(
+                row=row, column=0, columnspan=2, sticky="ew", padx=20, pady=(6, 0))
+
+        label(0, "NUEVA ZONA" if create else "EDITAR ZONA")
+        title = ctk.CTkEntry(win, placeholder_text="Título opcional")
+        title.grid(row=1, column=0, columnspan=2, sticky="ew", padx=20)
+        if item["label"]:
+            title.insert(0, item["label"])
+        times = []
+        for index, (name, field) in enumerate((("Entrada", "t_ini"), ("Salida", "t_fin"))):
+            ctk.CTkLabel(win, text=name, text_color="#a4b1a9").grid(row=2, column=index, sticky="w", padx=20)
+            entry = ctk.CTkEntry(win)
+            entry.grid(row=3, column=index, sticky="ew", padx=20)
+            entry.insert(0, format_time(item["ranges"][0][field]))
+            times.append(entry)
+        label(4, "¿Qué quieres que revise la IA?")
+        comment = ctk.CTkTextbox(win, height=98, wrap="word", font=ctk.CTkFont(size=14))
+        comment.grid(row=5, column=0, columnspan=2, sticky="nsew", padx=20)
+        comment.insert("1.0", item["comment"])
+        states = ["Nota", "Incluir", "Excluir"]
+        state = ctk.CTkSegmentedButton(win, values=states)
+        state.set(states[layers.STATES.index(item["state"])])
+        state.grid(row=6, column=0, columnspan=2, sticky="w", padx=20, pady=(10, 0))
+        error = ctk.CTkLabel(win, text="", anchor="w", text_color="#ffac93")
+        error.grid(row=7, column=0, columnspan=2, sticky="ew", padx=20)
+
+        def close(_event=None):
+            self.window = None
+            win.destroy()
+            editor.tl.focus_set()
+            self._redraw()
+            return "break"
+
+        def save(_event=None):
+            try:
+                if editor.reg is not source:
+                    raise ValueError("El medio cambió. Cierra esta zona y vuelve a intentarlo.")
+                a, b = (parse_time(entry.get()) for entry in times)
+                if b <= a:
+                    raise ValueError("La salida tiene que ser posterior a la entrada.")
+                note = comment.get("1.0", "end-1c").strip()
+                if create and not note:
+                    raise ValueError("Escribe un comentario para guardar la zona.")
+                name = title.get().strip() or " ".join(note.split())[:42] or "Zona"
+                updated = dict(item, label=name, comment=note, ranges=[dict(t_ini=a, t_fin=b)],
+                               state=layers.STATES[states.index(state.get())])
+                if create or updated != item:
+                    self.persist("autor", updated, create=create,
+                                 label="crear zona" if create else "editar zona")
+                editor.status("Zona guardada · Prepara tus zonas para la IA cuando quieras otra revisión.")
+            except Exception as exc:
+                error.configure(text=str(exc)[:75])
+                return "break"
+            return close()
+        ctk.CTkButton(win, text="Cancelar", fg_color="#303b35", command=close).grid(
+            row=8, column=0, sticky="w", padx=20, pady=(0, 14))
+        ctk.CTkButton(win, text="Guardar zona", command=save).grid(
+            row=8, column=1, sticky="e", padx=20, pady=(0, 14))
+        win.bind("<Escape>", close)
+        win.bind("<Control-Return>", save)
+        if win.tk.call("tk", "windowingsystem") == "aqua":
+            win.bind("<Command-Return>", save)
+        win.protocol("WM_DELETE_WINDOW", close)
+        win.deiconify()
+        win.grab_set()
+        win.after(80, comment.focus_set)
+
     def edit_dialog(self, focus=None):
         """Diálogo del item. `focus="comment"`: el cursor queda en el campo del pedido
         sin tocar el mouse (crear en una capa de pedidos, §10). Escape y Ctrl+Enter
@@ -1697,6 +1807,8 @@ class LayersController:
         _, item = self.find(lid, iid)
         if not item:
             return
+        if lid == "autor" and item["ranges"][0]["t_fin"] > item["ranges"][0]["t_ini"]:
+            return self.zone_dialog(item)
         win = ctk.CTkToplevel(self.w.f)
         win.title("Editar item de capa")
         win.geometry("590x490")
@@ -1710,10 +1822,14 @@ class LayersController:
             entry.pack(fill="x", padx=15)
             entry.insert(0, value)
             fields[key] = entry
-        ctk.CTkLabel(win, text="Rangos: inicio – final en segundos o hh:mm:ss; un tramo por línea").pack()
+        shorts = lid == "codex-shorts"
+        hint = ("Orden de reproducción · inicio – fin en segundos, un fragmento por línea"
+                if shorts else "Rangos: inicio – final en segundos o hh:mm:ss; un tramo por línea")
+        ctk.CTkLabel(win, text=hint).pack()
         ranges = ctk.CTkTextbox(win, height=95)
         ranges.pack(fill="x", padx=15)
-        ranges.insert("1.0", "\n".join(f"{r['t_ini']:.3f} - {r['t_fin']:.3f}" for r in item["ranges"]))
+        parts = sorted(item["ranges"], key=lambda r: r.get("order", 0)) if shorts else item["ranges"]
+        ranges.insert("1.0", "\n".join(f"{r['t_ini']:.3f} - {r['t_fin']:.3f}" for r in parts))
         ctk.CTkLabel(win, text="Comentario / pedido específico para la AI").pack(anchor="w", padx=15)
         comment = ctk.CTkTextbox(win, height=100)
         comment.pack(fill="x", padx=15)
@@ -1740,7 +1856,16 @@ class LayersController:
                 updated["ranges"] = []
                 for line in ranges.get("1.0", "end-1c").splitlines():
                     a, b = line.replace("–", "-").split("-")
-                    updated["ranges"].append(dict(t_ini=parse_time(a), t_fin=parse_time(b)))
+                    n = len(updated["ranges"])
+                    part = dict(parts[n]) if n < len(parts) else {}
+                    part.update(t_ini=parse_time(a), t_fin=parse_time(b))
+                    if shorts:
+                        part["order"] = n
+                    updated["ranges"].append(part)
+                if shorts:
+                    updated["ranges"].sort(key=lambda r: r["t_ini"])
+                    if [r["order"] for r in updated["ranges"]] != list(range(len(updated["ranges"]))):
+                        updated["reorder_reason"] = item.get("reorder_reason") or "Orden indicado por el editor."
                 if updated != item:
                     self.persist(lid, updated, label="editar pedido")
                 close()

@@ -251,12 +251,14 @@ class Registro:
         return m
 
     def agregar_region(self, t0: float, t1: float, decision=None,
-                       prompt: str | None = None) -> dict:
+                       prompt: str | None = None, *, label=None) -> dict:
         t0, t1 = sorted((min(max(0.0, t0), self.dur), min(max(0.0, t1), self.dur)))
         m = {"id": f"m{self.next_id:04d}", "tipo": "region",
              "t_ini": round(t0, 3), "t_fin": round(t1, 3), "decision": decision,
              "prompt": prompt or None,
              "creado": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+        if label:
+            m["label"] = label
         err = validar_marca(m, self.dur)
         if err:
             raise ValueError(err)

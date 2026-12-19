@@ -76,6 +76,7 @@ class EditorMedios:
         self._marks_height = 0 if marcas_en_capas else MARKS_H
         self.controles_pista_extra = controles_pista_extra
         self.overlay_preview = overlay_preview
+        self.audio_preview = None
         self.carriles_extra = carriles_extra
         self.on_video_cargado = on_video_cargado
         self.on_playhead = on_playhead
@@ -176,7 +177,10 @@ class EditorMedios:
         self.fr_transporte.grid_columnconfigure(1, weight=1)
         self.fr_transporte.grid_columnconfigure(3, weight=1)
         self.fr_tools = ctk.CTkFrame(self.fr_transporte, fg_color="transparent")
-        self.fr_tools.grid(row=0, column=0, sticky="w", pady=2)
+        if marcas_en_capas:
+            self.fr_tools.grid(row=1, column=0, columnspan=7, sticky="w", pady=(4, 2))
+        else:
+            self.fr_tools.grid(row=0, column=0, sticky="w", pady=2)
         transporte = ctk.CTkFrame(self.fr_transporte, fg_color="transparent")
         transporte.grid(row=0, column=2, pady=2)
         self.botones = {}
@@ -197,7 +201,9 @@ class EditorMedios:
             tooltip=lambda: "Velocidad: click = más rápido · " + __import__("keymap").tooltip_text(
                 "transport.faster").split("  ·  ")[-1] + " · J más lento · K pausa · 1-4 exacta · Shift+L skim")
         self.btn_rate.grid(row=0, column=7, padx=(8, 2))
-        self.btn_rate.bind("<Button-3>", lambda e: (self._rate_step(-1), "break")[1])
+        self.aqua = self.f.tk.call("tk", "windowingsystem") == "aqua"
+        secondary, middle = (2, 3) if self.aqua else (3, 2)
+        self.btn_rate.bind(f"<Button-{secondary}>", lambda e: (self._rate_step(-1), "break")[1])
         # (columna 4 del fr_transporte queda LIBRE para widgets del dueño — chk_conf)
         self.lbl_t = ctk.CTkLabel(self.fr_transporte, text="0:00.0", width=88, anchor="e",
                                   font=ctk.CTkFont(size=13, weight="bold"))
@@ -208,10 +214,10 @@ class EditorMedios:
         self.menu_contextual = True            # el dueño puede apagarlo si tiene el suyo
         self.menu_extra = None                 # hook: menu_extra(e, menu) → True si añadió entradas
         self.acciones_soportadas = None        # hook: () → ids que el dueño atiende
-        self.canvas.bind("<Button-3>", self._menu_contextual, add=True)
+        self.canvas.bind(f"<Button-{secondary}>", self._menu_contextual, add=True)
 
         # ---- TIMELINE unificado (estilo editor): controles por pista | carriles ----
-        tlf = ctk.CTkFrame(self.f)
+        tlf = ctk.CTkFrame(self.f, fg_color="#1b221e")
         tlf.grid(row=2, column=0, sticky="nsew", padx=4, pady=(4, 4))
         tlf.grid_columnconfigure(1, weight=1)
         tlf.grid_rowconfigure(0, weight=1)
@@ -227,8 +233,8 @@ class EditorMedios:
         self.tl.bind("<ButtonRelease-1>", self._tl_release)
         self.tl.bind("<Double-Button-1>", self._tl_doble)
         # pan con arrastre del botón del medio + rueda (pan; Ctrl = zoom en el cursor)
-        self.tl.bind("<Button-2>", self._tl_pan_ini)
-        self.tl.bind("<B2-Motion>", self._tl_pan_mov)
+        self.tl.bind(f"<Button-{middle}>", self._tl_pan_ini)
+        self.tl.bind(f"<B{middle}-Motion>", self._tl_pan_mov)
         self.tl.bind("<MouseWheel>", self._tl_rueda)            # Windows/macOS
         self.tl.bind("<Button-4>", self._tl_rueda)              # Linux ↑
         self.tl.bind("<Button-5>", self._tl_rueda)              # Linux ↓
@@ -236,9 +242,9 @@ class EditorMedios:
         self.tl.bind("<Configure>", self._tl_resize)
         # botón derecho: en la REGLA define el rango a repetir (arrastrar; click = entrada;
         # Ctrl+click = salida; Shift = quitar); en el resto, el menú con todas las acciones
-        self.tl.bind("<Button-3>", self._tl_press3, add=True)
-        self.tl.bind("<B3-Motion>", self._tl_motion3, add=True)
-        self.tl.bind("<ButtonRelease-3>", self._tl_release3, add=True)
+        self.tl.bind(f"<Button-{secondary}>", self._tl_press3, add=True)
+        self.tl.bind(f"<B{secondary}-Motion>", self._tl_motion3, add=True)
+        self.tl.bind(f"<ButtonRelease-{secondary}>", self._tl_release3, add=True)
         self.tl.bind("<Motion>", self._tl_hover_loop, add=True)
         # ---- teclado: keymap configurable (diseño §2) ----
         # Un solo <Key> en el TOPLEVEL (add=True, nunca bind_all) con GUARDA DE FOCO:
@@ -292,8 +298,7 @@ class EditorMedios:
         pie.grid_propagate(False)
         pie.grid_columnconfigure(0, weight=1)
         pie.grid_rowconfigure(0, weight=1)
-        self.lbl_status = ctk.CTkLabel(pie, text="Elegí el video: se detectan las pistas "
-                                                 "y se arma el timeline.",
+        self.lbl_status = ctk.CTkLabel(pie, text="Importa audio o video para empezar.",
                                        text_color="gray60", anchor="nw", justify="left",
                                        wraplength=680)
         self.lbl_status.grid(row=0, column=0, sticky="nsew")
@@ -1248,7 +1253,7 @@ class EditorMedios:
             d = -1
         else:
             d = 1 if e.delta > 0 else -1
-        if e.state & 0x4:                      # Ctrl → zoom centrado en el cursor
+        if e.state & (0xc if self.aqua else 0x4):  # Ctrl o Cmd
             self._zoom(1.3 if d > 0 else 1 / 1.3, centro=self._x2t(e.x, g))
         else:                                  # pan (Shift o a secas): 10% del span
             self._pan(-d * self.view[1] * 0.1)
@@ -1482,7 +1487,7 @@ class EditorMedios:
                         else f"{int(t // 60)}:00" if paso >= 3600 else f"{int(t // 60)}:{int(t % 60):02d}"
                 else:
                     txt = f"{int(t // 60)}:{int(t % 60):02d}"
-                tl.create_text(x + 2, 2, text=txt, anchor="nw", fill="#888",
+                tl.create_text(x + 2, 2, text=txt, anchor="nw", fill="#aeb9b3",
                                font=("TkDefaultFont", 8))
             t += paso
 
@@ -2147,6 +2152,8 @@ class EditorMedios:
         self._canvas_img = None                # los items se recrean acá (r1.9)
         g = self._geo()
         if not g:
+            if self.audio_preview:
+                self.audio_preview()
             return
         ox, oy, iw, ih = g
         # frame desde el PIL cacheado, re-escalado SOLO si cambió el frame o el tamaño
@@ -2223,8 +2230,8 @@ class EditorMedios:
                     if self.on_video_cargado:
                         try:
                             self.on_video_cargado(info, fp)
-                        except Exception:
-                            pass
+                        except Exception as error:
+                            self._info_line += f" · No se pudo preparar el editor: {error}"
                     self._armar_pistas()
                     self._redibujar()
                     self._refrescar_status()

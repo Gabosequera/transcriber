@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Callable
 
 import codex_chunker
+import diarization
 import editorial_chunks
 import editorial_master
 import medios
@@ -70,7 +71,6 @@ def _validate_spec(spec: dict, info: dict) -> dict:
         raise ValueError("los track_id deben ser únicos")
     import hardware
     transcription = spec.get("transcription") or {}
-    import diarization
     diarization_options = spec.get("diarization") or {}
     if not isinstance(diarization_options, dict):
         raise ValueError("diarization debe ser un objeto")
@@ -106,7 +106,7 @@ def _validate_spec(spec: dict, info: dict) -> dict:
             "prosody": bool(steps.get("prosody", True)),
             "diarization": bool(steps.get("diarization", False)),
         },
-        "diarization": {"model": diarization.MODEL,
+        "diarization": {"model": diarization_options.get("model") or diarization.preferred_model(),
                         "num_speakers": diarization.speaker_count(diarization_options.get("num_speakers"))},
         "chunk_count": spec.get("chunk_count"),
         "chunking": {
@@ -120,7 +120,7 @@ def _validate_spec(spec: dict, info: dict) -> dict:
     }
 
 
-def _preflight(steps: dict | None = None) -> None:
+def _preflight(steps: dict | None = None, model=diarization.MODEL) -> None:
     import align
     import laughter
 
@@ -133,11 +133,10 @@ def _preflight(steps: dict | None = None) -> None:
     if steps.get("laughter") and not laughter.available():
         missing.append("detector de risa LaughterSegmentation")
     if steps.get("diarization"):
-        import diarization
-        if not diarization.available():
-            missing.append("diarización local (pyannote.audio; ejecuta setup-windows.bat)")
+        if not diarization.available(model):
+            missing.append(f"diarización local ({model})")
         else:
-            diarization.check_access()
+            diarization.check_access(model)
     if missing:
         raise RuntimeError("Faltan dependencias del perfil editorial: " + ", ".join(missing))
 
@@ -400,7 +399,7 @@ def _run(spec: dict, *, event_cb=None, cancel: threading.Event | None = None) ->
     info = medios.inspeccionar(source)
     resolved = _validate_spec(spec, info)
     steps_enabled = resolved["steps"]
-    _preflight(steps_enabled)
+    _preflight(steps_enabled, resolved["diarization"]["model"])
     fingerprint = medios.fingerprint(resolved["source"], info)
     root = resolved["project_dir"] / "editorial"
     root.mkdir(parents=True, exist_ok=True)
@@ -527,9 +526,9 @@ def _run(spec: dict, *, event_cb=None, cancel: threading.Event | None = None) ->
                        ("words.diarized.json", "utterances.diarized.json", "diarization.json")]
 
             def diarize_action(stage, progress, *, paths=paths, outputs=outputs):
-                import diarization
                 document = diarization.detect(
-                    paths["audio"], num_speakers=resolved["diarization"]["num_speakers"],
+                    paths["audio"], model=resolved["diarization"]["model"],
+                    num_speakers=resolved["diarization"]["num_speakers"],
                     cancel=cancel, progress_cb=progress,
                     log_cb=lambda message: _emit(event_cb, "log", message=message))
                 words, utterances = diarization.assign_speakers(
@@ -545,7 +544,6 @@ def _run(spec: dict, *, event_cb=None, cancel: threading.Event | None = None) ->
                       outputs=outputs, action=diarize_action, validate=_validate_json)
             completed()
         if steps_enabled["diarization"]:
-            import diarization
             diarization.unload()
 
         # 3. Arousal e intensidad (opcional). El modelo permanece cargado entre pistas.
@@ -889,6 +887,8 @@ def main(argv=None) -> int:
     run_parser.add_argument("--no-chunk-fallback", action="store_true",
                             help="fallar si Codex no está disponible")
     run_parser.add_argument("--rebuild", action="store_true")
+    run_parser.add_argument("--diarize", action="store_true", help="separar hablantes con el motor de Ajustes")
+    run_parser.add_argument("--speakers", type=int, help="número de hablantes por pista (activa diarización)")
     run_parser.add_argument("--no-align", action="store_true", help="sin alineación MMS")
     run_parser.add_argument("--no-laughter", action="store_true", help="sin detección de risa")
     run_parser.add_argument("--no-prosody", action="store_true", help="sin intensidad + emoción")
@@ -912,7 +912,9 @@ def main(argv=None) -> int:
         "transcription": {"model": arguments.model, "language": arguments.language,
                           "device": arguments.device},
         "chunk_count": arguments.chunks, "rebuild": arguments.rebuild,
-        "steps": {"align": not arguments.no_align, "laughter": not arguments.no_laughter,
+        "diarization": {"num_speakers": arguments.speakers},
+        "steps": {"diarization": arguments.diarize or arguments.speakers is not None,
+                  "align": not arguments.no_align, "laughter": not arguments.no_laughter,
                   "prosody": not arguments.no_prosody},
         "chunking": {"mode": arguments.chunker, "model": arguments.codex_model,
                      "timeout_seconds": arguments.codex_timeout,

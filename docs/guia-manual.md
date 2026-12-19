@@ -1,8 +1,8 @@
 # Guía del modo Manual
 
-El modo Manual (menú ⋮ → **Manual**) conserva las herramientas originales del proyecto, las
+El modo Manual (cabecera → **Manual**) conserva las herramientas originales del proyecto, las
 del pipeline de auto-clipping para VODs de gameplay y reacción. Son cuatro pestañas;
-**Ajustes** vive en el menú global y contiene hardware (CPU/hilos/GPU), el modelo Whisper
+**Ajustes** está en la cabecera y contiene hardware (CPU/hilos/GPU), el modelo Whisper
 por defecto, memoria y las claves de API de los servicios online.
 
 1. **Transcribir** — audio → palabras con timestamps (Whisper + alineación forzada MMS,
@@ -20,23 +20,23 @@ gate de bordes, render y revisión del rough cut), `consolidar.py`, `ava.py`, `c
 
 ## Transcribir
 
-1. Elige el **dispositivo** (GPU si hay, o CPU); se ve cuál está en uso y se puede cambiar.
+1. Si aparece el selector de **dispositivo**, elige GPU o CPU. En Mac, Whisper usa CPU.
 2. **Importar audio** (wav, mp3, flac, m4a, mp4…).
 3. **Modelo** (`tiny` → `large-v3-turbo`; por defecto el elegido en Ajustes) e **idioma**.
 4. Marca las **salidas** que quieras (`words.json` siempre sale).
-5. **Ajustar timestamps con IA de alineación** (recomendado): al terminar Whisper, un
+5. **Alinear palabras con MMS** (recomendado): al terminar Whisper, un
    segundo modelo (MMS) realinea las palabras al audio. Whisper transcribe bien pero sus
    tiempos de palabra son flojos (a veces pega palabra + silencio + respiración en una sola
    de varios segundos); MMS lo corrige, y la corrección se aplica a todas las salidas.
-   Corre en CPU (2–3 min en audios largos; la primera vez descarga el modelo, ~1,2 GB).
-6. **Carpeta de destino** (por defecto, la del audio) y **Convertir**: barra de progreso,
+   En Mac puedes usar Metal para MMS. El primer uso descarga el modelo de unos 1,2 GB.
+6. **Carpeta de destino** (por defecto, la del audio) y **Transcribir**: barra de progreso,
    tiempo estimado y log en vivo.
 
 Salidas:
 
 Opcionalmente marca **Separar hablantes (diarización local)** y elige **Auto** o un
-número de hablantes. Configura antes el token de Hugging Face en **Ajustes → Diarización
-local** y acepta las condiciones de Community-1 (ver la [guía de diarización](guia-automatico.md#varias-personas-en-una-pista-diarización-local)).
+número de hablantes. En Mac el motor Sherpa ONNX funciona sin cuenta. Si eliges
+Community-1, configura Hugging Face en **Ajustes → Diarización local** (ver la [guía de diarización](guia-automatico.md#varias-personas-en-una-pista-diarización-local)).
 `words.json` y `segments.json` incluyen `speaker_id`; las frases se dividen al cambiar
 el hablante. También se genera `<nombre>.diarization.json`, y SRT/cues indican el hablante.
 

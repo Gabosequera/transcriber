@@ -72,6 +72,7 @@ import core
 import describir
 import detect_breaths
 import dialogs
+import diarization
 import gate
 import hardware
 import jobs
@@ -114,7 +115,7 @@ class App(ctk.CTk):
         self.report_callback_exception = log_crash   # captura errores de callbacks de Tk
         self.title("Transcriptor")
         self.geometry("1180x780")
-        self.minsize(860, 620)
+        self.minsize(1020, 670)
         self.grid_columnconfigure(0, weight=1)
         self.grid_rowconfigure(1, weight=1)
 
@@ -206,31 +207,22 @@ class App(ctk.CTk):
             fg_color="transparent", hover_color="#2a322d", text_color="#dfe6e1",
             font=ctk.CTkFont(size=24), command=self._toggle_menu,
         )
-        self.menu_btn.grid(row=0, column=2, padx=(8, 16), pady=12)
+        self.menu_btn.grid(row=0, column=4, padx=(8, 16), pady=12)
 
         self.menu_panel = ctk.CTkFrame(
             self, width=268, fg_color="#202622", corner_radius=10,
             border_width=1, border_color="#39423d",
         )
         self.menu_panel.grid_columnconfigure(0, weight=1)
-        ctk.CTkLabel(self.menu_panel, text="MODO DE TRABAJO", text_color="#8b9790",
-                     font=ctk.CTkFont(size=10, weight="bold")).grid(
-            row=0, column=0, sticky="w", padx=14, pady=(14, 8))
+        ctk.CTkButton(header, text="Ajustes", width=82, fg_color="#29332e",
+                      command=self._abrir_ajustes).grid(row=0, column=3, padx=(16, 0))
         self.mode_switch = ctk.CTkSegmentedButton(
-            self.menu_panel, values=["Automático", "Manual"], command=self._cambiar_modo,
+            header, values=["Automático", "Manual"], command=self._cambiar_modo,
             selected_color="#35a978", selected_hover_color="#2d9168",
             unselected_color="#171c19", unselected_hover_color="#2a322d",
         )
         self.mode_switch.set("Automático")
-        self.mode_switch.grid(row=1, column=0, sticky="ew", padx=12, pady=(0, 12))
-        sep = ctk.CTkFrame(self.menu_panel, height=1, fg_color="#39423d")
-        sep.grid(row=2, column=0, sticky="ew", padx=12)
-        ctk.CTkButton(
-            self.menu_panel, text="Ajustes", anchor="w", height=38,
-            fg_color="transparent", hover_color="#2a322d", command=self._abrir_ajustes,
-        ).grid(row=3, column=0, sticky="ew", padx=8, pady=8)
-        ctk.CTkFrame(self.menu_panel, height=1, fg_color="#39423d").grid(
-            row=4, column=0, sticky="ew", padx=12)
+        self.mode_switch.grid(row=0, column=2)
         self.version_label = ctk.CTkLabel(
             self.menu_panel, text=f"Versión {self._app_version()}", anchor="w",
             text_color="#aeb8b2", font=ctk.CTkFont(size=11),
@@ -349,6 +341,8 @@ class App(ctk.CTk):
     def _abrir_ajustes(self):
         self._vista_antes_ajustes = "automatico" if self._modo == "Automático" else "manual"
         self._mostrar_vista("ajustes")
+        if sys.platform == "darwin":
+            self._settings_detect(save=False)
         self._cerrar_menu()
 
     def _volver_de_ajustes(self):
@@ -629,16 +623,22 @@ class App(ctk.CTk):
         hf = ctk.CTkFrame(wrap)
         hf.grid(row=8, column=0, sticky="ew", **pad)
         hf.grid_columnconfigure(0, weight=1)
-        ctk.CTkLabel(hf, text="Diarización local · Hugging Face",
+        ctk.CTkLabel(hf, text="Diarización local",
                      font=ctk.CTkFont(size=14, weight="bold")).grid(
                          row=0, column=0, columnspan=2, sticky="w", padx=12, pady=(10, 4))
+        if diarization.available(diarization.SHERPA):
+            engines = diarization.ENGINES
+            selector = ctk.CTkOptionMenu(hf, values=list(engines), width=150,
+                command=lambda name: hardware.set_(diarization_model=engines[name]))
+            selector.set(next(name for name, model in engines.items() if model == diarization.preferred_model()))
+            selector.grid(row=0, column=1, sticky="e", padx=12, pady=(10, 4))
         self.hf_token_entry = ctk.CTkEntry(hf, show="•", placeholder_text="Token de lectura de Hugging Face")
         self.hf_token_entry.insert(0, hardware.load().get("huggingface_token", ""))
         self.hf_token_entry.grid(row=1, column=0, sticky="ew", padx=12, pady=4)
         ctk.CTkButton(hf, text="Guardar token", width=115,
                       command=self._save_hf_token).grid(row=1, column=1, padx=(0, 12), pady=4)
-        ctk.CTkLabel(hf, text="Acepta las condiciones de pyannote Community-1 antes de descargarlo. "
-                     "El audio se procesa en esta PC. El token se guarda solo en la configuración local.",
+        ctk.CTkLabel(hf, text="Community-1 requiere aceptar sus condiciones y un token de lectura. "
+                     "El audio se procesa en este equipo. El token se guarda solo en la configuración local.",
                      text_color="gray55", font=ctk.CTkFont(size=11), justify="left",
                      anchor="w", wraplength=640).grid(row=2, column=0, columnspan=2,
                                                       sticky="ew", padx=12, pady=(2, 6))
@@ -658,7 +658,8 @@ class App(ctk.CTk):
         self._setcb(self.cpu_max, cfg.get("cpu_max", True))
         n = int(cfg.get("cpu_threads") or 0) or n_log
         self.cpu_thr.set(min(max(1, n), n_log))
-        self._settings_detect(save=False)
+        if sys.platform != "darwin":  # evita importar Torch al abrir el editor
+            self._settings_detect(save=False)
 
     def _settings_detect(self, save=True):
         """(Re)detecta el hardware SIN congelar la GUI: las sondas lentas (nvidia-smi, vulkaninfo,
@@ -681,6 +682,7 @@ class App(ctk.CTk):
                     "gpu": {"name": None, "vram_gb": 0.0, "torch_cuda": False, "ct2_cuda": 0}}
             try:
                 data["ram"] = hardware.ram_gb()
+                data["mps"] = hardware.mps_available()
                 data["gpu"] = (hardware.gpu_info() if save else
                                {**hardware._gpu_nvidia_smi(), "torch_cuda": None, "ct2_cuda": None})
                 data["gpus"] = hardware.list_gpus()          # UNA sola vez (antes se llamaba 2x)
@@ -715,6 +717,9 @@ class App(ctk.CTk):
             back.append("se comprobarán al procesar o redetectar")
         elif g["name"] and not g["torch_cuda"]:
             back.append("torch en CPU")
+        if sys.platform == "darwin":
+            gpu_txt = "Apple Silicon" if data.get("mps") else "Metal no disponible"
+            back = ["Metal · MMS"] if data.get("mps") else []
         for w in self._hw_rows.winfo_children():
             w.destroy()
         rows = [
@@ -734,7 +739,13 @@ class App(ctk.CTk):
         # ¿hay GPU para el carril CUDA (whisper+torch) y/o para el carril Vulkan (iGPU incluida)?
         has_cuda = hardware.cuda_candidate(g)
         has_vulkan_gpu = any(gg["kind"] in ("integrada", "dedicada") for gg in gpus_all)
-        if not has_cuda:
+        if sys.platform == "darwin":
+            self.gpu_prefer.configure(text="Acelerar la alineación MMS con Metal",
+                                      state="normal" if data.get("mps") else "disabled")
+            self._setcb(self.gpu_prefer, data.get("mps") and hardware.gpu_prefer())
+            self.gpu_note.configure(text="Whisper usa CPU en int8. MMS vuelve a la CPU si falla Metal. "
+                                         "Reinicia la app para aplicar cambios a modelos ya cargados.")
+        elif not has_cuda:
             self.gpu_prefer.deselect(); self.gpu_prefer.configure(state="disabled")
             if has_vulkan_gpu:      # iGPU-only: sin CUDA pero con GPU Vulkan usable por el LALM
                 self.gpu_note.configure(text="No hay GPU NVIDIA (CUDA): Whisper y los modelos de IA "
@@ -777,7 +788,7 @@ class App(ctk.CTk):
                 ctk.CTkLabel(self._gpu_list, text=f"•  {gg['name']}   —   {kind}   ·   {'/'.join(caps)}",
                              font=ctk.CTkFont(size=12), justify="left", anchor="w",
                              wraplength=620).grid(row=i, column=0, sticky="w", pady=1)
-        else:
+        elif sys.platform != "darwin":
             ctk.CTkLabel(self._gpu_list, text="(no se pudieron enumerar GPUs — instalá 'vulkaninfo' para verlas)",
                          text_color="gray55", font=ctk.CTkFont(size=11)).grid(row=0, column=0, sticky="w")
 
@@ -877,7 +888,7 @@ class App(ctk.CTk):
 
         dev = ctk.CTkFrame(left); dev.grid(row=1, column=0, sticky="ew", **pad)
         dev.grid_columnconfigure(1, weight=1)
-        ctk.CTkLabel(dev, text="Dispositivo").grid(row=0, column=0, padx=12, pady=10, sticky="w")
+        ctk.CTkLabel(dev, text="Dispositivo de Whisper").grid(row=0, column=0, padx=12, pady=10, sticky="w")
         opts = ["GPU", "CPU"] if self.has_gpu else ["CPU"]
         self.dev_seg = ctk.CTkSegmentedButton(dev, values=opts, command=self._on_dev)
         self.dev_seg.set("GPU" if (self.has_gpu and hardware.gpu_prefer()) else "CPU")
@@ -885,6 +896,8 @@ class App(ctk.CTk):
         self.dev_status = ctk.CTkLabel(dev, text="", text_color="gray60", font=ctk.CTkFont(size=12))
         self.dev_status.grid(row=1, column=0, columnspan=2, padx=12, pady=(0, 10), sticky="w")
         self._on_dev(self.dev_seg.get())
+        if sys.platform == "darwin":
+            dev.grid_remove()  # CTranslate2 solo ofrece CPU aquí. Metal se configura en Ajustes.
 
         af = ctk.CTkFrame(left); af.grid(row=2, column=0, sticky="ew", **pad)
         af.grid_columnconfigure(0, weight=1)
@@ -905,7 +918,7 @@ class App(ctk.CTk):
 
         of = ctk.CTkFrame(left); of.grid(row=4, column=0, sticky="ew", **pad)
         ctk.CTkLabel(of, text="Salidas").grid(row=0, column=0, padx=12, pady=(10, 4), sticky="w")
-        ctk.CTkLabel(of, text="words.json siempre se genera (base para sync y limpieza)",
+        ctk.CTkLabel(of, text="Siempre se genera words.json",
                      text_color="gray55", font=ctk.CTkFont(size=11)).grid(
             row=0, column=1, columnspan=3, padx=6, pady=(10, 4), sticky="w")
         self.cb_seg = ctk.CTkCheckBox(of, text="segments.json"); self.cb_seg.select()
@@ -919,14 +932,13 @@ class App(ctk.CTk):
         alf = ctk.CTkFrame(left, border_width=2, border_color="#2fa572")
         alf.grid(row=5, column=0, sticky="ew", **pad)
         alf.grid_columnconfigure(0, weight=1)
-        self.cb_align = ctk.CTkCheckBox(alf, text="  Ajustar timestamps con IA de alineación  (recomendado)",
+        self.cb_align = ctk.CTkCheckBox(alf, text="Alinear palabras con MMS",
                                         font=ctk.CTkFont(size=13, weight="bold"))
         self.cb_align.select()
         self.cb_align.grid(row=0, column=0, padx=12, pady=(10, 2), sticky="w")
         self.cb_align_hint = ctk.CTkLabel(
-            alf, text="Al terminar la transcripción, un 2º modelo (MMS) re-alinea las palabras al audio → "
-            "tiempos precisos en TODAS las salidas (.json/.srt/.md). Mejor para limpiar respiraciones y "
-            "para sincronizar. Corre en CPU (~2-3 min en audios largos; la 1ª vez descarga el modelo).",
+            alf, text="MMS ajusta el inicio y el final de cada palabra al audio. "
+                      "Los tiempos se aplican al JSON, a los subtítulos y a las notas.",
             text_color="gray60", font=ctk.CTkFont(size=11), justify="left", anchor="w", wraplength=600)
         self.cb_align_hint.grid(row=1, column=0, padx=(36, 12), pady=(0, 10), sticky="ew")
         if not align.available():
@@ -934,6 +946,8 @@ class App(ctk.CTk):
             self.cb_align_hint.configure(text="(alineación no disponible: falta torchaudio con MMS)")
 
         self.cb_diarization = ctk.CTkCheckBox(alf, text="Separar hablantes (diarización local)")
+        if diarization.preferred_model() == diarization.SHERPA:
+            self.cb_diarization.select()
         self.cb_diarization.grid(row=2, column=0, sticky="w", padx=12, pady=(4, 6))
         diar_row = ctk.CTkFrame(alf, fg_color="transparent")
         diar_row.grid(row=3, column=0, sticky="ew", padx=12, pady=(0, 10))
@@ -942,7 +956,7 @@ class App(ctk.CTk):
                                                  width=80)
         self.tx_speaker_count.set("Auto")
         self.tx_speaker_count.pack(side="left")
-        ctk.CTkLabel(diar_row, text="  Token de Hugging Face en Ajustes", text_color="gray60",
+        ctk.CTkLabel(diar_row, text="  Motor en Ajustes → Diarización local", text_color="gray60",
                      font=ctk.CTkFont(size=11)).pack(side="left")
 
         df = ctk.CTkFrame(left); df.grid(row=6, column=0, sticky="ew", **pad)
@@ -952,7 +966,7 @@ class App(ctk.CTk):
         ctk.CTkButton(df, text="Elegir carpeta", width=130, command=self._pick_out).grid(
             row=0, column=1, padx=(0, 12), pady=12)
 
-        self.run_btn = ctk.CTkButton(left, text="Convertir", height=42,
+        self.run_btn = ctk.CTkButton(left, text="Transcribir", height=42,
                                      font=ctk.CTkFont(size=16, weight="bold"), command=self._start)
         self.run_btn.grid(row=7, column=0, sticky="ew", padx=4, pady=(4, 8))
 
@@ -970,7 +984,7 @@ class App(ctk.CTk):
         if choice == "GPU":
             self.dev_status.configure(text=f"✓ GPU · {self.gpu_label}  (int8_float16, cae a CPU si falta VRAM)")
         else:
-            extra = "" if self.has_gpu else "  (no se detectó GPU NVIDIA)"
+            extra = "" if self.has_gpu or sys.platform == "darwin" else "  (no se detectó GPU NVIDIA)"
             self.dev_status.configure(text=f"CPU  (int8){extra}")
 
     def _pick_audio(self):
@@ -1402,7 +1416,7 @@ class App(ctk.CTk):
                 elif k == "tx_done":
                     self._tx_done(m[1], m[2])
                 elif k == "tx_error":
-                    self.run_btn.configure(text="Convertir", state="normal"); self.progress.set(0)
+                    self.run_btn.configure(text="Transcribir", state="normal"); self.progress.set(0)
                     self.eta_label.configure(text="Error."); self._txlog(f"✗ {m[1]}")
                 elif k == "g_log":
                     self._glog(m[1])
@@ -1423,7 +1437,7 @@ class App(ctk.CTk):
         self.after(80, self._pump)
 
     def _tx_done(self, res, took):
-        self.run_btn.configure(text="Convertir", state="normal")
+        self.run_btn.configure(text="Transcribir", state="normal")
         if res is None:
             self.eta_label.configure(text="Cancelado."); self.progress.set(0); return
         self.progress.set(1)
@@ -1453,6 +1467,8 @@ if __name__ == "__main__":
     _t_imports = time.monotonic() - _T0
     _t1 = time.monotonic()
     _app = App()
+    if len(sys.argv) == 2 and Path(sys.argv[1]).is_file():
+        _app.automatico.editor.cargar(str(Path(sys.argv[1]).resolve()))
     import release_state
     release_state.mark_healthy_from_environment()
     _t_ui = time.monotonic() - _t1

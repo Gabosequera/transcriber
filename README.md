@@ -4,10 +4,20 @@
 > incorporar este software a un producto o servicio comercial requiere una licencia
 > escrita separada. Ver [LICENSE.md](LICENSE.md) y [COMMERCIAL-LICENSE.md](COMMERCIAL-LICENSE.md).
 
-App de escritorio (Python 3.13 + customtkinter, Windows y Linux) que convierte grabaciones
+App de escritorio (CustomTkinter para macOS con Apple Silicon, Windows y Linux) que convierte grabaciones
 largas —podcasts y VODs de varias horas, multipista de OBS— en metadata precisa (palabras
 con timestamps de ~50 ms, risas, intensidad y emoción acústica) y en propuestas de edición
 que una persona revisa sobre un timeline antes de que se corte nada.
+
+## macOS 0.5.0 · Codex y Premiere
+
+Abre **Transcriptor.command** en un Mac con Apple Silicon. En **Automático**, procesa
+las pistas y abre **Codex · Edición y Premiere**. Puedes marcar zonas, conversar sobre
+una propuesta de podcast o montar shorts. La app valida y coloca las respuestas en el
+timeline. **Premiere · JSON** guarda un archivo para el panel CEP elegido.
+
+Consulta la [instalación en Mac](INSTALL-MACOS.md) y la
+[guía de modelos, chats y exportación](docs/guia-automatico.md#codex-y-premiere).
 
 ## Dos modos de trabajo
 
@@ -19,11 +29,13 @@ que una persona revisa sobre un timeline antes de que se corte nada.
   Extraer metadata (wizard multimodal para auto-clipping) y Marcar (revisión + guion para
   la IA que corta clips). Guía: [docs/guia-manual.md](docs/guia-manual.md).
 
-Ajustes (hardware, modelo Whisper por defecto, memoria, claves de API) vive en el menú ⋮
-de la cabecera; no es una pestaña.
+La cabecera permite cambiar de modo y abrir **Ajustes**. Para pedir una revisión por
+tramos, consulta [Zonas IA](docs/guia-automatico.md#zonas-ia).
 
 ## Instalar y ejecutar
 
+- **Mac con Apple Silicon** · Abre **Transcriptor.command**. El primer inicio prepara el entorno.
+  Consulta la [guía de macOS](INSTALL-MACOS.md) para ver requisitos y pruebas.
 - **Windows**: descarga `transcriptor-installer-vX.Y.Z.zip` de la última release, extrae en
   una carpeta permanente, ejecuta `setup-windows.bat` una vez y abre la app con `run.bat`.
   No hace falta instalar Python ni ffmpeg. La app se actualiza sola desde GitHub y vuelve
@@ -35,7 +47,7 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 ./run.sh
 ```
 
-## El flujo de podcast en ocho pasos
+## Flujo opcional por archivos y exportación de video
 
 1. **Importar** el video y marcar como VOZ las pistas con voces (pueden compartir pista).
 2. **Procesar pistas de voz**: Whisper + alineación MMS + risa + intensidad/emoción, por
@@ -45,7 +57,7 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 4. **Revisar bloques**: títulos y límites, sin repetir análisis.
 5. **Analizar silencios**: propone recortes en los huecos sin voz de ninguna pista. Nada se
    corta: se ven en el carril «recortes» y se ajustan con el mouse.
-6. **Preparar para la AI** (un solo botón con variantes): temas y subtemas, recortes de
+6. **▾ → Revisión completa**: temas y subtemas, recortes de
    contenido que no aporta (nunca por humor fuerte ni lisuras), recortes profundos o el
    montaje por temas. Todo aparece en el timeline para revisar.
 7. **Exportar con recortes**: recién aquí se cortan los videos, con todas las pistas de
@@ -71,6 +83,8 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 | Módulo | Qué hace |
 |---|---|
 | `app.py` | Interfaz: cabecera, menú ⋮, modo Automático y pestañas del modo Manual |
+| `codex_ui.py`, `codex_local.py` | Ventana de edición, contexto del proyecto y conexión con la sesión de Codex |
+| `codex_editor.py`, `premiere_json.py` | Selección de palabras, revisión de continuidad y JSON de podcast y shorts |
 | `automatico_ui.py` | Workspace Automático: pistas, progreso, carriles de bloques y recortes, exportación |
 | `editorial_pipeline.py` | Orquestador transaccional del perfil editorial (reanudable, CLI) |
 | `editorial_master.py` · `editorial_chunks.py` · `editorial_trims.py` | Master y vistas · bloques · recortes |

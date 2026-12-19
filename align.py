@@ -51,7 +51,14 @@ def _load():
         if not hasattr(torchaudio.pipelines, "MMS_FA") or not hasattr(torchaudio.functional, "forced_align"):
             raise RuntimeError("MMS necesita torch/torchaudio 2.8.0; repara la instalación.")
         b = torchaudio.pipelines.MMS_FA
-        model, _dev = hardware.load_model_safe(lambda d: b.get_model().to(d))
+        if hardware.gpu_prefer() and hardware.mps_available():
+            model = b.get_model()
+            try:
+                model.to("mps")
+            except RuntimeError:
+                model.to("cpu")
+        else:
+            model, _dev = hardware.load_model_safe(lambda d: b.get_model().to(d))
         _MODEL, _TOK, _ALN = model, b.get_tokenizer(), b.get_aligner()
     return _MODEL, _TOK, _ALN
 
@@ -112,14 +119,23 @@ def align_words(audio, words, *, batch=120, margin=0.5, log_cb=None,
         t1 = min(total, grp[-1]["end"] + margin)
         if t1 - t0 > 32.0:
             raise RuntimeError(f"Palabra con duración anómala en {t0:.3f}s; revisa la transcripción.")
-        seg = torch.tensor(wav[int(t0 * 16000):int(t1 * 16000)]).unsqueeze(0).to(dev)
+        seg = torch.tensor(wav[int(t0 * 16000):int(t1 * 16000)]).unsqueeze(0)
         trans = [norms[k] for k in idxs]
 
         newtimes: dict[int, tuple] = {}
         try:
             with torch.inference_mode():
-                emission, _ = model(seg)
-            emission = emission.cpu()   # el aligner trabaja en CPU
+                try:
+                    emission = model(seg.to(dev))[0].cpu()
+                except RuntimeError:
+                    if dev.type != "mps":
+                        raise
+                    if log_cb:
+                        log_cb("MMS no pudo completar el lote en Metal. Reintentando en CPU.")
+                    model.cpu()
+                    dev = torch.device("cpu")
+                    torch.mps.empty_cache()
+                    emission = model(seg)[0]
             spans = aln(emission[0], tok(trans))
             ratio = seg.size(1) / emission.size(1) / 16000.0
             for j, k in enumerate(idxs):

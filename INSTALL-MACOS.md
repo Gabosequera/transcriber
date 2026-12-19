@@ -1,0 +1,79 @@
+# Transcriptor en Mac con Apple Silicon
+
+Abre **Transcriptor.command** desde Finder. La primera vez, el lanzador ejecuta
+**setup-macos.command** si falta el entorno. También puedes ejecutar ese instalador
+para revisar la instalación. Usa Terminal nativo y deja la ventana abierta durante el uso.
+
+## Requisitos
+
+- Mac con Apple Silicon, Python 3, FFmpeg, FFprobe y FFplay. Si faltan, con Homebrew
+  puedes usar `brew install python ffmpeg`.
+- Conexión para instalar y descargar los modelos que uses por primera vez. Reserva
+  varios GB para las cachés, más el espacio de tus medios y exportaciones.
+- El instalador usa uv en `.bootstrap` y crea `.venv` con Python 3.12 y Tk.
+  No sustituye el Python del sistema. Torch y torchaudio se fijan en 2.8 para MMS.
+  No uses el archivo Linux de dependencias con CUDA en este entorno.
+
+## Edición con Codex
+
+Es opcional. Transcribir y revisar el timeline sigue funcionando sin Codex.
+Para enviar un pedido necesitas conexión a internet y una sesión de ChatGPT en
+Codex CLI. La app busca el ejecutable en el PATH y en los paquetes de ChatGPT
+y Codex en Aplicaciones. Si se requiere iniciar sesión, usa `codex login` en
+Terminal con una instalación del CLI. Verifica la sesión con `codex login status`.
+La app no solicita ni guarda la contraseña o el token.
+
+La primera vez, abre **Codex · Edición y Premiere** y comprueba modelo,
+razonamiento y contexto antes de enviar. Consulta la [guía de uso](docs/guia-automatico.md#codex-y-premiere).
+Para importar hacen falta los paneles CEP compatibles de Premiere, que se instalan
+por separado. Los modelos locales, los chats, los plugins de Adobe y la cuenta
+de Codex no forman parte del ZIP de la aplicación.
+
+## Uso
+
+**Automático** permite importar audio y video, marcar las pistas de voz, comentar
+tramos e iterar con Codex. Sigue la [guía de Zonas IA](docs/guia-automatico.md#zonas-ia).
+Con audio, el visor muestra la conversación al mover el cursor o reproducir.
+**Manual → Transcribir** exporta los JSON, subtítulos y notas sin crear un proyecto.
+
+Whisper funciona en CPU int8. MMS usa Metal cuando está disponible, con reintento
+en CPU si falla. Puedes desactivarlo en **Ajustes**. El motor de voces predeterminado
+es [Sherpa ONNX](https://github.com/k2-fsa/sherpa-onnx/blob/master/python-api-examples/offline-speaker-diarization.py)
+con segmentación pyannote 3.0 y vectores 3D-Speaker. Sus dos modelos se instalan
+en `models/sherpa/`. Community-1 sigue disponible con acceso de Hugging Face.
+
+La carpeta del proyecto contiene `editorial/tracks/A/` para la primera pista.
+`words.aligned.json` guarda los tiempos MMS y `words.diarized.json` añade el
+hablante. `diarization.json` contiene los turnos. Las vistas de todas las pistas
+están en `editorial/views/`. Cambiar de motor o de recuento de personas permite
+reutilizar la transcripción y la alineación al reanudar.
+
+## Terminal
+
+Desde la carpeta del proyecto se puede abrir un medio directamente o procesar una
+pista de voz desde la línea de comandos. Sustituye las rutas por las tuyas.
+
+```bash
+./Transcriptor.command "/ruta/episodio.wav"
+.venv/bin/python editorial_pipeline.py run "/ruta/episodio.wav" \
+  --project-dir "/ruta/episodio" --track 0=Estudio --diarize
+```
+
+Usa `--speakers 2` si la pista contiene dos voces conocidas. Para omitir los análisis
+opcionales en una prueba rápida, añade `--no-prosody --no-laughter`.
+
+## Verificación y diagnóstico
+
+```bash
+.venv/bin/python -m unittest discover -s tests
+.venv/bin/python tools/smoke_editorial_ui.py
+```
+
+La prueba de interfaz usa medios temporales y no consume cuota de Codex.
+
+- Si pyannote avisa de incompatibilidad entre TorchCodec y FFmpeg, la app entrega
+  el audio ya decodificado en memoria. El decodificador integrado de TorchCodec no
+  interviene en ese flujo.
+- EmotiEffLib se instala sin dependencias adicionales, igual que en Windows. El
+  paquete `opencv-contrib-python` de MediaPipe ya proporciona `cv2`. Por eso
+  `uv pip check` puede indicar que falta `opencv-python`. Evita instalar ambos.

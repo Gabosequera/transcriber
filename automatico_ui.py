@@ -5,13 +5,14 @@ import copy
 import queue
 import threading
 import time
-from bisect import bisect_left, bisect_right
+from bisect import bisect_right
 from pathlib import Path
 from tkinter import messagebox
 
 import customtkinter as ctk
 
 import dialogs
+import diarization
 import editorial_chunks
 import editorial_layers
 import editorial_pipeline
@@ -19,7 +20,7 @@ import editorial_trims
 import hardware
 import podcast_export
 import medios
-from editorial_io import digest_json, format_time, parse_time, read_json
+from editorial_io import format_time, parse_time, read_json
 from editor_medios import EditorMedios, LANE_H
 
 
@@ -43,9 +44,9 @@ TRIM_ORIGIN_LABEL = {"silence": "silencio", "ai": "AI", "user": "tuyo"}
 TRIM_LOD_MAX = 400                     # hasta acá se dibuja cada recorte por separado
 
 # ---- panel derecho: ancho inicial, límites y divisor arrastrable ----
-PANEL_WIDTH = 292                      # ancho por defecto (doble click en el divisor lo restaura)
-PANEL_MIN = 292                        # por debajo se recortan los pasos del pipeline y recortes
-EDITOR_MIN = 620                       # el editor conserva sus controles (390) + timeline útil
+PANEL_WIDTH = 304                      # ancho por defecto (doble click en el divisor lo restaura)
+PANEL_MIN = 304                        # por debajo se recortan los pasos del pipeline y recortes
+EDITOR_MIN = 644                       # incluye controles y transporte
 SASH_W = 10
 
 
@@ -241,6 +242,8 @@ class AutomaticWorkspace:
     def __init__(self, parent):
         from editorial_layers_ui import LayersController
         from editorial_montaje_ui import MontageController
+        from codex_ui import Studio
+        self.codex = Studio(self)
         self.layers = LayersController(self)
         self.montage = MontageController(self)
         self._last_layers_stamp = None
@@ -285,17 +288,22 @@ class AutomaticWorkspace:
         bar.grid(row=0, column=0, sticky="ew", padx=18, pady=(12, 8))
         bar.grid_columnconfigure(0, weight=1)
         self.project_title = ctk.CTkLabel(
-            bar, text="Proyecto sin nombre", text_color=TEXT,
+            bar, text="Nuevo proyecto", text_color=TEXT,
             font=ctk.CTkFont(size=18, weight="bold"))
         self.project_title.grid(row=0, column=0, sticky="w")
         self.project_status = ctk.CTkLabel(
-            bar, text="AUTOMÁTICO · PERFIL EDITORIAL", text_color=MUTED,
+            bar, text="EDICIÓN POR TRANSCRIPCIÓN", text_color=MUTED,
             font=ctk.CTkFont(size=10, weight="bold"))
         self.project_status.grid(row=1, column=0, sticky="w", pady=(2, 0))
         self.import_button = ctk.CTkButton(
-            bar, text="Importar video", width=138, height=34, fg_color=ACCENT,
+            bar, text="Importar audio o video", width=172, height=34, fg_color=ACCENT,
             hover_color=ACCENT_HOVER, command=self._pick_media)
-        self.import_button.grid(row=0, column=1, rowspan=2, sticky="e")
+        self.import_button.grid(row=0, column=2, rowspan=2, sticky="e")
+        self.zone_button = ctk.CTkButton(bar, text="Enviar zonas a Codex", height=34,
+            fg_color="#79552e", hover_color="#926535", state="disabled", command=self.codex.quick)
+        self.zone_button.grid(row=0, column=1, rowspan=2, padx=(8, 10))
+        import toolbar_ui
+        toolbar_ui.Tooltip(self.zone_button, "Envía las zonas y la transcripción con la configuración del proyecto. La primera vez podrás revisar el modelo.")
 
     def _build_workspace(self):
         from editorial_layers_ui import LayerDetailBar
@@ -305,17 +313,21 @@ class AutomaticWorkspace:
         body.grid_rowconfigure(0, weight=1)
         self.body = body
 
-        self.editor = EditorMedios(body, ancho_ctl=390,
+        self.editor = EditorMedios(body, ancho_ctl=248,
                                    controles_pista_extra=self._build_track_controls,
                                    on_video_cargado=self._on_media_loaded,
                                    carriles_extra=self._cut_lanes,
                                    on_playhead=self._on_playhead,
                                    acciones_extra=self._action, marcas_en_capas=True)
         self.editor.f.grid(row=0, column=0, sticky="nsew")
+        self._lines, self._line_starts = [], []
+        self._line_index = None
+        self.editor.audio_preview = self._draw_audio
+        self.editor.canvas.configure(bg="#101713")
         # las marcas que escribe el editor (M, I/O, X, prompt, arrastre) entran al
         # historial de deshacer del proyecto (diseño §4)
         self.editor.transaccion = self.layers.transact
-        # barra de herramientas (§7) a la izquierda del transporte, como en un NLE:
+        # Segunda fila de herramientas bajo el transporte.
         # Selección / Corte con tooltip (atajo vigente), botones de edición y capas
         import toolbar_ui
         import keymap
@@ -366,12 +378,13 @@ class AutomaticWorkspace:
                                        corner_radius=10, border_width=1, border_color=BORDER)
         panel.grid(row=0, column=2, sticky="nsew")
         self.panel = panel
+        body.bind("<Configure>", self._fit_panel, add=True)
         panel.grid_columnconfigure(0, weight=1)
-        panel.grid_rowconfigure(6, weight=1)
-        ctk.CTkLabel(panel, text="PIPELINE EDITORIAL", text_color=MUTED,
+        panel.grid_rowconfigure(22, weight=1)
+        ctk.CTkLabel(panel, text="01    AUDIO Y TRANSCRIPCIÓN", text_color=MUTED,
                      font=ctk.CTkFont(size=10, weight="bold")).grid(
                          row=0, column=0, sticky="w", padx=14, pady=(14, 5))
-        self.pipeline_title = ctk.CTkLabel(panel, text="Importa un medio", text_color=TEXT,
+        self.pipeline_title = ctk.CTkLabel(panel, text="Configura el análisis", text_color=TEXT,
                                            font=ctk.CTkFont(size=14, weight="bold"))
         self.pipeline_title.grid(row=1, column=0, sticky="w", padx=14, pady=(0, 8))
 
@@ -393,10 +406,10 @@ class AutomaticWorkspace:
         self.stage_labels = {}
         self.step_checks = {}
         stages = (("extract", "Preparar pistas", False), ("whisper", "Whisper", False),
-                  ("align", "Alineación MMS (timestamps)", True),
-                  ("diarization", "Separar hablantes (diarización)", True),
+                  ("align", "Alinear palabras · MMS", True),
+                  ("diarization", "Separar hablantes", True),
                   ("prosody", "Intensidad + emoción", True), ("laughter", "Risa", True),
-                  ("master", "Metadata para AI externa", False))
+                  ("master", "Proyecto editorial", False))
         for row, (key, label, optional) in enumerate(stages, 1):
             line = ctk.CTkFrame(options, fg_color="transparent")
             line.grid(row=row, column=0, sticky="ew", pady=1)
@@ -405,15 +418,15 @@ class AutomaticWorkspace:
                 check = ctk.CTkCheckBox(line, text=label, text_color="#c6cec9", height=22,
                                         checkbox_width=16, checkbox_height=16,
                                         font=ctk.CTkFont(size=12))
-                if key != "diarization":
+                if key != "diarization" or diarization.preferred_model() == diarization.SHERPA:
                     check.select()
                 check.grid(row=0, column=0, sticky="ew")
                 self.step_checks[key] = check
             else:
-                ctk.CTkLabel(line, text=label, text_color="#c6cec9", anchor="w",
+                ctk.CTkLabel(line, text=label, text_color="#c6cec9", anchor="w", height=22,
                              font=ctk.CTkFont(size=12)).grid(row=0, column=0, sticky="ew",
                                                              padx=(24, 0))
-            state = ctk.CTkLabel(line, text="EN ESPERA", text_color="#69756e",
+            state = ctk.CTkLabel(line, text="—", text_color=MUTED, height=22,
                                  font=ctk.CTkFont(size=9, weight="bold"))
             state.grid(row=0, column=1)
             self.stage_labels[key] = state
@@ -425,7 +438,7 @@ class AutomaticWorkspace:
                                                    width=75, height=24)
         self.speaker_count_menu.set("Auto")
         self.speaker_count_menu.pack(side="right")
-        ctk.CTkLabel(options, text="Diarización local: configura Hugging Face en Ajustes.",
+        ctk.CTkLabel(options, text="Motor de voces en Ajustes → Diarización local", height=18,
                      text_color=MUTED, anchor="w", font=ctk.CTkFont(size=10)).grid(
                          row=len(stages) + 2, column=0, sticky="w", pady=(2, 0))
 
@@ -437,8 +450,8 @@ class AutomaticWorkspace:
         ctk.CTkButton(panel, text="Elegir carpeta", height=28, fg_color=SURFACE_RAISED,
                       hover_color="#2a322d", command=self._pick_output).grid(
                           row=5, column=0, sticky="ew", padx=14, pady=(2, 7))
-        self.log = ctk.CTkTextbox(panel, wrap="word", font=ctk.CTkFont(size=10))
-        self.log.grid(row=6, column=0, sticky="nsew", padx=14, pady=7)
+        self.log = ctk.CTkTextbox(panel, height=96, wrap="word", font=ctk.CTkFont(size=11))
+        self.log.grid(row=22, column=0, sticky="nsew", padx=14, pady=7)
         self.log.configure(state="disabled")
 
         # ---- panel de acciones (plan-montaje-ai.md §4): de arriba abajo, en el orden
@@ -446,30 +459,30 @@ class AutomaticWorkspace:
         # desplegable y, debajo, la etiqueta con el estado del ciclo ----
         tip = toolbar_ui.Tooltip
         actions = ctk.CTkFrame(panel, fg_color="transparent")
-        actions.grid(row=7, column=0, sticky="ew", padx=14, pady=(4, 6))
+        actions.grid(row=11, column=0, sticky="ew", padx=14, pady=(4, 6))
         actions.grid_columnconfigure((0, 1), weight=1)
-        self.view_button = ctk.CTkButton(actions, text="Conversación", height=28,
+        self.view_button = ctk.CTkButton(actions, text="Conversación", width=110, height=28,
                                          state="disabled", fg_color=SURFACE_RAISED,
                                          hover_color="#2a322d", command=self._show_conversation)
         self.view_button.grid(row=0, column=0, sticky="ew", padx=(0, 3))
         tip(self.view_button, "Abre views/conversation.md: todas las pistas intercaladas con "
                               "timecodes e IDs de intervención (solo lectura).")
-        self.chunks_button = ctk.CTkButton(actions, text="Revisar bloques", height=28,
+        self.chunks_button = ctk.CTkButton(actions, text="Revisar bloques", width=110, height=28,
                                            state="disabled", fg_color=SURFACE_RAISED,
                                            hover_color="#2a322d", command=self._review_chunks)
         self.chunks_button.grid(row=0, column=1, sticky="ew", padx=(3, 0))
         tip(self.chunks_button, "Edita títulos y límites de los bloques propuestos por la AI "
                                 "(Tarea 1). Guardar vuelve a ajustar los bordes.")
-        self.agent_button = ctk.CTkButton(panel, text="Importar JSON de la AI", height=28,
+        self.agent_button = ctk.CTkButton(panel, text="Importar respuesta de IA", height=28,
                                           state="disabled", fg_color=SURFACE_RAISED,
                                           hover_color="#2a322d", command=self._import_external_json)
-        self.agent_button.grid(row=8, column=0, sticky="ew", padx=14, pady=(0, 6))
+        self.agent_button.grid(row=13, column=0, sticky="ew", padx=14, pady=(0, 6))
         tip(self.agent_button, "Importa a mano un *.proposed.json de la AI. Normalmente no hace "
                                "falta: la app detecta sola los archivos en views/ cada 2 s.")
-        self._build_trims_panel(panel, row=9)
+        self._build_trims_panel(panel, row=15)
         # Formato de salida: vale para los dos botones de exportación; se recuerda.
         export_row = ctk.CTkFrame(panel, fg_color="transparent")
-        export_row.grid(row=10, column=0, sticky="ew", padx=14, pady=(0, 2))
+        export_row.grid(row=16, column=0, sticky="ew", padx=14, pady=(0, 2))
         export_row.grid_columnconfigure(0, weight=1)
         ctk.CTkLabel(export_row, text="Salida", text_color="#c6cec9", anchor="w",
                      font=ctk.CTkFont(size=12)).grid(row=0, column=0, sticky="ew")
@@ -486,58 +499,67 @@ class AutomaticWorkspace:
                                         text_color=MUTED, anchor="w", justify="left",
                                         wraplength=max(140, self._panel_width - 48),
                                         font=ctk.CTkFont(size=10))
-        self.format_help.grid(row=11, column=0, sticky="ew", padx=14, pady=(0, 6))
+        self.format_help.grid(row=17, column=0, sticky="ew", padx=14, pady=(0, 6))
         self.accept_button = ctk.CTkButton(panel, text="Exportar bloques", height=32,
                                            state="disabled", fg_color=ACCENT,
                                            command=self._accept_cuts)
-        self.accept_button.grid(row=12, column=0, sticky="ew", padx=14, pady=(0, 6))
+        self.accept_button.grid(row=19, column=0, sticky="ew", padx=14, pady=(0, 6))
         tip(self.accept_button, "Exporta un video por bloque del plan (Tarea 1), SIN aplicar "
                                 "recortes. Solo en el proyecto padre y con plan.")
         self.open_project_button = ctk.CTkButton(panel, text="Abrir proyecto existente", height=28,
                                                 fg_color=SURFACE_RAISED,
                                                 command=self._open_project)
-        self.open_project_button.grid(row=13, column=0, sticky="ew", padx=14, pady=(0, 6))
+        self.open_project_button.grid(row=21, column=0, sticky="ew", padx=14, pady=(0, 6))
         tip(self.open_project_button, "Carga un master editorial por ruta. Al importar un video la "
                                       "app ya busca sola su proyecto por huella del contenido.")
         self.run_button = ctk.CTkButton(panel, text="Procesar pistas de voz", height=38,
                                         state="disabled", fg_color=ACCENT,
                                         hover_color=ACCENT_HOVER, command=self._run_or_cancel,
                                         font=ctk.CTkFont(size=13, weight="bold"))
-        self.run_button.grid(row=14, column=0, sticky="ew", padx=14, pady=(0, 14))
+        self.run_button.grid(row=6, column=0, sticky="ew", padx=14, pady=(0, 14))
         tip(self.run_button, "Transcribe y analiza las pistas marcadas como VOZ (Whisper, MMS, "
                              "risa, intensidad). Reanudar retoma lo ya hecho. En un video "
                              "recortado no hace falta: la metadata viene heredada.")
-        self.layers_button = ctk.CTkButton(panel, text="Capas…", command=self.layers.manage)
-        self.layers_button.grid(row=15, column=0, sticky="ew", padx=14, pady=5)
+        for row, title in ((7, "02    REVISIÓN CON IA"), (14, "03    RECORTES Y EXPORTACIÓN")):
+            ctk.CTkLabel(panel, text=title, text_color=MUTED, font=ctk.CTkFont(size=10, weight="bold")).grid(
+                row=row, column=0, sticky="w", padx=14, pady=(4, 2))
+        self.layers_button = ctk.CTkButton(panel, text="Organizar carriles", fg_color=SURFACE_RAISED, command=self.layers.manage)
+        self.layers_button.grid(row=12, column=0, sticky="ew", padx=14, pady=5)
         tip(self.layers_button, "Añade, renombra, reordena o borra carriles del timeline "
                                 "(recortes tuyos, pedidos para la AI, capas de la AI).")
         ai_row = ctk.CTkFrame(panel, fg_color="transparent")
-        ai_row.grid(row=16, column=0, sticky="ew", padx=14, pady=(5, 2))
+        ai_row.grid(row=9, column=0, sticky="ew", padx=14, pady=(5, 2))
         ai_row.grid_columnconfigure(0, weight=1)
-        self.ai_button = ctk.CTkButton(ai_row, text="Preparar para la AI", height=34,
+        self.ai_button = ctk.CTkButton(ai_row, text="Codex · Edición y Premiere", height=34,
                                        fg_color="#4a3a5e", hover_color="#5a4772",
                                        font=ctk.CTkFont(size=13, weight="bold"),
-                                       command=lambda: self._ai_option(self.AI_DEFAULT))
+                                       command=self.codex.open)
         self.ai_button.grid(row=0, column=0, sticky="ew")
-        tip(self.ai_button, lambda: f"Prepara el pedido «{self.AI_OPTIONS[self.AI_DEFAULT][0]}» "
-                                    "(la opción por defecto). La flecha muestra las demás variantes. "
-                                    "Todas escriben views/layers.json y esperan la respuesta de la AI.")
+        tip(self.ai_button, "Modelo, razonamiento, chats y propuestas de zonas, podcast y shorts. Exporta el JSON para Premiere.")
         self.ai_arrow = ctk.CTkButton(ai_row, text="▾", width=34, height=34, fg_color="#4a3a5e",
                                       hover_color="#5a4772", font=ctk.CTkFont(size=14, weight="bold"),
                                       command=self._ai_menu)
         self.ai_arrow.grid(row=0, column=1, padx=(3, 0))
-        tip(self.ai_arrow, "Variantes: revisión completa, solo temas, solo recortes, "
-                           "recortes profundos, montaje por temas.")
+        self.direct_row = ctk.CTkFrame(panel, fg_color="transparent")
+        self.direct_row.grid(row=8, column=0, sticky="ew", padx=14, pady=(4, 0))
+        self.direct_row.grid_columnconfigure((0, 1), weight=1, uniform="codex")
+        self.direct_buttons = []
+        for i, mode in enumerate(("Podcast", "Shorts")):
+            btn = ctk.CTkButton(self.direct_row, text=mode, fg_color=SURFACE_RAISED, width=90,
+                                state="disabled", command=lambda m=mode: self.codex.open(m))
+            btn.grid(row=0, column=i, sticky="ew", padx=(0, 3) if not i else (3, 0))
+            self.direct_buttons.append(btn)
+        tip(self.ai_arrow, "Alternativas manuales por archivo para otros agentes.")
         self.cycle_label = ctk.CTkLabel(panel, text="Sin pedido preparado.", text_color=MUTED,
                                         anchor="w", justify="left",
                                         wraplength=max(140, self._panel_width - 48),
                                         font=ctk.CTkFont(size=10))
-        self.cycle_label.grid(row=17, column=0, sticky="ew", padx=14, pady=(0, 12))
+        self.cycle_label.grid(row=10, column=0, sticky="ew", padx=14, pady=(0, 12))
         self._last_import_error = None
         self._cycle_text = None
         # ---- MONTAJE (plan §7): estado de la secuencia y su exportación ----
         self.montage_box = ctk.CTkFrame(panel, fg_color=SURFACE_RAISED, corner_radius=8)
-        self.montage_box.grid(row=18, column=0, sticky="ew", padx=14, pady=(0, 12))
+        self.montage_box.grid(row=20, column=0, sticky="ew", padx=14, pady=(0, 12))
         self.montage_box.grid_columnconfigure(0, weight=1)
         ctk.CTkLabel(self.montage_box, text="MONTAJE", text_color=MUTED,
                      font=ctk.CTkFont(size=10, weight="bold")).grid(row=0, column=0, sticky="w", padx=10, pady=(6, 2))
@@ -684,8 +706,12 @@ class AutomaticWorkspace:
         except (TypeError, ValueError):
             width = PANEL_WIDTH
         body_width = self.body.winfo_width()
-        limit = max(PANEL_MIN, body_width - EDITOR_MIN) if body_width > 1 else 900
+        limit = max(PANEL_MIN, body_width - EDITOR_MIN - SASH_W - 30) if body_width > 1 else 460
         return int(max(PANEL_MIN, min(limit, width)))
+
+    def _fit_panel(self, event):
+        if event.width > 1 and self._panel_width > self._clamp_panel(self._panel_width):
+            self._apply_panel_width(self._clamp_panel(self._panel_width))
 
     def _apply_panel_width(self, width: int):
         self._panel_width = width
@@ -741,7 +767,8 @@ class AutomaticWorkspace:
         line = ctk.CTkFrame(box, fg_color="transparent")
         line.grid(row=1, column=0, sticky="ew", padx=10, pady=(0, 4))
         line.grid_columnconfigure(0, weight=1)
-        self.silence_button = ctk.CTkButton(line, text="Analizar silencios", height=26,
+        self.silence_button = ctk.CTkButton(line, text="Analizar silencios", height=26, width=104,
+                                            font=ctk.CTkFont(size=11),
                                             state="disabled", fg_color="#24566a",
                                             hover_color="#2b6a82", command=self._analyze_silences)
         self.silence_button.grid(row=0, column=0, sticky="ew", padx=(0, 4))
@@ -869,6 +896,8 @@ class AutomaticWorkspace:
         """La flecha del botón principal: las variantes de «Preparar para la AI»."""
         import tkinter as tk
         menu = tk.Menu(self.f, tearoff=False)
+        menu.add_command(label="Copiar zonas para otro agente", command=self._prepare_zones)
+        menu.add_separator()
         for key, (label, _) in self.AI_OPTIONS.items():
             menu.add_command(label=label + ("   (por defecto)" if key == self.AI_DEFAULT else ""),
                              command=lambda k=key: self._ai_option(k))
@@ -923,6 +952,8 @@ class AutomaticWorkspace:
                                            last_error=self._last_import_error)
             text = state["text"]
             self._cycle_state = state
+        if master and self.result and self._cycle_state.get("stage") in ("none", "zones_done"):
+            text = "Elige Podcast o Shorts para proponer cortes y exportarlos a Premiere. ▾ abre el flujo por archivos."
         if text != self._cycle_text:
             self._cycle_text = text
             self.cycle_label.configure(text=text, text_color="#e6b85c" if "viejo" in text else MUTED)
@@ -942,7 +973,7 @@ class AutomaticWorkspace:
         if index < 2:
             selected.select()
         selected.grid(row=0, column=3, padx=(3, 0), pady=(LANE_H // 2 - 13, 0))
-        label = ctk.CTkEntry(row, width=172, height=26,
+        label = ctk.CTkEntry(row, width=104, height=26,
                              placeholder_text=track.get("titulo") or f"Voz {index + 1}")
         if track.get("titulo"):
             label.insert(0, track["titulo"])
@@ -950,7 +981,7 @@ class AutomaticWorkspace:
         self.track_widgets.append({"idx": track["idx"], "selected": selected, "label": label})
 
     def _pick_media(self):
-        path = dialogs.open_file("Video largo", MEDIA_FILTERS, remember="editorial_source")
+        path = dialogs.open_file("Importar audio o video", MEDIA_FILTERS, remember="editorial_source")
         if path:
             self.editor.cargar(path)
 
@@ -962,10 +993,15 @@ class AutomaticWorkspace:
             self.output_entry.insert(0, path)
 
     def _on_media_loaded(self, info, fingerprint):
+        self.codex.reset()
         self.montage.reset()
         self.mode_bar.set("Fuente")
         self.layers.store = None
-        self.layers.selected = None
+        self.layers.clear_selection()
+        self.layers.history.clear()
+        self.layers.lane_order = []
+        self._lines, self._line_starts = [], []
+        self._line_index = None
         self.layers.sync_detail()
         self._last_layers_stamp = None
         self._last_topics_stamp = None
@@ -985,13 +1021,16 @@ class AutomaticWorkspace:
         self._reindex_trims()
         self._refresh_trims_status()
         source = Path(info["path"])
-        self.project_title.configure(text=source.stem)
-        self.project_status.configure(text=f"AUTOMÁTICO · {len(info['pistas'])} PISTAS DE AUDIO")
+        for label in self.stage_labels.values():
+            label.configure(text="—", text_color=MUTED)
+        self.progress.set(0)
+        self.project_title.configure(text=editorial_layers.elide(self.project_title.cget("font").measure, source.stem, 480))
+        self.project_status.configure(text=f"{editorial_layers.clock(info['duracion'])}  ·  "
+                                      + ("1 pista de audio" if len(info["pistas"]) == 1 else f"{len(info['pistas'])} pistas de audio"))
         default = source.parent / source.stem
         self.output_entry.delete(0, "end")
         self.output_entry.insert(0, str(default))
         # Las marcas y los pedidos manuales existen aun antes de transcribir.
-        import editorial_layers
         try:
             self.layers.store = editorial_layers.LayerStore(default / "editorial",
                 editorial_layers.media_context(info, fingerprint))
@@ -1001,7 +1040,7 @@ class AutomaticWorkspace:
         self.pipeline_title.configure(text="Selecciona las pistas de voz")
         self.run_button.configure(state="normal")
         for button in (self.view_button, self.chunks_button, self.agent_button, self.accept_button,
-                       self.silence_button, self.trim_export_button, self.ai_button, self.ai_arrow):
+                       self.silence_button, self.trim_export_button, self.ai_button, self.ai_arrow, self.zone_button, *self.direct_buttons):
             button.configure(state="disabled")
         self._last_import_error = None
         self._export_child = None
@@ -1039,7 +1078,7 @@ class AutomaticWorkspace:
         for check in self.step_checks.values():
             check.configure(state=state)
         for button in (self.view_button, self.chunks_button, self.agent_button, self.accept_button,
-                       self.silence_button, self.trim_export_button, self.ai_button, self.ai_arrow):
+                       self.silence_button, self.trim_export_button, self.ai_button, self.ai_arrow, self.zone_button, *self.direct_buttons):
             button.configure(state="disabled")
         if not active:
             self._refresh_plan_buttons()
@@ -1095,7 +1134,7 @@ class AutomaticWorkspace:
         self.run_button.configure(text="Cancelar", state="normal")
         self.pipeline_title.configure(text="Procesando…")
         for label in self.stage_labels.values():
-            label.configure(text="EN ESPERA", text_color="#69756e")
+            label.configure(text="—", text_color=MUTED)
         self._append_log("\n══════════ Nueva corrida editorial ══════════")
         skipped = [key for key, on in options["steps"].items() if not on]
         self._append_log(f"Modelo Whisper: {options['model']}"
@@ -1137,7 +1176,9 @@ class AutomaticWorkspace:
             for _ in range(200):
                 event = self.events.get_nowait()
                 kind = event.get("tipo")
-                if kind == "log":
+                if kind in ("codex_models", "codex_progress", "codex_done"):
+                    self.codex.event(event)
+                elif kind == "log":
                     self._append_log(event.get("message", ""))
                 elif kind == "overall":
                     self.progress.set(event.get("fraction", 0.0))
@@ -1159,13 +1200,12 @@ class AutomaticWorkspace:
                     planner_status = ("CODEX GLOBAL" if planner == "codex-global-semantic/1"
                                       else "FALLBACK LOCAL" if planner == "local-fallback/1"
                                       else planner.upper())
-                    self.project_status.configure(text=f"AUTOMÁTICO · {planner_status}")
+                    self._append_log(f"Plan editorial · {planner_status}")
                     self.run_button.configure(text="Reanudar", state="normal")
                     self._load_saved_plan()
                     self._refresh_plan_buttons()
                     self._load_trims_async()
                     self._append_log(f"Listo: {self.result['master']}")
-                    self._append_log(f"Planificador: {self.result.get('chunk_planner', 'desconocido')}")
                 elif kind == "review_ready":
                     self._background_done()
                     self.review_dialog = ChunkReviewDialog(self.f, event["path"],
@@ -1186,7 +1226,12 @@ class AutomaticWorkspace:
                     self._on_trims_loaded(event)
                 elif kind == "layers_loaded":
                     if str(self._master_path()) == event["master"]:
+                        self.codex.reset()
                         self.layers.store = event["store"]
+                        self._lines = sorted(event["store"].master["conversation"]["utterances"],
+                                             key=lambda row: row["t_ini"])
+                        self._line_starts = [row["t_ini"] for row in self._lines]
+                        self.editor._redibujar()
                         self.layers.lane_order = editorial_layers.load_lane_order(event["store"].root)
                         self.layers.history.clear()          # historial por medio cargado
                         try:
@@ -1203,7 +1248,8 @@ class AutomaticWorkspace:
                     self._record_layers(event.get("before") or {}, "importar propuesta de capa")
                     self.layers.snapshot()
                     self.editor.refrescar_layout()
-                    self._append_log("Propuesta de capa importada; revisa sus tramos en el timeline.")
+                    self.editor.status("Respuesta de la IA importada · Revisa los nuevos tramos en el timeline.")
+                    self._append_log("Propuesta de capa importada. Revisa sus tramos en el timeline.")
                 elif kind == "topics_imported":
                     self._last_import_error = None
                     self._background_done()
@@ -1256,7 +1302,10 @@ class AutomaticWorkspace:
                     self.run_button.configure(text="Reanudar", state="normal")
                     self._load_trims_async()
                     self._refresh_plan_buttons()
-                    self.pipeline_title.configure(text="Proyecto detectado y cargado")
+                    self.pipeline_title.configure(text="Proyecto recuperado")
+                    self.progress.set(1)
+                    for stage in ("extract", "whisper", "master"):
+                        self.stage_labels[stage].configure(text="CARGADO", text_color=ACCENT)
                     self._append_log("Metadata recuperada sin inferencia: " + str(self.result['master']))
                     if event.get("derived"):
                         self._append_log("Video recortado (proyecto hijo): la metadata y las capas "
@@ -1282,13 +1331,14 @@ class AutomaticWorkspace:
                     self.pipeline_title.configure(text="Cancelado" if cancelled else "Error")
                     self.run_button.configure(text="Reanudar", state="normal")
                     self._append_log(("Cancelado: " if cancelled else "ERROR: ") + event["error"])
+                    self.editor.status("Operación cancelada." if cancelled else event["error"])
                     if not cancelled and str(self._worker_label or "").startswith("import"):
                         self._last_import_error = event["error"]
                     self._refresh_cycle_label()
         except queue.Empty:
             pass
         self._poll_counter += 1
-        if (self._poll_counter % 20 == 0 and self.result
+        if (self._poll_counter % 20 == 0 and self.result and self.trims is not None
                 and not (self.worker and self.worker.is_alive())
                 and not (self.review_dialog and self.review_dialog.winfo_exists())):
             views = Path(self.result["master"]).parent / "views"
@@ -1363,7 +1413,7 @@ class AutomaticWorkspace:
         master = self._master_path()
         if not master:
             return
-        path = dialogs.open_file("JSON generado por la AI (bloques o recortes)",
+        path = dialogs.open_file("Importar propuesta de la IA",
                                  [("JSON", ["*.json"]), ("Todos", ["*"])],
                                  remember="editorial_chunks")
         if not path:
@@ -1397,6 +1447,8 @@ class AutomaticWorkspace:
         ai_ready = ready and self.layers.store is not None
         for button in (self.ai_button, self.ai_arrow):
             button.configure(state="normal" if ai_ready else "disabled")
+        for btn in (self.zone_button, self.ai_button, *self.direct_buttons):
+            btn.configure(state="normal" if ai_ready and has_trims else "disabled")
         self._refresh_cycle_label()
         self.montage_changed()
 
@@ -1857,15 +1909,98 @@ class AutomaticWorkspace:
             return
         self._mark_imported(path, "_last_layers_stamp")
         snapshot = self.layers.snapshot()
-        proposal = read_json(path)
-        ids = [layer.get("layer_id") for layer in
-               ([proposal.get("layer")] if proposal.get("layer") else []) + list(proposal.get("layers") or [])
-               if isinstance(layer, dict) and layer.get("layer_id")]
+        try:
+            proposal = read_json(path)
+            if not isinstance(proposal, dict):
+                raise ValueError("Se esperaba un objeto JSON de capas.")
+            ids = [layer["layer_id"] for layer in editorial_layers.proposal_layers(proposal)]
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            self._last_import_error = f"Respuesta de capas inválida · {error}"
+            self.editor.status(self._last_import_error)
+            return
+        if editorial_layers.zone_response_imported(self.layers.store, proposal):
+            return
         before = {f"layer:{identifier}": self.layers._doc_snapshot(f"layer:{identifier}") for identifier in ids}
         def work():
             editorial_layers.merge_response(self.layers.store, proposal, snapshot)
             self.events.put({"tipo": "layers_imported", "before": before})
         self._background(work, label="import:layers")
+
+    def _prepare_zones(self):
+        if not self.layers.store or not self._master_path() or self.trims is None:
+            self.editor.status("Primero procesa las pistas de voz o abre un proyecto.")
+            return
+        try:
+            path = editorial_layers.write_zone_request(self.layers.store, self.layers.snapshot())
+            self.f.clipboard_clear()
+            self.f.clipboard_append(f"Revisa mis zonas siguiendo el pedido local de {path.resolve()}")
+            self._last_import_error = None
+            self._refresh_cycle_label()
+        except (ValueError, OSError) as error:
+            self.editor.status(str(error))
+            return
+        self.editor.status("Pedido copiado · Pégalo en Codex para revisar tus zonas. La respuesta aparecerá en otro carril.")
+        self._append_log(f"Pedido de zonas listo · {path}")
+
+    def _audio_index(self, t):
+        source, _ = self.editor._src_of(t)
+        if source is None or not self._lines:
+            return None
+        return max(0, bisect_right(self._line_starts, source) - 1)
+
+    def _draw_audio(self):
+        """Show the current speaker and transcript in the otherwise empty video monitor."""
+        canvas = self.editor.canvas
+        width, height = canvas.winfo_width(), canvas.winfo_height()
+        if width < 100 or height < 50:
+            return
+        cx, cy = width / 2, height / 2
+        self._line_index = self._audio_index(self.editor.t_play)
+        if self._line_index is None:
+            if self._lines:
+                return
+            if not self.info:
+                heading = "Importa una grabación"
+                hint = "Elige audio o video y marca las pistas de voz."
+            else:
+                heading = "Audio listo para revisar"
+                hint = "Pulsa Espacio para escuchar o procesa las pistas para ver el texto."
+            if height > 160:
+                for i, amplitude in enumerate((4, 9, 16, 8, 20, 27, 12, 18, 7, 11, 4)):
+                    x = cx + (i - 5) * 7
+                    canvas.create_line(x, cy-46-amplitude, x, cy-46+amplitude,
+                                       width=4, fill=ACCENT, capstyle="round")
+            canvas.create_text(cx, cy+4, text=heading, font=("TkDefaultFont", 19, "bold"), fill=TEXT)
+            if height > 110:
+                canvas.create_text(cx, cy+38, text=hint, width=width-44, justify="center",
+                                   font=("TkDefaultFont", 12), fill="#aabbb1")
+            return
+        i = self._line_index
+        line = self._lines[i]
+        master = self.layers.store.master
+        track = master["tracks"][line["track_id"]]["label"]
+        speaker = master.get("speakers", {}).get(line.get("speaker_id"), {}).get("label")
+        caption = f"{track}  /  {speaker}" if speaker else track
+        timecode = editorial_layers.clock(line["t_ini"]) + " – " + editorial_layers.clock(line["t_fin"])
+        canvas.create_text(24, 22, anchor="w", text=caption, fill="#69d7a6", font=("TkDefaultFont", 13, "bold"))
+        canvas.create_text(width-24, 22, anchor="e", text=timecode, fill="#a5b8ac", font=("TkFixedFont", 11))
+        canvas.create_line(24, 42, width-24, 42, fill="#26382f")
+        if height < 80:
+            return
+        text = canvas.create_text(24, cy+5, anchor="w", width=width-54, fill=TEXT,
+                                  font=("TkDefaultFont", 18, "bold"), text=line["text"])
+        bbox = canvas.bbox(text)
+        if bbox and bbox[1] < 48:
+            canvas.itemconfigure(text, font=("TkDefaultFont", 13))
+            canvas.coords(text, 24, 52)
+            canvas.itemconfigure(text, anchor="nw")
+        elif i+1 < len(self._lines) and bbox and bbox[3] < height - 56:
+            following = self._lines[i+1]
+            hint = editorial_layers.clock(following["t_ini"]) + "    " + following["text"]
+            from tkinter.font import Font
+            font = Font(family="TkDefaultFont", size=12)
+            canvas.create_text(24, height-26, anchor="w", fill="#9bab9f",
+                               font=("TkDefaultFont", 12), text=editorial_layers.elide(font.measure, hint, width-54))
 
     def _prepare_topics(self):
         """«Preparar para la AI → Solo temas»: Tarea 3 (ámbito = bloque seleccionado)."""
@@ -1937,6 +2072,9 @@ class AutomaticWorkspace:
         """Reproducción con «saltar recortes»: al entrar en un recorte activo se re-arranca la
         sesión al final del recorte (una vez por recorte; el re-arranque tarda unos cientos
         de ms — es una ayuda de revisión, no el render)."""
+        if self._lines and not self.info.get("video"):
+            if self._audio_index(t) != self._line_index:
+                self.editor._redibujar()
         if not self._skip_intervals or not self.skip_check.get() or self.montage.mode == "montage":
             return
         if not self.editor._playback_activo() or self.editor._warmup is not None:

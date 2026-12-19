@@ -30,15 +30,117 @@ decide en el timeline; el video se corta solo al pulsar exportar**.
 - **Identidad por contenido.** Los proyectos se reconocen por fingerprint del medio, no por
   ruta: mover o copiar el video no rompe nada.
 
-## El panel derecho, de arriba abajo
+## Zonas IA
 
-Debajo de la consola (el registro de lo que pasa) están los botones, en el orden en que
-se usan:
+1. En **Automático → Fuente**, importa audio o video. Con **Selección**, arrastra en un
+   espacio vacío del carril ámbar **Zonas IA**, bajo la regla. Puedes hacerlo antes de
+   transcribir. Mientras se procesa el proyecto, los gestos se bloquean.
+2. Escribe el comentario. Por ejemplo, «Encuentra el inicio de la respuesta y conserva
+   la pregunta que le da contexto». Puedes añadir un título o ajustar los tiempos.
+   **Nota**, **Incluir** y **Excluir** expresan intención editorial. **Guardar zona**
+   o **⌘ + Intro** confirma y **Esc** cancela el borrador.
+3. Haz doble clic para editar. Arrastra el cuerpo para mover la zona o los extremos
+   para ajustar sus límites. **Shift + arrastre** en espacio vacío conserva la selección
+   múltiple. En Mac usa **⌘ + Z** para deshacer y **⌘ + Shift + Z** para rehacer.
+4. Procesa las pistas de voz. Pulsa **Enviar zonas a Codex**. Revisa el modelo y
+   el razonamiento la primera vez y confirma con **Enviar a Codex**. En las siguientes
+   rondas, el botón superior puede enviar directamente con los ajustes guardados.
+5. Mira el carril **Respuestas · Codex**. Cambia el comentario de origen y vuelve a
+   pedir otra ronda. Para recibir cortes que afecten a la exportación usa **Podcast**
+   o **Shorts**. Las respuestas de zonas que aceptes se incluyen como indicaciones.
+
+## Codex y Premiere
+
+Tras procesar la voz, entra en **Codex · Edición y Premiere**. El catálogo de
+modelos y razonamientos viene de la sesión de ChatGPT del CLI. **Reconectar**
+renueva la lista. La transcripción local y la exportación de JSON no requieren
+enviar una petición al modelo.
+
+### Elegir el resultado
+
+- **Zonas** responde con sugerencias sobre tus marcas. Puedes editar, mover, aceptar
+  o desactivar cada respuesta. El archivo `<medio>.marcas.json` conserva las notas
+  del autor junto al medio, con respaldo local si no se puede escribir allí.
+- **Podcast** pide la duración mínima del episodio final. Escribe `45:00` para
+  45 minutos. Codex selecciona qué quitar y la app suma la unión de todos los
+  recortes activos, incluidos los tuyos y los silencios. Se rechazan propuestas
+  por debajo del mínimo. Usa **Saltar recortes al reproducir** para revisar el
+  resultado. Una zona con **Incluir** protege ese tramo frente a nuevos recortes.
+- **Shorts** busca piezas independientes, inicialmente de 40 a 120 segundos.
+  Puedes ajustar cantidad y límites. Cada elemento del carril azul es un short
+  con uno o varios fragmentos. El número del fragmento indica el orden de montaje.
+  Haz doble clic para cambiar los rangos en orden de reproducción. La posición
+  horizontal siempre representa tiempo de fuente. Una zona **Excluir** impide
+  proponer fragmentos que la atraviesen.
+
+Escribe una corrección y pulsa **Enviar a Codex** o **⌘ + Intro**. Por ejemplo,
+«Devuelve la pregunta anterior al chiste, se pierde el remate». Cada vuelta
+reemplaza las propuestas pendientes de su modo y mantiene las decisiones editadas,
+aceptadas y desactivadas. Para descartar una sugerencia de forma persistente,
+desactívala. Borrarla deja libre el tramo para futuras propuestas. **⌘ + Z**
+deshace una ronda en el timeline. Los mensajes del chat permanecen disponibles.
+
+### Carpeta, contexto y cuenta
+
+La app envía a Codex el texto de la grabación con índices de palabras, tiempos,
+identificadores de voz, marcas, comentarios, recortes y propuestas del modo actual.
+El audio y el video quedan en el equipo. Un modelo puede equivocarse sobre un
+empalme. Revisa sonido e imagen antes de dar el montaje por terminado.
+
+Cada proyecto y modo tiene sus propios chats. **+ Nuevo** abre una conversación
+vacía. El selector **Chat** recupera las anteriores. **Contexto** elige las últimas
+4 o 12 rondas, todas o ninguna. Se incluyen las instrucciones y los resúmenes
+guardados. La transcripción, las zonas y las decisiones visibles se vuelven a
+enviar incluso sin historial. Cambiar de chat no restaura una versión del timeline.
+
+**Carpeta** elige dónde guardar el historial y ejecutar los turnos temporales.
+La ubicación inicial es `editorial/.transcriptor/codex/<huella>/<modo>/`.
+Una ubicación elegida usa la misma estructura bajo la carpeta indicada. El chat
+se guarda al completar una ronda. Los ajustes viven en `.state/codex/` de la app.
+Si cambias la ubicación, tus chats anteriores permanecen en la carpeta original.
+El historial contiene texto sensible. Evita carpetas públicas o compartidas.
+
+La app usa turnos efímeros de `codex exec` con el sandbox de solo lectura,
+entrada por stdin y salida JSON. No reanuda otros chats del CLI. Las reglas de
+edición están integradas en Transcriptor y no dependen de skills instaladas.
+Cada envío consume uso de Codex. Podcast y Shorts hacen una segunda lectura
+del montaje textual reconstruido y pueden repetir la propuesta y la revisión una
+vez si falla la validación. El máximo es de cuatro llamadas por envío. Si la
+entrada supera 550 000 bytes o el contexto del modelo, acorta el historial o
+divide el episodio. No se recorta silenciosamente el texto.
+
+### Llevar el resultado a Premiere
+
+En **Podcast** o **Shorts**, revisa los elementos activos y pulsa **Premiere · JSON**.
+Se exportan las propuestas activas y las aceptadas. Desactiva lo que no quieras
+incluir. La app vuelve a calcular el archivo desde el timeline actual.
+
+| Modo | Archivo | Contenido |
+|---|---|---|
+| Podcast | `*.cuts.json` · `podcast-cuts/1` | Recortes activos, tiempos, motivos y uniones |
+| Shorts | `*.shorts.json` · `podcast-shorts/1` | Piezas y segmentos en orden, subtítulos por palabra con final visible hasta el siguiente bloque |
+
+Abre el panel CEP correspondiente a Recortes de podcast o Shorts y carga ese
+único archivo. Comprueba que la fuente de Premiere corresponde al medio analizado,
+con sus tiempos originales. Una secuencia ya recortada, desplazada o reordenada
+puede necesitar un mapa de tiempos. El panel se encarga de la operación en Premiere.
+Transcriptor conserva el medio intacto y no ejecuta el plugin.
+
+### Alternativa por archivos
+
+La flecha **▾** junto a Codex ofrece el flujo manual existente para otros agentes.
+**Copiar zonas para otro agente** prepara `views/zonas-pedido.md`,
+`zonas-pedido.json` y `layers.json`. Se vigila `layers.proposed.json` para importar
+la respuesta. Las secciones siguientes sobre agentes externos describen este flujo.
+
+## El panel derecho
+
+El panel agrupa análisis de audio, revisión con IA y exportación. El registro está al final.
 
 | Botón | Qué hace | Cuándo |
 |---|---|---|
 | **Conversación** · **Revisar bloques** | Vistas de lectura: el transcript global; los bloques (títulos y límites) | Con la metadata lista |
-| **Importar JSON de la AI** | Importa a mano un `*.proposed.json` | Casi nunca: la app los detecta sola cada 2 s |
+| **Importar respuesta de IA** | Importa a mano un `*.proposed.json` | Casi nunca: la app los detecta sola cada 2 s |
 | RECORTES → **Analizar silencios** (mín, margen) | Propone recortes en los huecos sin voz; nada se corta | Antes de pedirle nada a la AI |
 | RECORTES → **Exportar con recortes** | Aplica los recortes activos y crea un video nuevo con su proyecto hijo | Cuando el carril «Recortes» está revisado |
 | RECORTES → **Saltar recortes al reproducir** | Ayuda de revisión: la reproducción salta lo recortado | Al revisar |
@@ -46,8 +148,8 @@ se usan:
 | **Exportar bloques** | Un video por bloque, sin recortes | Solo en el padre y con plan de bloques |
 | **Abrir proyecto existente** | Carga un master por ruta | Si la app no encontró sola el proyecto |
 | **Procesar pistas de voz** / **Reanudar** | Transcripción y señales por pista | Una vez por video original |
-| **Capas…** | Añadir, renombrar, reordenar o borrar carriles | Cuando haga falta |
-| **Preparar para la AI ▾** | El único botón para la AI. Click = la opción por defecto (*Revisión completa: temas + recortes*). La flecha muestra las variantes: *Solo temas*, *Solo recortes*, *Recortes profundos*, *Montaje por temas* | Cada vez que quieras una pasada de la AI |
+| **Organizar carriles** | Añadir, renombrar, reordenar o borrar carriles | Cuando haga falta |
+| **▾ → Revisión completa** | Prepara temas y recortes. La flecha muestra las variantes: *Solo temas*, *Solo recortes*, *Recortes profundos*, *Montaje por temas* | Cada vez que quieras una pasada de la AI |
 
 En un **video recortado** (proyecto hijo, el que crea «Exportar con recortes») no se ven
 **Procesar pistas de voz** ni **Exportar bloques**: la metadata viene heredada del padre
@@ -68,12 +170,12 @@ llegue una válida.
 El flujo completo, en orden: importar el video → marcar VOZ → **Procesar pistas de voz** →
 (bloques con la AI, opcional) → **Analizar silencios** → revisar el carril → **Preparar
 para la AI** → esperar y revisar lo que propuso → **Exportar con recortes** → abrir el
-video recortado → sobre ese hijo, otra vez **Preparar para la AI** (temas, recortes
+video recortado → sobre ese hijo, otra vez **Revisión completa** (temas, recortes
 profundos o el montaje por temas).
 
 ## 1. Importar y procesar las pistas de voz
 
-1. **Importar video** (o audio). Aparece el timeline con una forma de onda por pista.
+1. **Importar audio o video**. Aparece el timeline con una forma de onda por pista.
 2. Marca **VOZ** en cada pista con voces y ponle nombre (por ejemplo «Gabriel + amigo 1»).
    Las dos primeras vienen marcadas por defecto.
 3. En el panel **Pipeline editorial** elige el **modelo Whisper** (por defecto el de Ajustes,
@@ -92,12 +194,17 @@ con timecodes e IDs de intervención.
 
 ### Varias personas en una pista: diarización local
 
-Whisper transcribe; **pyannote Community-1** identifica quién habla. Para activarlo:
+Whisper transcribe, MMS ajusta las palabras y la diarización asigna las voces.
+En Mac, **Sherpa ONNX** funciona localmente sin cuenta. Activa **Separar hablantes** y
+deja el recuento en **Auto** o selecciona el número de personas de cada pista.
+
+Para usar **pyannote Community-1**, selecciónalo en **Ajustes → Diarización local** si
+ves el selector de motor. Después sigue estos pasos.
 
 1. Acepta las condiciones de [Community-1](https://huggingface.co/pyannote/speaker-diarization-community-1)
    con tu cuenta de Hugging Face y crea un [token de lectura](https://huggingface.co/settings/tokens).
 2. En **Ajustes → Diarización local**, pega el token y pulsa **Guardar token**.
-3. Marca **Separar hablantes (diarización)** en el pipeline. En **Hablantes por pista**,
+3. Marca **Separar hablantes** en el pipeline. En **Hablantes por pista**,
    deja **Auto** para detectar el número o elige **2** si sabes que son dos personas.
 4. Procesa o reanuda con **Retomar con lo ya hecho**; Whisper y MMS se reutilizan.
 
@@ -105,8 +212,8 @@ La primera vez se descargan los modelos al caché persistente; la inferencia del
 es local. El token no se escribe en masters ni manifests del proyecto.
 El master añade un catálogo `speakers`, identifica cada palabra e intervención con
 `speaker_id` (por ejemplo `A-SPEAKER_00`) y divide una frase al cambiar el hablante.
-`tracks.A.diarization` conserva los turnos normales, incluidos solapes, y los turnos
-exclusivos usados para asignar las palabras. Las vistas de conversación y `map.json`
+`tracks.A.diarization` conserva los turnos, incluidos solapes. Community-1 añade turnos
+exclusivos. Sherpa usa la coincidencia temporal con cada palabra. Las vistas de conversación y `map.json`
 también identifican a los hablantes. Se mantienen al exportar proyectos derivados.
 
 Las etiquetas son identidades acústicas dentro de cada pista, no nombres reales ni
@@ -127,7 +234,7 @@ La app no ejecuta ninguna AI: prepara el paquete y espera su respuesta.
    cobertura continua de 0 al final. Puede añadir `topics` y `subtopics` por bloque; la
    segunda pasada de recortes los usa.
 3. Con el proyecto abierto la app detecta ese archivo cada dos segundos (también con
-   **Importar JSON de la AI**). Valida identidad y cobertura, rechaza huecos, solapes y
+   **Importar respuesta de IA**). Valida identidad y cobertura, rechaza huecos, solapes y
    bloques de más de 3000 s, y ajusta cada límite hasta 15 s para no partir palabras ni
    risas de ninguna pista. El timeline pinta cada bloque de un color con su título.
 4. **Revisar bloques** permite editar títulos y límites y ver confianza y advertencias.
@@ -211,7 +318,7 @@ Todo se guarda solo en `views/trims.json` tras cada cambio. Los recortes se atan
 La heurística solo ve dónde hay y dónde no hay palabras. La pasada editorial es de la AI,
 sobre el bloque ya acortado:
 
-1. **Preparar para la AI ▾ → Solo recortes** escribe `views/trim-agent-request.md`
+1. **▾ → Solo recortes** escribe `views/trim-agent-request.md`
    (contrato y lista de bloques) y, por bloque, `chunks/<id>/trim-review.md` (o
    `views/trim-review.md` si no hay bloques): la conversación con los recortes activos
    marcados como `⟂ RECORTE`, más el tema, resumen, temas y subtemas del bloque. Si editas
@@ -334,7 +441,7 @@ Cómo se llenan las pistas:
 |---|---|
 | Añadir la selección de la fuente | En modo Fuente, selecciona un item de cualquier carril (un tema con varios tramos entra como varios clips, en orden) o define un rango a repetir en la regla, y pulsa `Ctrl` + `Shift` + `A`: se añade al final de V1 |
 | Añadir un tema | Con un tema o subtema seleccionado, `Ctrl` + `Shift` + `T` |
-| Pedirle el montaje a la AI | **Preparar para la AI ▾ → Montaje por temas** (§8) |
+| Pedirle el montaje a la AI | **▾ → Montaje por temas** (§8) |
 
 En modo Montaje valen las mismas herramientas y teclas que en los carriles:
 
@@ -371,7 +478,7 @@ el video renderizado para revisar y el EDL/FCPXML para seguir editando.
 
 ## 8. Montaje por temas con la AI (Tarea 5)
 
-Sobre el video recortado con su capa de temas, **Preparar para la AI ▾ → Montaje por
+Sobre el video recortado con su capa de temas, **▾ → Montaje por
 temas** le pide a la AI que edite de verdad: elegir los mejores tramos, agruparlos por
 tema aunque en la grabación estén separados, ordenarlos (cold open incluido) y unirlos
 con una nota por junta, hasta la **duración objetivo** que pones en la caja MONTAJE
@@ -401,7 +508,7 @@ fuera un tramo es aporte, no contenido. La censura la haces tú después en Reso
 
 ## Archivos del proyecto
 
-**Preparar para la AI ▾ → Solo temas** prepara la Tarea 3 de la skill. Con un bloque
+**▾ → Solo temas** prepara la Tarea 3 de la skill. Con un bloque
 seleccionado analiza ese bloque; sin selección analiza todo el medio. Entrega a tu
 AI `views/topics-agent-request.md`: su primera respuesta produce `topics-pass1.json`
 y una solicitud actualizada; su segunda respuesta unifica recurrencias en una capa
@@ -496,11 +603,11 @@ se muestran como **Temas** y **Subtemas** (carriles por nivel de la misma capa).
   (dibujar una caja crea un corte que cuenta para la exportación, sin diálogo) o
   *Pedidos para la AI* (cada caja abre el pedido con el cursor ya en el texto). La capa
   nueva se coloca encima del carril seleccionado (sin selección, arriba de los recortes).
-- **Capas…** también renombra, recolorea, sube o baja (▲ ▼) y borra
+- **Organizar carriles** también renombra, recolorea, sube o baja (▲ ▼) y borra
   carriles. Al borrar un carril de recortes tuyo la app pregunta si mover sus cortes a
   «Recortes» o borrarlos. Una capa de la AI borrada no vuelve a aparecer aunque la AI la
   proponga otra vez. El orden vive en `views/lanes.json` y se reconstruye solo.
-- **Preparar para la AI** (la opción por defecto, *Revisión completa*) escribe en un
+- **Revisión completa** (la opción por defecto, *Revisión completa*) escribe en un
   solo pedido la solicitud de temas (dos pasadas), el paquete de revisión de recortes y
   `views/editorial-agent-request.md` (Tarea 4 de la skill): la AI hace primero los temas
   y después los recortes de contenido usando ese mapa, sin volver a proponer sobre lo que
@@ -533,7 +640,7 @@ Opciones de `run`: `--model` (Whisper), `--language`, `--device auto|cpu|cuda`,
 
 ## Atajos del timeline
 
-**Capas…** crea, renombra, cambia el color o elimina capas propias.
+**Organizar carriles** crea, renombra, cambia el color o elimina capas propias.
 Puedes dejar marcas y pedidos antes de transcribir; se guardan en
 `<nombre-del-video>/editorial/layers/` y se conservan al generar la metadata allí.
 Para analizar temas hace falta el transcript del proyecto.
@@ -545,7 +652,7 @@ El menú derecho y el tooltip son comunes. Los bloques mantienen cobertura conti
 y ajustan sus vecinos al cambiar un borde; dividir el plan usa **Revisar bloques**.
 Las marcas envuelven el Registro compartido y los recortes mantienen `trims.json`:
 no hay dos copias editables. `views/layers.json` (la foto que lee la AI) se escribe
-sola tras cada cambio y en cada «Preparar para la AI».
+sola tras cada cambio y en cada «Revisión completa».
 
 Todo lo que hace una tecla también se hace con el mouse. La barra sobre el timeline tiene,
 a la izquierda, las herramientas (Selección / Corte, deshacer, rehacer, dividir, recortar

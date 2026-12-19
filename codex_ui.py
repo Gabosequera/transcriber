@@ -1,0 +1,663 @@
+"""Ventana de dirección editorial. Tk queda en el hilo principal."""
+
+from __future__ import annotations
+
+import copy
+from datetime import datetime
+import math
+from pathlib import Path
+import threading
+import uuid
+from tkinter import filedialog
+
+import customtkinter as ctk
+
+import app_paths
+import codex_editor as edit
+import codex_local
+from editorial_io import atomic_write_json, digest_json, format_time, parse_time, read_json
+import editorial_trims as trims
+import premiere_json as cep
+
+ACCENT, MUTED, CARD = "#23835f", "#a2b2aa", "#202924"
+CONTEXT = {"Últimas 4": 4, "Últimas 12": 12, "Todo el chat": None, "Sin historial": 0}
+
+
+def stamp(path):
+    try:
+        stat = Path(path).stat()
+        return stat.st_mtime_ns, stat.st_size
+    except FileNotFoundError:
+        return None
+
+
+def signature(w):
+    store = w.layers.store
+    master = w._master_path()
+    if not store or not master or not w.trims_path:
+        raise ValueError("Primero procesa la voz o abre un proyecto.")
+    return (
+        store,
+        master,
+        stamp(master),
+        stamp(w.trims_path),
+        stamp(Path(store.master["media"]["path"]).with_suffix(".marcas.json")),
+        digest_json(w.layers.all()),
+        digest_json(w.trims),
+    )
+
+
+def settings(store):
+    return (
+        app_paths.STATE_DIR
+        / "codex"
+        / (digest_json([str(store.root.resolve()), store.source_digest]) + ".json")
+    )
+
+
+def load(path, default):
+    return read_json(path) if path.is_file() else default
+
+
+class Studio:
+    def __init__(self, w):
+        self.w = w
+        self.win = None
+        self.catalog = {}
+        self.busy = False
+        self.pending = None
+        self.connecting = False
+        self.auto = False
+        self.store = None
+        self.drafts = {}
+
+    def reset(self):
+        if self.win:
+            self.close()
+        self.store = None
+        self.drafts.clear()
+
+    def close(self):
+        self.auto = False
+        if not self.busy:
+            self.remember_draft()
+        self.win.destroy()
+        self.win = None
+        self.w.editor.tl.focus_set()
+
+    def status(self, text, error=False):
+        if self.win:
+            self.message.configure(text=text[:185], text_color="#f1b770" if error else "#98daba")
+        self.w.editor.status(text[:180])
+        self.w._append_log(text)
+
+    def quick(self):
+        if self.busy:
+            return
+        if self.win:
+            if self.mode.get() != "Zonas":
+                self.select("Zonas")
+            self.win.lift()
+            if self.catalog:
+                self.send()
+            return
+        self.auto = True
+        self.open("Zonas")
+
+    def open(self, mode=None):
+        w = self.w
+        if not w.layers.store or not w._master_path() or w.trims is None:
+            w.editor.status("Primero procesa las pistas de voz.")
+            return
+        if self.busy and not self.win:
+            w.editor.status("Codex sigue trabajando. Puedes cancelar desde el panel de la derecha.")
+            return
+        if self.win and self.store is not w.layers.store:
+            self.reset()
+        if self.win:
+            self.win.deiconify()
+            self.win.lift()
+            if mode and mode != self.mode.get() and not self.busy:
+                self.select(mode)
+            return
+        self.store = w.layers.store
+        self.prefs = load(settings(self.store), {})
+        self.base = Path(self.prefs.get("folder") or self.store.root / ".transcriptor" / "codex")
+        win = self.win = ctk.CTkToplevel(w.f, fg_color="#111814")
+        win.title("Codex · Transcriptor")
+        parent = w.f.winfo_toplevel()
+        x = max(0, min(parent.winfo_rootx() + parent.winfo_width() - 610, win.winfo_screenwidth() - 610))
+        y = max(30, min(parent.winfo_rooty() + 12, win.winfo_screenheight() - 691))
+        win.geometry(f"610x660+{x}+{y}")
+        win.minsize(570, 620)
+        win.transient(w.f.winfo_toplevel())
+        win.protocol("WM_DELETE_WINDOW", self.close)
+        win.bind("<Escape>", lambda e: self.close())
+        win.bind("<Command-Return>", lambda e: self.send())
+        win.grid_columnconfigure(0, weight=1)
+        win.grid_rowconfigure(5, weight=1)
+
+        def row(i):
+            r = ctk.CTkFrame(win, fg_color="transparent")
+            r.grid(row=i, column=0, padx=20, pady=4, sticky="ew")
+            return r
+
+        def label(parent, text):
+            return ctk.CTkLabel(parent, text=text, text_color=MUTED, font=ctk.CTkFont(size=12))
+
+        def button(parent, text, fn, width=80):
+            b = ctk.CTkButton(
+                parent, text=text, width=width, fg_color=CARD, hover_color="#35473c", command=fn
+            )
+            b.pack(side="left", padx=(5, 0))
+            return b
+
+        def menu(parent, values, fn, width):
+            m = ctk.CTkOptionMenu(
+                parent,
+                values=values,
+                command=fn,
+                width=width,
+                fg_color=CARD,
+                button_color="#35473c",
+                dynamic_resizing=False,
+            )
+            m.pack(side="left", padx=(5, 8))
+            return m
+
+        top = row(0)
+        ctk.CTkLabel(top, text="Editar con Codex", font=ctk.CTkFont(size=20, weight="bold")).pack(
+            side="left", pady=(8, 3)
+        )
+        self.connection = label(top, "Conectando…")
+        self.connection.pack(side="right", pady=(8, 3))
+        self.mode = ctk.CTkSegmentedButton(
+            win,
+            values=list(edit.MODES),
+            height=33,
+            selected_color=ACCENT,
+            selected_hover_color="#2d9168",
+            command=self.select,
+        )
+        self.mode.grid(row=1, column=0, sticky="ew", padx=20, pady=5)
+        models = row(2)
+        label(models, "Modelo").pack(side="left")
+        self.model = menu(models, ["Cargando…"], self.set_model, 192)
+        label(models, "Razonamiento").pack(side="left", padx=(6, 0))
+        self.effort = menu(models, ["Auto"], None, 137)
+        self.fields = row(3)
+        chats = row(4)
+        label(chats, "Chat").pack(side="left")
+        self.chat = menu(chats, ["Nuevo"], self.read_chat, 166)
+        self.new_chat = button(chats, "+ Nuevo", self.fresh, 72)
+        label(chats, "Contexto").pack(side="left", padx=(12, 0))
+        self.memory = menu(chats, list(CONTEXT), None, 123)
+        self.memory.set(self.prefs.get("memory", "Últimas 4"))
+        self.history = ctk.CTkTextbox(win, height=104, fg_color=CARD, wrap="word", font=ctk.CTkFont(size=13))
+        self.history.grid(row=5, column=0, padx=20, pady=5, sticky="nsew")
+        folder = row(6)
+        self.folder_button = button(folder, "Carpeta…", self.folder)
+        self.folder_text = label(folder, "")
+        self.folder_text.pack(side="left", padx=8)
+        label(row(7), "Instrucción o corrección · También se incluyen las zonas del timeline").pack(
+            side="left"
+        )
+        self.feedback = ctk.CTkTextbox(win, height=70, wrap="word", border_width=1, border_color="#3c5347")
+        self.feedback.grid(row=8, column=0, padx=20, sticky="ew")
+        self.message = ctk.CTkLabel(
+            win,
+            text="",
+            text_color="#98daba",
+            anchor="w",
+            justify="left",
+            wraplength=528,
+            height=42,
+            font=ctk.CTkFont(size=12),
+        )
+        self.message.grid(row=9, column=0, padx=20, pady=2, sticky="ew")
+        actions = row(10)
+        self.export_btn = button(actions, "Premiere · JSON…", self.export, 148)
+        self.refresh = button(actions, "Reconectar", self.connect, 100)
+        self.send_btn = ctk.CTkButton(
+            actions,
+            text="Enviar a Codex  ⌘↵",
+            width=205,
+            height=36,
+            fg_color=ACCENT,
+            hover_color="#2d9168",
+            command=self.send,
+        )
+        self.send_btn.pack(side="right")
+        label(
+            row(11), "Se envían transcripción, tiempos, zonas y decisiones a Codex. El audio permanece local."
+        ).pack(pady=(0, 8))
+        self.draft_key = None
+        self.select(mode or self.prefs.get("mode", "Zonas"))
+        if self.catalog:
+            self.connected()
+        else:
+            self.connect()
+        self.controls()
+        win.after(120, lambda: win.lift() if self.win is win else None)
+
+    def select(self, mode):
+        self.mode.set(mode)
+        for child in self.fields.winfo_children():
+            child.destroy()
+        self.entries = {}
+
+        def field(text, key, value):
+            ctk.CTkLabel(self.fields, text=text, text_color=MUTED).pack(side="left")
+            entry = ctk.CTkEntry(self.fields, width=78)
+            entry.pack(side="left", padx=(6, 14))
+            entry.insert(0, str(value))
+            self.entries[key] = entry
+
+        if mode == "Podcast":
+            target = self.w.trims.get("target_seconds") or self.prefs.get("target_seconds")
+            val = "" if not target else format_time(target).removeprefix("00:").removesuffix(".000")
+            field("Duración final mínima (min:seg)", "target_seconds", val)
+            self.entries["target_seconds"].configure(placeholder_text="45:00")
+        elif mode == "Shorts":
+            duration = self.store.master["media"]["duration"]
+            opts = self.store.layers.get("codex-shorts", {}).get("limits", self.prefs.get("limits", {}))
+            field(
+                "Cantidad",
+                "minimum_clips",
+                opts.get("minimum_clips", max(1, min(100, math.ceil(duration / 400 - 0.02)))),
+            )
+            field("Mín. s", "min_clip_seconds", opts.get("min_clip_seconds", 40))
+            field("Máx. s", "max_clip_seconds", opts.get("max_clip_seconds", 120))
+        else:
+            n = len(self.w.editor.reg.marcas) if self.w.editor.reg else 0
+            ctk.CTkLabel(
+                self.fields,
+                text=f"{n} zonas y marcas · Recibe sugerencias sin modificar los cortes.",
+                text_color=MUTED,
+            ).pack(side="left")
+        self.message.configure(text="La última versión del timeline se incluye incluso en chats nuevos.")
+        self.list_chats()
+        self.controls()
+
+    def list_chats(self):
+        mode = self.mode.get()
+        self.root = self.base / self.store.source_digest / mode.lower()
+        display = str(self.base)
+        self.folder_text.configure(text=(display if len(display) < 58 else "…" + display[-57:]))
+        self.paths = {"Nuevo": None}
+        for path in sorted(self.root.glob("chat-*.json"), reverse=True):
+            if not path.is_symlink() and len(path.stem) == 29:
+                name = (
+                    path.stem[11:13]
+                    + "/"
+                    + path.stem[9:11]
+                    + " · "
+                    + path.stem[14:16]
+                    + ":"
+                    + path.stem[16:18]
+                    + " · "
+                    + path.stem[-4:]
+                )
+                self.paths[name] = path
+        self.chat.configure(values=list(self.paths))
+        last = self.prefs.get("active", {}).get(mode)
+        self.read_chat(next((k for k, v in self.paths.items() if v and v.name == last), "Nuevo"))
+
+    def remember_draft(self):
+        if self.draft_key:
+            self.drafts[self.draft_key] = self.feedback.get("1.0", "end-1c")
+
+    def read_chat(self, key):
+        self.remember_draft()
+        self.chat.set(key)
+        self.path = self.paths[key]
+        self.turns = []
+        self.history.configure(state="normal")
+        self.history.delete("1.0", "end")
+        try:
+            if self.path:
+                chat = read_json(self.path)
+                if chat["source"] != self.store.source_digest or chat["mode"] != self.mode.get():
+                    raise ValueError("El chat no corresponde al proyecto.")
+                self.turns = chat["turns"]
+            for t in self.turns:
+                self.history.insert(
+                    "end",
+                    f"YO   ·   {t['time']}\n{t['feedback'] or 'Interpretar timeline'}\n\n"
+                    f"CODEX   ·   {t['model']} / {t['effort']}\n{t['summary']}\n\n",
+                )
+            if not self.turns:
+                self.history.insert(
+                    "end",
+                    "Chat nuevo · "
+                    + self.mode.get()
+                    + "\n\n"
+                    + {
+                        "Zonas": "Arrastra en el carril ámbar y deja tus comentarios. Aquí verás las respuestas.",
+                        "Podcast": "Define la duración mínima. Codex propondrá qué quitar y revisará la continuidad.",
+                        "Shorts": "Pide piezas autónomas. Cada propuesta conserva los fragmentos en orden de reproducción.",
+                    }[self.mode.get()],
+                )
+        except (KeyError, OSError, TypeError, ValueError):
+            self.path, self.turns = None, []
+            self.chat.set("Nuevo")
+            self.history.insert("end", "Chat incompatible. Se usará un chat nuevo.")
+        self.chat_stamp = stamp(self.path) if self.path else None
+        self.draft_key = (self.root, self.path)
+        self.feedback.delete("1.0", "end")
+        self.feedback.insert("1.0", self.drafts.get(self.draft_key, ""))
+        self.history.see("end")
+        self.history.configure(state="disabled")
+
+    def fresh(self):
+        self.read_chat("Nuevo")
+        self.feedback.delete("1.0", "end")
+
+    def folder(self):
+        choice = filedialog.askdirectory(
+            parent=self.win, initialdir=self.base if self.base.is_dir() else self.store.root
+        )
+        if choice:
+            self.base = Path(choice).resolve() / ".transcriptor" / "codex"
+            self.list_chats()
+
+    def options(self):
+        mode = self.mode.get()
+        if mode == "Podcast":
+            value = self.entries["target_seconds"].get().strip().replace(",", ".")
+            try:
+                t = parse_time(value) if ":" in value else float(value) * 60
+                if not 0 < t <= self.store.master["media"]["duration"]:
+                    raise ValueError()
+            except ValueError:
+                raise ValueError("Indica el mínimo en min:seg dentro de la duración de la fuente.") from None
+            return {"target_seconds": t}
+        if mode == "Shorts":
+            vals = {k: int(e.get()) for k, e in self.entries.items()}
+            if not (
+                1 <= vals["minimum_clips"] <= 100
+                and 0 < vals["min_clip_seconds"] <= vals["max_clip_seconds"]
+                and vals["min_clip_seconds"] <= self.store.master["media"]["duration"]
+            ):
+                raise ValueError("Comprueba la cantidad y la duración de los shorts frente a la fuente.")
+            return vals
+        return {}
+
+    def controls(self):
+        if not self.win:
+            return
+        state = "disabled" if self.busy else "normal"
+        for widget in (
+            self.mode,
+            self.model,
+            self.effort,
+            self.memory,
+            self.folder_button,
+            self.chat,
+            self.new_chat,
+            self.refresh,
+            self.feedback,
+            *self.entries.values(),
+        ):
+            widget.configure(state=state)
+        self.export_btn.configure(state=state if self.mode.get() != "Zonas" else "disabled")
+        self.send_btn.configure(
+            text="Cancelar" if self.busy else "Enviar a Codex  ⌘↵",
+            state="normal" if self.busy or self.catalog else "disabled",
+        )
+
+    def connect(self):
+        if self.connecting:
+            return
+        self.connecting = True
+        self.catalog = {}
+        self.connection.configure(text="Conectando…")
+        self.controls()
+
+        def work():
+            try:
+                result = {"catalog": codex_local.models()}
+            except Exception as error:
+                result = {"error": str(error)}
+            self.w.events.put(dict(tipo="codex_models", **result))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def connected(self):
+        self.connection.configure(text="●  ChatGPT conectado", text_color="#72d7ac")
+        self.model.configure(values=list(self.catalog))
+        model = self.prefs.get("model")
+        if model and model not in self.catalog:
+            self.message.configure(text="Tu modelo anterior no aparece en la cuenta. Revisa la selección.")
+        self.model.set(model if model in self.catalog else next(iter(self.catalog)))
+        self.set_model(self.model.get())
+        self.controls()
+        if self.auto:
+            self.auto = False
+            if (
+                self.mode.get() == "Zonas"
+                and self.prefs.get("zones_enabled")
+                and not self.feedback.get("1.0", "end-1c").strip()
+                and model == self.model.get()
+                and self.effort.get() == self.prefs.get("effort")
+            ):
+                self.send()
+
+    def set_model(self, model):
+        if model not in self.catalog:
+            return
+        levels = self.catalog[model]
+        self.effort.configure(values=levels)
+        previous = self.prefs.get("effort") if model == self.prefs.get("model") else None
+        self.effort.set(previous if previous in levels else levels[0])
+
+    def send(self):
+        if self.busy:
+            self.w.cancel.set()
+            self.status("Cancelando la revisión…")
+            return
+        w = self.w
+        try:
+            if w.worker and w.worker.is_alive() or self.store is not w.layers.store:
+                raise ValueError("Espera a que termine el trabajo o vuelve a abrir Codex.")
+            model, effort = self.model.get(), self.effort.get()
+            if effort not in self.catalog.get(model, []):
+                raise ValueError("Selecciona un modelo y razonamiento disponibles.")
+            mode, options = self.mode.get(), self.options()
+            if mode == "Zonas" and not (w.editor.reg and w.editor.reg.marcas):
+                raise ValueError("Primero arrastra una región en el carril Zonas IA.")
+            feedback = self.feedback.get("1.0", "end-1c").strip()
+            memory = self.memory.get()
+            n = CONTEXT[memory]
+            history = self.turns if n is None else self.turns[-n:] if n else []
+            path = self.path or self.root / (
+                datetime.now().strftime("chat-%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:8] + ".json"
+            )
+            if any(p.is_symlink() for p in (path.parent, path.parent.parent, self.base, self.base.parent)):
+                raise ValueError("Selecciona una carpeta local sin enlaces simbólicos para los chats.")
+            path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            if stamp(path) != self.chat_stamp:
+                raise ValueError("Otra ventana cambió el chat. Vuelve a seleccionarlo.")
+            self.prefs.update(folder=str(self.base), mode=mode, model=model, effort=effort, memory=memory)
+            if mode == "Zonas":
+                self.prefs["zones_enabled"] = True
+            if mode == "Podcast":
+                self.prefs.update(options)
+            if mode == "Shorts":
+                self.prefs.update(limits=options)
+            atomic_write_json(settings(self.store), self.prefs)
+            store, timeline, cuts = self.store, copy.deepcopy(w.layers.all()), copy.deepcopy(w.trims)
+            turn = dict(
+                time=datetime.now().strftime("%d/%m %H:%M"),
+                model=model,
+                effort=effort,
+                feedback=feedback,
+                options=options,
+            )
+            self.pending = dict(
+                signature=signature(w),
+                mode=mode,
+                path=path,
+                stamp=self.chat_stamp,
+                turns=self.turns[:],
+                turn=turn,
+            )
+        except Exception as error:
+            self.status(str(error), True)
+            return
+        self.busy = True
+        self.drafts.pop(self.draft_key, None)
+        self.controls()
+
+        def progress(text):
+            w.events.put(dict(tipo="codex_progress", text=text))
+
+        def work():
+            try:
+                doc, summary, count = edit.interpret(
+                    store,
+                    timeline,
+                    cuts,
+                    mode,
+                    options,
+                    history,
+                    feedback,
+                    path.parent,
+                    model,
+                    effort,
+                    w.cancel,
+                    progress,
+                )
+                event = dict(doc=doc, summary=summary, count=count)
+            except Exception as error:
+                event = dict(error=str(error))
+            w.events.put(dict(tipo="codex_done", **event))
+
+        w._background(work, label="codex")
+
+    def event(self, event):
+        if event["tipo"] == "codex_models":
+            self.connecting = False
+            self.catalog = event.get("catalog", {})
+            if self.win:
+                if self.catalog:
+                    self.connected()
+                else:
+                    self.auto = False
+                    self.connection.configure(text="Sin conexión", text_color="#f1b770")
+                    self.status(event["error"], True)
+            return
+        if event["tipo"] == "codex_progress":
+            self.status(event["text"])
+            self.w.pipeline_title.configure(text=event["text"])
+            return
+        w = self.w
+        self.busy = False
+        self.controls()
+        try:
+            if w.cancel.is_set():
+                raise InterruptedError("Revisión cancelada.")
+            if "error" in event:
+                raise ValueError(event["error"])
+            pending = self.pending
+            mode, path = pending["mode"], pending["path"]
+            if (
+                self.store is not w.layers.store
+                or pending["signature"] != signature(w)
+                or stamp(path) != pending["stamp"]
+            ):
+                raise ValueError("Cambió el proyecto o el chat. Se descartó la respuesta antigua.")
+            doc = event["doc"]
+            if mode == "Podcast":
+
+                def commit():
+                    trims.save_document(w.trims_path, doc)
+                    w.trims = doc
+                    w._review_stale = True
+                    w._reindex_trims()
+                    w._refresh_trims_status()
+
+                w.layers.transact("recortes de Codex", ["trims"], commit)
+                total = doc["duration"] - sum(b - a for a, b in trims.enabled_intervals(doc))
+                report = "Duración final · " + format_time(total).removeprefix("00:")
+            else:
+                w.layers.transact(
+                    "propuesta de Codex", ["layer:" + doc["layer_id"]], lambda: self.store.save(doc)
+                )
+                report = f"{len([i for i in doc['items'] if i['state'] != 'disabled'])} propuestas activas"
+                if mode == "Shorts":
+                    active = [i for i in doc["items"] if i["state"] != "disabled"]
+                    lengths = [sum(r["t_fin"] - r["t_ini"] for r in item["ranges"]) for item in active]
+                    report = f"{len(active)} de {doc['limits']['minimum_clips']} shorts · " + ", ".join(
+                        f"{x:.2f} s" for x in lengths[:6]
+                    )
+            w.layers._after_write()
+            w.pipeline_title.configure(text=f"Codex · {report}")
+            turn = dict(pending["turn"], summary=event["summary"] + "\n" + report)
+            try:
+                atomic_write_json(
+                    path, dict(source=self.store.source_digest, mode=mode, turns=pending["turns"] + [turn])
+                )
+                self.prefs.setdefault("active", {})[mode] = path.name
+                atomic_write_json(settings(self.store), self.prefs)
+                if self.win:
+                    self.feedback.delete("1.0", "end")
+                    self.list_chats()
+                self.status(f"Codex · {report}. Revisa el timeline. ⌘Z deshace esta ronda.")
+            except OSError:
+                self.status("Timeline actualizado. No se pudo guardar el historial del chat.", True)
+        except Exception as error:
+            w.pipeline_title.configure(text="Codex · Revisión detenida")
+            self.status(str(error), True)
+        finally:
+            self.pending = None
+            w._background_done()
+
+    def export(self):
+        try:
+            if (
+                self.store is not self.w.layers.store
+                or self.busy
+                or (self.w.worker and self.w.worker.is_alive())
+            ):
+                raise ValueError("Espera a que termine la operación o vuelve a abrir Codex.")
+            mode, master = self.mode.get(), self.store.master
+            opts = self.options()
+            if mode == "Podcast":
+                plan = cep.podcast(master, self.w.trims, opts["target_seconds"])
+                suffix = ".cuts.json"
+            else:
+                layer = self.store.layers.get("codex-shorts")
+                if (
+                    not layer
+                    or layer.get("deleted")
+                    or layer.get("source_master_digest") != self.store.source_digest
+                ):
+                    raise ValueError("Faltan shorts de este proyecto.")
+                plan = cep.shorts(master, layer, opts)
+                suffix = ".shorts.json"
+            path = filedialog.asksaveasfilename(
+                parent=self.win,
+                title="Exportar para Premiere",
+                initialdir=str(self.store.root.parent),
+                initialfile=Path(plan["source_name"]).stem + suffix,
+                defaultextension=".json",
+                filetypes=[("JSON", "*.json")],
+            )
+            if not path:
+                return
+            path = Path(path).resolve()
+            if (
+                path.suffix.lower() != ".json"
+                or path.is_relative_to(self.store.root.resolve())
+                or path.name.endswith((".marcas.json", ".editorial.master.json", ".proposed.json"))
+                or path == Path(master["media"]["path"]).resolve()
+                or path == app_paths.CONFIG_FILE.resolve()
+            ):
+                raise ValueError(
+                    "Guarda un JSON fuera de la carpeta editorial y de los documentos del proyecto."
+                )
+            atomic_write_json(path, plan)
+            self.status(f"JSON de {mode} guardado en {path}")
+        except Exception as error:
+            self.status(str(error), True)

@@ -77,8 +77,23 @@ def status(views_dir, *, layers_digest: str | None = None, last_error: str | Non
     montage_at = _mtime(views / "montaje-request.json")
 
     candidates = [t for t in (trim_request_at, topics_at, montage_at) if t is not None]
+    zone_at = _mtime(views / "zonas-pedido.json")
+    if zone_at is not None and (not candidates or zone_at >= max(candidates)):
+        request = _json(views / "zonas-pedido.json") or {}
+        identifier = request.get("layer_id", "")
+        if isinstance(identifier, str) and re.fullmatch(r"revision-zonas(-[0-9]+)?", identifier):
+            layer = _json(views.parent / "layers" / f"{identifier}.json") or {}
+            digest = request.get("source_layers_digest")
+            if digest and not layer.get("deleted") and layer.get("zone_review", {}).get("source_layers_digest") == digest:
+                return _result("zones_done", "Respuesta recibida. Revisa el carril Respuestas IA.",
+                               kind="zones", error=last_error)
+            if _stale(digest, layers_digest):
+                return _result("stale", "El pedido quedó viejo. Vuelve a copiar las zonas para la IA.",
+                               kind="zones", stale=True, error=last_error)
+            return _result("zones_wait", "Pedido de zonas listo. Esperando layers.proposed.json.",
+                           kind="zones", error=last_error)
     if not candidates:
-        return _result("none", "Sin pedido preparado. Pulsa «Preparar para la AI».", error=last_error)
+        return _result("none", "Sin pedido preparado. Comenta una zona o pide una revisión completa.", error=last_error)
     newest = max(candidates)
 
     # ---- montaje (Fase E): el pedido más reciente manda ----

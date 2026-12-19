@@ -5,16 +5,28 @@ from collections import defaultdict
 from importlib.util import find_spec
 import math
 import os
+import sys
+
+import app_paths
 from torch_worker import isolated
 
 
 MODEL = "pyannote/speaker-diarization-community-1"
 _PIPELINE = None
+SHERPA = "sherpa-onnx/pyannote-3.0-3dspeaker"
+SHERPA_DIR = app_paths.MODELS_DIR / "sherpa"
+ENGINES = {"Sherpa ONNX": SHERPA, "Community-1": MODEL}
 
 
-def available() -> bool:
+def preferred_model():
+    import hardware
+    default = SHERPA if sys.platform == "darwin" else MODEL
+    return hardware.load().get("diarization_model") or default
+
+
+def available(model=MODEL) -> bool:
     try:
-        return find_spec("pyannote.audio") is not None
+        return find_spec("sherpa_onnx" if model == SHERPA else "pyannote.audio") is not None
     except (ImportError, ValueError):
         return False
 
@@ -24,8 +36,15 @@ def unload() -> None:
     _PIPELINE = None
 
 
-def check_access() -> None:
+def check_access(model=MODEL) -> None:
     """Fail before long transcription if the first model download needs credentials."""
+    if model == SHERPA:
+        if not available(model) or not all((SHERPA_DIR / name).is_file()
+                                           for name in ("seg.onnx", "embedding.onnx")):
+            raise RuntimeError("Falta Sherpa ONNX o sus modelos. Ejecuta setup-macos.command.")
+        return
+    if model != MODEL:
+        raise ValueError("Modelo de diarización desconocido")
     import hardware
     from huggingface_hub import get_token, try_to_load_from_cache
     token = os.environ.get("HF_TOKEN") or hardware.load().get("huggingface_token") or get_token()
@@ -47,8 +66,57 @@ def speaker_count(value) -> int | None:
     return number
 
 
+def detect(audio, *, model=MODEL, num_speakers=None, cancel=None, log_cb=None, progress_cb=None):
+    if model == MODEL:
+        return _community(audio, num_speakers=num_speakers, cancel=cancel,
+                          log_cb=log_cb, progress_cb=progress_cb)
+    check_access(model)
+    import audiocache
+    import sherpa_onnx as so
+
+    def cancelled():
+        return cancel is not None and cancel.is_set()
+
+    def progress(done, total):
+        if progress_cb and total:
+            progress_cb(min(.99, done / total))
+        return int(cancelled())
+
+    number = speaker_count(num_speakers)
+    if cancelled():
+        raise InterruptedError("diarización cancelada")
+    if log_cb:
+        log_cb("Separando hablantes en este equipo con Sherpa ONNX…")
+    config = so.OfflineSpeakerDiarizationConfig(
+        segmentation=so.OfflineSpeakerSegmentationModelConfig(
+            pyannote=so.OfflineSpeakerSegmentationPyannoteModelConfig(
+                model=str(SHERPA_DIR / "seg.onnx"), window_shift_ratio=.1)),
+        embedding=so.SpeakerEmbeddingExtractorConfig(model=str(SHERPA_DIR / "embedding.onnx")),
+        clustering=so.FastClusteringConfig(num_clusters=number or -1, threshold=.5),
+        min_duration_on=.3, min_duration_off=.5)
+    if not config.validate():
+        raise RuntimeError("Configuración de Sherpa ONNX inválida")
+    detector = so.OfflineSpeakerDiarization(config)
+    samples = audiocache.load(audio, sr=detector.sample_rate)
+    output = detector.process(samples, callback=progress)
+    if cancelled():
+        raise InterruptedError("diarización cancelada")
+    turns = [dict(start=round(part.start, 3), end=round(part.end, 3),
+                  speaker_id=f"SPEAKER_{part.speaker:02d}")
+             for part in output.sort_by_start_time()]
+    if not turns:
+        raise RuntimeError("Sherpa no detectó voces en la pista.")
+    if progress_cb:
+        progress_cb(1.)
+    if log_cb:
+        log_cb(f"Diarización lista · {len({part['speaker_id'] for part in turns})} hablantes")
+    # Sherpa emits overlapping turns. assign_speakers resolves them per word.
+    return {"schema": "transcriptor-diarization/1", "model": SHERPA,
+            "num_speakers": number, "turns": turns, "exclusive_turns": []}
+
+
 @isolated
-def detect(audio, *, num_speakers=None, cancel=None, log_cb=None, progress_cb=None) -> dict:
+def _community(audio, *, num_speakers=None, cancel=None, log_cb=None, progress_cb=None) -> dict:
     """Return regular and exclusive speaker turns; inference stays on this computer."""
     global _PIPELINE
     check_access()

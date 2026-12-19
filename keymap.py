@@ -231,8 +231,12 @@ def chord_from_event(keysym: str, state: int, platform: str | None = None) -> st
     platform = platform or sys.platform
     state = int(state or 0)
     shift = bool(state & STATE_SHIFT)
-    ctrl = bool(state & STATE_CONTROL)
-    alt = bool(state & (STATE_ALT_WINDOWS if platform.startswith("win") else STATE_ALT_LINUX))
+    if platform == "darwin":  # Tk Aqua maps Command to Mod1 and Option to Mod2
+        ctrl = bool(state & (STATE_CONTROL | 0x8))
+        alt = bool(state & 0x10)
+    else:
+        ctrl = bool(state & STATE_CONTROL)
+        alt = bool(state & (STATE_ALT_WINDOWS if platform.startswith("win") else STATE_ALT_LINUX))
     if len(keysym) == 1:
         key = keysym.upper() if keysym.isalpha() else keysym
     else:

@@ -5,6 +5,7 @@ import subprocess
 import sys
 import time
 import uuid
+import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests"))
@@ -20,7 +21,11 @@ def main():
     parser.add_argument("--hold", action="store_true")
     parser.add_argument("--screenshot", help="guarda una captura del modo Montaje en esta ruta (PNG)")
     args = parser.parse_args()
-    root = Path(__file__).resolve().parents[1] / "media" / "smoke-modular" / uuid.uuid4().hex[:8]
+    with tempfile.TemporaryDirectory(prefix="transcriptor-ui-") as scratch:
+        run_smoke(args, Path(scratch).resolve() / uuid.uuid4().hex[:8])
+
+
+def run_smoke(args, root):
     root.mkdir(parents=True, exist_ok=True)
     source = root / "padre.mkv"
     if not source.exists():
@@ -451,13 +456,16 @@ def main():
         # item de 15 px: el cuerpo sigue moviéndose desde su centro
         pxseg = g[1] / ed.view[1]
         tiny = _copy.deepcopy(workspace.trims)
-        tc = editorial_trims.add_cut(tiny, 6.0, 6.0 + 15 / pxseg, origin="user")
+        # El siguiente gesto termina en 6.5 s. Separa los dos casos incluso si
+        # cambia el ancho de ventana (los 45 px de este caso varían en segundos).
+        start_tiny = 5.6 - 30 / pxseg
+        tc = editorial_trims.add_cut(tiny, start_tiny, start_tiny + 15 / pxseg, origin="user")
         editorial_trims.save_document(trims_path, tiny); workspace.trims = tiny; workspace._reindex_trims()
         ed.refrescar_layout(); app.update()
         cx = (x_of(tc["t_ini"]) + x_of(tc["t_fin"])) / 2
         drag("trims:main", cx, cx + 30)
         moved_tiny = next(c for c in workspace.trims["cuts"] if c["cut_id"] == tc["cut_id"])
-        assert abs(moved_tiny["t_ini"] - (6.0 + 30 / pxseg)) < .02, moved_tiny["t_ini"]
+        assert abs(moved_tiny["t_ini"] - (start_tiny + 30 / pxseg)) < .02, moved_tiny["t_ini"]
         assert abs((moved_tiny["t_fin"] - moved_tiny["t_ini"]) - 15 / pxseg) < 1e-3
         # herramienta Corte (B): caja que pisa dos recortes → queda uno; Shift+caja dentro → dos con accepted
         assert ed._key_toplevel(ev(ed.tl, "b")) == "break" and controller.tool == "cut"

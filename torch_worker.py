@@ -12,7 +12,7 @@ import sys
 import tempfile
 import time
 
-OPERATIONS = {"align.align_words", "diarization.detect", "prosodia.extract_arousal", "laughter.detect"}
+OPERATIONS = {"align.align_words", "diarization._community", "prosodia.extract_arousal", "laughter.detect"}
 DEVICE_ENV = "TRANSCRIPTOR_TORCH_WORKER_DEVICE"
 
 
