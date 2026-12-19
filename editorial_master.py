@@ -4,11 +4,10 @@ from __future__ import annotations
 import math
 from bisect import bisect_left, bisect_right
 from datetime import datetime, timezone
-from difflib import SequenceMatcher
 from pathlib import Path
 
 from editorial_io import (SCHEMA_MASTER, atomic_write_json, atomic_write_text,
-                          format_time, normalized_tokens, overlaps, read_json)
+                          format_time, overlaps, read_json)
 
 
 class _EventIndex:
@@ -84,6 +83,7 @@ def _canonical_track(track: dict, position: int) -> dict:
             "track_id": track_id,
             "speaker_id": speaker_id(source.get("speaker_id")),
             "speaker_assignment": source.get("speaker_assignment"),
+            **({"bleed_risk": source["bleed_risk"]} if "bleed_risk" in source else {}),
             "t_ini": round(start, 3),
             "t_fin": round(end, 3),
             "text": (source.get("word") or source.get("text") or "").strip(),
@@ -151,13 +151,15 @@ def _canonical_track(track: dict, position: int) -> dict:
         [word["speaker_id"] for word in words if word["speaker_id"]]
         + [turn["speaker_id"] for turn in (diarization or {}).get("turns", [])]))
     speakers = {identifier: {"speaker_id": identifier, "track_id": track_id,
-                             "label": f"Hablante {index + 1}"}
+                             "label": track["label"] if track.get("focus") else f"Hablante {index + 1}"}
                 for index, identifier in enumerate(ordered_speakers)}
     return {
         "track_id": track_id,
         "stream_index": int(track["stream_index"]),
         "label": track["label"],
         "position": position,
+        "focus": bool(track.get("focus")), "sample": track.get("sample"),
+        "protected": track.get("protected", []),
         "offset": float(track.get("offset", 0.0)),
         "words": words,
         "utterances": utterances,
@@ -214,54 +216,10 @@ def _overlap_groups(utterances: list[dict]) -> list[dict]:
     return groups
 
 
-def _normalized_text(text: str) -> str:
-    return " ".join(normalized_tokens(text))
-
-
-def _asr_quality(utterance: dict, words_by_id: dict[str, dict]) -> tuple[float, int]:
-    probabilities = [words_by_id[word_id].get("asr_prob") for word_id in utterance["word_ids"]]
-    probabilities = [float(value) for value in probabilities if isinstance(value, (int, float))]
-    return (sum(probabilities) / len(probabilities) if probabilities else 0.0,
-            len(utterance.get("text") or ""))
-
-
-def _deduplicate_bleed(utterances: list[dict], words_by_id: dict[str, dict]) -> list[dict]:
-    groups = []
-    active: list[dict] = []
-    claimed: set[str] = set()
-    for utterance in utterances:
-        active = [other for other in active if other["t_fin"] > utterance["t_ini"] - 0.45]
-        text = _normalized_text(utterance["text"])
-        if len(text) >= 8 and utterance["utterance_id"] not in claimed:
-            for other in active:
-                if other["track_id"] == utterance["track_id"] or other["utterance_id"] in claimed:
-                    continue
-                intersection = max(0.0, min(utterance["t_fin"], other["t_fin"])
-                                   - max(utterance["t_ini"], other["t_ini"]))
-                shorter = min(utterance["t_fin"] - utterance["t_ini"],
-                              other["t_fin"] - other["t_ini"])
-                if shorter <= 0 or intersection / shorter < 0.80:
-                    continue
-                other_text = _normalized_text(other["text"])
-                similarity = SequenceMatcher(None, text, other_text, autojunk=False).ratio()
-                if similarity < 0.92:
-                    continue
-                primary, secondary = sorted(
-                    (utterance, other), key=lambda item: _asr_quality(item, words_by_id),
-                    reverse=True)
-                group_id = f"duplicate-{len(groups) + 1:05d}"
-                group = {"duplicate_group": group_id, "similarity": round(similarity, 4),
-                         "primary_utterance_id": primary["utterance_id"],
-                         "observations": [primary["utterance_id"], secondary["utterance_id"]],
-                         "reason": "coincidencia temporal y textual conservadora"}
-                groups.append(group)
-                primary["duplicate_group"] = group_id
-                secondary["duplicate_group"] = group_id
-                secondary["duplicate_secondary"] = True
-                claimed.update(group["observations"])
-                break
-        active.append(utterance)
-    return groups
+def excluded_words(master):
+    """Read prior projects without reintroducing secondary observations downstream."""
+    return {wid for u in master["conversation"]["utterances"] if u.get("duplicate_secondary")
+            for wid in u.get("word_ids", [])}
 
 
 def build_master(*, media: dict, tracks: list[dict], project_name: str,
@@ -274,9 +232,7 @@ def build_master(*, media: dict, tracks: list[dict], project_name: str,
         (utterance for track in canonical_tracks for utterance in track["utterances"]),
         key=lambda item: (item["t_ini"], item["track_id"], item["t_fin"]),
     )
-    words_by_id = {word["word_id"]: word for track in canonical_tracks for word in track["words"]}
     overlap_groups = _overlap_groups(utterances)
-    duplicate_groups = _deduplicate_bleed(utterances, words_by_id)
     clean_ids = [item["utterance_id"] for item in utterances if not item.get("duplicate_secondary")]
     return {
         "schema": SCHEMA_MASTER,
@@ -296,7 +252,7 @@ def build_master(*, media: dict, tracks: list[dict], project_name: str,
             "utterances": utterances,
             "clean_utterance_ids": clean_ids,
             "overlap_groups": overlap_groups,
-            "duplicate_groups": duplicate_groups,
+            "duplicate_groups": [],
         },
         "chunks": [],
         "provenance": provenance or {},

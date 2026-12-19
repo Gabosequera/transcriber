@@ -14,6 +14,13 @@ para revisar la instalación. Usa Terminal nativo y deja la ventana abierta dura
   No sustituye el Python del sistema. Torch y torchaudio se fijan en 2.8 para MMS.
   No uses el archivo Linux de dependencias con CUDA en este entorno.
 
+## Micrófonos y vMix
+
+Para sincronizar grabaciones separadas, reconocer una persona por pista o dirigir cámaras
+desde el Mac, consulta la [guía de micrófonos y vMix](docs/microfonos-y-vmix.md).
+En una instalación anterior, vuelve a ejecutar `setup-macos.command` para actualizar
+las dependencias. La captura en directo requiere permiso de micrófono en macOS.
+
 ## Edición con Codex
 
 Es opcional. Transcribir y revisar el timeline sigue funcionando sin Codex.

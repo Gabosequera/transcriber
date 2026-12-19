@@ -13,7 +13,7 @@ decide en el timeline; el video se corta solo al pulsar exportar**.
   extraerlas y nunca hay que sumar offsets a mano.
 - **Pista de voz.** Cada pista marcada como VOZ se procesa por separado: Whisper, alineación
   MMS (timestamps de palabra de ~50 ms), risa, intensidad y emoción acústica. Una pista
-  puede contener varias personas; sin diarización no se atribuye quién habla.
+  puede contener varias personas. Con un micrófono por persona puedes atribuir la voz por pista.
 - **Master editorial.** `<nombre>.editorial.master.json`: todas las palabras y eventos una
   sola vez, más la conversación global con todas las pistas intercaladas por tiempo.
 - **Conversación para lectura y AI.** `views/conversation.md` agrupa fragmentos consecutivos
@@ -29,6 +29,13 @@ decide en el timeline; el video se corta solo al pulsar exportar**.
   se quita es la unión de los recortes activos.
 - **Identidad por contenido.** Los proyectos se reconocen por fingerprint del medio, no por
   ruta: mover o copiar el video no rompe nada.
+
+## Micrófonos y vMix
+
+Para dos o más voces en pistas separadas abre **Micrófonos**. Puedes sincronizar los archivos,
+filtrar voces que se cuelan y usar una selección del timeline como muestra de una persona.
+**vMix en vivo** propone planos sin transcribir y permite controlar las cámaras tras confirmar.
+Consulta la [guía de micrófonos y vMix](microfonos-y-vmix.md).
 
 ## Zonas IA
 

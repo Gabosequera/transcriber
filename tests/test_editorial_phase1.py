@@ -105,7 +105,7 @@ class ProsodyTests(unittest.TestCase):
 
 
 class MasterTests(unittest.TestCase):
-    def test_combines_tracks_and_preserves_duplicate_audit(self):
+    def test_simultaneous_speech_survives_when_mic_filter_disabled(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             tracks = [track_fixture(root, "A", "Gabriel + amigo", 0.0, "mira detras de ti"),
@@ -116,8 +116,8 @@ class MasterTests(unittest.TestCase):
                 transcription={"model": "medium", "align": True})
         self.assertEqual(set(master["tracks"]), {"A", "B"})
         self.assertEqual(len(master["conversation"]["utterances"]), 2)
-        self.assertEqual(len(master["conversation"]["duplicate_groups"]), 1)
-        self.assertEqual(len(master["conversation"]["clean_utterance_ids"]), 1)
+        self.assertEqual(len(master["conversation"]["duplicate_groups"]), 0)
+        self.assertEqual(len(master["conversation"]["clean_utterance_ids"]), 2)
         overlap = master["conversation"]["overlap_groups"][0]
         self.assertEqual(overlap["t_ini"], 10.0)
         self.assertEqual(overlap["t_fin"], 11.35)

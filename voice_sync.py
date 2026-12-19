@@ -1,0 +1,251 @@
+"""Clock recovery from common sound. All times are in seconds, files stay immutable."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+import subprocess
+import tempfile
+import os
+from fractions import Fraction
+
+import numpy as np
+from scipy import signal
+
+RATE = 16000
+
+
+@dataclass(frozen=True)
+class Clock:
+    """reference_time = offset + source_time * scale"""
+
+    offset: float = 0.0
+    scale: float = 1.0
+    matches: int = 0
+    error_ms: float = 0.0
+
+    def at(self, seconds):
+        return self.offset + seconds * self.scale
+
+
+def _envelope(x):
+    frames = x[: len(x) // 320 * 320].reshape(-1, 320)
+    energy = 10 * np.log10(np.einsum("ij,ij->i", frames, frames) / 320 + 1e-10)
+    return (energy - energy.mean()) / max(float(energy.std()), 1.0)
+
+
+def _peak(ref, sample):
+    # Phase whitening makes room reflections and different mic EQ less dominant.
+    n = len(ref) + len(sample)
+    from scipy.fft import next_fast_len, rfft, irfft
+
+    n = next_fast_len(n)
+    prod = rfft(ref, n) * rfft(sample, n).conj()
+    corr = abs(irfft(prod / (abs(prod) + abs(prod).mean() * 0.05 + 1e-10), n)[: len(ref) - len(sample) + 1])
+    j = int(np.argmax(corr))
+    return j, float(corr[j] / max(1e-8, np.sqrt(np.mean(corr * corr))))
+
+
+def estimate(reference, source):
+    """Envelope offset, then independent sample-level delay estimates and robust drift fit."""
+    size = min(len(reference), len(source)) / RATE
+    if size < 2:
+        raise ValueError("Se necesitan al menos dos segundos de sonido común.")
+    a, b = _envelope(reference), _envelope(source)
+    curve = signal.correlate(a, b, mode="full", method="fft")
+    lag = int(curve.argmax()) - len(b) + 1
+    coarse = lag * 0.02
+    start = max(0.0, -coarse)
+    stop = min(len(source) / RATE, len(reference) / RATE - coarse)
+    width = min(4.0, (stop - start) / 5)
+    if width < 0.3:
+        raise ValueError("Sin suficiente audio común para sincronizar.")
+    radius = min(5.0, 0.45 + size * 0.0005)
+    points = []
+    for t in np.linspace(start, stop - width, min(31, max(7, int(size / 4)))):
+        i = round(t * RATE)
+        j = max(0, round((t + coarse - radius) * RATE))
+        k = min(len(reference), round((t + coarse + width + radius) * RATE))
+        clip = source[i : i + round(width * RATE)]
+        if k - j < len(clip):
+            continue
+        pos, z = _peak(reference[j:k], clip)
+        if z > 7:
+            points.append((t + width / 2, (pos + j - i) / RATE))
+    if len(points) < 3:
+        raise ValueError("No se detectó una referencia acústica común fiable.")
+    time, lag = np.array(points).T
+    choices = [(0.0, np.median(lag))]
+    for i in range(len(time)):
+        for j in range(i):
+            if time[i] - time[j] > (stop - start) * 0.25:
+                slope = (lag[i] - lag[j]) / (time[i] - time[j])
+                if abs(slope) < 0.001:
+                    choices.append((slope, lag[i] - slope * time[i]))
+
+    def residual(model):
+        return abs(lag - model[0] * time - model[1])
+
+    model = min(choices, key=lambda m: np.minimum(residual(m), 0.014).sum())
+    good = residual(model) < 0.014
+    if good.sum() < max(3, len(time) * 0.55) or np.ptp(time[good]) < (stop - start) * 0.28:
+        raise ValueError("Los desfases no concuerdan. Comprueba que sea la misma toma sin cortes.")
+    slope, offset = np.polyfit(time[good], lag[good], 1)
+    if abs(slope) * (stop - start) < 0.008:
+        slope, offset = 0.0, np.median(lag[good])
+    if abs(offset) < 0.008 and not slope:
+        offset = 0.0  # do not compensate for acoustic propagation between adjacent microphones
+    err = np.median(abs(lag[good] - slope * time[good] - offset))
+    return Clock(float(offset), 1.0 + float(slope), int(good.sum()), round(float(err * 1000), 3))
+
+
+def check(cancel):
+    if cancel is not None and cancel.is_set():
+        raise InterruptedError("Operación cancelada.")
+
+
+def _ffmpeg(args, cancel):
+    with (
+        tempfile.TemporaryFile() as errors,
+        subprocess.Popen(
+            ["ffmpeg", "-nostdin", "-v", "error", "-n", *map(str, args)],
+            stderr=errors,
+            stdout=subprocess.DEVNULL,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        ) as p,
+    ):
+        try:
+            while p.poll() is None:
+                check(cancel)
+                try:
+                    p.wait(0.15)
+                except subprocess.TimeoutExpired:
+                    pass
+        finally:
+            if p.poll() is None:
+                p.kill()
+                p.wait()
+        if p.returncode:
+            errors.seek(0)
+            raise ValueError(errors.read(1024).decode(errors="replace") or "Falló FFmpeg.")
+
+
+def assemble(inputs, destination, *, video=None, cancel=None, log=lambda text: None):
+    """inputs: [(file, audio stream index, name)]. Reference video or first microphone."""
+    import soundfile as sf
+
+    dest = Path(destination).resolve()
+    if dest.exists() or len(inputs) < 2:
+        raise ValueError("Selecciona al menos dos pistas y un nombre de salida nuevo.")
+    if len({(Path(p).resolve(), idx) for p, idx, label in inputs}) != len(inputs):
+        raise ValueError("Hay pistas repetidas.")
+    if video:
+        probe = subprocess.check_output(
+            [
+                "ffprobe",
+                "-v",
+                "error",
+                "-show_entries",
+                "stream=codec_type,start_time",
+                "-of",
+                "json",
+                str(video),
+            ]
+        )
+        import json
+
+        streams = json.loads(probe)["streams"]
+
+        def origin(kind):
+            stream = next((s for s in streams if s["codec_type"] == kind), None)
+            if stream is None:
+                raise ValueError("El video de referencia necesita sonido de cámara.")
+            return float(stream.get("start_time", 0.0))
+
+        cam_delta = origin("audio") - origin("video")
+    with tempfile.TemporaryDirectory(dir=dest.parent, prefix=".sync-") as tmp:
+
+        def read(path, idx, n):
+            check(cancel)
+            out = Path(tmp, f"{n}.flac")
+            _ffmpeg(["-i", path, "-map", f"0:a:{idx}", "-ac", 1, "-ar", RATE, out], cancel)
+            return sf.read(out, dtype="float32")[0]
+
+        log("Buscando sonido común…")
+        ref = read(video, 0, "video") if video else read(*inputs[0][:2], 0)
+        clocks = []
+        anchor = None
+        for i, (path, idx, label) in enumerate(inputs):
+            if not video and i == 0:
+                clock = Clock()
+            else:
+                current = read(path, idx, i)
+                if video and i and len(current) == len(anchor):
+                    try:
+                        local = estimate(anchor, current)
+                    except ValueError:
+                        local = None
+                    if local and local.offset == 0 and local.scale == 1:
+                        # One recorder, one clock. Do not introduce synthetic inter-mic drift.
+                        clocks.append(clocks[0])
+                        log(f"{label} · reloj compartido con {inputs[0][2]}")
+                        continue
+                clock = estimate(ref, current)
+                if video:
+                    if not i:
+                        anchor = current
+                    clock = Clock(clock.offset + cam_delta, clock.scale, clock.matches, clock.error_ms)
+            clocks.append(clock)
+            log(
+                f"{label} · {clock.offset:+.4f} s · {(clock.scale - 1) * 1e6:+.2f} ppm · {clock.matches} coincidencias"
+            )
+        # Keep pre-roll on audio-only projects. With video, zero belongs to its first frame.
+        zero = 0.0 if video else min(c.offset for c in clocks)
+        args = ["-i", video] if video else []
+        for path, _, _ in inputs:
+            args.extend(["-i", path])
+        if video:
+            args.extend(["-map", "0:v:0", "-c:v", "copy"])
+        for i, ((path, idx, label), clock) in enumerate(zip(inputs, clocks)):
+            filters = ["asetpts=PTS-STARTPTS"]
+            if clock.scale != 1.0:
+                ratio = Fraction(clock.scale).limit_denominator(384000)
+                if ratio.numerator != ratio.denominator:
+                    mult = max(1, 96000 // ratio.denominator)
+                    filters += [f"aresample={ratio.numerator * mult}", f"asetrate={ratio.denominator * mult}"]
+            filters.append("aresample=48000")
+            delay = round((clock.offset - zero) * 48000)
+            if delay > 0:
+                filters.append(f"adelay={delay}S:all=1")
+            elif delay < 0:
+                filters.extend([f"atrim=start_sample={-delay}", "asetpts=PTS-STARTPTS"])
+            args.extend(
+                [
+                    "-map",
+                    f"{i + int(bool(video))}:a:{idx}",
+                    f"-filter:a:{i}",
+                    ",".join(filters),
+                    f"-metadata:s:a:{i}",
+                    f"title={label}",
+                ]
+            )
+        log("Creando copia multipista sincronizada…")
+        out = Path(tmp, "sync.mkv")
+        _ffmpeg([*args, "-c:a", "flac", "-sample_fmt", "s32", "-map_metadata", "-1", out], cancel)
+        check(cancel)
+        try:
+            os.link(out, dest)
+        except FileExistsError:
+            raise
+        except OSError:  # exFAT has no hard links
+            with dest.open("xb") as target:
+                try:
+                    with out.open("rb") as src:
+                        while chunk := src.read(4 * 1024 * 1024):
+                            check(cancel)
+                            target.write(chunk)
+                except BaseException:
+                    target.close()
+                    dest.unlink(missing_ok=True)
+                    raise
+    return clocks

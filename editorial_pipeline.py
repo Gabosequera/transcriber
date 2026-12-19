@@ -65,7 +65,21 @@ def _validate_spec(spec: dict, info: dict) -> dict:
         label = str(item.get("label") or available[index].get("titulo")
                     or f"Voz {identifier}").strip()
         tracks.append({"track_id": identifier, "stream_index": index, "label": label,
-                       "media_track": available[index]})
+                       "media_track": available[index],
+                       "focus": bool(item.get("focus", False)), "sample": item.get("sample"),
+                       "protected": item.get("protected", []) if item.get("focus") else []})
+    if any(t["focus"] for t in tracks):
+        if len(tracks) < 2:
+            raise ValueError("Marca al menos dos pistas de voz para comparar los micros.")
+        for t in tracks:
+            for a, b in t["protected"]:
+                if not (0 <= a < b <= info["duracion"] + 0.001):
+                    raise ValueError("El intervalo que quieres conservar está fuera de la pista.")
+            if t["focus"] and t["sample"] is not None:
+                a, b = map(float, t["sample"])
+                if not (0 <= a < b <= info["duracion"] + 0.001 and 1 <= b - a <= 30):
+                    raise ValueError("La muestra debe durar entre 1 y 30 segundos.")
+                t["sample"] = [a, b]
     identifiers = [item["track_id"] for item in tracks]
     if len(set(identifiers)) != len(identifiers):
         raise ValueError("los track_id deben ser únicos")
@@ -108,6 +122,7 @@ def _validate_spec(spec: dict, info: dict) -> dict:
         },
         "diarization": {"model": diarization_options.get("model") or diarization.preferred_model(),
                         "num_speakers": diarization.speaker_count(diarization_options.get("num_speakers"))},
+        "voice_embeddings": bool(spec.get("voice_embeddings", True)),
         "chunk_count": spec.get("chunk_count"),
         "chunking": {
             "mode": chunking_mode,
@@ -346,7 +361,8 @@ def _track_paths(root: Path, identifier: str) -> dict[str, Path]:
     }
 
 
-STEP_LABELS = (("extract_", "Preparar pistas"), ("whisper_", "Whisper"),
+STEP_LABELS = (("focus", "Comparar micros"), ("verify", "Verificar palabras"),
+               ("extract_", "Preparar pistas"), ("whisper_", "Whisper"),
                ("diarize_", "Diarización"),
                ("transcribe_", "Whisper + MMS"), ("align_", "Alineación MMS"),
                ("prosody_", "Intensidad + emoción"), ("laughter_", "Risa"),
@@ -399,7 +415,12 @@ def _run(spec: dict, *, event_cb=None, cancel: threading.Event | None = None) ->
     info = medios.inspeccionar(source)
     resolved = _validate_spec(spec, info)
     steps_enabled = resolved["steps"]
-    _preflight(steps_enabled, resolved["diarization"]["model"])
+    focus = {t["track_id"]: t["sample"] for t in resolved["tracks"] if t["focus"]}
+    protected = {t["track_id"]: t["protected"] for t in resolved["tracks"] if t["focus"]}
+    if focus and resolved["voice_embeddings"] and not (diarization.SHERPA_DIR / "embedding.onnx").is_file():
+        raise ValueError("Falta 3D-Speaker. Instala el modelo o desactiva la huella en Micrófonos.")
+    diarized = {t["track_id"] for t in resolved["tracks"] if steps_enabled["diarization"] and not t["focus"]}
+    _preflight({**steps_enabled, "diarization": bool(diarized)}, resolved["diarization"]["model"])
     fingerprint = medios.fingerprint(resolved["source"], info)
     root = resolved["project_dir"] / "editorial"
     root.mkdir(parents=True, exist_ok=True)
@@ -407,9 +428,8 @@ def _run(spec: dict, *, event_cb=None, cancel: threading.Event | None = None) ->
     with _RunLock(root / ".work"):
         store = _StepStore(root, fingerprint, rebuild=resolved["rebuild"],
                            cancel=cancel, event_cb=event_cb)
-        per_track = (3 + int(steps_enabled["prosody"]) + int(steps_enabled["laughter"])
-                     + int(steps_enabled["diarization"]))
-        total_steps = len(resolved["tracks"]) * per_track + 1
+        per_track = (3 + int(steps_enabled["prosody"]) + int(steps_enabled["laughter"]))
+        total_steps = len(resolved["tracks"]) * per_track + 1 + len(diarized) + (2 if focus else 0)
         if resolved["chunking"]["mode"] != "external":
             total_steps += 2
         completed_steps = 0
@@ -436,6 +456,57 @@ def _run(spec: dict, *, event_cb=None, cancel: threading.Event | None = None) ->
                       validate=_validate_audio)
             completed()
 
+        if focus:
+            import voice_focus
+            import numpy as np
+
+            references = {
+                t["track_id"]: root / "tracks" / t["track_id"] / "audio.flac" for t in resolved["tracks"]
+            }
+            model = diarization.SHERPA_DIR / "embedding.onnx"
+            embeddings = resolved["voice_embeddings"]
+
+            def focus_action(stage, progress):
+                report, masks = voice_focus.analyze(
+                    references,
+                    focus,
+                    model,
+                    samples=focus,
+                    embeddings=embeddings,
+                    protected=protected,
+                    progress=progress,
+                )
+                for key, m in masks.items():
+                    folder = stage / "tracks" / key
+                    folder.mkdir(parents=True, exist_ok=True)
+                    voice_focus.mask_audio(references[key], folder / "focus.flac", m["keep"])
+                    np.savez(folder / "focus.npz", **m)
+                    row = report["tracks"][key]
+                    _emit(
+                        event_cb,
+                        "log",
+                        message=f"Mic {key} · {row['enrollment']} · {row['active_s']:.1f} s de voz · "
+                        f"{row['rejected_s']:.1f} s de posible filtración",
+                    )
+                atomic_write_json(stage / "voice-focus.json", report)
+
+            store.run(
+                "focus",
+                "Comparar micrófonos",
+                params={
+                    "version": 4,
+                    "samples": focus,
+                    "protected": protected,
+                    "model": hash_file(model) if embeddings and model.is_file() else None,
+                    "embeddings": embeddings,
+                },
+                dependencies=[f"extract_{i}" for i in references],
+                outputs=["voice-focus.json"]
+                + [f"tracks/{i}/focus.{ext}" for i in focus for ext in ("flac", "npz")],
+                action=focus_action,
+            )
+            completed()
+
         # 2. Whisper por pista como paso PROPIO (queda publicado en cuanto termina) y la
         #    alineación MMS como paso aparte: si MMS falla o el proceso muere, al reanudar no se
         #    repite la transcripción. Las corridas viejas (paso único transcribe_X) se adoptan.
@@ -443,12 +514,15 @@ def _run(spec: dict, *, event_cb=None, cancel: threading.Event | None = None) ->
         for track in resolved["tracks"]:
             identifier = track["track_id"]
             paths = _track_paths(root, identifier)
+            if identifier in focus:
+                paths["audio"] = paths["folder"]/"focus.flac"
+            audio_dependencies = ["focus"] if identifier in focus else [f"extract_{identifier}"]
             raw_words_rel = f"tracks/{identifier}/words.whisper.json"
             raw_utterances_rel = f"tracks/{identifier}/utterances.whisper.json"
             words_rel = f"tracks/{identifier}/words.aligned.json"
             utterances_rel = f"tracks/{identifier}/utterances.json"
             align_step = dict(step_id=f"align_{identifier}", params=resolved["transcription"],
-                              dependencies=[f"extract_{identifier}"],
+                              dependencies=audio_dependencies,
                               outputs=[words_rel, utterances_rel],
                               legacy_ids=[f"transcribe_{identifier}"])
             align_label = (f"Alineación MMS · {identifier}" if steps_enabled["align"]
@@ -499,7 +573,7 @@ def _run(spec: dict, *, event_cb=None, cancel: threading.Event | None = None) ->
                           dependencies=align_step["dependencies"], outputs=align_step["outputs"],
                           legacy_ids=align_step["legacy_ids"]) is None:
                 store.run(f"whisper_{identifier}", f"Whisper · {identifier}", params=whisper_params,
-                          dependencies=[f"extract_{identifier}"],
+                          dependencies=audio_dependencies,
                           outputs=[raw_words_rel, raw_utterances_rel], action=whisper_action,
                           validate=_validate_json)
             else:
@@ -515,11 +589,39 @@ def _run(spec: dict, *, event_cb=None, cancel: threading.Event | None = None) ->
         import align
         align.unload()
 
+        if focus:
+
+            def verify_action(stage, progress):
+                transcripts, masks = {}, {}
+                for key in focus:
+                    files = _track_paths(root, key)
+                    transcripts[key] = (read_json(files["aligned_words"]), read_json(files["utterances"]))
+                    with np.load(files["folder"] / "focus.npz", allow_pickle=False) as mask:
+                        masks[key] = {name: mask[name] for name in ("risk", "active")}
+                clean, audit = voice_focus.clean_words(transcripts, masks)
+                for key, (words, segments) in clean.items():
+                    atomic_write_json(stage / f"tracks/{key}/words.focus.json", words)
+                    atomic_write_json(stage / f"tracks/{key}/utterances.focus.json", segments)
+                atomic_write_json(stage / "voice-audit.json", audit)
+                progress(1.0)
+                return {"rejected_words": len(audit)}
+
+            store.run(
+                "verify",
+                "Verificar palabras entre micros",
+                params={"version": 1},
+                dependencies=["focus"] + [f"align_{i}" for i in focus],
+                outputs=["voice-audit.json"]
+                + [f"tracks/{i}/{n}.focus.json" for i in focus for n in ("words", "utterances")],
+                action=verify_action,
+            )
+            completed()
+
         # Identify speakers after alignment; cached Whisper/MMS outputs stay reusable.
         for track in resolved["tracks"]:
             identifier = track["track_id"]
             paths = _track_paths(root, identifier)
-            if not steps_enabled["diarization"]:
+            if identifier not in diarized:
                 store.skip(f"diarize_{identifier}", f"Diarización · {identifier}")
                 continue
             outputs = [f"tracks/{identifier}/{name}" for name in
@@ -543,8 +645,20 @@ def _run(spec: dict, *, event_cb=None, cancel: threading.Event | None = None) ->
                       dependencies=[f"extract_{identifier}", f"align_{identifier}"],
                       outputs=outputs, action=diarize_action, validate=_validate_json)
             completed()
-        if steps_enabled["diarization"]:
+        if diarized:
             diarization.unload()
+
+        def speech_files(identifier):
+            paths = _track_paths(root, identifier)
+            if identifier in focus:
+                return (
+                    paths["folder"] / "words.focus.json",
+                    paths["folder"] / "utterances.focus.json",
+                    "verify",
+                )
+            if identifier in diarized:
+                return paths["diarized_words"], paths["diarized_utterances"], f"diarize_{identifier}"
+            return paths["aligned_words"],paths["utterances"],f"align_{identifier}"
 
         # 3. Arousal e intensidad (opcional). El modelo permanece cargado entre pistas.
         for track in resolved["tracks"]:
@@ -557,8 +671,7 @@ def _run(spec: dict, *, event_cb=None, cancel: threading.Event | None = None) ->
                 continue
 
             def prosody_action(stage, progress, *, identifier=identifier, paths=paths, outputs=outputs):
-                aligned_words = read_json(paths["diarized_words"] if steps_enabled["diarization"]
-                                          else paths["aligned_words"])
+                aligned_words = read_json(speech_files(identifier)[0])
                 regions = prosodia.speech_regions(aligned_words)
                 arousal = prosodia.extract_arousal(
                     paths["audio"], speech_intervals=regions, cancel=cancel,
@@ -583,8 +696,7 @@ def _run(spec: dict, *, event_cb=None, cancel: threading.Event | None = None) ->
                               "arousal_scope": "speech-regions/2-emotions",
                               "intensity": "word-mms/1"},
                       dependencies=[f"extract_{identifier}",
-                                    f"diarize_{identifier}" if steps_enabled["diarization"]
-                                    else f"align_{identifier}"],
+                                    speech_files(identifier)[2]],
                       outputs=outputs, action=prosody_action,
                       validate=_validate_json)
             completed()
@@ -626,11 +738,12 @@ def _run(spec: dict, *, event_cb=None, cancel: threading.Event | None = None) ->
         base_master_relative = f".work/{resolved['project_name']}.editorial.base.json"
         view_outputs = [base_master_relative, "views/conversation.md", "views/conversation.readable.json", "views/conversation-signals.md",
                         "views/map.json", "views/chunk-agent-request.md"]
-        kinds = ["align"] + (["prosody"] if steps_enabled["prosody"] else []) \
-            + (["laughter"] if steps_enabled["laughter"] else []) \
-            + (["diarize"] if steps_enabled["diarization"] else [])
-        dependencies = [f"{kind}_{track['track_id']}" for track in resolved["tracks"]
-                        for kind in kinds]
+        kinds = ["align"] + (["prosody"] if steps_enabled["prosody"] else []) + (
+            ["laughter"] if steps_enabled["laughter"] else [])
+        dependencies = [f"{kind}_{track['track_id']}" for track in resolved["tracks"] for kind in kinds]
+        dependencies.extend(f"diarize_{i}" for i in sorted(diarized))
+        if focus:
+            dependencies.append("verify")
 
         def master_action(stage, progress):
             tracks = []
@@ -640,12 +753,11 @@ def _run(spec: dict, *, event_cb=None, cancel: threading.Event | None = None) ->
                 tracks.append({
                     "track_id": track["track_id"], "stream_index": track["stream_index"],
                     "label": track["label"], "offset": track["media_track"].get("delta", 0.0),
-                    "words_path": (paths["words"] if prosody_on else
-                                   paths["diarized_words"] if steps_enabled["diarization"] else
-                                   paths["aligned_words"]),
-                    "utterances_path": (paths["diarized_utterances"] if steps_enabled["diarization"]
-                                        else paths["utterances"]),
-                    "diarization_path": paths["diarization"] if steps_enabled["diarization"] else None,
+                    "words_path": paths["words"] if prosody_on else speech_files(track["track_id"])[0],
+                    "utterances_path": speech_files(track["track_id"])[1],
+                    "diarization_path": paths["diarization"] if track["track_id"] in diarized else None,
+                    "focus": track["focus"], "sample": track["sample"] if track["focus"] else None,
+                    "protected": track["protected"],
                     "laughter_path": paths["laughter"] if laughter_on else None,
                     "arousal_path": paths["arousal"] if prosody_on else None,
                     "intensity_path": paths["intensity"] if prosody_on else None,
@@ -653,7 +765,8 @@ def _run(spec: dict, *, event_cb=None, cancel: threading.Event | None = None) ->
             master = editorial_master.build_master(
                 media=info, tracks=tracks, project_name=resolved["project_name"],
                 fingerprint=fingerprint, transcription={**resolved["transcription"],
-                    "diarization": resolved["diarization"] if steps_enabled["diarization"] else None},
+                    "diarization": resolved["diarization"] if diarized else None,
+                    "voice_embeddings": resolved["voice_embeddings"] if focus else None},
                 provenance={"pipeline": PIPELINE_VERSION},
             )
             editorial_master.write_package(stage, master)
@@ -665,7 +778,7 @@ def _run(spec: dict, *, event_cb=None, cancel: threading.Event | None = None) ->
             return {"tracks": len(tracks), "utterances": len(master["conversation"]["utterances"])}
 
         store.run("master", "Master + conversación global",
-                  params={"schema": "editorial-master/1", "podcast": 4, "steps": steps_enabled,
+                  params={"schema": "editorial-master/1", "podcast": 5, "steps": steps_enabled, "focus": focus,
                           "track_labels": {track["track_id"]: track["label"] for track in resolved["tracks"]}},
                   dependencies=dependencies, outputs=view_outputs, action=master_action)
         completed()

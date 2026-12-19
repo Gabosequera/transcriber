@@ -10,6 +10,8 @@ import editorial_trims as trims
 
 
 def words(master):
+    from editorial_master import excluded_words
+    excluded = excluded_words(master)
     refs = {
         wid: u["utterance_id"] for u in master["conversation"]["utterances"] for wid in u.get("word_ids", [])
     }
@@ -18,7 +20,7 @@ def words(master):
             {**w, "ref": refs.get(w["word_id"])}
             for t in master["tracks"].values()
             for w in t["words"]
-            if w["text"].strip()
+            if w["text"].strip() and w["word_id"] not in excluded
         ),
         key=lambda w: (w["t_ini"], w["t_fin"]),
     )

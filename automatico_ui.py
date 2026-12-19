@@ -32,7 +32,7 @@ MUTED = "#8b9790"
 TEXT = "#eef3ef"
 ACCENT = "#35a978"
 ACCENT_HOVER = "#2d9168"
-MEDIA_FILTERS = [("Audio o video", ["*.mp4", "*.mov", "*.mkv", "*.webm", "*.wav",
+MEDIA_FILTERS = [("Audio o video", ["*.mp4", "*.mov", "*.mkv", "*.mka", "*.webm", "*.wav",
                                       "*.flac", "*.m4a", "*.mp3", "*.ogg", "*.opus"]),
                  ("Todos", ["*"])]
 
@@ -279,6 +279,8 @@ class AutomaticWorkspace:
         self.f = ctk.CTkFrame(parent, fg_color=BG, corner_radius=0)
         self.f.grid_columnconfigure(0, weight=1)
         self.f.grid_rowconfigure(1, weight=1)
+        from voice_ui import Microphones
+        self.mics = Microphones(self)
         self._build_project_bar()
         self._build_workspace()
         self.f.after(100, self._pump)
@@ -298,11 +300,18 @@ class AutomaticWorkspace:
         self.import_button = ctk.CTkButton(
             bar, text="Importar audio o video", width=172, height=34, fg_color=ACCENT,
             hover_color=ACCENT_HOVER, command=self._pick_media)
-        self.import_button.grid(row=0, column=2, rowspan=2, sticky="e")
+        self.import_button.grid(row=0, column=4, rowspan=2, sticky="e")
         self.zone_button = ctk.CTkButton(bar, text="Enviar zonas a Codex", height=34,
             fg_color="#79552e", hover_color="#926535", state="disabled", command=self.codex.quick)
-        self.zone_button.grid(row=0, column=1, rowspan=2, padx=(8, 10))
+        self.zone_button.grid(row=0, column=3, rowspan=2, padx=(8, 10))
+        self.mics.launcher = ctk.CTkButton(bar, text="Micrófonos", height=34, width=122,
+            fg_color=SURFACE_RAISED, hover_color=BORDER, command=self.mics.open)
+        self.mics.launcher.grid(row=0, column=1, rowspan=2, padx=(8, 0))
+        self.live_button = ctk.CTkButton(bar, text="vMix en vivo", height=34, width=108,
+            fg_color=SURFACE_RAISED, hover_color=BORDER, command=self.mics.open_live)
+        self.live_button.grid(row=0, column=2, rowspan=2, padx=(8, 0))
         import toolbar_ui
+        toolbar_ui.Tooltip(self.mics.launcher, "Sincroniza archivos y elige qué voces aislar por pista.")
         toolbar_ui.Tooltip(self.zone_button, "Envía las zonas y la transcripción con la configuración del proyecto. La primera vez podrás revisar el modelo.")
 
     def _build_workspace(self):
@@ -969,8 +978,10 @@ class AutomaticWorkspace:
                 "steps": {key: bool(check.get()) for key, check in self.step_checks.items()}}
 
     def _build_track_controls(self, row, track, index):
-        selected = ctk.CTkCheckBox(row, text="VOZ", width=54, height=26)
-        if index < 2:
+        selected = ctk.CTkCheckBox(row, text="VOZ", width=54, height=26, command=self.mics.refresh)
+        if self.mics.new_sync:
+            self.mics.enabled.add(track["idx"])
+        if index < 2 or self.mics.new_sync:
             selected.select()
         selected.grid(row=0, column=3, padx=(3, 0), pady=(LANE_H // 2 - 13, 0))
         label = ctk.CTkEntry(row, width=104, height=26,
@@ -979,6 +990,7 @@ class AutomaticWorkspace:
             label.insert(0, track["titulo"])
         label.grid(row=0, column=0, padx=(0, 4), pady=(LANE_H // 2 - 13, 0))
         self.track_widgets.append({"idx": track["idx"], "selected": selected, "label": label})
+        self.mics.refresh()
 
     def _pick_media(self):
         path = dialogs.open_file("Importar audio o video", MEDIA_FILTERS, remember="editorial_source")
@@ -1012,6 +1024,7 @@ class AutomaticWorkspace:
         self._last_trims_stamp = None
         self._last_montage_stamp = None
         self.track_widgets = []
+        self.mics.reset(info["path"])
         self.trims = None
         self.trims_path = None
         self.sel_cut = None
@@ -1024,7 +1037,7 @@ class AutomaticWorkspace:
         for label in self.stage_labels.values():
             label.configure(text="—", text_color=MUTED)
         self.progress.set(0)
-        self.project_title.configure(text=editorial_layers.elide(self.project_title.cget("font").measure, source.stem, 480))
+        self.project_title.configure(text=editorial_layers.elide(self.project_title.cget("font").measure, source.stem, 368))
         self.project_status.configure(text=f"{editorial_layers.clock(info['duracion'])}  ·  "
                                       + ("1 pista de audio" if len(info["pistas"]) == 1 else f"{len(info['pistas'])} pistas de audio"))
         default = source.parent / source.stem
@@ -1065,12 +1078,15 @@ class AutomaticWorkspace:
             if not widget["selected"].get():
                 continue
             label = widget["label"].get().strip() or f"Voz {len(selected) + 1}"
-            selected.append({"stream_index": widget["idx"], "label": label})
+            selected.append({"stream_index": widget["idx"], "label": label, **self.mics.options(widget["idx"])})
         return selected
 
     def _set_processing(self, active: bool):
         state = "disabled" if active else "normal"
         self.import_button.configure(state=state)
+        self.mics.launcher.configure(state=state)
+        if active:
+            self.mics.close()
         self.output_entry.configure(state=state)
         self.open_project_button.configure(state=state)
         self.model_menu.configure(state=state)
@@ -1106,6 +1122,9 @@ class AutomaticWorkspace:
         if not tracks:
             messagebox.showwarning("Faltan voces", "Marca al menos una pista como VOZ.")
             return
+        if any(t["focus"] for t in tracks) and len(tracks) < 2:
+            messagebox.showwarning("Micrófonos", "Marca dos o más pistas VOZ o desactiva el filtro de micrófonos.")
+            return
         project_dir = self.output_entry.get().strip()
         if not project_dir:
             messagebox.showwarning("Falta la salida", "Elige una carpeta para el proyecto.")
@@ -1122,7 +1141,7 @@ class AutomaticWorkspace:
                 "project_name": (Path(self.result["master"]).name.removesuffix(".editorial.master.json")
                                  if self.result else Path(self.info["path"]).stem), "tracks": tracks,
                 "transcription": {"model": options["model"], "language": "es", "device": "auto"},
-                "steps": options["steps"], "rebuild": rebuild,
+                "steps": options["steps"], "rebuild": rebuild, "voice_embeddings": self.mics.embeddings,
                 "diarization": {"num_speakers": options["num_speakers"]},
                 "chunking": {"mode": "external"}}
         self.cancel = threading.Event()
@@ -1155,7 +1174,8 @@ class AutomaticWorkspace:
 
     @staticmethod
     def _stage_group(step: str) -> str:
-        for prefix, group in (("extract_", "extract"), ("whisper_", "whisper"),
+        for prefix, group in (("focus", "extract"), ("verify", "align"),
+                              ("extract_", "extract"), ("whisper_", "whisper"),
                               ("align_", "align"), ("transcribe_", "align"),
                               ("diarize_", "diarization"),
                               ("prosody_", "prosody"), ("laughter_", "laughter")):
@@ -1183,7 +1203,11 @@ class AutomaticWorkspace:
                 elif kind == "overall":
                     self.progress.set(event.get("fraction", 0.0))
                 elif kind == "step":
-                    group = self._stage_group(event.get("step", ""))
+                    step = event.get("step", "")
+                    group = self._stage_group(step)
+                    if event.get("status") == "running":
+                        self.pipeline_title.configure(text={"focus": "Comparando micrófonos…",
+                            "verify": "Verificando palabras…"}.get(step, "Procesando…"))
                     status = event.get("status")
                     text, color = ({"running": ("PROCESANDO", "#e6b85c"),
                                     "ok": ("LISTO", ACCENT),
@@ -1191,6 +1215,11 @@ class AutomaticWorkspace:
                                     "skipped": ("OMITIDO", MUTED)}.get(
                                         status, (str(status).upper(), MUTED)))
                     self.stage_labels[group].configure(text=text, text_color=color)
+                elif kind == "sync_ready":
+                    self._background_done()
+                    self.mics.synced = Path(event["path"])
+                    self.pipeline_title.configure(text="Pistas sincronizadas")
+                    self.editor.cargar(event["path"])
                 elif kind == "ui_done":
                     self.result = event["result"]
                     self._set_processing(False)
@@ -1228,7 +1257,9 @@ class AutomaticWorkspace:
                     if str(self._master_path()) == event["master"]:
                         self.codex.reset()
                         self.layers.store = event["store"]
-                        self._lines = sorted(event["store"].master["conversation"]["utterances"],
+                        self.mics.restore(self.layers.store)
+                        rows = self.layers.store.master["conversation"]["utterances"]
+                        self._lines = sorted((row for row in rows if not row.get("duplicate_secondary")),
                                              key=lambda row: row["t_ini"])
                         self._line_starts = [row["t_ini"] for row in self._lines]
                         self.editor._redibujar()
@@ -2100,4 +2131,5 @@ class AutomaticWorkspace:
 
     def cerrar(self):
         self.cancel.set()
+        self.mics.shutdown()
         self.editor.cerrar()

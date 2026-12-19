@@ -59,6 +59,7 @@ def derive_master(parent, child_info, child_fp, segments, *, name, parent_path=N
                   chronological=True):
     mapping = time_map(segments, parent["media"]["duration"], chronological=chronological)
     tracks = {}
+    excluded = editorial_master.excluded_words(parent)
     for position, (track_id, original) in enumerate(parent["tracks"].items()):
         track = {key: copy.deepcopy(value) for key, value in original.items()
                  if key not in ("words", "utterances", "laughter", "arousal", "emotions", "intensity")}
@@ -77,7 +78,9 @@ def derive_master(parent, child_info, child_fp, segments, *, name, parent_path=N
                     for part in map_range(turn["start"], turn["end"], mapping):
                         turns.append({**turn, "start": part["t_ini"], "end": part["t_fin"]})
                 track["diarization"][collection] = sorted(turns, key=lambda turn: turn["start"])
-        words = track["words"]
+        track["sample"] = None
+        track["protected"] = []
+        words = track["words"] = [w for w in track["words"] if w["source_id"] not in excluded]
         originals = original.get("utterances", [u for u in parent["conversation"]["utterances"]
                                                 if u["track_id"] == track_id])
         source_utterances = {u["utterance_id"]: u for u in originals}
@@ -119,9 +122,7 @@ def derive_master(parent, child_info, child_fp, segments, *, name, parent_path=N
         tracks[track_id] = track
     utterances = sorted((u for t in tracks.values() for u in t["utterances"]),
                         key=lambda u: (u["t_ini"], u["track_id"], u["t_fin"]))
-    words_by_id = {w["word_id"]: w for t in tracks.values() for w in t["words"]}
     overlaps = editorial_master._overlap_groups(utterances)
-    duplicates = editorial_master._deduplicate_bleed(utterances, words_by_id)
     return {"schema": "editorial-master/1", "project": {"name": name, "profile": "editorial_voz"},
             "media": {"path": child_info["path"], "duration": child_info["duracion"],
                       "t0": child_info["t0"], "fingerprint": child_fp},
@@ -130,7 +131,7 @@ def derive_master(parent, child_info, child_fp, segments, *, name, parent_path=N
             "conversation": {"utterances": utterances,
                              "clean_utterance_ids": [u["utterance_id"] for u in utterances
                                                      if not u.get("duplicate_secondary")],
-                             "overlap_groups": overlaps, "duplicate_groups": duplicates},
+                             "overlap_groups": overlaps, "duplicate_groups": []},
             "chunks": [], "provenance": {"method": "derived/no-inference", "baselines": "parent"},
             "derivation": {"schema": "editorial-derivation/1",
                            "source_master_digest": editorial_chunks.source_master_digest(parent),
@@ -153,7 +154,6 @@ def derive_layers(parent_layers, mapping, *, child_fingerprint, child_digest, pa
     for layer in parent_layers or []:
         if layer.get("deleted"):
             continue
-        by_id = {i["item_id"]: i for i in layer.get("items") or []}
         derived, dropped = {}, set()
         for item in layer.get("items") or []:
             ranges = []

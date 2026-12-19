@@ -222,18 +222,17 @@ un orden lineal dentro del solape.
 
 ### 6.2 Bleed y transcripciones duplicadas
 
-Una misma voz puede filtrarse en ambos micrófonos y ser transcrita dos veces. La vista
-limpia necesita deduplicación conservadora:
+Con el filtro opcional por micrófono, cada pista activada tiene un único titular.
+Se compara con todas las pistas de voz antes de transcribir. La actividad, el nivel
+relativo, la correlación y las huellas de voz aportan evidencias de filtración.
+La máscara se aplica sobre una copia de análisis con la misma duración. Tras alinear
+se comprueba cada palabra y se reconstruyen los segmentos. Dos personas pueden
+decir lo mismo simultáneamente. Una coincidencia textual por sí sola no se elimina.
 
-1. buscar intervenciones de pistas distintas con alta coincidencia temporal;
-2. comparar texto normalizado y alineación de palabras;
-3. agrupar coincidencias fuertes en `duplicate_group`;
-4. elegir la representación primaria por confianza ASR, completitud y señal relativa;
-5. mostrar una sola copia en la conversación limpia;
-6. conservar ambas observaciones y la decisión en el master.
-
-No se deduplica solo porque el texto coincida. Dos personas pueden repetir la misma frase.
-Los casos dudosos permanecen como solapes reales.
+Las muestras, rangos protegidos y opciones de cada pista forman parte del proyecto.
+Los descartes se registran en `voice-focus.json` y `voice-audit.json`. Se conserva
+la lectura de `duplicate_secondary` de proyectos anteriores. Consulta la
+[guía de micrófonos](microfonos-y-vmix.md).
 
 ## 7. Master editorial
 
@@ -543,7 +542,8 @@ artefactos por pista, master canónico, vistas globales y vistas por chunk.
 ## 12. Implementación actual
 
 - `editorial_pipeline.py`: orquestador transaccional multipista y reanudable.
-- `editorial_master.py`: master, conversación global, solapes y deduplicación de bleed.
+- `editorial_master.py`: master, conversación global y solapes.
+- `voice_focus.py` y `voice_sync.py` procesan voces y sincronizan las pistas.
 - `prosodia.py`: arousal acústico e intensidad por palabra sin modelos textuales.
 - `codex_chunker.py`: lectura semántica global estructurada mediante Codex CLI.
 - `editorial_chunks.py`: validación, ajuste seguro y materialización por chunk.

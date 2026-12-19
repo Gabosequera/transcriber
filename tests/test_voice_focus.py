@@ -1,0 +1,98 @@
+"""Regression checks without model downloads, hardware or microphone access."""
+
+from importlib.util import find_spec
+import threading
+import unittest
+from unittest.mock import patch
+
+import numpy as np
+
+from vmix_director import Director, Route, VMix
+
+
+class DirectorTests(unittest.TestCase):
+    def test_debounce_shared_shot_overlap_and_silence(self):
+        director = Director([Route(i + 1, i // 2 + 1, str(i)) for i in range(4)], wide=3)
+        changes = []
+        for tick in range(150):
+            # Both people in the left shot, a brief interruption, sustained
+            # overlap between shots, the right shot alone, then silence.
+            active = [tick < 60, tick < 26, 15 <= tick < 17 or 45 <= tick < 94, False]
+            cut = director.step(tick / 10, active)
+            if cut:
+                changes.append((tick, cut))
+        self.assertEqual([cam for _, cam in changes], [1, 3, 2, 3])
+        self.assertTrue(all(b[0] - a[0] >= 24 for a, b in zip(changes, changes[1:])))
+
+    def test_manual_override_and_stop_take_priority(self):
+        mixer = VMix("localhost:8088")
+        inputs = {1: {"key": "one"}, 2: {"key": "two"}}
+        stop = threading.Event()
+        with (
+            patch.object(mixer, "read", return_value=(inputs, 1)) as read,
+            patch.object(mixer, "_request") as send,
+        ):
+            mixer.arm([1, 2])
+            mixer.cut(2, stop)
+            send.assert_called_once_with({"Function": "CutDirect", "Input": "two"})
+            with self.assertRaisesRegex(ValueError, "manual"):
+                mixer.cut(1, stop)
+            read.return_value = (inputs, 2)
+            stop.set()
+            mixer.cut(1, stop)
+            self.assertEqual(send.call_count, 1)
+
+
+@unittest.skipUnless(find_spec("scipy"), "Requiere las dependencias de audio")
+class AudioTests(unittest.TestCase):
+    def test_signed_delay_and_drift(self):
+        from voice_sync import estimate, RATE
+        from scipy.signal import resample_poly
+
+        rng = np.random.default_rng(217)
+        voice = rng.normal(size=RATE * 40).astype(np.float32)
+        voice *= np.repeat(rng.uniform(0.01, 1, 400), RATE // 10)
+        source = resample_poly(voice, 2499, 2500)
+        reference = np.pad(voice, (RATE, 0))
+        clock = estimate(reference, -source)
+        self.assertAlmostEqual(clock.offset, 1, delta=0.002)
+        self.assertAlmostEqual(clock.at(len(source) / RATE), 41, delta=0.002)
+        self.assertLess(estimate(-source, reference).offset, -0.99)
+        with self.assertRaises(ValueError):
+            estimate(reference, np.zeros_like(source))
+
+    def test_leakage_is_not_a_gain_reference(self):
+        from voice_focus import calibrate, evidence
+
+        levels = np.tile(np.array([-25.0, -38.0, -42.0, -90.0])[:, None], (1, 100))
+        levels[:, :20] = -80
+        probs = (levels > -60).astype(float)
+        cal = calibrate(levels, probs, online=True)
+        risk, _ = evidence(levels, probs, cal, [(0, 1, np.full(100, 0.78))])
+        self.assertGreater(risk[1, 50], 0.6)
+        self.assertEqual(risk[0, 50], 0)
+
+    def test_manual_enrollment_wins_over_stronger_voice(self):
+        from voice_focus import enroll, HOP
+
+        x = np.repeat([0.2, 0.8], HOP * 100)
+        prob = np.ones(200)
+        zero = np.zeros(200)
+        vector, ranges = enroll(x, zero, prob, zero, lambda wav: wav.mean(), [0.0, 2.0])
+        self.assertAlmostEqual(vector, 0.2)
+        self.assertEqual(ranges, [[0.0, 2.0]])
+        with self.assertRaises(ValueError):
+            enroll(x, zero, zero, zero, lambda wav: wav.mean(), [0.0, 2.0])
+
+    def test_keep_real_overlap_remove_only_secondary_word(self):
+        from voice_focus import clean_words
+
+        words = [dict(start=0.2, end=0.4, word="Sí"), dict(start=1, end=1.2, word="¡Sí!")]
+        tracks = {k: (words, [dict(end=1.3)]) for k in "AB"}
+        masks = {k: dict(risk=np.zeros(50), active=np.ones(50, bool)) for k in tracks}
+        masks["B"]["risk"][25:] = 0.9
+        masks["B"]["active"][25:] = False
+        clean, audit = clean_words(tracks, masks)
+        self.assertEqual([len(clean[k][0]) for k in "AB"], [2, 1])
+        self.assertEqual(clean["B"][1][0]["word_indices"], [0])
+        self.assertEqual(audit[0]["primary_track"], "A")
