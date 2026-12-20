@@ -15,7 +15,12 @@ from pathlib import Path
 
 import numpy as np
 from scipy.fft import irfft, rfft
-from scipy.ndimage import maximum_filter1d, median_filter, uniform_filter1d
+from scipy.ndimage import (
+    maximum_filter1d,
+    median_filter,
+    minimum_filter1d,
+    uniform_filter1d,
+)
 
 RATE = 16000
 HOP = 512
@@ -226,6 +231,22 @@ def decide(level, prob, risk, similarity, own, other, calibration, manual=False)
     return active, adjusted
 
 
+def independent_reply(level, prob, risk, similarity, typical, competing):
+    """Short direct speech inside a longer window dominated by another voice.
+
+    A speaker embedding describes 48 frames at once. Only override it for at
+    least three consecutive frames of strong, independent speech next to
+    measurable leakage. Keep the identity decision in quiet, solo passages.
+    """
+    candidate = (
+        competing & (prob > 0.55) & (level > typical - 6)
+        & (risk < 0.2) & (similarity < 0.25)
+    )
+    sustained = minimum_filter1d(candidate, 3, mode="constant")
+    near_leak = maximum_filter1d(risk, 31) > 0.55
+    return candidate & maximum_filter1d(sustained, 3) & near_leak
+
+
 class SpeechWindows:
     """Bounded, sample-exact views for VAD and random-access speaker enrollment."""
 
@@ -298,6 +319,8 @@ def _analyze_windows(data, keys, selected, model, samples, embeddings, protected
     profiles = [None] * n
     if embeddings:
         encode = VoicePrint(model)
+        strong = (levels > cal[1][:, None] - 8) & (probs > 0.55)
+        simultaneous = strong.sum(axis=0) > 1
     for i, key in enumerate(keys):
         manual = samples.get(key)
         ranges = []
@@ -337,6 +360,11 @@ def _analyze_windows(data, keys, selected, model, samples, embeddings, protected
             (cal[0][i], cal[1][i]),
             bool(samples.get(j) and embeddings),
         )
+        if embeddings and profiles[i] is not None:
+            reply = independent_reply(levels[i], probs[i], risk[i], sim[i], cal[1][i], simultaneous)
+            report["tracks"][j]["rescued_s"] = round(float((reply & ~active).sum()) * DT, 3)
+            active |= reply
+            score[reply] = risk[i][reply]
         active = median_filter(active, 3)
         for a, b in (protected or {}).get(j, []):
             region = slice(max(0, int(a / DT)), math.ceil(b / DT))

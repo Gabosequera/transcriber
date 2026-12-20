@@ -124,6 +124,23 @@ class AudioTests(unittest.TestCase):
                 np.testing.assert_array_equal(x[-512:],audio[1][-512:])
                 np.testing.assert_array_equal(x[:961],audio[1][:961])
 
+    def test_overlapping_reply_inside_rival_embedding_window(self):
+        from voice_focus import decide, independent_reply
+
+        n = 48
+        level = np.full(n, -32.0)
+        prob, risk, sim = np.ones((3, n))
+        overlap = np.ones(n, dtype=bool)
+        for region in (slice(3, 5), slice(13, 21), slice(30, 34), slice(39, 45)):
+            level[region], risk[region], sim[region] = -17, 0.07, 0.05
+        sim[30:34] = 0.9
+        overlap[39:45] = False
+        active, _ = decide(level, prob, risk, sim, prob * 0.11, prob * 0.74, (-62, -18), True)
+        self.assertFalse(active.any())
+        rescued = independent_reply(level, prob, risk, sim, -18, overlap)
+        np.testing.assert_array_equal(np.flatnonzero(rescued), np.arange(13, 21))
+        self.assertFalse(independent_reply(level, prob, risk * 0, sim, -18, overlap).any())
+
     def test_manual_enrollment_wins_over_stronger_voice(self):
         from voice_focus import HOP, enroll
 

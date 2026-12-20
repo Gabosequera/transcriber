@@ -494,7 +494,7 @@ def _run(spec: dict, *, event_cb=None, cancel: threading.Event | None = None) ->
                 "focus",
                 "Comparar micrófonos",
                 params={
-                    "version": 4,
+                    "version": 5 if embeddings else 4,
                     "samples": focus,
                     "protected": protected,
                     "model": hash_file(model) if embeddings and model.is_file() else None,
