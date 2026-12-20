@@ -433,6 +433,7 @@ class Sources:
                     frame_rate=info["_sources"][v["path"]][0].get("frame_rate"))
         ed = w.editor
         playing = ed._playback_activo()
+        reverse = ed._reverse
         ed._stop_preview()
         ed._fcache.clear()
         ed._fcache_bytes = 0
@@ -442,7 +443,9 @@ class Sources:
         ed._redibujar()
         ed._set_playhead(ed.t_play)
         ed.refrescar_layout()
-        if playing:
+        if reverse:
+            ed._start_reverse(reverse.speed)
+        elif playing:
             ed._play(reiniciar=True)
         ed.status(f"Monitor y exportación · V{index + 1} · {v['label']}")
         if self.dialog:

@@ -795,6 +795,20 @@ def run_smoke(args, root):
         ed._set_playhead(3.5); assert ed.ejecutar("loop.set_in") and ed.loop[0] == 3.5
         ed._set_playhead(6.0); assert ed.ejecutar("loop.set_out") and ed.loop == (3.5, 6.0)
         assert ed.ejecutar("loop.clear") and ed.loop is None
+        # Retroceso visual: la mezcla permanece detenida y K cancela el tick pendiente.
+        ed._set_playhead(4.5)
+        assert ed.ejecutar("transport.slower")
+        scan = ed._reverse
+        spin(lambda: scan.shown is not None and ed.t_play < 4.1, timeout=5)
+        assert not ed.repro.playing() and ed._playback_activo()
+        assert ed.ejecutar("transport.slower") and ed._reverse.speed == 2
+        assert ed.ejecutar("transport.pause") and not ed._playback_activo()
+        paused = ed.t_play
+        ed._reverse_tick(scan)
+        assert ed.t_play == paused and not scan.frames
+        assert ed.ejecutar("transport.slower") and ed.ejecutar("transport.faster")
+        assert ed._reverse is None and ed._playback_activo() and ed.rate == 1
+        ed._stop_preview()
         # ---- Fase D: montaje (plan §7): clips, pistas V1/V2, preview clip a clip, deshacer ----
         import editorial_montaje
         montage = workspace.montage

@@ -2340,7 +2340,7 @@ class AutomaticWorkspace:
                 self.editor._redibujar()
         if not self._skip_intervals or not self.skip_check.get() or self.montage.mode == "montage":
             return
-        if not self.editor._playback_activo() or self.editor._warmup is not None:
+        if self.editor._reverse or not self.editor._playback_activo() or self.editor._warmup is not None:
             return
         starts = [start for start, _ in self._skip_intervals]
         index = bisect_right(starts, t) - 1

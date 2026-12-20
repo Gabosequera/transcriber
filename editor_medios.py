@@ -125,6 +125,7 @@ class EditorMedios:
         self._frames = medios.FrameWorker()    # UN worker de frames, último pedido gana
         # ---- reproductor de video real + prefetch (diseño 2026-07-20-reproductor) ----
         self._video_clock = False
+        self._reverse = None
         self._vses: medios.SesionVideo | None = None   # sesión de STREAMING del play
         self._warmup = None                    # (t, reloj): esperando 1er frame
         self._frame_rev = 0                    # clave del cache de resize (r1.9, no id())
@@ -201,7 +202,7 @@ class EditorMedios:
         self.btn_rate = toolbar_ui.tool_button(
             transporte, "×1", "transport.faster", self.ejecutar, width=44,
             tooltip=lambda: "Velocidad: click = más rápido · " + __import__("keymap").tooltip_text(
-                "transport.faster").split("  ·  ")[-1] + " · J más lento · K pausa · 1-4 exacta · Shift+L skim")
+                "transport.faster").split("  ·  ")[-1] + " · J reduce o retrocede desde pausa · K pausa · 1-4 exacta · Shift+L skim")
         self.btn_rate.grid(row=0, column=7, padx=(8, 2))
         self.aqua = self.f.tk.call("tk", "windowingsystem") == "aqua"
         secondary, middle = (2, 3) if self.aqua else (3, 2)
@@ -577,6 +578,9 @@ class EditorMedios:
         y (con debounce corto) el frame del preview — audio y video comparten ESTE tiempo.
         Pausado: primero intenta el CACHÉ de prefetch (display instantáneo del scrub) y
         re-apunta la ventana de prefetch con debounce."""
+        if frame and self._reverse:
+            self._stop_preview()
+            self.btn_play.configure(text="▶")
         dur = self._dur() if self.info else 0.0
         self.t_play = min(max(0.0, t), max(dur - 0.05, 0.0))
         self.lbl_t.configure(text=self._texto_reloj())
@@ -617,10 +621,10 @@ class EditorMedios:
         """«0:12.3», y «0:12.3 ×2» cuando la velocidad no es la normal (diseño §1).
         Refleja además la velocidad en el botón de la barra."""
         base = f"{int(self.t_play // 60)}:{self.t_play % 60:04.1f}"
-        rate = f"×{self.rate:g}"
+        rate = f"◀ ×{self._reverse.speed:g}" if self._reverse else f"×{self.rate:g}"
         if getattr(self, "btn_rate", None) is not None and self.btn_rate.cget("text") != rate:
             self.btn_rate.configure(text=rate)
-        return base if abs(self.rate - 1.0) < 1e-9 else f"{base} {rate}"
+        return base if not self._reverse and abs(self.rate - 1.0) < 1e-9 else f"{base} {rate}"
 
     # ---- menú contextual: todas las acciones, con su atajo ----
     def _acciones_disponibles(self) -> set:
@@ -808,6 +812,17 @@ class EditorMedios:
         """L (+1) / J (−1) sobre SPEEDS: pausado, L reproduce a ×1; a ×1, J pausa."""
         if not self.info:
             return
+        if self._reverse:
+            if delta > 0:
+                self._play(reiniciar=True, rate=1)
+            else:
+                index = SPEEDS.index(self._reverse.speed)
+                if index < len(SPEEDS) - 1:
+                    self._start_reverse(SPEEDS[index + 1])
+            return
+        if delta < 0 and not self._playback_activo():
+            self._start_reverse()
+            return
         if delta > 0 and not self._playback_activo():
             self.rate = 1.0
             self._play()
@@ -819,6 +834,42 @@ class EditorMedios:
                 self._play()                   # ×1 y J = pausa
             return
         self.set_rate(SPEEDS[min(j, len(SPEEDS) - 1)])
+
+    def _start_reverse(self, speed=1.0):
+        from reverse_preview import ReversePreview
+
+        self._stop_preview()
+        self.rate = 1.0
+        scan = self._reverse = ReversePreview(self.t_play, time.monotonic(), speed)
+        self.btn_play.configure(text="⏹")
+        self.status(f"Retroceso visual ×{speed:g} · K pausa · L reproduce hacia delante")
+        self._reverse_tick(scan)
+
+    def _reverse_tick(self, scan):
+        if self._reverse is not scan:
+            return
+        position = scan.position(time.monotonic(), self.loop)
+        if position <= 0:
+            self._stop_preview()
+            self.btn_play.configure(text="▶")
+            self._set_playhead(0.0)
+            return
+        self._set_playhead(position, frame=False)
+        if self._reverse is not scan:
+            return
+        if self.info.get("video"):
+            src, piece = self._src_of(position)
+            self._program_camera(piece)
+            if not self._picture_available(src):
+                scan.close()
+                self._clear_picture()
+            else:
+                monitor = self._program or self.info
+                frame = scan.frame(monitor.get("video_path") or monitor["path"],
+                                   self._local_frame_time(src), *self._dims_preview())
+                if frame is not None:
+                    self._mostrar_frame(frame)
+        self.f.after(32, self._reverse_tick, scan)
 
     def _pedir_frame(self, t):
         """Frame EXACTO del preview vía el WORKER único (último pedido gana, mata el
@@ -838,13 +889,17 @@ class EditorMedios:
     # ---- reproductor de video real: sesión, apagado único y prefetch ----
     # (diseño three-brain-out/2026-07-20-reproductor-optimizacion/, v2 + addendum v3)
     def _playback_activo(self) -> bool:
-        return self._vses is not None or self.repro.playing() or self._warmup is not None
+        return self._reverse is not None or self._vses is not None or self.repro.playing() or self._warmup is not None
 
     def _stop_preview(self, audio=True):
         """Rutina ÚNICA de apagado del preview (r1.13/r2.13): invalida el tick y el
         epoch, cancela los debounce del preview, mata stream + prefetch y (opcional)
         el audio. La llaman: play/stop/replay, cambio de video, desactivar() y el
         cierre de la app."""
+        if self._reverse:
+            self._reverse.close()
+            self._reverse = None
+            self.lbl_t.configure(text=self._texto_reloj())
         self._video_clock = False
         self._anim_tok = getattr(self, "_anim_tok", 0) + 1   # mata tick + warm-up
         self._preview_epoch += 1               # invalida callbacks tardíos (r2.3)
@@ -1459,7 +1514,9 @@ class EditorMedios:
 
     def _rate_exact(self, rate):
         """Velocidad exacta (1-4, Shift+L = ×8): reproduciendo cambia; pausado arranca."""
-        if self._playback_activo():
+        if self._reverse:
+            self._play(reiniciar=True, rate=rate)
+        elif self._playback_activo():
             self.set_rate(rate)
         else:
             self.rate = min(SPEEDS, key=lambda s: abs(s - float(rate)))
@@ -2275,7 +2332,7 @@ class EditorMedios:
             self.rate = min(SPEEDS, key=lambda s: abs(s - float(rate)))
         if self._playback_activo() and not reiniciar:
             self.repro.stop()
-            if self._warmup is not None or self._video_clock:
+            if self._reverse or self._warmup is not None or self._video_clock:
                 self._stop_preview()
                 self.btn_play.configure(text="▶")
                 self._set_playhead(self.t_play, frame=True)

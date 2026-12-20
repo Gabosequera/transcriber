@@ -821,7 +821,10 @@ reconocen igual.
 En Mac usa ⌘ para los atajos de teclado indicados con Ctrl y ⌥ para Alt.
 Los gestos de ratón que especifican Control usan esa tecla física. Estos valores
 siguen parte de las [convenciones de Premiere](https://helpx.adobe.com/premiere/desktop/get-started/keyboard-shortcuts/default-keyboard-shortcuts.html).
-J reduce la velocidad hasta pausar. La reproducción hacia atrás queda pendiente.
+Durante el avance, J reduce la velocidad hasta pausar. Desde pausa, J recorre
+la imagen hacia atrás sin sonido. Vuelve a pulsarla para acelerar el retroceso.
+La vista previa usa hasta 12 imágenes por segundo y 640 píxeles en el lado mayor.
+Pulsa K para consultar el fotograma preciso o L para avanzar de nuevo.
 
 | Tecla / gesto | Acción |
 |---|---|
@@ -830,7 +833,7 @@ J reduce la velocidad hasta pausar. La reproducción hacia atrás queda pendient
 | `Inicio` / `Fin` | Ir al principio / al final |
 | Espacio | Reproducir / detener la mezcla (con mute `M` y solo `S` por pista) |
 | `K` | Pausa |
-| `L` / `J` | Más rápido ×1→×2→×3→×4→×8 (pausado: reproduce a ×1) / más lento (a ×1 pausa) |
+| `L` / `J` | Más rápido ×1→×2→×3→×4→×8 (pausado: reproduce a ×1) / más lento (a ×1 pausa, desde pausa retrocede) |
 | `1` `2` `3` `4` | Velocidad exacta (arranca si estaba pausado) |
 | `Shift` + `L` | Skim a ×8: solo fotogramas clave, audio mudo |
 | `Shift` + Espacio | Reproducir desde el inicio del item seleccionado (o del IN) |

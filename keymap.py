@@ -147,7 +147,7 @@ def normalize_chord(text: str) -> str:
 _register("transport.play_pause", "Play / pausa", "Transporte", "space")
 _register("transport.pause", "Pausa", "Transporte", "K")
 _register("transport.faster", "Más rápido (×1→×2→×3→×4→×8; pausado = play a ×1)", "Transporte", "L")
-_register("transport.slower", "Más lento (a ×1 pausa)", "Transporte", "J")
+_register("transport.slower", "Más lento o retroceso visual desde pausa", "Transporte", "J")
 _register("transport.rate_1", "Velocidad ×1", "Transporte", "1")
 _register("transport.rate_2", "Velocidad ×2", "Transporte", "2")
 _register("transport.rate_3", "Velocidad ×3", "Transporte", "3")
