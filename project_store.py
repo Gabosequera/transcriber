@@ -64,8 +64,6 @@ def _rebase_copy(folder):
 
 
 def _validate_view(ui):
-    if not isinstance(ui, dict):
-        raise ValueError("Vista del editor inválida.")
     for name in ("view", "loop"):
         pair = ui.get(name)
         if pair is not None and (
@@ -118,7 +116,10 @@ def validate(data):
         raise ValueError("Estado del editor inválido.")
     _validate_view(ui)
     if "other_view" in ui:
-        _validate_view(ui["other_view"])
+        other = ui["other_view"]
+        if not isinstance(other, dict) or not other.get("view"):
+            raise ValueError("Falta la vista del modo alternativo.")
+        _validate_view(other)
     options = ui.get("options", {})
     if (
         not isinstance(options, dict)

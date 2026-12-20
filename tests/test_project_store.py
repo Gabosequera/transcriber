@@ -31,8 +31,8 @@ class Projects(unittest.TestCase):
         for state in [
             {"view": [1, 0]},
             {"other_view": {"view": [0, 0]}},
-            {"other_view": {"position": float("nan")}},
-            {"other_view": {"loop": [15, 3]}},
+            {"other_view": {"view": [1, 2], "position": float("nan")}},
+            {"other_view": {"view": [0, 5], "loop": [15, 3]}},
             {"other_view": []},
             {"options": {"model": "tiny"}},
             {"selection": [["V1"]]},
