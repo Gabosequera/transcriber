@@ -93,17 +93,75 @@ def source_matches(master, source, info=None):
                ("size", "hash_muestreado", "inventario_sha256"))
 
 
-def filter_script(kept, n_audio: int, has_video: bool, *, cameras=None) -> str:
+def _linked_filter(kept, n_audio, has_video, cameras, clock):
+    """Cut already synchronized, padded inputs on one cumulative program clock.
+
+    Joint AV concat pads short audio to the last video frame at every edit.
+    Count output frames and samples independently, rounding absolute endpoints
+    only. Every audio stream gets exactly the same number of samples per cut.
+    """
+    from fractions import Fraction
+
+    import timeline_exchange
+
+    fps = timeline_exchange.rate(clock)
+    spans = []
+    cursor = Fraction()
+    for start, end in kept:
+        a, b = Fraction(str(start)), Fraction(str(end))
+        if b <= a:
+            raise ValueError("El intervalo de montaje debe tener duración positiva.")
+        spans.append((a, cursor, cursor + b - a))
+        cursor += b - a
+    lines = []
+    if has_video:
+        angles = cameras if cameras is not None else [0] * len(spans)
+        if len(angles) != len(spans):
+            raise ValueError("Falta la cámara de un segmento.")
+        for index, camera in enumerate(dict.fromkeys(angles)):
+            labels = [f"[v_{k}]" for k, angle in enumerate(angles) if angle == camera]
+            lines.append(f"[0:v:{index}]fps={fps}:start_time=0,tpad=stop=2:stop_mode=clone,"
+                         f"split={len(labels)}" + "".join(labels))
+        clips = []
+        for k, (source, a, b) in enumerate(spans):
+            frames = round(b * fps) - round(a * fps)
+            if not frames:
+                lines.append(f"[v_{k}]nullsink")
+                continue
+            start = round(source * fps)
+            lines.append(f"[v_{k}]trim=start_frame={start}:end_frame={start + frames},"
+                         f"setpts=PTS-STARTPTS[vc{k}]")
+            clips.append(f"[vc{k}]")
+        if not clips:
+            raise ValueError("El montaje dura menos de un fotograma.")
+        lines.append("".join(clips) + f"concat=n={len(clips)}:v=1:a=0,"
+                     f"settb=expr={fps.denominator}/{fps.numerator},setpts=N,{VIDEO_PAD}[vout]")
+    for i in range(n_audio):
+        tags = [f"a{i}_{k}" for k in range(len(spans))]
+        lines.append(f"[0:a:{i}]aresample=48000,apad=pad_len=2,asplit={len(tags)}"
+                     + "".join(f"[{tag}]" for tag in tags))
+        for tag, (source, a, b) in zip(tags, spans):
+            start = round(source * 48000)
+            samples = round(b * 48000) - round(a * 48000)
+            lines.append(f"[{tag}]atrim=start_sample={start}:end_sample={start + samples},"
+                         f"asetpts=N/SR/TB[{tag}t]")
+        lines.append("".join(f"[{tag}t]" for tag in tags)
+                     + f"concat=n={len(tags)}:v=0:a=1,asetpts=N/SR/TB[ac{i}]")
+    return ";\n".join(lines) + "\n"
+
+
+def filter_script(kept, n_audio: int, has_video: bool, *, cameras=None, clock=None) -> str:
     """Grafo `trim`/`atrim` + `concat` para conservar SOLO `kept` (tiempos RELATIVOS al
     inicio del bloque: el `-ss` de entrada rebasa los timestamps a 0).
 
     `setpts=PTS-S/TB` en vez de `PTS-STARTPTS`: una pista de audio que arranca tarde
     (offset OBS) conserva su desfase en el primer segmento y no reaparece en los demás.
-    El filtro concat rellena con silencio la diferencia de redondeo audio/video de cada
-    segmento (≤ 1 fotograma), así A/V nunca derivan aunque haya cientos de recortes."""
+    Las secuencias vinculadas ya traen sus desfases aplicados y usan un reloj acumulado."""
     count = len(kept)
     if count < 1:
         raise ValueError("no hay segmentos que conservar")
+    if clock is not None:
+        return _linked_filter(kept, n_audio, has_video, cameras, clock)
     streams = []
     if has_video:
         streams.append(("v", "[0:v:0]", "split", "trim", "setpts"))
@@ -267,7 +325,8 @@ def export_plan(master_path, document, source, output_dir, *, trims=None, fmt=DE
             if trimmed or (linked and not copy_mode):
                 script = stage / f"{index + 1:03d}.filters.txt"
                 relative = [(start - block[0], end - block[0]) for start, end in kept]
-                script.write_text(filter_script(relative, n_audio, has_video), encoding="utf-8")
+                clock = (info.get("frame_rate") or (info.get("video") or {}).get("fps") or 25) if linked else None
+                script.write_text(filter_script(relative, n_audio, has_video, clock=clock), encoding="utf-8")
                 # `-t` de ENTRADA: solo se lee el bloque; el script evita el límite de
                 # longitud de la línea de comandos de Windows con cientos de segmentos.
                 if linked:
@@ -314,7 +373,7 @@ def export_plan(master_path, document, source, output_dir, *, trims=None, fmt=DE
             if script is not None:
                 script.unlink(missing_ok=True)
             actual = medios.inspeccionar(target)
-            tolerance = (max(0.15, 2 * frame) + (len(kept) * frame if trimmed else 0.0)
+            tolerance = (max(0.15, 2 * frame) + (len(kept) * frame if trimmed and not linked else 0.0)
                          + (2 * frame if copy_mode else 0.0))   # copia: corte a paquete entero
             if abs(actual["duracion"] - expected) > tolerance or len(actual["pistas"]) != n_audio:
                 raise RuntimeError(f"Duración o pistas incorrectas en {filename}; no se publicó la exportación.")
@@ -420,7 +479,8 @@ def export_montage(master_path, montage, source, output_dir, *, fmt=DEFAULT_FORM
         filename = f"montaje.{extension}"
         target = stage / filename
         script = stage / "montaje.filters.txt"
-        script.write_text(filter_script(segments, n_audio, has_video, cameras=cameras), encoding="utf-8")
+        clock = (info.get("frame_rate") or (info.get("video") or {}).get("fps") or 25) if linked else None
+        script.write_text(filter_script(segments, n_audio, has_video, cameras=cameras, clock=clock), encoding="utf-8")
         command = ["ffmpeg", "-hide_banner", "-nostdin", "-n"]
         if linked:
             command += media_sequence.export_inputs(info, 0.0, duration, script, cameras=cameras)
@@ -443,7 +503,7 @@ def export_montage(master_path, montage, source, output_dir, *, fmt=DEFAULT_FORM
         _encode(command, cancel, lambda fraction: progress_cb(fraction) if progress_cb else None, expected)
         script.unlink(missing_ok=True)
         actual = medios.inspeccionar(target)
-        tolerance = max(0.15, 2 * frame) + len(pieces) * frame
+        tolerance = max(0.15, 2 * frame) + (0 if linked else len(pieces) * frame)
         if abs(actual["duracion"] - expected) > tolerance or len(actual["pistas"]) != n_audio:
             raise RuntimeError(f"Duración o pistas incorrectas en {filename}; no se publicó el montaje.")
         if bool(actual.get("video")) != has_video:

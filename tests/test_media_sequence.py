@@ -123,7 +123,7 @@ class SequenceTests(unittest.TestCase):
         script = self.root / "graph.txt"
         target = self.root / "program.mov"
         angles = [1, 0, 1]
-        script.write_text(export.filter_script([(0, .4)] * 3, 1, True, cameras=angles))
+        script.write_text(export.filter_script([(0, .4)] * 3, 1, True, cameras=angles, clock="30000/1001"))
         inputs = sequence.export_inputs(info, 0, 1, script, cameras=angles)
         subprocess.run(["ffmpeg", "-v", "error", *inputs, export.filter_script_option(), str(script),
                         "-map", "[vout]", "-map", "[ac0]", "-c:v", "mpeg4", "-c:a", "pcm_s16le",
@@ -131,6 +131,32 @@ class SequenceTests(unittest.TestCase):
         self.assertEqual(medios.inspeccionar(target)["frame_rate"], "30000/1001")
         for t, channel in ((.2, 2), (.6, 0), (1, 2)):
             self.assertGreater(medios.frame_preview(target, t).getpixel((10, 10))[channel], 200)
+
+    def test_fractional_cuts_do_not_pad_audio_to_each_video_boundary(self):
+        import podcast_export as export
+
+        camera = self.root / "v.mov"
+        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+                        "color=green:size=96x64:rate=30000/1001:d=1",
+                        "-c:v", "mpeg4", str(camera)], check=True, **medios.flags_subprocess())
+        _, info = sequence.publish(sequence.collect([camera, self.a, self.b]), self.root, "Serie")
+        pieces = [(0.050, 0.267)] * 40
+        script = self.root / "series.txt"
+        script.write_text(export.filter_script(pieces, 2, True, clock=info["frame_rate"]))
+        inputs = sequence.export_inputs(info, 0, 1, script)
+        target = self.root / "edits.mov"
+        subprocess.run(["ffmpeg", "-v", "error", *inputs, export.filter_script_option(), str(script),
+                        "-map", "[vout]", "-map", "[ac0]", "-map", "[ac1]",
+                        "-c:v", "mpeg4", "-c:a", "pcm_s16le", str(target)], check=True, **medios.flags_subprocess())
+        probe = subprocess.check_output(["ffprobe", "-v", "error", "-show_entries",
+                                        "stream=duration_ts,time_base,nb_frames", "-of", "json", str(target)],
+                                       **medios.flags_subprocess())
+        video, *audio = json.loads(probe)["streams"]
+        self.assertEqual(int(video["nb_frames"]), round(40 * .217 * 30000 / 1001))
+        self.assertEqual(len(audio), 2)
+        for track in audio:
+            self.assertEqual(track["time_base"], "1/48000")
+            self.assertEqual(int(track["duration_ts"]), 40 * 217 * 48)
 
     def test_clock_change_updates_fingerprint_and_preserves_voice_examples(self):
         rows = sequence.collect([self.a, self.b])
