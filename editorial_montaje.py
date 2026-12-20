@@ -517,17 +517,30 @@ def check_locks(previous, current):
             raise ValueError(f"{tid} está bloqueada.")
 
 
-def remove(document: dict, clip_id: str, *, ripple: bool = True) -> tuple[dict, dict]:
+def remove_many(document: dict, clip_ids, *, ripple: bool = True) -> dict:
+    """Borra en una transacción. Cada pista conserva sus propios huecos previos."""
+    pending = set(clip_ids)
     doc = _clone(document)
-    clip = clip_by_id(doc, clip_id)
-    doc["clips"] = [c for c in doc["clips"] if c["clip_id"] != clip_id]
-    if ripple:
-        length = clip_seconds(clip)
-        for other in track_clips(doc, clip["track_id"]):
-            if other["seq_ini"] >= seq_fin(clip) - EPS:
-                other["seq_ini"] = _round(other["seq_ini"] - length)
-    ensure_spare_track(doc)
-    return validate_document(doc), clip
+    shift, keep = {}, []
+    for clip in sorted(doc["clips"], key=lambda c: c["seq_ini"]):
+        track = clip["track_id"]
+        if clip["clip_id"] in pending:
+            pending.remove(clip["clip_id"])
+            if ripple:
+                shift[track] = shift.get(track, 0) + clip_seconds(clip)
+        else:
+            if track in shift:
+                clip["seq_ini"] = _round(clip["seq_ini"] - shift[track])
+            keep.append(clip)
+    if pending:
+        raise ValueError(f"el clip {min(pending)} ya no existe")
+    doc["clips"] = keep
+    return validate_document(ensure_spare_track(doc))
+
+
+def remove(document: dict, clip_id: str, *, ripple: bool = True) -> tuple[dict, dict]:
+    clip = clip_by_id(document, clip_id)
+    return remove_many(document, [clip_id], ripple=ripple), copy.deepcopy(clip)
 
 
 def _overwrite(doc: dict, clip: dict):
@@ -603,7 +616,10 @@ def shift_clips(document: dict, clip_ids, delta: float, track_delta: int = 0) ->
     if not ids:
         return document, []
     doc = _clone(document)
-    moving = [clip_by_id(doc, i) for i in ids]
+    index = {c["clip_id"]: c for c in doc["clips"]}
+    if missing := set(ids) - index.keys():
+        raise ValueError(f"el clip {min(missing)} ya no existe")
+    moving = [index[cid] for cid in ids]
     delta = max(float(delta), -min(c["seq_ini"] for c in moving))
     lowest = min(track_number(c["track_id"]) for c in moving)
     track_delta = max(int(track_delta), 1 - lowest)
@@ -627,13 +643,13 @@ def edge_limits(document: dict, clip_id: str, edge: str) -> tuple[float, float]:
         previous = max((seq_fin(c) for c in neighbours if seq_fin(c) <= clip["seq_ini"] + EPS), default=0.0)
         low = max(-clip["source_ini"], previous - clip["seq_ini"])
         high = length - MIN_CLIP_SECONDS
-        return _round(low), _round(high)
+        return _round(low), math.floor(high * 1000) / 1000
     if edge == "end":
         following = min((c["seq_ini"] for c in neighbours if c["seq_ini"] >= seq_fin(clip) - EPS),
                         default=math.inf)
         high = min(duration - clip["source_fin"], following - seq_fin(clip))
         low = -(length - MIN_CLIP_SECONDS)
-        return _round(low), (_round(high) if math.isfinite(high) else high)
+        return math.ceil(low * 1000) / 1000, (_round(high) if math.isfinite(high) else high)
     raise ValueError(f"borde desconocido: {edge}")
 
 

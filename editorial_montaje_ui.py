@@ -8,6 +8,7 @@ from __future__ import annotations
 import copy
 import sys
 import tkinter as tk
+from bisect import bisect_left
 from pathlib import Path
 from tkinter import messagebox
 
@@ -455,19 +456,18 @@ class MontageController:
             self.drag = dict(kind="move", ids=list(self.selection), t0=t, t1=t, x0=e.x, x1=e.x,
                              y0=e.y, y1=e.y, y=y, track=track,
                              overwrite=bool(state & (0x10 if sys.platform == "darwin" else 8)))
+        if self.drag:
+            ids = set(self.drag.get("ids", [cid]))
+            moving, targets = [], {0.0, editor.t_play}
+            for item in self.doc["clips"]:
+                if item["clip_id"] in ids:
+                    moving.append(item)
+                else:
+                    targets.update((item["seq_ini"], montaje.seq_fin(item)))
+            self.drag.update(moving=moving, targets=sorted(targets))
         self._redraw()
         self.sync_detail()
         return True
-
-    def _magnet(self, t, g):
-        """Imán a bordes de otros clips y al playhead (±6 px)."""
-        editor = self.w.editor
-        if not self.snap:
-            return t
-        radius = MAGNET_PX * editor.view[1] / max(g[1], 1)
-        candidates = montaje.clip_edges(self.doc) + [editor.t_play]
-        best = min(candidates, key=lambda x: abs(x - t), default=None)
-        return best if best is not None and abs(best - t) <= radius else t
 
     def _motion(self, e, g):
         d = self.drag
@@ -484,17 +484,18 @@ class MontageController:
         if d["kind"] == "move":
             delta = self._magnet_delta(d, g)
             target_track = self._drop_track(d)
-            for cid in d["ids"]:
-                clip = montaje.clip_by_id(self.doc, cid)
-                ly = self._lane_y.get(target_track if len(d["ids"]) == 1 else clip["track_id"], d["y"])
+            offset = montaje.track_number(target_track) - montaje.track_number(d["track"])
+            lowest = min(montaje.track_number(c["track_id"]) for c in d["moving"])
+            for clip in d["moving"]:
+                dest = montaje.track_number(clip["track_id"]) + max(offset, 1 - lowest)
+                ly = self._lane_y.get(montaje.track_id(dest), d["y"])
                 canvas.create_rectangle(editor._t2x(clip["seq_ini"] + delta, g), ly + 4,
                                         editor._t2x(montaje.seq_fin(clip) + delta, g), ly + self.lane_height - 4,
                                         outline="white", dash=(3, 2), tags="montage-drag")
             editor.status(f"mover {len(d['ids'])} clip(s) {delta:+.2f} s → {target_track} · suelta para guardar")
         elif d["kind"] == "edge":
-            clip = montaje.clip_by_id(self.doc, d["clip"])
-            low, high = d["limits"]
-            delta = max(low, min(t - d["t0"], high))
+            clip = d["moving"][0]
+            delta = self._magnet_delta(d, g)
             a, b = clip["seq_ini"], montaje.seq_fin(clip)
             if d["mode"] == "start":
                 a += delta
@@ -508,10 +509,25 @@ class MontageController:
         return True
 
     def _magnet_delta(self, d, g):
-        clip = montaje.clip_by_id(self.doc, d["ids"][0])
-        raw = d["t1"] - d["t0"]
-        snapped = self._magnet(clip["seq_ini"] + raw, g)
-        return max(-clip["seq_ini"], snapped - clip["seq_ini"])
+        """Ajusta ambos extremos del grupo o el borde que se está recortando."""
+        first = min(c["seq_ini"] for c in d["moving"])
+        last = max(montaje.seq_fin(c) for c in d["moving"])
+        low, high = d.get("limits", (-first, float("inf")))
+        raw = max(low, min(d["t1"] - d["t0"], high))
+        if not self.snap:
+            return raw
+        radius = MAGNET_PX * self.w.editor.view[1] / max(g[1], 1)
+        anchors = {"start": (first,), "end": (last,)}.get(d.get("mode"), (first, last))
+        targets = d["targets"]
+        best = raw
+        for edge in anchors:
+            i = bisect_left(targets, edge + raw)
+            for t in targets[max(0, i - 1):i + 1]:
+                delta = t - edge
+                distance = abs(delta - raw)
+                if low <= delta <= high and distance <= radius:
+                    best, radius = delta, distance
+        return best
 
     def _drop_track(self, d):
         track = self._track_at(d.get("y1", d["y0"]))
@@ -553,7 +569,7 @@ class MontageController:
             elif d["kind"] == "move" and not moved and len(self.selection) > 1:
                 self.select([self.selected])
             elif d["kind"] == "edge" and moved:
-                new_doc, _ = montaje.trim_edge(self.doc, d["clip"], d["mode"], d["t1"] - d["t0"])
+                new_doc, _ = montaje.trim_edge(self.doc, d["clip"], d["mode"], self._magnet_delta(d, g))
                 self.transact("recortar clip", lambda: self.save(new_doc))
         except Exception as error:
             editor.status(f"⚠ no se guardó: {error}")
@@ -817,10 +833,7 @@ class MontageController:
         ids = list(self.selection) or ([self.selected] if self.selected else [])
         if not ids:
             raise ValueError("selecciona un clip del montaje")
-        doc = self.doc
-        for cid in sorted(ids, key=lambda i: -montaje.clip_by_id(doc, i)["seq_ini"]):
-            doc, _ = montaje.remove(doc, cid, ripple=ripple)
-        new_doc = doc
+        new_doc = montaje.remove_many(self.doc, ids, ripple=ripple)
         self.transact(f"borrar {len(ids)} clip(s)", lambda: self.save(new_doc))
         self.clear_selection()
         self.w.editor.status(f"{len(ids)} clip(s) borrado(s)" + (" con cierre" if ripple else ""))

@@ -809,8 +809,15 @@ def run_smoke(args, root):
             montage.gesture("V2", phase, NS(x=ed._t2x(x, g), y=montage._lane_y[y] + 17, state=1),
                             g, montage._lane_y["V2"])
         assert len(montage.selection) == 2
+        # El extremo derecho del grupo alcanza el cabezal aunque el izquierdo quede lejos.
+        near = ed.view[1] / g[1] * 3
+        drag = {"t0": 0, "t1": 1 - near, "moving": montage.doc["clips"][:2], "targets": [0, 5]}
+        assert montage._magnet_delta(drag, g) == 1
         assert ed.ejecutar("montage.snap") and not montage.snap
+        assert montage._magnet_delta(drag, g) == drag["t1"]
         assert ed.ejecutar("montage.snap") and montage.snap
+        drag.update(mode="end", limits=(-1, 0.8))
+        assert montage._magnet_delta(drag, g) == 0.8
         ed._set_playhead(1.0)
         assert ed.ejecutar("montage.ripple_start") and montage.doc["clips"][1]["seq_ini"] == 1
         assert ed.ejecutar("edit.undo") and montage.doc["clips"][1]["seq_ini"] == 2

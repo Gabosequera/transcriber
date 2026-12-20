@@ -55,6 +55,26 @@ class ModelTests(unittest.TestCase):
             montaje.from_cuts(doc, cuts)
         self.assertEqual(spans(doc, "source"), [(1, 3)])
 
+    def test_batch_delete_preserves_prior_gaps_and_other_tracks(self):
+        doc = doc_with((0, 2), (4, 7), (8, 9), (12, 18))
+        doc["clips"][-1]["seq_ini"] = 9
+        doc, _ = montaje.add_clip(doc, 20, 25, track="V2", at=4)
+        ids = ["clip-000003", "clip-000001"]
+        keep = montaje.remove_many(doc, ids, ripple=False)
+        self.assertEqual(spans(keep), [(2, 5), (9, 15), (4, 9)])
+        result = montaje.remove_many(doc, ids)
+        self.assertEqual(spans(result), [(0, 3), (6, 12), (4, 9)])
+        self.assertEqual(len(doc["clips"]), 5)
+        doc["tracks"][0]["locked"] = True
+        with self.assertRaisesRegex(ValueError, "bloqueada"):
+            montaje.check_locks(doc, montaje.remove_many(doc, ids))
+
+    def test_drag_to_either_extreme_keeps_minimum_frame(self):
+        doc = doc_with((2, 8))
+        for edge, delta in [("start", 7), ("end", -7)]:
+            _, clip = montaje.trim_edge(doc, "clip-000001", edge, delta)
+            self.assertGreaterEqual(montaje.clip_seconds(clip), montaje.MIN_CLIP_SECONDS)
+
     def test_ripple_edges_keep_source_clock_and_other_tracks(self):
         doc = doc_with((10, 15), (40, 45))
         doc, _ = montaje.add_clip(doc, 50, 53, track="V2", at=7)
