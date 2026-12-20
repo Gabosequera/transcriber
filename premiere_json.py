@@ -27,7 +27,13 @@ def words(master):
 
 
 def _base(master, mode):
-    name = Path(master["media"]["path"]).name
+    path = Path(master["media"]["path"])
+    if path.suffix.lower() == ".tseq":
+        import media_sequence
+        doc = media_sequence.read(path)
+        videos = [r for r in doc["tracks"] if r["kind"] == "video"]
+        path = Path((videos[doc["camera"]] if videos else doc["tracks"][0])["path"])
+    name = path.name
     duration = finite_time(master["media"]["duration"], name="Duración")
     if not name.strip() or len(name) > 500 or duration <= 0:
         raise ValueError("Identidad de medio inválida.")

@@ -30,6 +30,30 @@ decide en el timeline; el video se corta solo al pulsar exportar**.
 - **Identidad por contenido.** Los proyectos se reconocen por fingerprint del medio, no por
   ruta: mover o copiar el video no rompe nada.
 
+## Importar y organizar pistas en Mac
+
+- Pulsa **⌘I** para añadir archivos. En el selector usa **⌘** para elegir varios o **Mayús**
+  para seleccionar un grupo. Si ya tienes A en el timeline, importar B conserva A.
+- **+ Audio** carga el sonido, incluso desde un video. **+ Video** carga solo la imagen.
+  **Importar** incluye ambos. Volver a elegir el mismo archivo omite las pistas ya presentes.
+- Desde **Pistas** o el menú **Secuencia** puedes crear pistas vacías. Haz clic en una
+  para elegir el archivo, o en la × para quitarla. En **Pistas** también puedes reordenar
+  y quitar pistas sin modificar los originales. Los controles **M** y **S** afectan la escucha.
+  Marca **VOZ** solo en las pistas que quieras transcribir.
+- Selecciona **V1**, **V2** u otra cámara para verla en el monitor. La cámara elegida se
+  usa en toda la exportación. La selección no crea cortes de cámara por intervalos.
+- Las grabaciones empiezan juntas en cero. Si empezaron en momentos distintos usa
+  **Micrófonos → Sincronizar archivos** antes de editar.
+- Desliza dos dedos sobre el inspector derecho para recorrerlo. En el timeline, desliza
+  verticalmente para ver más pistas y horizontalmente para moverte por el tiempo al ampliar.
+
+Al combinar archivos, la app guarda una secuencia ligera `.tseq` en la carpeta
+`<primer archivo> - Pistas`, junto al primer original. Cada cambio de archivos u orden
+crea una versión numerada. Conserva los originales en su ubicación. Usa **⌘S** para
+guardar nombres y ajustes de las pistas y **⌘O** para abrir otra secuencia o grabación.
+Tras cambiar la composición, vuelve a procesar las voces para actualizar la transcripción.
+El proyecto anterior conserva sus resultados.
+
 ## Micrófonos y vMix
 
 Para dos o más voces en pistas separadas abre **Micrófonos**. Puedes sincronizar los archivos,
@@ -182,14 +206,14 @@ profundos o el montaje por temas).
 
 ## 1. Importar y procesar las pistas de voz
 
-1. **Importar audio o video**. Aparece el timeline con una forma de onda por pista.
-2. Marca **VOZ** en cada pista con voces y ponle nombre (por ejemplo «Gabriel + amigo 1»).
-   Las dos primeras vienen marcadas por defecto.
-3. En el panel **Pipeline editorial** elige el **modelo Whisper** (por defecto el de Ajustes,
+1. Pulsa **Importar** y elige los archivos. Aparece una forma de onda por pista de audio.
+2. Marca **VOZ** en cada pista que quieras transcribir y ponle nombre. Si tienes archivos
+   separados de cada micrófono, desmarca las pistas que repiten el sonido de las cámaras.
+3. En **Audio** elige el **modelo Whisper** (por defecto el de Ajustes,
    `large-v3-turbo`) y desmarca los pasos que no quieras en esta corrida: alineación MMS,
    intensidad + emoción, risa. Un paso desmarcado se omite y el master lo tolera.
 4. Elige la **carpeta del proyecto** (por defecto una carpeta con el nombre del video, al
-   lado del video) y pulsa **Procesar pistas de voz**.
+   lado del video) y pulsa **Procesar pistas**.
 
 Cada etapa publica sus archivos al terminar y guarda un manifest: si se cancela o se corta
 la corriente, **Reanudar** retoma desde lo ya hecho. Whisper y MMS son pasos separados, así

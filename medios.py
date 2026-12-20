@@ -181,6 +181,9 @@ def inspeccionar(path) -> dict:
     path = Path(path)
     if not path.exists():
         raise RuntimeError(f"No existe el archivo: {path}")
+    if path.suffix.lower() == ".tseq":
+        import media_sequence
+        return media_sequence.inspect(path)
     r = subprocess.run(
         ["ffprobe", "-v", "error", "-print_format", "json", "-show_format",
          "-show_streams", str(path)],
@@ -256,6 +259,8 @@ def fingerprint(path, info: dict | None = None) -> dict:
     ffprobe canónico. El path es solo un localizador (no forma parte de la identidad)."""
     path = Path(path)
     info = info or inspeccionar(path)
+    if "sequence_fp" in info:
+        return dict(info["sequence_fp"])
     inv = {"duracion": info["duracion"], "t0": info["t0"], "video": info["video"],
            "pistas": [{k: p[k] for k in ("idx", "codec", "canales", "sample_rate",
                                          "start_time", "duracion")} for p in info["pistas"]]}
@@ -290,6 +295,9 @@ def extraer_pista(video, pista: dict, destino, *, mono=False, sample_rate=None, 
     Δ = pista['delta']; Δ>0 → silencio antepuesto; Δ<0 → recorte del arranque. Devuelve
     {"delta_aplicado", "operacion", "duracion", "sha256"}. Escribe a `destino` (el caller
     decide staging). Cancelable (mata el ffmpeg)."""
+    if "source_path" in pista:
+        video = pista["source_path"]
+        pista = dict(pista, idx=pista["source_index"])
     video, destino = Path(video), Path(destino)
     destino.parent.mkdir(parents=True, exist_ok=True)
     delta = float(pista.get("delta") or 0.0)
@@ -384,6 +392,11 @@ def frame_preview(video, t: float, info: dict | None = None, max_w: int = 1024):
     costo del scrub; el caller ya no necesita thumbnail() después."""
     from io import BytesIO
     from PIL import Image
+    if str(video).lower().endswith(".tseq"):
+        info = info or inspeccionar(video)
+        video = info.get("video_path")
+        if not video:
+            return None
     cmd = ["ffmpeg", "-v", "error", "-nostdin", "-ss", f"{max(0.0, t):.3f}", "-i", str(video),
            "-frames:v", "1", "-an", "-sn", "-dn",
            "-vf", f"scale='min({int(max_w)},iw)':-2",
@@ -979,6 +992,9 @@ def envolvente(video, pista_idx: int, buckets: int = 2400, dur: float | None = N
     picos y energía dibujados por separado = el detalle de un editor de audio).
     Decodifica mono a 8 kHz por pipe (streaming, ~poca RAM); acumulación NumPy.
     Devuelve [(min, max, rms)] en [-1, 1]."""
+    if str(video).lower().endswith(".tseq"):
+        from media_sequence import audio_refs
+        video, pista_idx = audio_refs(video)[pista_idx]
     sr = 8000
     dur = dur or 0.0
     total = int(dur * sr) if dur > 0 else buckets * (sr // 4)   # sin dur: ~0.25s/bucket
@@ -992,6 +1008,9 @@ def envolvente_ventana(video, pista_idx: int, t0: float, dur_v: float, buckets: 
     """Envolvente de UNA VENTANA [t0, t0+dur_v] — los TILES del zoom del timeline
     (consenso q.5): mismo cálculo que `envolvente` pero decodificando solo la ventana
     (`-ss` de contenedor: exactitud de ~un frame de audio, sobra para display)."""
+    if str(video).lower().endswith(".tseq"):
+        from media_sequence import audio_refs
+        video, pista_idx = audio_refs(video)[pista_idx]
     sr = 8000
     total = max(1, int(dur_v * sr))
     cmd = ["ffmpeg", "-v", "error", "-nostdin", "-ss", f"{max(0.0, t0):.3f}",
@@ -1055,6 +1074,9 @@ def comando_mezcla(video, pistas_activas: list[int], t: float = 0.0, rate: float
     mix = ["ffmpeg", "-v", "error", "-nostdin", "-ss", f"{max(0.0, t):.3f}",
            "-i", str(video)]
     speed = filtro_velocidad(rate, rubberband=rubberband, max_rate=max_rate)
+    if str(video).lower().endswith(".tseq"):
+        import media_sequence
+        return media_sequence.mix(video, pistas_activas, t, speed)
     if len(pistas_activas) == 1:
         mix += ["-map", f"0:a:{pistas_activas[0]}"]
         if speed:

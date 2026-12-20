@@ -1,0 +1,167 @@
+"""Native editor commands and wheel handling shared by the macOS workspace."""
+
+import tkinter as tk
+
+import customtkinter as ctk
+
+
+def install_menus(app, w):
+    bar = tk.Menu(app, tearoff=False)
+
+    def submenu(title):
+        sub = tk.Menu(bar, tearoff=False)
+        bar.add_cascade(label=title, menu=sub)
+        return sub
+
+    def command(menu, title, action, key=None):
+        def run(*_):
+            if app._vista_actual != "automatico":
+                app.mode_switch.set("Automático")
+                app._cambiar_modo("Automático")
+            action()
+            return "break"
+
+        menu.add_command(label=title, command=run, accelerator="Command+" + key.upper() if key else "")
+        if key:
+            app.bind(f"<Command-{key}>", run, add=True)
+
+    file = submenu("Archivo")
+    command(file, "Importar y añadir…", w._pick_media, "i")
+    command(file, "Abrir otra secuencia…", lambda: w.sources.pick(replace=True), "o")
+    command(file, "Abrir proyecto editorial…", w.open_project_button.invoke)
+    command(file, "Guardar secuencia", w.sources.save, "s")
+    file.add_separator()
+    command(file, "Carpeta de salida…", w._pick_output)
+    command(file, "Importar respuesta de IA…", w.agent_button.invoke)
+    file.add_separator()
+    command(file, "Exportar con recortes…", w.trim_export_button.invoke)
+    command(file, "Exportar bloques…", w.accept_button.invoke)
+    command(file, "Exportar montaje…", w.montage_export_button.invoke)
+    edit = submenu("Edición")
+    for title, action in [
+        ("Deshacer", "edit.undo"),
+        ("Rehacer", "edit.redo"),
+        ("Dividir", "edit.split"),
+        ("Eliminar selección", "edit.delete"),
+        ("Añadir carril de notas", "layers.new_lane"),
+    ]:
+        command(edit, title, lambda a=action: w.editor.ejecutar(a))
+    edit.add_separator()
+    for label, event in [
+        ("Cortar", "Cut"),
+        ("Copiar", "Copy"),
+        ("Pegar", "Paste"),
+        ("Seleccionar todo", "SelectAll"),
+    ]:
+
+        def send(e=event):
+            target = app.focus_get()
+            if target:
+                target.event_generate("<<" + e + ">>")
+
+        edit.add_command(label=label, command=send)
+    tracks = submenu("Secuencia")
+    command(tracks, "Añadir pistas de audio…", lambda: w.sources.pick("audio"))
+    command(tracks, "Añadir pistas de video…", lambda: w.sources.pick("video"))
+    command(tracks, "Crear pista de audio vacía", lambda: w.sources.reserve("audio"))
+    command(tracks, "Crear pista de video vacía", lambda: w.sources.reserve("video"))
+    command(tracks, "Gestionar pistas…", w.tracks_button.invoke)
+    tracks.add_separator()
+
+    def sync():
+        w.mics.launcher.invoke()
+        if w.mics.win:
+            w.mics.sync()
+
+    command(tracks, "Sincronizar archivos…", sync)
+    command(tracks, "Micrófonos…", w.mics.launcher.invoke)
+    command(tracks, "Organizar carriles…", w.layers.manage)
+    command(tracks, "vMix en vivo…", w.mics.open_live)
+    view = submenu("Vista")
+    for label, action in [
+        ("Fuente", lambda: w.set_mode("source")),
+        ("Montaje", lambda: w.set_mode("montage")),
+        ("Ajustar timeline", w.editor._fit),
+        ("Acercar", lambda: w.editor._zoom(1.5)),
+        ("Alejar", lambda: w.editor._zoom(1 / 1.5)),
+        ("Restaurar ancho del inspector", w._sash_reset),
+    ]:
+        command(view, label, action)
+    view.add_separator()
+    view.add_command(label="Ajustes…", command=app._abrir_ajustes)
+    view.add_command(label="Buscar actualización…", command=app._buscar_actualizacion)
+    ai = submenu("Codex")
+    command(ai, "Enviar zonas…", w.zone_button.invoke)
+    command(ai, "Edición y Premiere…", w.ai_button.invoke)
+    for btn in w.direct_buttons:
+        command(ai, btn.cget("text") + "…", btn.invoke)
+    tk.Tk.configure(app, menu=bar)
+    app.editor_menu = bar
+
+
+def scroll_pixels(canvas, dy):
+    lo, hi = canvas.yview()
+    if hi - lo >= 0.99999:
+        return
+    canvas.yview_moveto(lo - dy * (hi - lo) / max(1, canvas.winfo_height()))
+
+
+def install_scroll(w):
+    """Tk 9 Aqua sends TouchpadScroll separately from MouseWheel. Keep it local to the hovered pane."""
+    top = w.f.winfo_toplevel()
+    pane = w.panel._parent_canvas
+    pane.configure(yscrollincrement=1)
+
+    def route(widget, dx, dy):
+        node = widget
+        while node:
+            if node is w.panel._parent_frame or node is w.panel or node is pane:
+                scroll_pixels(pane, dy)
+                return True
+            if node is w.editor.timeline_view:
+                viewport = w.editor.timeline_view
+                if abs(dx) > abs(dy) or viewport.yview() == (0.0, 1.0):
+                    if w.info:
+                        w.editor._pan(-(dx or dy) * w.editor.view[1] / max(1, w.editor.tl.winfo_width()))
+                else:
+                    scroll_pixels(viewport, dy)
+                return True
+            if isinstance(node, ctk.CTkScrollableFrame):
+                scroll_pixels(node._parent_canvas, dy)
+                return True
+            node = getattr(node, "master", None)
+        return False
+
+    def wheel(event):
+        if not w.f.winfo_ismapped() or not event.delta:
+            return
+        if (
+            str(event.widget).startswith(str(w.panel._parent_frame) + ".")
+            or event.widget is w.panel._parent_frame
+        ):
+            if isinstance(event.widget, tk.Text) and event.widget.yview() != (0.0, 1.0):
+                return "break"
+            delta = event.delta
+            if abs(delta) >= 120:
+                delta = delta / 120 * 42
+            elif w.editor.aqua:
+                delta *= 6
+            route(event.widget, 0, delta)
+            return "break"
+
+    top.bind("<MouseWheel>", wheel, add=True)
+    if not w.editor.aqua or not top.tk.call("info", "commands", "::tk::PreciseScrollDeltas"):
+        return
+
+    def precise(path, packed):
+        try:
+            widget = top.nametowidget(path)
+            if isinstance(widget, tk.Text) and widget.yview() != (0.0, 1.0):
+                return 0
+            dx, dy = top.tk.call("::tk::PreciseScrollDeltas", packed)
+            return int(route(widget, int(dx), int(dy)))
+        except (tk.TclError, KeyError, ValueError):
+            return 0
+
+    name = top.register(precise)
+    top.tk.call("bind", "all", "<TouchpadScroll>", "+if {[" + name + " %W %D]} {break}")

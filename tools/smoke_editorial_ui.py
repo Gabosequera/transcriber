@@ -21,8 +21,11 @@ def main():
     parser.add_argument("--hold", action="store_true")
     parser.add_argument("--screenshot", help="guarda una captura del modo Montaje en esta ruta (PNG)")
     args = parser.parse_args()
+    import hardware
+    from unittest.mock import patch
     with tempfile.TemporaryDirectory(prefix="transcriptor-ui-") as scratch:
-        run_smoke(args, Path(scratch).resolve() / uuid.uuid4().hex[:8])
+        with patch.object(hardware, "_CONFIG", Path(scratch) / "config.json"):
+            run_smoke(args, Path(scratch).resolve() / uuid.uuid4().hex[:8])
 
 
 def run_smoke(args, root):
@@ -90,7 +93,7 @@ def run_smoke(args, root):
             controller.set_tool("select")
             saved=store.layers[layer["layer_id"]]
             assert len(saved["items"]) == 1
-            item=copy_item=__import__('copy').deepcopy(saved['items'][0])
+            item=__import__('copy').deepcopy(saved['items'][0])
             item['comment']='Busca la recurrencia'
             controller.persist(layer['layer_id'],item)
             assert layers.LayerStore(store.root,data).layers[layer['layer_id']]['items'][0]['comment'] == 'Busca la recurrencia'
@@ -500,7 +503,10 @@ def run_smoke(args, root):
         ed.refrescar_layout(); app.update()
         drag(pedidos["layer_id"], x_of(1.0), x_of(1.8))
         spin(lambda: controller.window is not None and controller.window.winfo_exists())
-        spin(lambda: isinstance(app.focus_get(), __import__("tkinter").Text), timeout=5)
+        # Aqua can briefly focus the range editor before the comment field is mapped.
+        spin(lambda: isinstance(app.focus_get(), __import__("tkinter").Text)
+             and app.focus_get().winfo_toplevel() is controller.window
+             and not app.focus_get().get("1.0", "end-1c"), timeout=5)
         focused = app.focus_get()
         assert focused is not None and focused.winfo_toplevel() is controller.window, focused
         assert isinstance(focused, __import__("tkinter").Text), focused
@@ -509,6 +515,7 @@ def run_smoke(args, root):
         app.update()
         saved_item = store.layers[pedidos["layer_id"]]["items"][0]
         assert saved_item["comment"] == "Busca el gancho" and controller.window is None
+        spin(lambda: app.focus_get() is ed.tl, timeout=5)
         assert app.focus_get() is ed.tl
         # V vuelve a Selección; Ctrl+Z deshace cada gesto entero
         assert ed._key_toplevel(ev(ed.tl, "v")) == "break" and controller.tool == "select"
@@ -896,6 +903,24 @@ def run_smoke(args, root):
         controller.persist(layer['layer_id'],layers.new_item(1,2,comment='Pedido previo'),create=True)
         controller.persist('autor',layers.new_item(2,3,comment='Marca previa'),create=True)
         assert controller.all()[0]['items'][-1]['comment']=='Marca previa'
+        # Importar varios medios debe conservar la sesión anterior, incluidos los pedidos.
+        workspace.sources.reserve("video")
+        workspace.sources.reserve("audio")
+        ed._set_playhead(2.5)
+        with mock.patch("sequence_ui.filedialog.askopenfilenames",return_value=(str(source),str(child))):
+            workspace.import_button.invoke()
+        spin(lambda: not workspace.sources.loading and workspace.info.get("sequence"))
+        assert len(workspace.sources.videos()) == 3 and len(workspace.track_widgets) == 6
+        assert not workspace.sources.empty and ed.t_play == 2.5
+        assert controller.all()[0]["items"][-1]["comment"] == "Marca previa"
+        assert controller.store.layers[layer["layer_id"]]["items"][0]["comment"] == "Pedido previo"
+        workspace.sources.switch(1)
+        assert Path(workspace.info["video_path"]) == source
+        if ed.aqua and app.tk.call("info", "commands", "::tk::PreciseScrollDeltas"):
+            pane = workspace.panel._parent_canvas
+            pane.yview_moveto(0)
+            workspace.model_menu.event_generate("<TouchpadScroll>", delta=(-100 & 0xffff))
+            spin(lambda: pane.yview()[0] > 0,timeout=2)
         workspace.editor.cargar(str(child))
         spin(lambda:workspace.result and Path(workspace.result['master'])==exported/entry['project_master'])
         assert "torch" not in sys.modules and "transformers" not in sys.modules

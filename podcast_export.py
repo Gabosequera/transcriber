@@ -11,6 +11,7 @@ from pathlib import Path
 import editorial_chunks
 import editorial_trims
 import medios
+import media_sequence
 from editorial_io import atomic_write_json, digest_json, read_json
 
 
@@ -200,20 +201,23 @@ def export_plan(master_path, document, source, output_dir, *, trims=None, fmt=DE
     key = {"plan": plan, "trims": intervals} if intervals else plan
     if fmt != DEFAULT_FORMAT:              # el mismo plan en otro formato es otra carpeta
         key = {"plan": plan, "trims": intervals, "format": fmt}
+    if "sequence" in info:
+        key = {"plan":key, "camera":info["sequence"]["camera"]}
     plan_id = digest_json(key)[:12]
     destination = output / f"podcast-{plan_id}"
     if destination.exists():
         raise FileExistsError(f"La exportación ya existe: {destination}")
     cancel = cancel or threading.Event()
     results = []
-    origin = info["t0"] - float(_container_start(source))
+    linked = "sequence" in info
+    origin = 0.0 if linked else info["t0"] - float(_container_start(source))
     has_video = bool(info.get("video"))
     n_audio = len(info["pistas"])
     frame = 1.0 / ((info.get("video") or {}).get("fps") or 25) if has_video else 0.03
     extension = output_container(spec, source, has_video)
     blocks = [(float(chunk["t_ini"]), float(chunk["t_fin"])) for chunk in plan["chunks"]]
     if copy_mode and has_video:
-        blocks = snap_blocks_to_keyframes(source, blocks, float(info["t0"]))
+        blocks = snap_blocks_to_keyframes(info.get("video_path") or source, blocks, float(info["t0"]))
     if log_cb:
         log_cb(f"Formato de salida: {spec['label']}")
     with tempfile.TemporaryDirectory(prefix=".podcast-", dir=output) as temporary:
@@ -247,18 +251,24 @@ def export_plan(master_path, document, source, output_dir, *, trims=None, fmt=DE
             command = ["ffmpeg", "-hide_banner", "-nostdin", "-n",
                        "-ss", f"{origin + block[0]:.6f}"]
             script = None
-            if trimmed:
+            if trimmed or (linked and not copy_mode):
                 script = stage / f"{index + 1:03d}.filters.txt"
                 relative = [(start - block[0], end - block[0]) for start, end in kept]
                 script.write_text(filter_script(relative, n_audio, has_video), encoding="utf-8")
                 # `-t` de ENTRADA: solo se lee el bloque; el script evita el límite de
                 # longitud de la línea de comandos de Windows con cientos de segmentos.
-                command += ["-t", f"{block_duration:.6f}", "-i", str(source),
-                            filter_script_option(), str(script)]
+                if linked:
+                    command = command[:-2] + media_sequence.export_inputs(info, block[0], block_duration, script)
+                else:
+                    command += ["-t", f"{block_duration:.6f}", "-i", str(source)]
+                command += [filter_script_option(), str(script)]
                 if has_video:
                     command += ["-map", "[vout]"]
                 command += [item for i in range(n_audio) for item in ("-map", f"[ac{i}]")]
                 command += ["-map_metadata", "0", "-map_chapters", "-1"]
+            elif linked:
+                command = command[:-2] + media_sequence.export_inputs(info, block[0], block_duration)
+                command += ["-map_chapters", "-1"]
             else:
                 command += ["-i", str(source), "-t", f"{block_duration:.6f}",
                             "-map", "0:v:0?", "-map", "0:a?", "-map_metadata", "0",
@@ -368,11 +378,14 @@ def export_montage(master_path, montage, source, output_dir, *, fmt=DEFAULT_FORM
     output.mkdir(parents=True, exist_ok=True)
     segments = [(p["source_ini"], p["source_fin"]) for p in pieces]
     key = {"montage": segments, "format": fmt}
+    if "sequence" in info:
+        key["camera"] = info["sequence"]["camera"]
     destination = output / f"montaje-{digest_json(key)[:12]}"
     if destination.exists():
         raise FileExistsError(f"La exportación ya existe: {destination}")
     cancel = cancel or threading.Event()
-    origin = info["t0"] - float(_container_start(source))
+    linked = "sequence" in info
+    origin = 0.0 if linked else info["t0"] - float(_container_start(source))
     has_video = bool(info.get("video"))
     n_audio = len(info["pistas"])
     frame = 1.0 / ((info.get("video") or {}).get("fps") or 25) if has_video else 0.03
@@ -387,8 +400,12 @@ def export_montage(master_path, montage, source, output_dir, *, fmt=DEFAULT_FORM
         target = stage / filename
         script = stage / "montaje.filters.txt"
         script.write_text(filter_script(segments, n_audio, has_video), encoding="utf-8")
-        command = ["ffmpeg", "-hide_banner", "-nostdin", "-n", "-ss", f"{origin:.6f}",
-                   "-t", f"{duration:.6f}", "-i", str(source), filter_script_option(), str(script)]
+        command = ["ffmpeg", "-hide_banner", "-nostdin", "-n"]
+        if linked:
+            command += media_sequence.export_inputs(info, 0.0, duration, script)
+        else:
+            command += ["-ss", f"{origin:.6f}", "-t", f"{duration:.6f}", "-i", str(source)]
+        command += [filter_script_option(), str(script)]
         if has_video:
             command += ["-map", "[vout]"]
         command += [item for i in range(n_audio) for item in ("-map", f"[ac{i}]")]

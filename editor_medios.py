@@ -44,7 +44,6 @@ from pathlib import Path
 
 import customtkinter as ctk
 
-import hardware
 import marcas as marcas_mod
 import medios
 
@@ -123,6 +122,7 @@ class EditorMedios:
         self._cancel_medios = threading.Event()       # cancela envolventes/tiles del video VIEJO
         self._frames = medios.FrameWorker()    # UN worker de frames, último pedido gana
         # ---- reproductor de video real + prefetch (diseño 2026-07-20-reproductor) ----
+        self._video_clock = False
         self._vses: medios.SesionVideo | None = None   # sesión de STREAMING del play
         self._warmup = None                    # (t, reloj): esperando 1er frame
         self._frame_rev = 0                    # clave del cache de resize (r1.9, no id())
@@ -184,7 +184,7 @@ class EditorMedios:
         transporte = ctk.CTkFrame(self.fr_transporte, fg_color="transparent")
         transporte.grid(row=0, column=2, pady=2)
         self.botones = {}
-        for col, (glyph, action) in enumerate((("⏮", "nav.home"), ("⏪", "nav.step_prev"),
+        for col, (glyph, action) in enumerate((("⏮", "nav.home"), ("−½", "nav.step_prev"),
                                                 ("◀", "nav.frame_prev"))):
             self.botones[action] = toolbar_ui.tool_button(transporte, glyph, action, self.ejecutar)
             self.botones[action].grid(row=0, column=col, padx=2)
@@ -192,7 +192,7 @@ class EditorMedios:
                                       font=ctk.CTkFont(size=14, weight="bold"))
         self.btn_play.grid(row=0, column=3, padx=(6, 6))
         toolbar_ui.Tooltip(self.btn_play, lambda: __import__("keymap").tooltip_text("transport.play_pause"))
-        for col, (glyph, action) in enumerate((("▶", "nav.frame_next"), ("⏩", "nav.step_next"),
+        for col, (glyph, action) in enumerate((("▶", "nav.frame_next"), ("+½", "nav.step_next"),
                                                 ("⏭", "nav.end")), start=4):
             self.botones[action] = toolbar_ui.tool_button(transporte, glyph, action, self.ejecutar)
             self.botones[action].grid(row=0, column=col, padx=2)
@@ -217,8 +217,23 @@ class EditorMedios:
         self.canvas.bind(f"<Button-{secondary}>", self._menu_contextual, add=True)
 
         # ---- TIMELINE unificado (estilo editor): controles por pista | carriles ----
-        tlf = ctk.CTkFrame(self.f, fg_color="#1b221e")
-        tlf.grid(row=2, column=0, sticky="nsew", padx=4, pady=(4, 4))
+        if marcas_en_capas:
+            viewport = ctk.CTkFrame(self.f, fg_color="#1c2026", corner_radius=3)
+            viewport.grid(row=2, column=0, sticky="nsew", padx=3, pady=3)
+            viewport.grid_rowconfigure(0,weight=1)
+            viewport.grid_columnconfigure(0,weight=1)
+            self.timeline_view = tk.Canvas(viewport, height=180, width=1, bg="#1c2026",
+                                           highlightthickness=0, yscrollincrement=1)
+            self.timeline_view.grid(row=0,column=0,sticky="nsew")
+            self.timeline_scroll = ctk.CTkScrollbar(viewport, width=12, command=self.timeline_view.yview)
+            self.timeline_scroll.grid(row=0,column=1,sticky="ns")
+            self.timeline_view.configure(yscrollcommand=self.timeline_scroll.set)
+            tlf = ctk.CTkFrame(self.timeline_view, fg_color="#1c2026",corner_radius=0)
+            self.timeline_window = self.timeline_view.create_window(0,0, window=tlf,anchor="nw")
+            self.timeline_view.bind("<Configure>",self._resize_tracks)
+        else:
+            tlf = ctk.CTkFrame(self.f, fg_color="#1b221e")
+            tlf.grid(row=2, column=0, sticky="nsew", padx=4, pady=(4, 4))
         tlf.grid_columnconfigure(1, weight=1)
         tlf.grid_rowconfigure(0, weight=1)
         self.f_ctl = ctk.CTkFrame(tlf, fg_color="transparent", width=ancho_ctl)
@@ -398,7 +413,7 @@ class EditorMedios:
         if self.info:
             self._dibujar_timeline()
 
-    def cargar(self, path):
+    def cargar(self, path, *, prepared=None):
         self._gen += 1                 # token: descarta callbacks del video anterior
         gen = self._gen
         self._cancel_medios.set()      # cancela DE VERDAD los ffmpeg del video viejo
@@ -408,10 +423,12 @@ class EditorMedios:
         self.btn_play.configure(text="▶")
         self.info = self.fp = None
         self._frame_pil = None
+        self._frame_rev += 1
         self.t_play = 0.0
         self.view = [0.0, 0.0]
         self.mapa_tiempo = None
         self._piece = None
+        self.loop = None
         if self.reg is not None:       # la instancia es compartida: soltar la suscripción
             self.reg.desuscribir(self._on_reg_cambio)
         self.reg = None
@@ -437,14 +454,14 @@ class EditorMedios:
 
         def work():
             try:
-                info = medios.inspeccionar(path)
-                fp = medios.fingerprint(path, info)
+                info = prepared or medios.inspeccionar(path)
+                fp = info.pop("_prepared_fingerprint", None) or medios.fingerprint(path, info)
                 self.q.put(("insp", gen, info, fp))
                 if info.get("video"):
                     # el frame inicial TAMBIÉN va por el worker (cancelable/last-wins);
                     # el frame_preview síncrono acá dejaba ffmpeg de hasta 60s vivos al
                     # cambiar rápido de video (review impl h.6)
-                    self._frames.pedir(path, max(0.0, info["duracion"] * 0.1), info,
+                    self._frames.pedir(info.get("video_path") or path, 0.0, info,
                                        (gen, epoch),
                                        lambda tok, tr, img, costo:
                                        self.q.put(("frame", tok, None, img, costo)))
@@ -491,6 +508,20 @@ class EditorMedios:
         self.lbl_status.configure(text="\n".join(partes))
 
     # ---- playhead / timeline (UNA línea de tiempo para audio y video) ----
+    def _picture_available(self, src):
+        if not self.info or not self.info.get("video") or src is None:
+            return False
+        if "sequence" not in self.info:
+            return True
+        return src < self.info["videos"][self.info["sequence"]["camera"]]["duration"]
+
+    def _clear_picture(self):
+        self._t_pedido = None
+        if self._frame_pil is not None:
+            self._frame_pil = None
+            self._frame_rev += 1
+            self._redibujar()
+
     def _set_playhead(self, t, frame=True):
         """Mueve el playhead a `t` segundos: actualiza el reloj, la línea en el timeline
         y (con debounce corto) el frame del preview — audio y video comparten ESTE tiempo.
@@ -509,6 +540,9 @@ class EditorMedios:
             src, _ = self._src_of(self.t_play)
             if src is None:
                 return                         # hueco del montaje: se conserva el último frame
+            if not self._picture_available(src):
+                self._clear_picture()
+                return
             self._t_pedido = src
             W,_ = self._dims_preview()
             width=min(max(480,W),self.info['video'].get('display_width',self.info['video']['width']))
@@ -740,7 +774,7 @@ class EditorMedios:
                 or self._playback_activo():
             return
         W, _ = self._dims_preview()
-        self._frames.pedir(self.info["path"], t, self.info,
+        self._frames.pedir(self.info.get("video_path") or self.info["path"], t, self.info,
                            (self._gen, self._preview_epoch),
                            lambda tok, tr, img, costo:
                            self.q.put(("frame", tok, tr, img, costo)),
@@ -756,6 +790,7 @@ class EditorMedios:
         epoch, cancela los debounce del preview, mata stream + prefetch y (opcional)
         el audio. La llaman: play/stop/replay, cambio de video, desactivar() y el
         cierre de la app."""
+        self._video_clock = False
         self._anim_tok = getattr(self, "_anim_tok", 0) + 1   # mata tick + warm-up
         self._preview_epoch += 1               # invalida callbacks tardíos (r2.3)
         self._warmup = None
@@ -817,6 +852,12 @@ class EditorMedios:
         vacía o ffplay caído → sesión entera abajo (nunca un stream sin dueño)."""
         pistas = self._activas()
         src, _ = self._src_of(self.t_play)
+        if not pistas and self._vses is not None:
+            self.repro.stop()
+            self._video_clock = True
+            self._ancla = (src if src is not None else self.t_play,time.monotonic())
+            return
+        self._video_clock = False
         motivo = self.repro.play(self.info["path"], pistas, src if src is not None else self.t_play,
                                  rate=self.rate) if pistas else "no hay pistas activas (todo muteado)"
         if motivo:
@@ -878,7 +919,7 @@ class EditorMedios:
         if src is None:
             return
         W, H = self._dims_preview()
-        self._prefetch.apuntar(self.info["path"], src, W, H,
+        self._prefetch.apuntar(self.info.get("video_path") or self.info["path"], src, W, H,
                                (self._gen, self._preview_epoch),
                                dur_total=self.info["duracion"])
 
@@ -1070,6 +1111,9 @@ class EditorMedios:
     def _tl_press(self, e):
         g = self._tl_geo()
         if not g:
+            hit = self._carril_en(e.y)
+            if hit and hit[0].get("empty"):
+                hit[0]["gesto"]("press", e, g, hit[1])
             return
         self.tl.focus_set()                    # habilita el teclado del editor
         self._drag_marca = None
@@ -1255,6 +1299,8 @@ class EditorMedios:
             d = 1 if e.delta > 0 else -1
         if e.state & (0xc if self.aqua else 0x4):  # Ctrl o Cmd
             self._zoom(1.3 if d > 0 else 1 / 1.3, centro=self._x2t(e.x, g))
+        elif hasattr(self,"timeline_view") and self.timeline_view.yview() != (0.,1.) and not e.state & 1:
+            self.timeline_view.yview_scroll(-d*28,"units")
         else:                                  # pan (Shift o a secas): 10% del span
             self._pan(-d * self.view[1] * 0.1)
         return "break"
@@ -1447,13 +1493,25 @@ class EditorMedios:
         n = max(len(self.info["pistas"]), 1) if self.info else 1
         return self._y0_pistas() + LANE_H * n
 
+    def _resize_tracks(self, event=None):
+        viewport = self.timeline_view
+        height = max(self._alto_total()+12, viewport.winfo_height())
+        width = viewport.winfo_width()
+        viewport.itemconfigure(self.timeline_window, width=width, height=height)
+        viewport.configure(scrollregion=(0,0,width,height))
+
     def _ajustar_altura(self):
         """La ALTURA del canvas se fija acá (una vez por video / cambio de carriles),
         no en cada redibujo — setearla dentro de _dibujar_timeline realimentaba
         <Configure> (consenso q.6)."""
         if getattr(self, "_esp", None) is not None:
             self._esp.configure(height=RULER_H + self._marks_height + self._alto_extra())
+            if getattr(self,"on_track_layout",None):
+                self.on_track_layout(self._esp,self._carriles())
         alto = self._alto_total()
+        if hasattr(self,"timeline_view"):
+            self.timeline_view.configure(height=min(260,max(152,alto+12)))
+            self._resize_tracks()
         if self.tl.winfo_height() != alto:
             self.tl.configure(height=alto)
 
@@ -1466,6 +1524,11 @@ class EditorMedios:
         tl.delete("all")
         g = self._tl_geo()
         if not g or not self.view[1]:
+            y = RULER_H + self._marks_height
+            for lane in self._carriles():
+                if lane.get("empty"):
+                    lane["dibujar"](tl, (4, max(tl.winfo_width() - 8, 10)), y)
+                y += lane["alto"]
             return
         x0, ancho = g
         t0, span = self.view
@@ -1945,8 +2008,9 @@ class EditorMedios:
                 return
             ta = time.monotonic()
             pistas = self._activas()           # mute/solo DURANTE el warm-up vale (r3.5)
+            self._video_clock = not pistas and self._vses is not None
             motivo = self.repro.play(self.info["path"], pistas, t0, rate=self.rate) \
-                if pistas else "no hay pistas activas (todo muteado)"
+                if pistas else (None if self._video_clock else "no hay pistas activas (todo muteado)")
             if motivo:
                 self._stop_preview()
                 self.btn_play.configure(text="▶")
@@ -1967,13 +2031,14 @@ class EditorMedios:
                         + (f" · ×{self.rate:g}" if abs(self.rate - 1.0) > 1e-9 else "")
                         + (" (audio mudo)" if self.repro.mudo else ""))
         # ---- fase playback ----
-        if not self.repro.playing():
+        if not self._video_clock and not self.repro.playing():
             self._stop_preview(audio=False)    # baja stream/prefetch; epoch nuevo
             self.btn_play.configure(text="▶")
             self._set_playhead(self.t_play, frame=True)   # frame EXACTO de pausa
             self._refrescar_status()           # vuelve el estado del archivo al status
             return
-        clock_position = self.repro.position()
+        clock_position = (self._ancla[0]+(time.monotonic()-self._ancla[1])*self.rate
+                          if self._video_clock else self.repro.position())
         if clock_position is None:
             if time.monotonic()-self._ancla[1] > 10:
                 error=self.repro.error_tail
@@ -1992,13 +2057,14 @@ class EditorMedios:
                 if following is not None:
                     self._play(reiniciar=True, desde=following["seq_ini"])
                 else:
-                    self.repro.stop()
+                    self._stop_preview()
+                    self.btn_play.configure(text="▶")
                     self.t_play = piece["seq_fin"]
                 return
             self.t_play = self.mapa_tiempo.from_source(clock_position, piece)
         else:
             self.t_play = clock_position
-        if self._play_metrics.get("audio_clock_ms") is None:
+        if not self._video_clock and self._play_metrics.get("audio_clock_ms") is None:
             self._play_metrics["audio_clock_ms"] = round(self.repro.clock.first_clock_s*1000,1)
             self.status(f"▶ reloj de audio · 1er frame {self._play_metrics.get('first_frame_ms')} ms"
                         f" · audio spawn {self._play_metrics.get('audio_spawn_ms')} ms"
@@ -2014,6 +2080,7 @@ class EditorMedios:
             self._play(reiniciar=True, desde=self.loop[0])     # repetir: otra sesión desde la entrada
             return
         if self.info and self.t_play >= self._dur():
+            self._video_clock = False
             self.repro.stop()
         self.lbl_t.configure(text=self._texto_reloj())
         if self.on_playhead:
@@ -2022,7 +2089,9 @@ class EditorMedios:
             self._dibujar_timeline()           # salto de página del viewport
         else:
             self._mover_linea_playhead()
-        if self._vses is not None:
+        if self._vses is not None and not self._picture_available(clock_position):
+            self._clear_picture()
+        elif self._vses is not None:
             img = self._vses.frame_para(clock_position)
             if img is not None:
                 self._mostrar_frame(img)
@@ -2045,10 +2114,10 @@ class EditorMedios:
         # espaciador con la altura del ruler + carril de marcas (+ carriles extra):
         # cada fila de controles queda a la par de su carril de pista
         self._esp = ctk.CTkFrame(self.f_ctl, fg_color="transparent",
-                                 height=RULER_H + self._marks_height + self._alto_extra())
+                                 height=RULER_H + self._marks_height + self._alto_extra(),width=self._ancho_ctl-4)
         self._esp.grid(row=0, column=0)
         self._esp.grid_propagate(False)
-        for i, pista in enumerate(self.info["pistas"]):
+        for i, pista in enumerate((self.info or {}).get("pistas", [])):
             fila = ctk.CTkFrame(self.f_ctl, fg_color="transparent", height=LANE_H,
                                 width=self._ancho_ctl - 4)
             fila.grid(row=i + 1, column=0, sticky="w")
@@ -2076,7 +2145,7 @@ class EditorMedios:
         w = self._pista_ui[i]
         w[f"_{cual}"] = not w[f"_{cual}"]
         w[cual].configure(fg_color="#2f8a4a" if w[f"_{cual}"] else "gray25")
-        if self.repro.playing():
+        if self.repro.playing() or self._video_clock:
             self._restart_audio()              # SOLO la mezcla; el video sigue (r2.22)
 
     def _activas(self) -> list[int]:
@@ -2096,9 +2165,9 @@ class EditorMedios:
         if rate is not None:
             self.rate = min(SPEEDS, key=lambda s: abs(s - float(rate)))
         if self._playback_activo() and not reiniciar:
-            self.repro.stop()                  # stop del usuario: si el audio ya sonaba,
-            if self._warmup is not None:       # el tick detecta y baja todo; en warm-up
-                self._stop_preview()           # el tick aún no manda → bajar acá
+            self.repro.stop()
+            if self._warmup is not None or self._video_clock:
+                self._stop_preview()
                 self.btn_play.configure(text="▶")
                 self._set_playhead(self.t_play, frame=True)
             return
@@ -2119,14 +2188,16 @@ class EditorMedios:
         tok = self._anim_tok
         self.t_play = t
         self._piece = piece
-        if self.info.get("video"):
+        if self._picture_available(src):
             W, H = self._dims_preview()
             try:
-                self._vses = medios.SesionVideo(self.info["path"], src, W, H,
+                self._vses = medios.SesionVideo(self.info.get("video_path") or self.info["path"], src, W, H,
                                                 info=self.info, log=self.status,
                                                 rate=self.rate)
             except ValueError:
                 self._vses = None
+        elif self.info.get("video"):
+            self._clear_picture()
         self._warmup = (src, time.monotonic()) # las pistas se leen AL arrancar el
         self.btn_play.configure(text="⏹")      # audio (r3.5: mute durante el warm-up)
         self.f.after(30, self._anim_tick, tok)
@@ -2223,7 +2294,7 @@ class EditorMedios:
                     self._info_line = (f"✓ {Path(info['path']).name}: "
                                + (f"{v['width']}×{v['height']} @{v['fps']:.0f}fps · " if v else "")
                                + f"{info['duracion']:.0f}s · {pistas} pista(s) de audio"
-                               + (f" · offsets normalizados a T0" if any(p['delta'] for p in info['pistas']) else "")
+                               + (" · offsets normalizados a T0" if any(p['delta'] for p in info['pistas']) else "")
                                + extra)
                     if avisos_reg:
                         self._info_line += "\n" + "\n".join(f"⚠ marcas: {a}" for a in avisos_reg)
@@ -2233,6 +2304,8 @@ class EditorMedios:
                         except Exception as error:
                             self._info_line += f" · No se pudo preparar el editor: {error}"
                     self._armar_pistas()
+                    if getattr(self, "on_tracks_ready", None):
+                        self.on_tracks_ready()
                     self._redibujar()
                     self._refrescar_status()
                     self._reapuntar_prefetch()         # ventana inicial desde t=0
@@ -2244,6 +2317,8 @@ class EditorMedios:
                         continue                       # durante play alimenta el STREAM (r1.3)
                     # descartar un frame VIEJO que llegó tarde (h.6): solo entra el del
                     # último pedido (t_req=None = frame inicial de la carga)
+                    if t_req is None and self.t_play > 0:
+                        continue
                     if t_req is not None and t_req != getattr(self, "_t_pedido", None):
                         continue
                     self._frame_pil = img      # PIL cacheado: el resize responsivo re-escala

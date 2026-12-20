@@ -172,6 +172,9 @@ class App(ctk.CTk):
 
         from automatico_ui import AutomaticWorkspace
         self.automatico = AutomaticWorkspace(self.content)
+        if sys.platform == "darwin":
+            from workspace_controls import install_menus
+            install_menus(self, self.automatico)
         self._tab_activa = self.tabs.get()
         self._mostrar_vista("automatico")
 
@@ -182,14 +185,14 @@ class App(ctk.CTk):
 
     def _build_app_header(self):
         """Header común: identidad a la izquierda y menú global a la derecha."""
-        header = ctk.CTkFrame(self, height=58, fg_color="#181d1a", corner_radius=0,
+        header = ctk.CTkFrame(self, height=40, fg_color="#1c2026", corner_radius=0,
                               border_width=0)
         header.grid(row=0, column=0, sticky="ew")
         header.grid_propagate(False)
         header.grid_columnconfigure(1, weight=1)
 
-        mark = ctk.CTkFrame(header, width=28, height=28, fg_color="#35a978", corner_radius=7)
-        mark.grid(row=0, column=0, padx=(18, 10), pady=15)
+        mark = ctk.CTkFrame(header, width=24, height=24, fg_color="#346dc4", corner_radius=7)
+        mark.grid(row=0, column=0, padx=(12, 8), pady=8)
         mark.grid_propagate(False)
         ctk.CTkLabel(mark, text="T", text_color="#f1f6f2",
                      font=ctk.CTkFont(size=14, weight="bold")).place(relx=.5, rely=.5, anchor="center")
@@ -200,26 +203,26 @@ class App(ctk.CTk):
                      font=ctk.CTkFont(size=14, weight="bold")).grid(row=0, column=0, sticky="w")
         self.mode_label = ctk.CTkLabel(identity, text="MODO AUTOMÁTICO", text_color="#7e8a83",
                                        font=ctk.CTkFont(size=9, weight="bold"))
-        self.mode_label.grid(row=1, column=0, sticky="w")
+        self.mode_label.grid(row=0, column=1, padx=(14,0), sticky="w")
 
         self.menu_btn = ctk.CTkButton(
             header, text="⋮", width=38, height=34, corner_radius=8,
             fg_color="transparent", hover_color="#2a322d", text_color="#dfe6e1",
             font=ctk.CTkFont(size=24), command=self._toggle_menu,
         )
-        self.menu_btn.grid(row=0, column=4, padx=(8, 16), pady=12)
+        self.menu_btn.grid(row=0, column=4, padx=(4, 10), pady=3)
 
         self.menu_panel = ctk.CTkFrame(
             self, width=268, fg_color="#202622", corner_radius=10,
             border_width=1, border_color="#39423d",
         )
         self.menu_panel.grid_columnconfigure(0, weight=1)
-        ctk.CTkButton(header, text="Ajustes", width=82, fg_color="#29332e",
+        ctk.CTkButton(header, text="Ajustes", width=72, height=26, fg_color="#30363f",
                       command=self._abrir_ajustes).grid(row=0, column=3, padx=(16, 0))
         self.mode_switch = ctk.CTkSegmentedButton(
             header, values=["Automático", "Manual"], command=self._cambiar_modo,
-            selected_color="#35a978", selected_hover_color="#2d9168",
-            unselected_color="#171c19", unselected_hover_color="#2a322d",
+            height=26, selected_color="#3264ae", selected_hover_color="#4074be",
+            unselected_color="#191c21", unselected_hover_color="#343b46",
         )
         self.mode_switch.set("Automático")
         self.mode_switch.grid(row=0, column=2)
@@ -286,7 +289,7 @@ class App(ctk.CTk):
     def _toggle_menu(self):
         self._menu_abierto = not self._menu_abierto
         if self._menu_abierto:
-            self.menu_panel.place(relx=1, x=-16, y=54, anchor="ne")
+            self.menu_panel.place(relx=1, x=-12, y=39, anchor="ne")
             self.menu_panel.lift()
         else:
             self.menu_panel.place_forget()

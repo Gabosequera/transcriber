@@ -190,7 +190,7 @@ class Microphones:
         if not self.w.track_widgets:
             ctk.CTkLabel(
                 self.body,
-                text="Sincroniza dos o más archivos de micrófono, con un video de referencia opcional.\nSi ya tienes un archivo con varias pistas, cierra este panel y usa Importar audio o video.",
+                text="Sincroniza dos o más archivos de micrófono, con un video de referencia opcional.\nSi los archivos ya están alineados, cierra este panel y usa Importar o Añadir.",
                 text_color=DIM,
             ).pack(pady=42)
         for pos, t in enumerate(self.w.track_widgets):

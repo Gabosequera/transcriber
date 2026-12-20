@@ -1,0 +1,579 @@
+"""Source bin, additive imports and camera selection for the automatic workspace."""
+
+from __future__ import annotations
+
+import copy
+from pathlib import Path
+from tkinter import filedialog, messagebox
+
+import customtkinter as ctk
+
+import editorial_layers
+import editorial_trims
+import media_sequence as seq
+import medios
+import toolbar_ui
+from editorial_io import atomic_write_json
+
+AUDIO = "*.wav *.flac *.aif *.aiff *.m4a *.mp3 *.ogg *.opus *.mka *.aac *.caf *.wma"
+VIDEO = "*.mp4 *.mov *.mkv *.mxf *.webm *.avi *.m4v *.mts *.m2ts"
+LANE = 32
+
+
+class Sources:
+    def __init__(self, w):
+        self.w = w
+        self.pending = None
+        self.dialog = None
+        self.loading = False
+        self.queue = []
+        self.empty = []
+
+    def pick(self, kind=None, *, replace=False):
+        if self.w.worker and self.w.worker.is_alive():
+            self.w.editor.status("Espera a que termine la operación actual.")
+            return
+        title = {
+            None: "Importar medios",
+            "audio": "Añadir pistas de audio",
+            "video": "Añadir pistas de video",
+        }[kind]
+        if replace:
+            title = "Abrir otra secuencia o grabación"
+        pattern = VIDEO if kind == "video" else AUDIO + " " + VIDEO
+        if not kind and (replace or not self.w.info):
+            pattern += " *.tseq"
+        files = filedialog.askopenfilenames(
+            parent=self.dialog or self.w.f.winfo_toplevel(),
+            title=title,
+            filetypes=[("Medios", pattern), ("Todos", "*")],
+        )
+        if files:
+            self.add(files, kind, replace=replace)
+
+    def snapshot(self):
+        w = self.w
+        rows = seq.tracks(w.info)
+        audio = (row for row in rows if row["kind"] == "audio")
+        for r, t, ctl in zip(audio, w.track_widgets, w.editor._pista_ui):
+            r.update(
+                label=t["label"].get().strip() or r["label"],
+                voice=bool(t["selected"].get()),
+                mute=ctl["_mute"],
+                solo=ctl["_solo"],
+                **copy.deepcopy(w.mics.options(t["idx"])),
+            )
+        return rows
+
+    def add(self, files, kind=None, *, replace=False, rows=None):
+        if self.loading:
+            self.queue.append((files, kind, replace))
+            return
+        w = self.w
+        if w.worker and w.worker.is_alive():
+            w.editor.status("Hay una operación en curso.")
+            return
+        if not files and not rows:
+            return
+        self.close()
+        base = w.info if not replace else None
+        existing = self.snapshot() if base else []
+        empty = [] if replace else self.empty.copy()
+        single = not existing and len(files) == 1 and not kind and (not empty or seq.is_sequence(files[0]))
+        if not single and any(seq.is_sequence(p) for p in files):
+            w.editor.status("Para cambiar de secuencia usa Archivo → Abrir otra secuencia.")
+            return
+        if base and w.montage.mode == "montage":
+            w.set_mode("source")
+        state = {}
+        if base:
+            state = {
+                "position": w.editor.t_play,
+                "loop": w.editor.loop,
+                "view": list(w.editor.view),
+                "duration": base["duracion"],
+                "marks": copy.deepcopy(w.editor.reg.marcas) if w.editor.reg else [],
+                "layers": w.layers.store.visible() if w.layers.store else [],
+                "order": list(w.layers.lane_order),
+                "trims": copy.deepcopy(w.trims),
+                "embeddings": w.mics.embeddings,
+            }
+        self.loading = True
+        self.previous_title = w.pipeline_title.cget("text")
+        w.pipeline_title.configure(text="Importando medios…")
+        w.editor.status("Leyendo pistas…")
+
+        def work():
+            if single:
+                path = Path(files[0]).resolve()
+                info = medios.inspeccionar(path)
+                info["_prepared_fingerprint"] = medios.fingerprint(path, info)
+                if info["duracion"] <= 0 or not (info["video"] or info["pistas"]):
+                    raise ValueError("El archivo no contiene audio ni video reproducible.")
+            else:
+                result = rows or seq.collect(files, existing, kind, w.cancel)
+                if w.cancel.is_set():
+                    raise InterruptedError("Importación cancelada.")
+                first = Path(base["path"] if base else result[0]["path"])
+                folder = first.parent if seq.is_sequence(first) else first.parent / (first.stem + " - Pistas")
+                cameras = [r["path"] for r in result if r["kind"] == "video"]
+                current = (base or {}).get("video_path") or str(first)
+                camera = cameras.index(current) if current in cameras else 0
+                for row in result[len(existing) :]:
+                    if row["kind"] in empty:
+                        empty.remove(row["kind"])
+                path, info = seq.publish(
+                    result, folder, "Secuencia", camera, embeddings=state.get("embeddings", True), empty=empty
+                )
+            w.events.put({"tipo": "media_ready", "info": info, "state": state})
+
+        w._background(work, label="media")
+
+    def receive(self, event):
+        self.pending = event["state"]
+        self.w.run_button.configure(state="disabled")
+        self.w.editor.cargar(event["info"]["path"], prepared=event["info"])
+
+    def finish(self):
+        w = self.w
+        info = w.info
+        state = self.pending or {}
+        self.pending = None
+        self.loading = False
+        w._set_processing(False)
+        w.run_button.configure(text="Procesar pistas", state="normal" if info["pistas"] else "disabled")
+        doc = info.get("sequence")
+        self.empty = list((doc or {}).get("empty", []))
+        if doc:
+            w.mics.embeddings = doc.get("embeddings", True)
+            rows = [r for r in doc["tracks"] if r["kind"] == "audio"]
+            for row, t in zip(rows, w.track_widgets):
+                i = t["idx"]
+                (t["selected"].select if row.get("voice", True) else t["selected"].deselect)()
+                if row.get("focus"):
+                    w.mics.enabled.add(i)
+                if row.get("sample"):
+                    w.mics.samples[i] = row["sample"]
+                w.mics.protected[i] = copy.deepcopy(row.get("protected", []))
+                for prop in ["mute", "solo"]:
+                    if row.get(prop):
+                        w.editor._toggle(i, prop)
+            w.mics.refresh()
+            w._append_log("Secuencia guardada · " + info["path"])
+        if state:
+            self.restore(state)
+        self.update_bar()
+        w.editor.refrescar_layout()
+        if self.queue:
+            files, kind, replace = self.queue.pop(0)
+            w.f.after(5, lambda: self.add(files, kind, replace=replace))
+
+    def restore(self, state):
+        w = self.w
+        end = w.info["duracion"]
+        # Old revisions remain intact. Carry selections and edits on the same timebase.
+        errors = []
+        try:
+            if state["marks"] and w.editor.reg and not w.editor.reg.marcas:
+                w.editor.reg.reemplazar(state["marks"])
+            store = w.layers.store
+            if store and state["layers"]:
+                for layer in state["layers"]:
+                    if layer["kind"] == "user":
+                        layer.update(
+                            media_fingerprint=editorial_trims.identity(w.fingerprint),
+                            source_master_digest=store.source_digest,
+                        )
+                        store.save(layer)
+                w.layers.lane_order = state["order"]
+                editorial_layers.save_lane_order(store.root, state["order"])
+            if store and state["trims"] and state["trims"].get("cuts"):
+                doc = state["trims"]
+                doc.update(media=editorial_trims.identity(w.fingerprint), duration=round(end, 3))
+                doc = editorial_trims.validate_document(doc)
+                w.trims_path = store.root / "views" / "trims.json"
+                editorial_trims.save_document(w.trims_path, doc)
+                w.trims = doc
+                w._reindex_trims()
+                w._refresh_trims_status()
+        except (OSError, ValueError, KeyError) as exc:
+            errors.append(str(exc))
+        if state["view"][1] < state["duration"] - 0.05:
+            w.editor.view = state["view"]
+            w.editor._clamp_view()
+        if state["loop"] and state["loop"][1] <= end:
+            w.editor._set_loop(*state["loop"])
+        w.editor._set_playhead(state["position"])
+        if errors:
+            messagebox.showwarning(
+                "Ediciones en la secuencia anterior",
+                "Parte de las ediciones sigue en el proyecto anterior. " + " ".join(errors),
+            )
+        else:
+            w._append_log("Pistas actualizadas. Procesa las voces para actualizar la transcripción.")
+
+    def save(self):
+        w = self.w
+        if self.loading:
+            return
+        if w.info and not w.info.get("sequence") and self.empty:
+            self.add([], rows=self.snapshot())
+            return
+        if not w.info or not w.info.get("sequence"):
+            w.editor.status("La secuencia se crea al añadir pistas. Las marcas se guardan automáticamente.")
+            return
+        doc = dict(
+            w.info["sequence"], tracks=self.snapshot(), embeddings=w.mics.embeddings, empty=self.empty.copy()
+        )
+        try:
+            atomic_write_json(w.info["path"], doc)
+            w.info["sequence"] = doc
+            w.editor.status("Secuencia guardada · " + w.info["path"])
+        except OSError as exc:
+            w.editor.status(str(exc))
+
+    def reserve(self, kind, remove=False):
+        w = self.w
+        if self.loading or w.worker and w.worker.is_alive():
+            w.editor.status("Espera a que termine la operación actual.")
+            return
+        if w.montage.mode == "montage":
+            w.set_mode("source")
+        if remove:
+            self.empty.remove(kind)
+        else:
+            self.empty.append(kind)
+        if w.info:
+            if "sequence" in w.info:
+                self.save()
+            w.editor.refrescar_layout()
+        else:
+            w.editor._armar_pistas()
+        self.update_bar()
+        if self.dialog:
+            self.close()
+            self.manage()
+
+    def update_bar(self):
+        w = self.w
+        info = w.info or {}
+        v = len(info.get("videos", [])) or int(bool(info.get("video")))
+        a = len(info.get("pistas", []))
+        w.import_button.configure(text="＋ Añadir" if info else "＋ Importar")
+        total_v = v + self.empty.count("video")
+        total_a = a + self.empty.count("audio")
+        w.tracks_button.configure(text=f"Pistas  {total_v}V  {total_a}A" if info or self.empty else "Pistas")
+        if info:
+            w.project_status.configure(
+                text=f"{editorial_layers.clock(info['duracion'])}   /   {v} video   ·   {a} audio"
+            )
+
+    def switch(self, index):
+        w = self.w
+        info = w.info
+        if self.loading or not info or "sequence" not in info or w.worker and w.worker.is_alive():
+            return
+        if index == info["sequence"]["camera"]:
+            return
+        v = info["videos"][index]
+        try:
+            doc = dict(info["sequence"], camera=index)
+            atomic_write_json(info["path"], doc)
+        except OSError as exc:
+            w.editor.status(str(exc))
+            return
+        info.update(video=v["video"], video_path=v["path"], sequence=doc)
+        ed = w.editor
+        playing = ed._playback_activo()
+        ed._stop_preview()
+        ed._fcache.clear()
+        ed._fcache_bytes = 0
+        ed._exact_frames.clear()
+        ed._frame_pil = None
+        ed._frame_rev += 1
+        ed._redibujar()
+        ed._set_playhead(ed.t_play)
+        ed.refrescar_layout()
+        if playing:
+            ed._play(reiniciar=True)
+        ed.status(f"Monitor y exportación · V{index + 1} · {v['label']}")
+        if self.dialog:
+            self.close()
+            self.manage()
+
+    def rail(self, spacer, lanes):
+        """Mirror lane names on the fixed-width track header, including camera selectors."""
+        import tkinter as tk
+
+        w = self.w
+        editor = w.editor
+        panel = getattr(spacer, "rail", None)
+        if panel is None:
+            panel = spacer.rail = tk.Canvas(spacer, highlightthickness=0, bg="#1c2026")
+            panel.place(x=0, y=0, relwidth=1, relheight=1)
+        names = {l["layer_id"]: l["name"] for l in w.layers.all()}
+        videos = self.videos()
+        camera = (w.info or {}).get("sequence", {}).get("camera", 0)
+        signature = (tuple((l["nombre"], l["alto"]) for l in lanes), tuple(names.items()), camera)
+        if getattr(panel, "signature", None) == signature:
+            return
+        panel.signature = signature
+        panel.delete("all")
+        panel.create_text(
+            5, 10, text="PISTAS", anchor="w", fill="#9aacbf", font=("TkDefaultFont", 10, "bold")
+        )
+
+        def command(tag, action):
+            panel.tag_bind(tag, "<Button-1>", lambda e: action())
+            panel.tag_bind(tag, "<Enter>", lambda e: panel.configure(cursor="pointinghand"))
+            panel.tag_bind(tag, "<Leave>", lambda e: panel.configure(cursor=""))
+
+        for i, (text, action) in enumerate(
+            [("−", lambda: editor._zoom(0.67)), ("Ajustar", editor._fit), ("+", lambda: editor._zoom(1.5))]
+        ):
+            x = (121, 146, 211)[i]
+            width = (22, 62, 22)[i]
+            tag = "zoom" + str(i)
+            panel.create_rectangle(x, 1, x + width, 19, fill="#2a323c", outline="", tags=tag)
+            panel.create_text(
+                x + width / 2, 10, text=text, fill="#c8d3df", font=("TkDefaultFont", 10, "bold"), tags=tag
+            )
+            command(tag, action)
+        y = 20
+        for lane in lanes:
+            name, h = lane["nombre"], lane["alto"]
+            center = y + h / 2
+            if lane.get("empty"):
+                kind = lane["empty"]
+                tag = name
+                color = "#8fc2ff" if kind == "video" else "#8adcb5"
+                panel.create_text(
+                    7,
+                    center,
+                    anchor="w",
+                    text="＋ " + kind.title() + "   ·   vacía",
+                    font=("TkDefaultFont", 11, "bold"),
+                    fill=color,
+                    tags=tag,
+                )
+                command(tag, lambda k=kind: self.pick(k))
+                panel.create_text(
+                    220, center, text="×", fill="#b0b8c3", font=("TkDefaultFont", 16), tags=tag + "-remove"
+                )
+                command(tag + "-remove", lambda k=kind: self.reserve(k, True))
+            elif name.startswith("camera-"):
+                i = int(name.split("-")[1])
+                tag = "video" + str(i)
+                on = i == camera
+                panel.create_rectangle(
+                    1, y + 2, 234, y + h - 2, fill="#243e5c" if on else "#242a33", outline="", tags=tag
+                )
+                panel.create_text(
+                    6,
+                    center,
+                    anchor="w",
+                    text=f"V{i + 1}   {videos[i]['label'][:21]}",
+                    font=("TkDefaultFont", 11, "bold"),
+                    fill="#b2d4ff" if on else "#a4b4c7",
+                    tags=tag,
+                )
+                panel.create_text(
+                    225,
+                    center,
+                    anchor="e",
+                    text="●  Monitor" if on else "Ver",
+                    font=("TkDefaultFont", 10),
+                    fill="#89bcfb",
+                    tags=tag,
+                )
+                command(tag, lambda n=i: self.switch(n))
+            else:
+                panel.create_text(
+                    6,
+                    center,
+                    anchor="w",
+                    text=names.get(name, name)[:32],
+                    font=("TkDefaultFont", 11, "bold"),
+                    fill="#dbad70" if name == "autor" else "#adbacd",
+                )
+            y += h
+
+    def videos(self):
+        info = self.w.info or {}
+        if "videos" in info:
+            return info["videos"]
+        if info.get("video"):
+            return [{"path": info["path"], "label": Path(info["path"]).stem, "duration": info["duracion"]}]
+        return []
+
+    def empty_lanes(self, kind):
+        def draw(canvas, g, y):
+            canvas.create_rectangle(
+                g[0] + 1, y + 2, sum(g) - 1, y + LANE - 2, fill="#181f26", outline="#455263", dash=(4, 4)
+            )
+            canvas.create_text(
+                g[0] + 9,
+                y + LANE / 2,
+                anchor="w",
+                fill="#afbac7",
+                font=("TkDefaultFont", 11),
+                text="Elegir archivo de " + kind + "…",
+            )
+
+        def fill(phase, *args):
+            if phase == "press":
+                self.w.f.after_idle(lambda: self.pick(kind))
+            return True
+
+        return [
+            {"nombre": f"empty-{kind}-{i}", "empty": kind, "alto": LANE, "dibujar": draw, "gesto": fill}
+            for i in range(self.empty.count(kind))
+        ]
+
+    def lanes(self):
+        cameras = [
+            {
+                "nombre": f"camera-{i}",
+                "alto": LANE,
+                "dibujar": lambda canvas, g, y, i=i, v=v: self.draw(canvas, g, y, i, v),
+                "gesto": lambda phase, e, g, y, i=i: self.choose(phase, i),
+            }
+            for i, v in reversed(list(enumerate(self.videos())))
+        ]
+        return self.empty_lanes("video") + cameras + self.empty_lanes("audio")
+
+    def choose(self, phase, index):
+        if phase == "press":
+            self.switch(index)
+        return False  # continue normal playhead scrubbing
+
+    def draw(self, canvas, g, y, i, v):
+        ed = self.w.editor
+        left, width = g
+        selected = i == self.w.info.get("sequence", {}).get("camera", 0)
+        end = min(left + width, ed._t2x(v["duration"], g))
+        canvas.create_rectangle(left, y, left + width, y + LANE, fill="#161a20", outline="#282e35")
+        if end <= left:
+            return
+        canvas.create_rectangle(
+            left + 1,
+            y + 2,
+            end,
+            y + LANE - 2,
+            fill="#264b76" if selected else "#263446",
+            outline="#609ee9" if selected else "#394e67",
+        )
+        label = f"V{i + 1}   {'●  ' if selected else ''}{v['label']}"
+        if end - left > 40:
+            canvas.create_text(
+                left + 8,
+                y + LANE / 2,
+                anchor="w",
+                text=label[: max(3, int((end - left - 14) / 7))],
+                fill="#e2edff" if selected else "#aabdd3",
+                font=("TkDefaultFont", 11, "bold"),
+            )
+
+    def close(self):
+        if self.dialog:
+            self.dialog.destroy()
+            self.dialog = None
+
+    def manage(self):
+        if self.dialog:
+            self.dialog.lift()
+            return
+        win = self.dialog = ctk.CTkToplevel(self.w.f, fg_color="#16191e")
+        win.title("Pistas de la secuencia")
+        win.geometry("678x430")
+        win.minsize(640, 340)
+        win.protocol("WM_DELETE_WINDOW", self.close)
+        bar = ctk.CTkFrame(win, fg_color="transparent")
+        bar.pack(fill="x", padx=15, pady=14)
+        ctk.CTkLabel(bar, text="Pistas de la secuencia", font=ctk.CTkFont(size=17, weight="bold")).pack(
+            side="left"
+        )
+        for label, kind in [("＋ Video", "video"), ("＋ Audio", "audio"), ("＋ Medios", None)]:
+            ctk.CTkButton(bar, text=label, width=90, height=28, command=lambda k=kind: self.pick(k)).pack(
+                side="right", padx=3
+            )
+        ctk.CTkLabel(
+            win,
+            text="Video añade solo la imagen. Audio extrae las pistas del archivo. Medios incluye ambos.",
+            text_color="#a6b3c5",
+            anchor="w",
+        ).pack(fill="x", padx=16, pady=(0, 8))
+        body = ctk.CTkScrollableFrame(win, fg_color="#111317")
+        body.pack(fill="both", expand=True, padx=14)
+        rows = self.snapshot()
+        if not rows and not self.empty:
+            ctk.CTkLabel(body, text="Selecciona uno o varios archivos o crea pistas vacías.").pack(pady=52)
+        for kind in ("video", "audio"):
+            indices = [i for i, row in enumerate(rows) if row["kind"] == kind]
+            for pos, i in enumerate(indices):
+                r = rows[i]
+                line = ctk.CTkFrame(body, fg_color="#22272f")
+                line.pack(fill="x", padx=3, pady=2)
+                ctk.CTkLabel(
+                    line,
+                    text=("V" if kind == "video" else "A") + str(pos + 1),
+                    width=40,
+                    text_color="#80b7ff" if kind == "video" else "#69d7aa",
+                ).pack(side="left", padx=3)
+                name = ctk.CTkLabel(line, text=r["label"][:32], width=220, anchor="w")
+                name.pack(side="left", pady=7)
+                toolbar_ui.Tooltip(name, r["path"])
+                if kind == "video":
+                    on = pos == self.w.info.get("sequence", {}).get("camera", 0)
+                    ctk.CTkButton(
+                        line,
+                        text="En monitor" if on else "Ver",
+                        width=84,
+                        height=24,
+                        fg_color="#2c588a" if on else "#39414c",
+                        command=lambda n=pos: self.switch(n),
+                    ).pack(side="left")
+                for text, other in [("Quitar", None), ("↓", pos + 1), ("↑", pos - 1)]:
+                    valid = len(rows) > 1 if other is None else 0 <= other < len(indices)
+                    j = indices[other] if valid and other is not None else None
+                    ctk.CTkButton(
+                        line,
+                        text=text,
+                        width=62 if other is None else 34,
+                        height=25,
+                        fg_color="#343d49",
+                        state="normal" if valid else "disabled",
+                        command=lambda i=i, j=j: self.change(i, j),
+                    ).pack(side="right", padx=3)
+            count = self.empty.count(kind)
+            if count:
+                line = ctk.CTkFrame(body, fg_color="#22272f")
+                line.pack(fill="x", padx=3, pady=2)
+                ctk.CTkLabel(line, text=f"{kind.title()} · {count} sin archivo").pack(side="left", padx=10)
+                ctk.CTkButton(
+                    line, text="Quitar una", width=90, command=lambda k=kind: self.reserve(k, True)
+                ).pack(side="right", padx=4)
+                ctk.CTkButton(line, text="Elegir…", width=88, command=lambda k=kind: self.pick(k)).pack(
+                    side="right", padx=4
+                )
+        foot = ctk.CTkFrame(win, fg_color="transparent")
+        foot.pack(fill="x", padx=16, pady=12)
+        ctk.CTkLabel(foot, text="Crear pista vacía", text_color="#a6b3c5").pack(side="left")
+        for kind in ("audio", "video"):
+            ctk.CTkButton(
+                foot,
+                text="＋ " + kind.title(),
+                width=86,
+                fg_color="#343d49",
+                command=lambda k=kind: self.reserve(k),
+            ).pack(side="left", padx=(8, 0))
+        ctk.CTkButton(foot, text="Listo", width=90, command=self.close).pack(side="right")
+        win.after(120, win.lift)
+
+    def change(self, i, j):
+        rows = self.snapshot()
+        if j is None:
+            rows.pop(i)
+        else:
+            rows[i], rows[j] = rows[j], rows[i]
+        self.add([], rows=rows)
