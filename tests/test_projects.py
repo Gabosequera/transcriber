@@ -7,7 +7,6 @@ import tempfile
 import unittest
 from unittest import mock
 
-import editorial_chunks
 import editorial_io
 import editorial_projects as projects
 import medios

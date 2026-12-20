@@ -33,11 +33,14 @@ from __future__ import annotations
 
 import json
 import math
-import os
 import time
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import app_paths
+
+if TYPE_CHECKING:
+    import numpy as np
 
 PROJ = app_paths.SOURCE_DIR
 MODEL_PATH = app_paths.MODELS_DIR / "face_landmarker.task"
@@ -847,7 +850,6 @@ def _leer_frame(video, t: float):
     """UN frame RGB del video en el instante t (para buscar la región de la facecam)."""
     import subprocess
     import numpy as np
-    import cv2
     r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0",
                         "-show_entries", "stream=width,height", "-of", "csv=p=0", str(video)],
                        capture_output=True, text=True, timeout=30, **_run_flags())

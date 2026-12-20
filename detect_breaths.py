@@ -99,7 +99,6 @@ def detect(audio, *, repo=DEFAULT_REPO, threshold=0.064, min_length=20,
     dobles detectados en la zona de solape se fusionan."""
     import numpy as np
     import torch
-    import librosa
     import hardware
 
     hardware.apply_torch_threads()   # hilos según config global (default: todos)

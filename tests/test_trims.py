@@ -1,5 +1,4 @@
 """Recortes: heurística de silencios, documento revisable, propuesta de la AI y corte real."""
-import copy
 import json
 import shutil
 import subprocess

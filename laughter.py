@@ -116,7 +116,6 @@ def detect(audio, *, threshold=0.5, amplitude_boost=True, min_dur=0.2, merge_gap
     """Devuelve [{t_ini, t_fin, tipo:'laughter', conf, mean_conf, max_conf, dur}, ...]
     con timestamps ABSOLUTOS. Ventanas de `input_sec` con `overlap_sec` de solape."""
     import torch
-    import librosa
     import hardware
 
     hardware.apply_torch_threads()   # hilos según config global (default: todos)

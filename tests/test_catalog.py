@@ -3,7 +3,6 @@ from pathlib import Path
 import shutil
 import tempfile
 import unittest
-from unittest import mock
 
 import editorial_catalog as catalog
 from editorial_io import atomic_write_json, read_json

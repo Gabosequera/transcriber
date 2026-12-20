@@ -28,7 +28,6 @@ import dialogs
 import editor_medios
 import guion as guion_mod
 import marcas as marcas_mod
-import medios
 import app_paths
 
 FUENTES_FILE = app_paths.MARK_SOURCES_FILE   # asociación recordada
@@ -947,7 +946,6 @@ class TabMarcar:
                     self._calcular_ghost()
                     _recordar_fuente(self.ed.fp, path) if self.ed.fp else None
                     n_ev = sum(len(v) for v in streams.values())
-                    hdr = master.get("header") or {}
                     self.lbl_master.configure(
                         text=f"✓ {path.name} · {len(streams)} stream(s) · {n_ev} eventos"
                              + ("" if fuerte else " · match por duración (master viejo)"))

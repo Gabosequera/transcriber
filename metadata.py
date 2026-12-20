@@ -114,7 +114,6 @@ def extract(audio, segments, *, log_cb=None, progress_cb=None) -> dict:
     """Devuelve {"events":[...], "baseline":{...}, "n":N}. `segments` = lista de
     {start, end, text, words?} (el segments.json de la transcripción)."""
     import torch
-    import librosa
     import hardware
 
     hardware.apply_torch_threads()   # hilos según config global (default: todos)

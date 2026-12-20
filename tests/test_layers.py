@@ -1,10 +1,8 @@
 import copy
-from pathlib import Path
 import tempfile
 import unittest
 
 import editorial_layers as layers
-from editorial_io import atomic_write_json
 from test_projects import fixture
 
 

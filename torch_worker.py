@@ -98,8 +98,7 @@ def run(operation, params, *, log_cb=None, progress_cb=None, cancel=None):
 
 
 def main(request, result, events):
-    import app_paths  # configure persistent caches before importing Torch
-    import hardware
+    import hardware  # loads app_paths and configures caches before importing Torch
     def emit(kind, *args):
         with Path(events).open("a", encoding="utf-8") as stream:
             stream.write(json.dumps({"kind": kind, "args": args}, ensure_ascii=False) + "\n")

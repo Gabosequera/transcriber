@@ -116,7 +116,6 @@ def tag(audio, *, win=10.0, hop=2.0, smooth=3, threshold=0.35,
     = eventos {t_ini,t_fin,tipo:"sonido",familia,conf}. conf = prob máxima en la corrida.
     """
     import torch
-    import librosa
     import hardware
 
     hardware.apply_torch_threads()   # hilos según config global (default: todos)
@@ -200,7 +199,6 @@ def tag(audio, *, win=10.0, hop=2.0, smooth=3, threshold=0.35,
 # ============================================================ CAPA 2 — escenas ==
 def _rms_db_grid(audio, centers, half):
     """RMS en dB por frame (ventana ±`half` s alrededor de cada center)."""
-    import librosa
     import audiocache
     wav = audiocache.load(audio, sr=16000)          # caché compartida (evita re-decodificar)
     out = []

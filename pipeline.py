@@ -1167,8 +1167,6 @@ def correr(spec: dict, event_cb=None, cancel=None) -> dict:
     config{transcripcion,voz,fondo,cara,master}}. `event_cb(dict)` recibe eventos
     {"tipo": "log"|"prog"|"paso"|"fin", ...}. Devuelve el REPORTE:
     {run_id, status, pasos: [{id, etiqueta, status, motivo, dur}], outputs}."""
-    import jobs
-    import models
 
     ctx = _Ctx(spec, event_cb, cancel)
     reporte = {"run_id": ctx.run_id, "status": "failed", "pasos": [], "outputs": {}}

@@ -30,7 +30,7 @@ import time
 from collections import deque
 from pathlib import Path
 
-import hardware  # noqa: F401  (importarlo antepone tools\ffmpeg al PATH en el bundle)
+import hardware  # Importarlo antepone tools/ffmpeg al PATH en el bundle.
 
 _BLOQUE_HASH = 8 * 1024 * 1024          # 8 MB por bloque muestreado
 FLAC_VOZ_MONO = True                    # la voz se downmixea a mono (documentado en el manifest)
