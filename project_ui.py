@@ -122,7 +122,7 @@ class Projects:
             return False
         try:
             state = self.capture()
-            if self.current.save(state) and self.w.info:
+            if self.current.save(state, automatic=automatic) and self.w.info:
                 self.w.info["sequence"] = state["sequence"]
             return True
         except (OSError, ValueError) as error:
@@ -184,24 +184,15 @@ class Projects:
         if not path:
             return
         try:
-            project = self.current if version else storage.Project(Path(path).parent)
+            project = self.current if version else storage.Project.from_file(path)
             if version and Path(path) not in project.versions():
                 raise ValueError("Elige una versión de este proyecto.")
-            if not version and Path(path).resolve() != project.file:
-                raise ValueError(f"Selecciona {storage.NAME}.")
             try:
                 data = project.load(path if version else None)
             except (ValueError, OSError):
                 if version:
                     raise
-                for revision in project.versions():
-                    try:
-                        data = project.load(revision)
-                        break
-                    except (OSError, ValueError):
-                        continue
-                else:
-                    raise
+                data = project.load_recovery()
                 if not messagebox.askyesno(
                     "Recuperar proyecto",
                     "No se pudo leer el proyecto. ¿Recuperar la última versión válida?",

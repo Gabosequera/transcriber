@@ -22,8 +22,11 @@ el resultado y exportar una secuencia editable o un video. Los originales quedan
    Para mover el proyecto, conserva la carpeta completa y lleva por separado los originales.
 
 **Archivo → Recuperar versión** ofrece hasta doce estados anteriores en `Autosave/`.
-Si el manifiesto principal está dañado, el editor propone la última copia legible.
-La recuperación abre las ediciones en otra secuencia y conserva la sesión anterior.
+La reproducción, la navegación y el zoom se guardan sin gastar versiones automáticas.
+La copia adicional `Autosave/Actual.transcriptor` permite recuperar la última sesión
+si el manifiesto está dañado o se perdió. Abre esa copia con ⌘O. El editor intenta
+leer primero el manifiesto principal y, si falla, ofrece restaurar una copia legible.
+Al elegir una versión histórica, se abre otra secuencia y se conserva la sesión anterior.
 Incluye marcas, capas, recortes y montaje. Conserva el chat y la transcripción
 disponibles en esa sesión. El historial de deshacer es local a la sesión abierta.
 Para guardar una versión duradera antes de un cambio importante, usa **Guardar como**.

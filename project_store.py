@@ -12,11 +12,13 @@ from pathlib import Path
 
 import media_sequence as seq
 from editorial_io import atomic_write_json, atomic_write_text, read_json
-from editorial_trims import same_identity
+from editorial_trims import IDENTITY_KEYS, same_identity
 
 NAME = "Proyecto.transcriptor"
 SCHEMA = "transcriptor-project/1"
 HISTORY = 12
+RECOVERY = "Actual.transcriptor"
+NAVIGATION = {"position", "view", "loop", "scroll", "mode", "other_view", "selection", "clips"}
 EDIT_FILES = (
     "Secuencia.marcas.json",
     "editorial/views/trims.json",
@@ -88,26 +90,20 @@ def _validate_view(ui):
 def validate(data):
     if not isinstance(data, dict) or data.get("schema") != SCHEMA:
         raise ValueError("Formato de proyecto desconocido.")
-    active = data.get("active")
+    if not {"active", "sequence", "fingerprint"}.issubset(data):
+        raise ValueError("El manifiesto está incompleto.")
+    active = data["active"]
     if active is not None:
         if not isinstance(active, str) or not re.fullmatch("[0-9a-f]{32}", active):
             raise ValueError("Identificador de secuencia inválido.")
-        doc = data.get("sequence")
-        if (
-            not isinstance(doc, dict)
-            or doc.get("schema") != seq.SCHEMA
-            or not doc.get("tracks")
-        ):
-            raise ValueError("Falta la secuencia del proyecto.")
-        for row in doc["tracks"]:
-            if (
-                not isinstance(row, dict)
-                or not isinstance(row.get("path"), str)
-                or not Path(row["path"]).is_absolute()
-            ):
-                raise ValueError("Referencia de medio inválida.")
-        if not isinstance(data.get("fingerprint"), dict):
+        doc = seq.validate_document(data["sequence"])
+        if any(not Path(row["path"]).is_absolute() for row in doc["tracks"]):
+            raise ValueError("Referencia de medio inválida.")
+        fp = data["fingerprint"]
+        if not isinstance(fp, dict) or any(fp.get(key) is None for key in IDENTITY_KEYS):
             raise ValueError("Falta la identidad de la secuencia.")
+    elif data["sequence"] is not None or data["fingerprint"] is not None:
+        raise ValueError("Falta el identificador de secuencia.")
     ui = data.get("editor")
     if not isinstance(ui, dict) or ui.get("mode", "source") not in (
         "source",
@@ -182,9 +178,29 @@ class Project:
         self.root = Path(root).resolve()
         self.file = self.root / NAME
         self.history = self.root / "Autosave"
+        self.recovery = self.history / RECOVERY
         self.last = None
         self._cache = {}
         self._edits = {}
+
+    @classmethod
+    def from_file(cls, path):
+        path = Path(path).resolve()
+        if path.name == RECOVERY and path.parent.name == "Autosave":
+            return cls(path.parent.parent)
+        if path.name != NAME:
+            raise ValueError(f"Selecciona {NAME} o Autosave/{RECOVERY}.")
+        return cls(path.parent)
+
+    def load_recovery(self):
+        if self.history.resolve() != self.history:
+            raise ValueError("La carpeta de versiones debe pertenecer al proyecto.")
+        for candidate in [self.recovery, *self.versions()]:
+            try:
+                return self.load(candidate)
+            except (OSError, ValueError):
+                continue
+        raise ValueError("No se encontró una copia válida del proyecto.")
 
     def _read_edits(self, data):
         # Cache unmodified text, including large clip lists. Exclude models,
@@ -245,7 +261,15 @@ class Project:
             self.last = data
         return copy.deepcopy(data)
 
-    def save(self, data):
+    def _navigation_only(self, data, edits):
+        if edits != self._edits or self.last["active"] != data["active"]:
+            return False
+        if self.last["sequence"] != data["sequence"] or self.last["fingerprint"] != data["fingerprint"]:
+            return False
+        old, new = self.last["editor"], data["editor"]
+        return all(old.get(key) == new.get(key) for key in (old.keys() | new.keys()) - NAVIGATION)
+
+    def save(self, data, *, automatic=False):
         validate(data)
         if "edits" in data:
             raise ValueError(
@@ -261,12 +285,16 @@ class Project:
                 raise ValueError(
                     "El proyecto cambió en otra ventana. Abre la versión actual antes de guardar."
                 )
-            revision = (
-                dict(self.last, edits=self._edits) if self.last["active"] else self.last
-            )
-            atomic_write_json(
-                self.history / f"revision-{time.time_ns()}.json", revision
-            )
+            if not automatic or not self._navigation_only(data, edits):
+                revision = (
+                    dict(self.last, edits=self._edits) if self.last["active"] else self.last
+                )
+                atomic_write_json(
+                    self.history / f"revision-{time.time_ns()}.json", revision
+                )
+        # Keep the last session independently readable even right after the first import.
+        # Only consult it on explicit recovery if the primary manifest cannot be read.
+        atomic_write_json(self.recovery, data)
         atomic_write_json(self.file, data)
         self.last = copy.deepcopy(data)
         self._edits = edits

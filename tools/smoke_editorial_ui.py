@@ -1042,6 +1042,17 @@ def run_smoke(args, root):
         spin(lambda: not workspace.sources.loading and workspace.projects.current.root.name == "Copia")
         assert workspace.projects.recent()[0].parent == root / "Copia"
         assert ed.t_play == 2.25
+        # Simulate a lost manifest on the disposable copy and reopen the latest session.
+        backup = workspace.projects.current.recovery
+        assert workspace.projects.new(root / "Otro")
+        (root / "Copia" / "Proyecto.transcriptor").unlink()
+        with mock.patch("project_ui.messagebox.askyesno", return_value=True) as recover:
+            workspace.projects.open(backup)
+            recover.assert_called_once()
+        spin(lambda: not workspace.sources.loading and workspace.info and not workspace.projects.pending)
+        assert workspace.projects.current.file.is_file() and ed.t_play == 2.25
+        assert workspace.info["sequence"]["camera"] == 1 and workspace.montage.has_clips()
+        assert controller.all()[0]["items"][-1]["comment"] == "Marca previa"
         workspace.editor.cargar(str(child))
         spin(lambda:workspace.result and Path(workspace.result['master'])==exported/entry['project_master'])
         assert "torch" not in sys.modules and "transformers" not in sys.modules

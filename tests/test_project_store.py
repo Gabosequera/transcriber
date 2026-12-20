@@ -58,13 +58,52 @@ class Projects(unittest.TestCase):
         atomic_write_json(folder / cut, {"cuts": [1]})
         self.project.save(state)
         atomic_write_json(folder / cut, {"cuts": [2]})
-        self.assertTrue(self.project.save(state))
+        self.assertTrue(self.project.save(state, automatic=True))
         self.assertFalse(self.project.save(state))
         revision = self.project.load(self.project.versions()[0])
         restored = Path(self.project.prepare(revision)["path"]).parent
         self.assertNotEqual(restored, folder)
         self.assertEqual(read_json(restored / cut), {"cuts": [1]})
         self.assertEqual(read_json(folder / cut), {"cuts": [2]})
+
+    def test_autosaving_playback_does_not_consume_edit_history(self):
+        saved = ps.snapshot(editor={"empty": ["audio"]})
+        self.project.save(saved)
+        history = self.project.versions()
+        for time in range(1, 41):
+            state = ps.snapshot(editor={"position": time, "view": [time, 8], "empty": ["audio"]})
+            self.project.save(state, automatic=True)
+        self.assertEqual(self.project.versions(), history)
+        self.assertEqual(read_json(self.project.file), state)
+        self.assertEqual(read_json(self.project.recovery), state)
+        self.project.save(ps.snapshot(editor={"empty": ["video"]}), automatic=True)
+        self.assertEqual(len(self.project.versions()), len(history) + 1)
+        self.assertEqual(self.project.load(self.project.versions()[0]), state)
+
+    def test_last_active_session_survives_missing_manifest(self):
+        folder = self.project.new_folder()
+        row = {"path": str(self.root / "absent.mp4"), "kind": "video", "stream": 0, "label": "V1"}
+        state = ps.snapshot(folder.name, {"schema": seq.SCHEMA, "camera": 0, "tracks": [row]},
+                            {"size": 1, "hash_muestreado": "a", "inventario_sha256": "b"})
+        self.project.save(state, automatic=True)
+        self.project.file.unlink()
+        fresh = ps.Project.from_file(self.project.recovery)
+        with self.assertRaises(OSError):
+            fresh.load()
+        self.assertEqual(fresh.load_recovery(), state)
+        fresh.save(state)
+        self.assertEqual(fresh.load(), state)
+        malformed = read_json(fresh.file)
+        malformed["sequence"]["tracks"][0]["offset"] = "ayer"
+        atomic_write_json(fresh.file, malformed)
+        with self.assertRaises(ValueError):
+            fresh.load()
+        self.assertEqual(fresh.load_recovery(), state)
+        self.project.recovery.write_text("{")
+        self.project.file.write_text("{")
+        self.assertIsNone(ps.Project(self.project.root).load_recovery()["active"])
+        with self.assertRaises(ValueError):
+            ps.Project.from_file(self.root / "Actual.transcriptor")
 
     def test_versions_recover_after_truncation(self):
         for position in range(20):

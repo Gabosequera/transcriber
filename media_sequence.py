@@ -80,6 +80,19 @@ def read(path):
 
 
 def validate(path, doc):
+    validate_document(doc)
+    for row in doc["tracks"]:
+        file = Path(row["path"])
+        if not file.is_absolute():
+            file = path.parent / file
+        if not file.is_file():
+            raise ValueError(f"No se encuentra un original válido en {file}")
+        row["path"] = str(file.resolve())
+    return doc
+
+
+def validate_document(doc):
+    """Validate saved metadata before asking to relink files that may be offline."""
     if (
         not isinstance(doc, dict)
         or doc.get("schema") != SCHEMA
@@ -107,12 +120,8 @@ def validate(path, doc):
             or not 0.99 <= scale <= 1.01
         ):
             raise ValueError("Posición o reloj de pista no válido.")
-        file = Path(row["path"])
-        if not file.is_absolute():
-            file = path.parent / file
-        if is_sequence(file) or not file.is_file():
-            raise ValueError(f"No se encuentra un original válido en {file}")
-        row["path"] = str(file.resolve())
+        if is_sequence(row["path"]):
+            raise ValueError("La pista debe vincular un original.")
     empty = doc.get("empty", [])
     if not isinstance(empty, list) or any(k not in ("video", "audio") for k in empty):
         raise ValueError("Lista de pistas vacías no válida.")
