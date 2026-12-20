@@ -272,7 +272,14 @@ class Studio:
         if mode == "Podcast":
             target = self.w.trims.get("target_seconds") or self.prefs.get("target_seconds")
             val = "" if not target else format_time(target).removeprefix("00:").removesuffix(".000")
-            field("Duración final mínima (min:seg)", "target_seconds", val)
+            field("Mín. min:seg", "target_seconds", val)
+            self.pass_name = ctk.CTkOptionMenu(self.fields, values=list(edit.PASSES), width=142,
+                                                dynamic_resizing=False, fg_color=CARD)
+            self.pass_name.pack(side="left", padx=(0, 10))
+            self.pass_name.set(self.prefs.get("editorial_pass", "General"))
+            self.region_only = ctk.CTkCheckBox(self.fields, text="Solo rango de Fuente", width=150,
+                                                checkbox_width=18, checkbox_height=18)
+            self.region_only.pack(side="left")
             self.entries["target_seconds"].configure(placeholder_text="45:00")
         elif mode == "Shorts":
             duration = self.store.master["media"]["duration"]
@@ -397,7 +404,12 @@ class Studio:
                     raise ValueError()
             except ValueError:
                 raise ValueError("Indica el mínimo en min:seg dentro de la duración de la fuente.") from None
-            return {"target_seconds": t}
+            opts = {"target_seconds": t, "editorial_pass": self.pass_name.get()}
+            if self.region_only.get():
+                if self.w.montage.mode != "source" or not self.w.editor.loop:
+                    raise ValueError("En Fuente arrastra un rango en la regla antes de enviar.")
+                opts["region"] = list(self.w.editor.loop)
+            return opts
         if mode == "Shorts":
             vals = {k: int(e.get()) for k, e in self.entries.items()}
             if not (
@@ -426,6 +438,9 @@ class Studio:
             *self.entries.values(),
         ):
             widget.configure(state=state)
+        if self.mode.get() == "Podcast":
+            self.pass_name.configure(state=state)
+            self.region_only.configure(state=state)
         self.export_btn.configure(state=state if self.mode.get() != "Zonas" else "disabled")
         self.send_btn.configure(
             text="Cancelar" if self.busy else "Enviar a Codex  ⌘↵",
@@ -512,7 +527,7 @@ class Studio:
             if mode == "Zonas":
                 self.prefs["zones_enabled"] = True
             if mode == "Podcast":
-                self.prefs.update(options)
+                self.prefs.update({k: v for k, v in options.items() if k != "region"})
             if mode == "Shorts":
                 self.prefs.update(limits=options)
             atomic_write_json(self.pref_path, self.prefs)
@@ -607,7 +622,7 @@ class Studio:
                     w._reindex_trims()
                     w._refresh_trims_status()
 
-                w.layers.transact("recortes de Codex", ["trims"], commit)
+                w.layers.transact("Codex · " + pending["turn"]["options"].get("editorial_pass", "Podcast"), ["trims"], commit)
                 total = doc["duration"] - sum(b - a for a, b in trims.enabled_intervals(doc))
                 report = "Duración final · " + format_time(total).removeprefix("00:")
             else:
