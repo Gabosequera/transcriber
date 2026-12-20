@@ -29,10 +29,48 @@ class Clock:
         return self.offset + seconds * self.scale
 
 
-def _envelope(x):
-    frames = x[: len(x) // 320 * 320].reshape(-1, 320)
-    energy = 10 * np.log10(np.einsum("ij,ij->i", frames, frames) / 320 + 1e-10)
+def _energy(samples):
+    frames = samples[: len(samples) // 320 * 320].reshape(-1, 320)
+    return 10 * np.log10(np.einsum("ij,ij->i", frames, frames) / 320 + 1e-10)
+
+
+def _normalize(energy):
     return (energy - energy.mean()) / max(float(energy.std()), 1.0)
+
+
+class AudioWindows:
+    """Bound working memory to a minute of mono samples and a 50 Hz envelope."""
+
+    def __init__(self, path, cancel=None):
+        self.path = Path(path)
+        self.cancel = cancel
+        self.size = self.path.stat().st_size // 4
+        self.envelope = None
+
+    def __len__(self):
+        return self.size
+
+    def __getitem__(self, window):
+        check(self.cancel)
+        start, end, step = window.indices(self.size)
+        if step != 1:
+            raise ValueError("Se necesita un intervalo de audio continuo.")
+        return np.fromfile(self.path, dtype="<f4", count=max(0, end - start), offset=start * 4)
+
+    def levels(self):
+        if self.envelope is None:
+            block = RATE * 60
+            energy = np.empty(len(self) // 320, dtype=np.float32)
+            for start in range(0, len(self), block):
+                chunk = _energy(self[start : start + block])
+                i = start // 320
+                energy[i : i + len(chunk)] = chunk
+            self.envelope = _normalize(energy)
+        return self.envelope
+
+
+def _envelope(x):
+    return x.levels() if isinstance(x, AudioWindows) else _normalize(_energy(x))
 
 
 def _peak(ref, sample):
@@ -133,8 +171,6 @@ def _ffmpeg(args, cancel):
 
 def assemble(inputs, destination, *, video=None, cancel=None, log=lambda text: None):
     """inputs: [(file, audio stream index, name)]. Reference video or first microphone."""
-    import soundfile as sf
-
     dest = Path(destination).resolve()
     if dest.exists() or len(inputs) < 2:
         raise ValueError("Selecciona al menos dos pistas y un nombre de salida nuevo.")
@@ -168,9 +204,13 @@ def assemble(inputs, destination, *, video=None, cancel=None, log=lambda text: N
 
         def read(path, idx, n):
             check(cancel)
-            out = Path(tmp, f"{n}.flac")
-            _ffmpeg(["-i", path, "-map", f"0:a:{idx}", "-ac", 1, "-ar", RATE, out], cancel)
-            return sf.read(out, dtype="float32")[0]
+            # Only the reference and, for a camera, the first microphone
+            # are needed again. Reuse the working file for later recordings.
+            slot = "current" if isinstance(n, int) and n else n
+            out = Path(tmp, f"{slot}.f32")
+            out.unlink(missing_ok=True)
+            _ffmpeg(["-i", path, "-map", f"0:a:{idx}", "-ac", 1, "-ar", RATE, "-f", "f32le", out], cancel)
+            return AudioWindows(out, cancel)
 
         log("Buscando sonido común…")
         ref = read(video, 0, "video") if video else read(*inputs[0][:2], 0)
@@ -288,7 +328,7 @@ def align_tracks(rows, camera=0, *, cancel=None, log=lambda text: None):
                     ["-i", path, "-map", f"0:a:{idx}", "-ac", 1, "-ar", RATE, "-f", "f32le", target], cancel
                 )
                 if target.stat().st_size >= 2 * RATE * 4:
-                    sound = np.memmap(target, dtype="<f4", mode="r")
+                    sound = AudioWindows(target, cancel)
                     if np.max(_envelope(sound)) >= 0.01:
                         return sound, info["pistas"][idx]["delta"]
                     del sound

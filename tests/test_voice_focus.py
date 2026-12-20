@@ -45,6 +45,25 @@ class DirectorTests(unittest.TestCase):
 
 @unittest.skipUnless(find_spec("scipy"), "Requiere las dependencias de audio")
 class AudioTests(unittest.TestCase):
+    def test_streamed_envelope_matches_memory_and_honors_cancel(self):
+        import tempfile
+        from pathlib import Path
+
+        from voice_sync import AudioWindows, RATE, _envelope
+
+        samples = np.random.default_rng(20).normal(size=RATE * 61 + 43).astype("<f4")
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "sound.f32"
+            samples.tofile(path)
+            cancel = threading.Event()
+            reader = AudioWindows(path, cancel)
+            np.testing.assert_allclose(_envelope(reader), _envelope(samples))
+            self.assertIs(_envelope(reader), reader.levels())
+            np.testing.assert_equal(reader[-300:], samples[-300:])
+            cancel.set()
+            with self.assertRaises(InterruptedError):
+                reader[1:100]
+
     def test_signed_delay_and_drift(self):
         from voice_sync import estimate, RATE
         from scipy.signal import resample_poly
