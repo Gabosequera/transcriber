@@ -65,11 +65,11 @@ class KeymapSettings:
     def refresh(self):
         km = keymap.current()
         for identifier, widgets in self._rows.items():
-            text = km.chord_text(identifier) or "(sin atajo)"
+            text = keymap.pretty_chords(identifier, km) or "(sin atajo)"
             lost = km.conflict_for(identifier)
             if lost:
                 other = keymap.ACTIONS[lost[0][1]].label
-                text += f"  ⚠ {lost[0][0]} ya es «{other}»"
+                text += f"  ⚠ {keymap.pretty_chord(lost[0][0])} ya es «{other}»"
                 widgets["chord"].configure(text=text, text_color="#ff6b6b")
             elif self._recording == identifier:
                 widgets["chord"].configure(text="pulsa una tecla… (Esc cancela)", text_color="#e6b85c")

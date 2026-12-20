@@ -705,8 +705,9 @@ class AutomaticWorkspace:
                     + (f" de {target / 60:.0f} min objetivo" if target else "")
                     + f" · AI {summary['by_origin']['ai']} · tuyos {summary['by_origin']['user']}")
         else:
-            text = ("Sin clips. En modo Fuente selecciona un item y pulsa Ctrl+Shift+A, o pide "
-                    "«Montaje por temas» a la AI.")
+            import keymap
+            text = (f"En Fuente, añade una selección {keymap.pretty_chords('montage.add_selection')} "
+                    "o usa Secuencia → Crear montaje con recortes activos.")
         self.montage_status.configure(text=text)
         ready = bool(summary and summary["enabled"]) and bool(self.result) and not (
             self.worker and self.worker.is_alive())

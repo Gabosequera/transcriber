@@ -3,6 +3,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import keymap
 
@@ -144,6 +145,16 @@ if __name__ == "__main__":
 
 
 class MenuTests(unittest.TestCase):
+    @patch("keymap.sys.platform", "darwin")
+    def test_mac_legends_retain_portable_config(self):
+        self.assertEqual(keymap.normalize_chord("Cmd+K"), "Ctrl+K")
+        self.assertEqual(keymap.pretty_chord("Ctrl+Shift+Z"), "⇧⌘Z")
+        self.assertEqual(keymap.pretty_chord("Alt+Left"), "⌥←")
+        self.assertEqual(keymap.Keymap().resolve(keymap.chord_from_event("plus", 1)), "view.zoom_in")
+        self.assertEqual(keymap.chord_from_event("k", 8), "Ctrl+K")
+        self.assertEqual(keymap.chord_from_event("Left", 16), "Alt+Left")
+
+    @patch("keymap.sys.platform", "linux")
     def test_menu_groups_follow_registration_order_and_show_chords(self):
         km = keymap.Keymap({"edit.split": ["Ctrl+S"]})
         groups = keymap.menu_groups({"edit.split", "transport.play_pause", "nav.home", "no.such"}, km)

@@ -30,7 +30,7 @@ from pathlib import Path
 SCHEMA = "keymap/1"
 MODIFIERS = ("Ctrl", "Alt", "Shift")
 _MOD_ALIASES = {"control": "Ctrl", "ctrl": "Ctrl", "alt": "Alt", "option": "Alt",
-                "shift": "Shift"}
+                "shift": "Shift", "command": "Ctrl", "cmd": "Ctrl", "⌘": "Ctrl"}
 _KEY_ALIASES = {" ": "space", "spacebar": "space", "esc": "Escape", "enter": "Return",
                 "del": "Delete", "supr": "Delete", "backspace": "BackSpace", "tab": "Tab",
                 "+": "plus", "-": "minus", "=": "equal", ",": "comma", ".": "period",
@@ -197,7 +197,7 @@ _register("tools.cut", "Herramienta Corte", "Herramientas", "C", "B")
 _register("tools.select_all", "Seleccionar todo el carril", "Herramientas", "Ctrl+A")
 _register("layers.new_lane", "Añadir capa…", "Herramientas", "Ctrl+Shift+N")
 
-_register("view.zoom_in", "Zoom +", "Vista", "plus", "equal", "KP_Add")
+_register("view.zoom_in", "Zoom +", "Vista", "plus", "equal", "KP_Add", "Shift+plus")
 _register("view.zoom_out", "Zoom −", "Vista", "minus", "KP_Subtract")
 _register("view.fit", "Ver todo", "Vista", "Shift+Z")
 _register("view.zoom_sel", "Zoom a la selección", "Vista", "Z")
@@ -398,6 +398,9 @@ _PRETTY = {"period": ".", "comma": ",", "bracketleft": "[", "bracketright": "]",
 def pretty_chord(chord: str) -> str:
     """Acorde legible para tooltips y menús: «Ctrl+→», «Supr», «.», «Espacio»."""
     mods, key = parse_chord(chord)
+    if sys.platform == "darwin":
+        prefix = "".join(symbol for mod, symbol in (("Alt", "⌥"), ("Shift", "⇧"), ("Ctrl", "⌘")) if mod in mods)
+        return prefix + _PRETTY.get(key, key)
     return format_chord(mods, _PRETTY.get(key, key))
 
 

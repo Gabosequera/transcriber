@@ -4,6 +4,8 @@ import tkinter as tk
 
 import customtkinter as ctk
 
+import keymap
+
 
 def install_menus(app, w):
     bar = tk.Menu(app, tearoff=False)
@@ -23,14 +25,20 @@ def install_menus(app, w):
             action()
             return "break"
 
-        import keymap
-        accelerator = keymap.pretty_chords(key).replace("Ctrl+", "Command+") if key else ""
-        menu.add_command(label=title, command=run, accelerator=accelerator)
+        menu.add_command(label=title, command=run)
         if key:
             shortcuts[key] = run
+            accelerators[menu.index("end")] = key
+
+    accelerators = {}
+
+    def refresh_shortcuts():
+        for index, action in accelerators.items():
+            chords = keymap.current().chords(action)
+            first = chords[0] if chords else ""
+            file.entryconfigure(index, accelerator=first.replace("Ctrl+", "Command+").replace("Alt+", "Option+"))
 
     def project_command(event):
-        import keymap
         if not w.editor._foco_permite_teclas(event.widget, app):
             return
         command = shortcuts.get(keymap.resolve_event(event.keysym, event.state))
@@ -71,6 +79,8 @@ def install_menus(app, w):
     command(file, "Exportar con recortes…", w.trim_export_button.invoke)
     command(file, "Exportar bloques…", w.accept_button.invoke)
     command(file, "Exportar montaje…", w.montage_export_button.invoke)
+    file.configure(postcommand=refresh_shortcuts)
+    refresh_shortcuts()
     edit = submenu("Edición")
     for title, action in [
         ("Deshacer", "edit.undo"),

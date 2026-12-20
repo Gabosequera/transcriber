@@ -1111,7 +1111,7 @@ class LayersController:
         self._after_write()
 
     def new_lane_dialog(self):
-        """Ctrl+N / «Añadir capa»: selector de tipo (Recortes / Pedidos para la AI)."""
+        """«Añadir capa»: selector de tipo (Recortes / Pedidos para la AI)."""
         if not self.store:
             return True
         win = ctk.CTkToplevel(self.w.f)
@@ -1953,8 +1953,8 @@ class LayersController:
         row.pack(pady=4)
         for label, mode in (("▲ Subir", "up"), ("▼ Bajar", "down")):
             ctk.CTkButton(row, text=label, width=90, command=lambda m=mode: action(m)).pack(side="left", padx=4)
-        for label, mode in (("Añadir capa… (Ctrl+N)", "new"), ("Cambiar nombre / color", "save"),
+        for label, mode in ((f"Añadir capa… {self._chord('layers.new_lane')}", "new"), ("Cambiar nombre / color", "save"),
                             ("Borrar carril / capa", "delete")):
             ctk.CTkButton(win, text=label, command=lambda m=mode: action(m)).pack(pady=4)
-        ctk.CTkLabel(win, text="Corte (B): dibuja una caja en el carril. Doble click edita el pedido para la AI.").pack()
+        ctk.CTkLabel(win, text=f"Corte {self._chord('tools.cut')} · Arrastra para dibujar. Doble clic para editar.").pack()
         refresh()

@@ -244,7 +244,7 @@ def run_smoke(args, root):
             assert ed._key_toplevel(ev(ed.tl, "Right")) is None and ed.t_play == 0
             assert ed._key_toplevel(ev(ed.tl, "Right", keymap.STATE_CONTROL)) == "break" and ed.t_play == .04
             app.keymap_settings.refresh()
-            assert "Ctrl+Right" in app.keymap_settings._rows["nav.frame_next"]["chord"].cget("text")
+            assert keymap.pretty_chord("Ctrl+Right") in app.keymap_settings._rows["nav.frame_next"]["chord"].cget("text")
             keymap.reload(Path(tmp) / "no-existe.json")                               # defaults otra vez
         assert ed._key_toplevel(ev(ed.tl, "Left")) == "break" and ed.t_play == 0
         # ---- navegación (Fase 3): fotograma, bordes por bisect, silencios, ir a tiempo, selección, vista
@@ -718,7 +718,7 @@ def run_smoke(args, root):
         assert tip.current_text().endswith("  ·  → · ."), tip.current_text()          # etiqueta · atajo vigente
         tip.show(); app.update(); assert tip._win is not None and tip._win.winfo_exists()
         tip.hide(); assert tip._win is None
-        assert workspace.tool_buttons["edit.undo"].tooltip.current_text().endswith("Ctrl+Z")
+        assert workspace.tool_buttons["edit.undo"].tooltip.current_text().endswith("⌘Z" if ed.aqua else "Ctrl+Z")
         assert ed.btn_rate.cget("text") == "×1"
         cut0 = workspace.trims["cuts"][0]
         controller.select([("trims:main", cut0["cut_id"], 0)])
@@ -971,6 +971,22 @@ def run_smoke(args, root):
             spin(lambda: pane.yview()[0] > 0,timeout=2)
         # Proyecto nuevo, guardado y recuperación sin tocar el medio original.
         path = workspace.projects.current.file
+        if ed.aqua:
+            # El atajo nativo guarda desde el timeline y se ignora en entradas de texto.
+            with mock.patch.object(workspace.projects, "flush", wraps=workspace.projects.flush) as flush:
+                ed.tl.focus_force()
+                app.update()
+                ed.tl.event_generate("<KeyPress-s>", state=8)
+                app.update()
+                flush.assert_any_call()
+                label_entry = workspace.track_widgets[1]["label"]._entry
+                label_entry.focus_force()
+                app.update()
+                flush.reset_mock()
+                label_entry.event_generate("<KeyPress-s>", state=8)
+                app.update()
+                assert all(call.kwargs.get("automatic") for call in flush.call_args_list)
+                ed.tl.focus_force()
         workspace.track_widgets[1]["selected"].deselect()
         ed._toggle(1, "mute")
         ed.set_lane_height(68)

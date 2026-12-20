@@ -206,7 +206,7 @@ class MontageController:
         if not clips:
             canvas.create_text(g[0] + 40, y + self.lane_height / 2, anchor="w", fill="#4d5751",
                                text="pista vacía: suelta un clip aquí" if track != "V1"
-                               else "sin clips: Ctrl+Shift+A añade la selección de la fuente",
+                               else "Añade una selección de Fuente o crea un montaje desde Secuencia",
                                font=("TkDefaultFont", 8))
         for clip in clips:
             a_t, b_t = clip["seq_ini"], montaje.seq_fin(clip)
