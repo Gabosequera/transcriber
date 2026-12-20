@@ -367,7 +367,7 @@ def _rename_with_retry(source, destination, *, attempts: int = 8):
 
 
 def export_montage(master_path, montage, source, output_dir, *, fmt=DEFAULT_FORMAT, layers=None,
-                   lane_order=None, cancel=None, progress_cb=None, log_cb=None):
+                   lane_order=None, marks=(), cancel=None, progress_cb=None, log_cb=None):
     """Renderiza el montaje (plan §7.4): UN archivo con los tramos aplanados en ORDEN
     DE SECUENCIA (`filter_script` concatena en el orden de la lista, así que un orden
     no cronológico funciona sin cambios), sin `-ss/-t` de bloque. Escribe
@@ -394,7 +394,7 @@ def export_montage(master_path, montage, source, output_dir, *, fmt=DEFAULT_FORM
     output = Path(output_dir).resolve()
     output.mkdir(parents=True, exist_ok=True)
     segments = [(p["source_ini"], p["source_fin"]) for p in pieces]
-    key = {"montage": segments, "format": fmt}
+    key = {"montage": editorial_montaje.content_digest(document), "format": fmt, "marks": marks}
     cameras = None
     if "sequence" in info and info["video"]:
         default = info["sequence"]["camera"]
@@ -455,22 +455,22 @@ def export_montage(master_path, montage, source, output_dir, *, fmt=DEFAULT_FORM
             final_media=destination / filename, layers=layers, lane_order=lane_order,
             chronological=False)
         atomic_write_json(stage / "accepted-montage.json", document)
-        # Fase F: EDL y FCPXML que referencian el video FUENTE (los clips llegan sueltos a Resolve)
+        # El render ya se validó. Un formato de intercambio incompatible no debe descartarlo.
         fps = (info.get("video") or {}).get("fps") or 25.0
         from editorial_io import atomic_write_text
         atomic_write_text(stage / "montaje.edl", editorial_montaje.to_cmx3600(document, fps, reel=source.stem[:8]))
         import timeline_exchange
-        interchange = timeline_exchange.plan(info, document)
-        atomic_write_text(stage / "montaje.fcpxml", timeline_exchange.fcpxml(interchange, "Montaje"))
-        try:
-            xml = timeline_exchange.xmeml(interchange, "Montaje")
-        except ValueError as error:
-            if log_cb:
-                log_cb(f"XML de Premiere omitido · {error}")
-        else:
-            atomic_write_text(stage / "montaje.xml", xml)
+        warnings = []
+        for suffix in ("fcpxml", "xml"):
+            try:
+                timeline_exchange.write(stage / f"montaje.{suffix}", info, document, marks=marks)
+            except ValueError as error:
+                message = f"Se omitió montaje.{suffix} · {error}"
+                warnings.append(message)
+                if log_cb:
+                    log_cb(message)
         atomic_write_json(stage / "exports.json", {
-            "schema": "editorial-montage-export/1", "format": fmt,
+            "schema": "editorial-montage-export/1", "format": fmt, "warnings": warnings,
             "files": [{"file": filename, "kept_seconds": round(expected, 3),
                        "pieces": [[p["seq_ini"], p["seq_fin"], p["source_ini"], p["source_fin"], p["clip_id"]]
                                   for p in pieces],

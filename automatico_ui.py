@@ -2089,6 +2089,7 @@ class AutomaticWorkspace:
         layers = self.layers.store.visible() if self.layers.store else None
         lane_order = list(self.layers.lane_order)
         frozen = copy.deepcopy(doc)
+        marks = copy.deepcopy(self.editor.reg.marcas) if self.editor.reg else []
         self.progress.set(0)
         self.pipeline_title.configure(text="Exportando el montaje…")
         summary = editorial_montaje.stats(doc)
@@ -2097,7 +2098,7 @@ class AutomaticWorkspace:
         def work():
             with editorial_pipeline._RunLock(master.parent / ".work"):
                 destination = podcast_export.export_montage(
-                    master, frozen, source, output, fmt=fmt, layers=layers, lane_order=lane_order,
+                    master, frozen, source, output, fmt=fmt, layers=layers, lane_order=lane_order, marks=marks,
                     cancel=self.cancel,
                     progress_cb=lambda fraction: self.events.put({"tipo": "overall", "fraction": fraction}),
                     log_cb=lambda message: self.events.put({"tipo": "log", "message": message}))

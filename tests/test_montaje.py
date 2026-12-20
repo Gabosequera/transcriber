@@ -6,6 +6,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import editorial_montaje as montaje
 import editorial_trims as trims
@@ -365,6 +366,15 @@ class MontageExportTests(unittest.TestCase):
             self.assertIn("<fcpxml", (dest / "montaje.fcpxml").read_text(encoding="utf-8"))
             with self.assertRaises(FileExistsError):
                 podcast_export.export_montage(master_path, doc, source, root / "out")
+            with patch("timeline_exchange.fcpxml", side_effect=ValueError("timecode inválido")):
+                marked = podcast_export.export_montage(
+                    master_path, doc, source, root / "out", marks=[{"t": 8.5, "prompt": "Revisar corte"}]
+                )
+            self.assertIn("Revisar corte", (marked / "montaje.xml").read_text())
+            report = editorial_io.read_json(marked / "exports.json")
+            self.assertIn("timecode inválido", report["warnings"][0])
+            self.assertTrue((marked / report["files"][0]["file"]).is_file())
+            self.assertFalse((marked / "montaje.fcpxml").exists())
             empty = montaje.new_document(master["media"]["fingerprint"], 12)
             with self.assertRaisesRegex(ValueError, "clips activos"):
                 podcast_export.export_montage(master_path, empty, source, root / "out2")
