@@ -20,6 +20,7 @@ API:  align_words(audio, words, log_cb=None) -> words con start/end corregidos.
 from __future__ import annotations
 
 import unicodedata
+
 from torch_worker import isolated
 
 _MODEL = _TOK = _ALN = None
@@ -47,6 +48,7 @@ def _load():
     global _MODEL, _TOK, _ALN
     if _MODEL is None:
         import torchaudio
+
         import hardware
         if not hasattr(torchaudio.pipelines, "MMS_FA") or not hasattr(torchaudio.functional, "forced_align"):
             raise RuntimeError("MMS necesita torch/torchaudio 2.8.0; repara la instalación.")
@@ -78,8 +80,8 @@ def align_words(audio, words, *, batch=120, margin=0.5, log_cb=None,
     Las palabras que no se pueden alinear (números, puntuación) se interpolan entre
     vecinas. Si un lote falla, conserva los tiempos originales de ese lote.
     `progress_cb(frac 0..1, eta_seg|None)` se llama por lote."""
-    import time
     import torch
+
     import hardware
 
     # Hilos de CPU y dispositivo salen de la config global (pestaña Ajustes): por defecto
@@ -92,8 +94,18 @@ def align_words(audio, words, *, batch=120, margin=0.5, log_cb=None,
     dev = next(model.parameters()).device
     if log_cb:
         log_cb(f"Alineador MMS en {dev.type.upper()} · usando {torch.get_num_threads()} hilos.")
-    import audiocache
-    wav = audiocache.load(audio, sr=16000)          # caché compartida (evita re-decodificar)
+    from speech_windows import samples
+    with samples(audio) as wav:
+        return _align(wav, words, model, tok, aln, dev, batch, margin, log_cb, progress_cb, cancel)
+
+
+def _align(wav, words, model, tok, aln, dev, batch, margin, log_cb, progress_cb, cancel):
+    import time
+
+    import torch
+
+    import hardware
+
     total = len(wav) / 16000.0
     out: list[dict] = []
     n_words = len(words)

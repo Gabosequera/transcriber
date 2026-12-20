@@ -260,9 +260,14 @@ def transcribe(
             raise
 
         log(f"Transcribiendo {audio.name}…")
-        seg_iter, info = model.transcribe(
-            str(audio), language=lang or None, word_timestamps=True,
-            vad_filter=True, beam_size=5)
+        from speech_windows import transcribe_long
+        streamed = transcribe_long(model, audio, lang, cancel, progress_cb)
+        if streamed is None:
+            seg_iter, info = model.transcribe(
+                str(audio), language=lang or None, word_timestamps=True,
+                vad_filter=True, beam_size=5)
+        else:
+            seg_iter, info = streamed
 
         total = float(getattr(info, "duration", 0.0) or 0.0)
         t0 = time.time()
@@ -282,6 +287,8 @@ def transcribe(
             log(f"[{fmt_cue(seg.start)}] {seg.text.strip()}")
             if progress_cb and total > 0:
                 frac = min(seg.end / total, 1.0)
+                if streamed:
+                    frac = 0.05 + 0.95 * frac
                 el = time.time() - t0
                 eta = (el / frac - el) if frac > 0.02 else None
                 progress_cb(frac, eta)
@@ -290,6 +297,11 @@ def transcribe(
     # intento en el dispositivo elegido; si la GPU se queda sin memoria, cae a CPU solo
     try:
         out = _attempt(dev)
+    except InterruptedError:
+        if cancel is not None and cancel.is_set():
+            log("Cancelado.")
+            return None
+        raise
     except Exception as e:
         if dev == "cuda" and _is_gpu_oom(e):
             log("⚠ La GPU se quedó sin memoria — reintentando en CPU (más lento pero seguro)…")

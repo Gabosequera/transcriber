@@ -107,6 +107,18 @@ filtrar voces que se cuelan y usar una selección del timeline como muestra de u
 **vMix en vivo** propone planos sin transcribir y permite controlar las cámaras tras confirmar.
 Consulta la [guía de micrófonos y vMix](microfonos-y-vmix.md).
 
+## Transcribir pistas largas
+
+En las pistas mono WAV o FLAC a 16 kHz de al menos diez minutos, el detector de
+voz mantiene su estado entre lecturas. Whisper procesa hasta tres minutos de voz
+por lote y devuelve los tiempos de la grabación original. MMS lee solo el tramo
+que alinea. Estas optimizaciones se activan automáticamente en los audios
+normalizados del proyecto. El audio original permanece intacto.
+
+Una transcripción nueva puede variar cerca de un cambio de lote, en especial
+durante un monólogo sin pausas. Revisa los empalmes de oído. Para corregir solo
+la sincronización, mueve la pista sin volver a transcribir.
+
 ## Buscar y seleccionar texto
 
 Después de procesar las voces, pulsa **⌘F** en el timeline o elige **Vista → Buscar en la

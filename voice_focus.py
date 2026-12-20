@@ -22,7 +22,8 @@ from scipy.ndimage import (
     uniform_filter1d,
 )
 
-RATE = 16000
+from speech_windows import RATE, SpeechWindows
+
 HOP = 512
 DT = HOP / RATE
 
@@ -245,28 +246,6 @@ def independent_reply(level, prob, risk, similarity, typical, competing):
     sustained = minimum_filter1d(candidate, 3, mode="constant")
     near_leak = maximum_filter1d(risk, 31) > 0.55
     return candidate & maximum_filter1d(sustained, 3) & near_leak
-
-
-class SpeechWindows:
-    """Bounded, sample-exact views for VAD and random-access speaker enrollment."""
-
-    def __init__(self, key, reader):
-        self.reader = reader
-        if reader.samplerate != RATE or reader.channels != 1 or not len(reader):
-            raise ValueError(f"{key} debe ser audio mono a 16 kHz.")
-
-    def __len__(self):
-        return len(self.reader)
-
-    def __getitem__(self, window):
-        start, end, step = window.indices(len(self))
-        if step != 1:
-            raise ValueError("La muestra debe ser continua.")
-        if end <= start:
-            return np.empty(0, dtype=np.float32)
-        if self.reader.tell() != start:
-            self.reader.seek(start)
-        return self.reader.read(end - start, dtype="float32")
 
 
 def analyze(paths, targets, model, *, samples=None, embeddings=True, protected=None, progress=lambda f: None):
