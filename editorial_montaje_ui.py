@@ -818,6 +818,15 @@ class MontageController:
             clip["edited"] = True
         self.transact("cambiar cámara", lambda: self.save(doc))
 
+    def _menu_action(self, fn, *args):
+        if self.w.sources.loading or self.w.worker and self.w.worker.is_alive():
+            self.w.editor.status("Espera a que termine la operación actual.")
+            return
+        try:
+            fn(*args)
+        except (OSError, ValueError) as error:
+            self.w.editor.status(str(error))
+
     def _track_action(self, track, flag):
         if flag == "target":
             self.target = track
@@ -825,7 +834,9 @@ class MontageController:
             self.w.editor.status("Pista de destino " + track)
             return
         doc = copy.deepcopy(self.ensure_doc())
-        tr = next(t for t in doc["tracks"] if t["track_id"] == track)
+        tr = next((t for t in doc["tracks"] if t["track_id"] == track), None)
+        if tr is None:
+            raise ValueError("La pista ya no existe.")
         tr[flag] = not tr.get(flag)
         self.transact("cambiar pista " + track, lambda: self.save(doc))
 
@@ -897,7 +908,7 @@ class MontageController:
         for flag, label in (("target", "Usar como destino"),
                             ("locked", "Desbloquear" if props.get("locked") else "Bloquear"),
                             ("hidden", "Mostrar" if props.get("hidden") else "Ocultar del programa")):
-            menu.add_command(label=f"{label} · {track}", command=lambda f=flag: self._track_action(track, f))
+            menu.add_command(label=f"{label} · {track}", command=lambda f=flag: self._menu_action(self._track_action, track, f))
         menu.add_separator()
         found = self.hit(track, e.x, g)
         if not found:
@@ -915,13 +926,16 @@ class MontageController:
         cameras = self.w.info.get("videos", [])
         if len(cameras) > 1:
             angles = tk.Menu(menu, tearoff=False)
-            angles.add_command(label="Seguir monitor de Fuente", command=lambda: self.assign_camera(None))
+            angles.add_command(label="Seguir monitor de Fuente", command=lambda: self._menu_action(self.assign_camera, None))
             for i, camera in enumerate(cameras):
                 prefix = "✓ " if clip.get("camera") == i else ""
                 angles.add_command(label=f"{prefix}V{i + 1} · {camera['label']}",
-                                   command=lambda n=i: self.assign_camera(n))
+                                   command=lambda n=i: self._menu_action(self.assign_camera, n))
+            locked = {t["track_id"] for t in self.doc["tracks"] if t.get("locked")}
+            selected = set(self.selection)
+            blocked = any(c["clip_id"] in selected and c["track_id"] in locked for c in self.doc["clips"])
             menu.add_cascade(label="Cámara de la selección", menu=angles,
-                             state="disabled" if props.get("locked") else "normal")
+                             state="disabled" if blocked else "normal")
         for label, action in (("Ver en la fuente", "montage.reveal_source"),
                               ("Editar etiqueta y motivo", "edit.edit"),
                               ("Aceptar", "edit.accept"), ("Activar", "edit.activate"),
@@ -936,8 +950,10 @@ class MontageController:
 
     def edit_dialog(self):
         import customtkinter as ctk
-        from tkinter import messagebox
-        clip = self._selected_clip()
+        clip = copy.deepcopy(self._selected_clip())
+        if any(t.get("locked") and t["track_id"] == clip["track_id"] for t in self.doc["tracks"]):
+            raise ValueError(f"{clip['track_id']} está bloqueada.")
+        store = self.w.layers.store
         win = ctk.CTkToplevel(self.w.f)
         win.title("Editar clip del montaje")
         win.geometry("520x330")
@@ -968,17 +984,19 @@ class MontageController:
 
         def save(_e=None):
             try:
-                new_doc, _ = montaje.update_clip(
-                    self.doc, clip["clip_id"], label=label.get().strip(), reason=reason.get("1.0", "end-1c"),
-                    state=montaje.STATES[state.cget("values").index(state.get())])
-                if new_doc["clips"] != self.doc["clips"]:
+                fields = {"label": label.get().strip(), "reason": reason.get("1.0", "end-1c"),
+                          "state": montaje.STATES[state.cget("values").index(state.get())]}
+                if any(clip.get(key, "") != value for key, value in fields.items()):
+                    if self.w.layers.store is not store or self.w.sources.loading or not self.doc:
+                        raise ValueError("El proyecto cambió. Copia tu texto y pulsa Cancelar.")
+                    if montaje.clip_by_id(self.doc, clip["clip_id"]) != clip:
+                        raise ValueError("El clip cambió. Vuelve a abrirlo para editar la última versión.")
+                    new_doc, _ = montaje.update_clip(self.doc, clip["clip_id"], **fields)
                     self.transact("editar clip", lambda: self.save(new_doc))
                 close()
             except Exception as error:
                 messagebox.showerror("No se guardó", str(error), parent=win)
             return "break"
-        ctk.CTkButton(win, text="Guardar (Ctrl+Enter · Esc)", command=save).pack(pady=8)
-        win.bind("<Escape>", save)
-        win.bind("<Control-Return>", save)
-        win.protocol("WM_DELETE_WINDOW", save)
+        from toolbar_ui import edit_buttons
+        edit_buttons(win, save, close)
         return True

@@ -823,6 +823,10 @@ def run_smoke(args, root):
         assert ed.ejecutar("edit.undo") and montage.doc["clips"][1]["seq_ini"] == 2
         montage._track_action("V1", "locked")
         assert montage.doc["tracks"][0]["locked"]
+        montage.select(["clip-000001"])
+        with mock.patch("customtkinter.CTkToplevel") as form:
+            assert ed.ejecutar("edit.edit")
+            form.assert_not_called()
         assert ed.ejecutar("edit.undo") and not montage.doc["tracks"][0].get("locked")
         montage.clear_selection()
         ed._fit(); app.update(); g = ed._tl_geo()
@@ -1037,10 +1041,29 @@ def run_smoke(args, root):
         assert not workspace.info["sequence"]["tracks"][0]["linked"]
         assert controller.all()[0]["items"][-1]["comment"] == "Marca previa"
         assert controller.store.layers[layer["layer_id"]]["items"][0]["comment"] == "Pedido previo"
+        # A clip in the duplicate will have the same ID. An older dialog must not edit it.
+        import customtkinter as ctk
+
+        import toolbar_ui
+        montage.select([montage.doc["clips"][0]["clip_id"]])
+        before_edit = _copy.deepcopy(montage.doc)
+        with mock.patch("toolbar_ui.edit_buttons", wraps=toolbar_ui.edit_buttons) as buttons:
+            montage.edit_dialog()
+            buttons.call_args.args[1]()
+            assert montage.doc == before_edit
+            montage.edit_dialog()
+            form, submit, discard = buttons.call_args.args
+        clip_label = next(widget for widget in form.winfo_children() if isinstance(widget, ctk.CTkEntry))
+        clip_label.insert("end", "texto de la ventana anterior")
         workspace.projects.choose = lambda: root / "Copia"
         workspace.projects.save_as()
         spin(lambda: not workspace.sources.loading and workspace.projects.current.root.name == "Copia")
         assert workspace.projects.recent()[0].parent == root / "Copia"
+        with mock.patch("editorial_montaje_ui.messagebox.showerror") as warning:
+            submit()
+            warning.assert_called_once()
+        discard()
+        assert montage.doc["clips"] == before_edit["clips"]
         assert ed.t_play == 2.25
         # Simulate a lost manifest on the disposable copy and reopen the latest session.
         backup = workspace.projects.current.recovery

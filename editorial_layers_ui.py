@@ -1806,6 +1806,10 @@ class LayersController:
         guardan y cierran; cerrar con la X también guarda; el foco vuelve al timeline."""
         if not self.selected or not self.selected[1]:
             return
+        if self.window is not None and self.window.winfo_exists():
+            self.window.lift()
+            return
+        store = self.store
         lid, iid, _ = self.selected
         _, item = self.find(lid, iid)
         if not item:
@@ -1841,7 +1845,7 @@ class LayersController:
         state.set(dict(zip(layers.STATES, state.cget("values")))[item["state"]])
         state.pack(pady=8)
         def close():
-            self.window = None
+            self.window = self._dialog_save = None
             try:
                 win.destroy()
             finally:
@@ -1870,15 +1874,17 @@ class LayersController:
                     if [r["order"] for r in updated["ranges"]] != list(range(len(updated["ranges"]))):
                         updated["reorder_reason"] = item.get("reorder_reason") or "Orden indicado por el editor."
                 if updated != item:
+                    if self.store is not store or self.w.sources.loading:
+                        raise ValueError("El proyecto cambió. Copia tu texto y pulsa Cancelar.")
+                    if lid not in self.order_ids() or self.find(lid, iid)[1] != item:
+                        raise ValueError("El elemento cambió. Vuelve a abrirlo para editar la última versión.")
                     self.persist(lid, updated, label="editar pedido")
                 close()
             except Exception as error:
                 messagebox.showerror("No se guardó", str(error), parent=win)
             return "break"
-        ctk.CTkButton(win, text="Guardar (Ctrl+Enter · Esc)", command=save).pack(pady=8)
-        win.bind("<Escape>", save)
-        win.bind("<Control-Return>", save)
-        win.protocol("WM_DELETE_WINDOW", save)
+        from toolbar_ui import edit_buttons
+        edit_buttons(win, save, close)
         self._dialog_save = save
         if focus == "comment":
             target = getattr(comment, "_textbox", comment)

@@ -14,6 +14,21 @@ DELAY_MS = 450
 COLORS = dict(bg="#252d28", border="#637368", text="#eef3ef")
 
 
+def edit_buttons(window, save, cancel):
+    """Shared clip and layer dialogs. Retain the existing Escape shortcut to commit."""
+    aqua = window.tk.call("tk", "windowingsystem") == "aqua"
+    shortcut = "⌘ Intro" if aqua else "Ctrl+Intro"
+    bar = ctk.CTkFrame(window, fg_color="transparent")
+    bar.pack(fill="x", padx=15, pady=8)
+    ctk.CTkButton(bar, text="Cancelar", fg_color="#303b35", command=cancel).pack(side="left")
+    ctk.CTkButton(bar, text=f"Guardar ({shortcut} · Esc)", command=save).pack(side="right")
+    window.bind("<Escape>", save)
+    window.bind("<Control-Return>", save)
+    if aqua:
+        window.bind("<Command-Return>", save)
+    window.protocol("WM_DELETE_WINDOW", save)
+
+
 class Tooltip:
     """Un tooltip por widget: aparece tras `DELAY_MS` con el mouse quieto encima y
     desaparece al salir o al hacer click. `text` puede ser una función (se evalúa
