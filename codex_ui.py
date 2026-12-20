@@ -492,6 +492,14 @@ class Studio:
         previous = self.prefs.get("effort") if model == self.prefs.get("model") else None
         self.effort.set(previous if previous in levels else levels[0])
 
+    def current_master(self):
+        # When a project folder is moved, use the verified active sequence for CEP
+        # while preserving the original master digest used by chats and layers.
+        master = self.store.master
+        if self.w.projects.current:
+            return {**master, "media": {**master["media"], "path": self.w.info["path"]}}
+        return master
+
     def send(self):
         if self.busy:
             self.w.cancel.set()
@@ -531,7 +539,9 @@ class Studio:
             if mode == "Shorts":
                 self.prefs.update(limits=options)
             atomic_write_json(self.pref_path, self.prefs)
-            store, timeline, cuts = self.store, copy.deepcopy(w.layers.all()), copy.deepcopy(w.trims)
+            store = self.store.detached()
+            store.master = self.current_master()
+            timeline, cuts = copy.deepcopy(w.layers.all()), copy.deepcopy(w.trims)
             turn = dict(
                 time=datetime.now().strftime("%d/%m %H:%M"),
                 model=model,
@@ -666,7 +676,7 @@ class Studio:
                 or (self.w.worker and self.w.worker.is_alive())
             ):
                 raise ValueError("Espera a que termine la operación o vuelve a abrir Codex.")
-            mode, master = self.mode.get(), self.store.master
+            mode, master = self.mode.get(), self.current_master()
             opts = self.options()
             if mode == "Podcast":
                 plan = cep.podcast(master, self.w.trims, opts["target_seconds"])

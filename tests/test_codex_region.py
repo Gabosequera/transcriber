@@ -10,20 +10,20 @@ class RegionTests(unittest.TestCase):
     def setUp(self):
         fp = {"size": 12, "hash_muestreado": "h", "inventario_sha256": "i"}
         self.words = [
-            dict(
-                t_ini=i,
-                t_fin=i + 0.4,
-                word_id=str(i),
-                speaker_id="A",
-                text=f"palabra{i}",
-            )
+            {
+                "t_ini": i,
+                "t_fin": i + 0.4,
+                "word_id": str(i),
+                "speaker_id": "A",
+                "text": f"palabra{i}",
+            }
             for i in range(1, 11)
         ]
-        master = dict(
-            media=dict(path="source.wav", duration=12, fingerprint=fp),
-            conversation={"utterances": []},
-            tracks={"A": {"words": self.words}},
-        )
+        master = {
+            "media": {"path": "source.wav", "duration": 12, "fingerprint": fp},
+            "conversation": {"utterances": []},
+            "tracks": {"A": {"words": self.words}},
+        }
         self.store = SimpleNamespace(master=master, layers={})
         self.doc = trims.new_document(fp, 12)
         self.opts = {"region": [3, 8], "target_seconds": 3, "editorial_pass": "Ritmo"}
@@ -37,17 +37,21 @@ class RegionTests(unittest.TestCase):
             self.words,
             [],
             {},
-            {"items": [dict(first=first, last=last, title="Pausa", reason="Ritmo")]},
+            {
+                "items": [
+                    {"first": first, "last": last, "title": "Pausa", "reason": "Ritmo"}
+                ]
+            },
         )
 
     def test_scope_in_both_model_calls_and_original_indices(self):
-        draft = dict(
-            summary="test",
-            items=[dict(first=4, last=4, title="Quitar", reason="Ritmo")],
-        )
+        draft = {
+            "summary": "test",
+            "items": [{"first": 4, "last": 4, "title": "Quitar", "reason": "Ritmo"}],
+        }
         with patch(
             "codex_editor.codex_local.ask",
-            side_effect=[draft, dict(approved=True, note="")],
+            side_effect=[draft, {"approved": True, "note": ""}],
         ) as ask:
             doc, _, _ = edit.interpret(
                 self.store,
@@ -93,7 +97,7 @@ class RegionTests(unittest.TestCase):
         self.words[1]["t_fin"] = 3.2
         with self.assertRaises(ValueError):
             self.apply(3, 4)
-        zones = [dict(state="accepted", ranges=[dict(t_ini=4, t_fin=5)])]
+        zones = [{"state": "accepted", "ranges": [{"t_ini": 4, "t_fin": 5}]}]
         with self.assertRaises(ValueError):
             edit.plan(
                 self.store,
@@ -103,7 +107,29 @@ class RegionTests(unittest.TestCase):
                 self.words,
                 zones,
                 {},
-                {"items": [dict(first=4, last=4, title="Pausa", reason="No")]},
+                {"items": [{"first": 4, "last": 4, "title": "Pausa", "reason": "No"}]},
+            )
+
+    def test_nested_short_reaction_cannot_split_longer_speaker(self):
+        self.words[1]["t_fin"] = 5.3
+        index = edit.cep.WordIndex(self.words)
+        self.assertTrue(index.crosses(3.9))
+        self.assertFalse(index.crosses(5.4))
+        span = edit.span(self.words, {"first": 3, "last": 3}, index)
+        self.assertEqual(span, {"t_ini": 2, "t_fin": 5.4})
+        self.assertEqual(index.inside(3, 5.2), self.words[2:4])
+        with self.assertRaises(ValueError):
+            self.apply(3, 3)
+
+    def test_premiere_context_excludes_active_and_overlapping_cuts(self):
+        trims.add_cut(self.doc, 2.2, 4)
+        trims.add_cut(self.doc, 3, 5)
+        trims.add_cut(self.doc, 6, 7, enabled=False)
+        plan = edit.cep.podcast(self.store.master, self.doc, 5)
+        self.assertEqual(len(plan["cuts"]), 2)
+        for cut in plan["cuts"]:
+            self.assertTrue(
+                cut["junction_note"].startswith("palabra1 → palabra5 palabra6")
             )
 
     def test_pause_keeps_both_words_and_rejects_overlap(self):

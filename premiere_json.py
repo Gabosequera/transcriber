@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from bisect import bisect_left
 from pathlib import Path
 
 from editorial_io import digest_json, finite_time
@@ -56,6 +57,36 @@ def _check(a, b, duration):
         raise ValueError("Rango fuera de la fuente.")
 
 
+class WordIndex:
+    """Look up words and simultaneous speech in temporal order, without full scans per cut."""
+
+    def __init__(self, source):
+        self.rows = source
+        self.starts = [w["t_ini"] for w in source]
+        self.groups = []
+        current = None
+        for row in source:
+            if current is None or row["t_ini"] >= current[1]:
+                current = [row["t_ini"], row["t_fin"]]
+            else:
+                current[1] = max(current[1], row["t_fin"])
+            self.groups.append(current)
+
+    def inside(self, a, b):
+        lo = bisect_left(self.starts, a)
+        hi = bisect_left(self.starts, b)
+        return [w for w in self.rows[lo:hi] if w["t_fin"] <= b]
+
+    def crosses(self, t):
+        i = bisect_left(self.starts, t)
+        return i > 0 and self.groups[i - 1][1] > t
+
+    def borders(self, a, b):
+        left = bisect_left(self.starts, a)
+        right = bisect_left(self.starts, b)
+        return self.rows[max(0, left - 10):left], self.rows[right:right + 10]
+
+
 def inside(source, a, b):
     return [w for w in source if a <= w["t_ini"] and w["t_fin"] <= b]
 
@@ -78,15 +109,22 @@ def podcast(master, document, target, *, allow_empty=False):
         raise ValueError("No hay recortes activos para Premiere.")
     if len(active) > 1000:
         raise ValueError("El panel de Premiere admite hasta 1000 recortes.")
-    source = words(master)
-    kept = [w for w in source if not any(a < w["t_fin"] and b > w["t_ini"] for a, b in spans)]
+    source = WordIndex(words(master))
+    starts = [a for a, _ in spans]
+
+    def removed(w):
+        i = bisect_left(starts, w["t_fin"])
+        return i > 0 and spans[i - 1][1] > w["t_ini"]
+
+    kept = WordIndex([w for w in source.rows if not removed(w)])
     cuts = []
     for c in active:
         a, b = c["t_ini"], c["t_fin"]
         _check(a, b, total)
-        rows = inside(source, a, b)
-        left = _phrase([w for w in kept if w["t_fin"] <= a][-10:]) or "Inicio"
-        right = _phrase([w for w in kept if w["t_ini"] >= b][:10]) or "Final"
+        rows = source.inside(a, b)
+        left_rows, right_rows = kept.borders(a, b)
+        left = _phrase(left_rows) or "Inicio"
+        right = _phrase(right_rows) or "Final"
         cuts.append(
             dict(
                 id=c["cut_id"],
@@ -172,7 +210,7 @@ def shorts(master, layer, limits, *, allow_empty=False):
     if not (0 < lo <= hi and math.isfinite(hi) and type(count) is int and 1 <= count <= 100):
         raise ValueError("Comprueba la cantidad de shorts y sus duraciones.")
     clips, seen = [], set()
-    source = words(master)
+    source = WordIndex(words(master))
     for item in layer["items"]:
         if item["state"] == "disabled":
             continue
@@ -189,9 +227,9 @@ def shorts(master, layer, limits, *, allow_empty=False):
             prev = b
         for r in ordered(item):
             a, b = r["t_ini"], r["t_fin"]
-            if any(w["t_ini"] < x < w["t_fin"] for w in source for x in (a, b)):
+            if source.crosses(a) or source.crosses(b):
                 raise ValueError(f"Un borde de «{title}» corta una palabra. Ajusta el tramo.")
-            rows = inside(source, a, b)
+            rows = source.inside(a, b)
             if not rows:
                 raise ValueError(f"Un tramo de «{title}» no contiene palabras.")
             part = dict(

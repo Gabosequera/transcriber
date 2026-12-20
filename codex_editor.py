@@ -194,21 +194,13 @@ Transcripción en orden temporal. [segundos hablante] índice:palabra
     return prompt, source, zones, prior
 
 
-def span(source, item):
+def span(source, item, index=None):
     first, last = item["first"], item["last"]
     if type(first) is not int or type(last) is not int or not 1 <= first <= last <= len(source):
         raise ValueError("Índices de palabras fuera de la transcripción.")
-    a = source[first - 1]["t_ini"]
-    b = max(w["t_fin"] for w in source[first - 1 : last])
-    # Nunca partir una palabra de otra voz al ajustar el intercambio.
-    for w in reversed(source[: first - 1]):
-        if w["t_fin"] > a:
-            a = w["t_ini"]
-    for w in source[last:]:
-        if w["t_ini"] >= b:
-            break
-        b = max(b, w["t_fin"])
-    return dict(t_ini=a, t_fin=b)
+    # A longer word in another voice may contain both endpoints.
+    index = index or cep.WordIndex(source)
+    return {"t_ini": index.groups[first - 1][0], "t_fin": index.groups[last - 1][1]}
 
 
 def overlaps(r, t):
@@ -218,6 +210,7 @@ def overlaps(r, t):
 def plan(store, cuts, mode, options, source, zones, prior, result):
     master = store.master
     items = result["items"]
+    index = cep.WordIndex(source)
     if len(items) > 1000:
         raise ValueError("Demasiados elementos.")
     for item in items:
@@ -230,7 +223,7 @@ def plan(store, cuts, mode, options, source, zones, prior, result):
         doc["cuts"] = [c for c in doc["cuts"] if preserve(c, options)]
         protected = [r for z in zones if z["state"] == "accepted" for r in z["ranges"]]
         for item in items:
-            r = span(source, item)
+            r = span(source, item, index)
             if not contains(region, r):
                 raise ValueError("La propuesta sale de la selección o interrumpe una voz en el límite.")
             if name == "Silencios":
@@ -239,7 +232,7 @@ def plan(store, cuts, mode, options, source, zones, prior, result):
                     raise ValueError("Indica dos palabras consecutivas alrededor de la pausa.")
                 a, b = source[first - 1]["t_fin"] + 0.16, source[last - 1]["t_ini"] - 0.12
                 r = {"t_ini": round(a, 3), "t_fin": round(b, 3)}
-                if b - a < 0.2 or any(overlaps(r, w) for w in source):
+                if b - a < 0.2 or index.crosses(r["t_ini"]) or index.crosses(r["t_fin"]):
                     raise ValueError("La pausa es demasiado corta o contiene habla simultánea.")
             expand = not region and name in ("General", "Duración")
             if expand and item["first"] == 1 and not any(x["t_ini"] < r["t_ini"] for x in protected + doc["cuts"]):
@@ -292,10 +285,10 @@ def plan(store, cuts, mode, options, source, zones, prior, result):
             if zid in fixed_ids:
                 continue
             seen.add(zid)
-            entry.update(zone_id=zid, ranges=[span(source, item)])
+            entry.update(zone_id=zid, ranges=[span(source, item, index)])
         else:
             parts = [
-                dict(span(source, part), order=i, role=part["role"])
+                dict(span(source, part, index), order=i, role=part["role"])
                 for i, part in enumerate(item["segments"])
             ]
             if any(
@@ -333,13 +326,14 @@ def projection(mode, doc, source, region=None):
         programs = [cep.ordered(i) for i in doc["items"] if i["state"] != "disabled"]
     if region:
         source = cep.inside(source, *region)
+    index = cep.WordIndex(source)
     output = []
     for parts in programs:
         rows = []
         for r in parts:
             a, b = r["t_ini"], r["t_fin"]
             turns = []
-            for w in cep.inside(source, a, b):
+            for w in index.inside(a, b):
                 voice = w.get("speaker_id") or w.get("track_id")
                 if not turns or turns[-1][0] != voice:
                     turns.append([voice, ""])
