@@ -9,6 +9,7 @@ import copy
 import sys
 import tkinter as tk
 from pathlib import Path
+from tkinter import messagebox
 
 import editorial_montaje as montaje
 import editorial_nav
@@ -405,11 +406,14 @@ class MontageController:
             if hit:
                 clip, _ = hit
                 self.select([clip["clip_id"]])
-                self._split_at(clip, t)
+                try:
+                    self._split_at(clip, t)
+                except (OSError, ValueError) as error:
+                    editor.status(str(error))
                 return True
             return False                        # vacío con Corte: scrub
         if not hit and shift:
-            self.drag = dict(kind="box", t0=t, x0=e.x, y0=e.y)
+            self.drag = {"kind": "box", "t0": t, "x0": e.x, "y0": e.y}
             return True
         if not hit:
             self.clear_selection()
@@ -556,6 +560,32 @@ class MontageController:
         self.transact("añadir clip", lambda: self.save(new_doc))
         self.select([clip["clip_id"]])
         return clip
+
+    def build_from_cuts(self):
+        w = self.w
+        if not w.projects.ready():
+            return
+        try:
+            if not w.trims:
+                raise ValueError("Activa al menos un recorte en Fuente.")
+            doc = montaje.from_cuts(self.ensure_doc(), w.trims)
+            if self.has_clips() and not messagebox.askyesno(
+                "Crear montaje", "Se reemplazarán todos los clips del montaje actual. "
+                "Puedes deshacer el cambio. ¿Continuar?", parent=w.f.winfo_toplevel(),
+            ):
+                return
+            if not w.projects.flush():
+                return
+            self.transact("crear desde recortes", lambda: self.save(doc))
+        except (OSError, ValueError) as error:
+            w.editor.status(str(error))
+            return
+        self.target = "V1"
+        w.set_mode("montage")
+        w.editor.loop = None
+        w.editor._fit()
+        w.editor._set_playhead(0.0)
+        w.editor.status(f"Montaje creado con {len(doc['clips'])} clips. Los recortes de Fuente se conservan.")
 
     def add_selection(self):
         """Ctrl+Shift+A (plan §7.2): el item de capa seleccionado en modo Fuente (todos

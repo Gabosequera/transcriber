@@ -114,6 +114,7 @@ def install_menus(app, w):
     command(tracks, "Crear copia sincronizada…", sync)
     command(tracks, "Micrófonos…", w.mics.launcher.invoke)
     command(tracks, "Organizar carriles…", w.layers.manage)
+    command(tracks, "Crear montaje con recortes activos…", w.montage.build_from_cuts)
     command(tracks, "vMix en vivo…", w.mics.open_live)
     view = submenu("Vista")
     for label, action in [

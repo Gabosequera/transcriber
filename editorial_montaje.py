@@ -27,7 +27,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from editorial_io import atomic_write_json, digest_json, finite_time, read_json
-from editorial_trims import IDENTITY_KEYS, identity, same_identity
+from editorial_trims import enabled_intervals, identity, kept_segments, same_identity
 
 SCHEMA = "editorial-montaje/1"
 CLIP_ID = re.compile(r"clip-\d{6,}\Z")
@@ -409,6 +409,33 @@ def _new_clip(document: dict, source_ini: float, source_fin: float, seq_ini: flo
     clip.update(extra)
     document["next_id"] = int(document["next_id"]) + 1
     return clip
+
+
+def from_cuts(document: dict, trims: dict) -> dict:
+    """Convierte los tramos conservados en clips independientes sin alterar Fuente."""
+    length = document["duration_source"]
+    if not same_identity(document["media"], trims["media"]) or abs(trims["duration"] - length) > EPS:
+        raise ValueError("Los recortes pertenecen a otra fuente.")
+    intervals = enabled_intervals(trims)
+    if not intervals:
+        raise ValueError("Activa al menos un recorte en Fuente.")
+    segments = kept_segments(intervals, 0, length, min_keep=0)
+    if not segments:
+        raise ValueError("Los recortes eliminan toda la fuente.")
+    if any(b - a < MIN_CLIP_SECONDS - 1e-9 for a, b in segments):
+        raise ValueError("Queda un tramo de menos de un fotograma. Ajusta los recortes en Fuente.")
+    doc = _clone(document)
+    doc["clips"] = []
+    doc["analysis"] = {"request_id": None, "pass": 0}
+    if any(t.get("hidden") and t["track_id"] == "V1" for t in doc["tracks"]):
+        raise ValueError("Activa V1 en Montaje antes de crear los clips.")
+    cursor = 0.0
+    for a, b in segments:
+        clip = _new_clip(doc, a, b, cursor, track="V1", origin="user", state="accepted", edited=True)
+        doc["clips"].append(clip)
+        cursor = seq_fin(clip)
+    check_locks(document, doc)
+    return validate_document(ensure_spare_track(doc))
 
 
 def _check_track_free(document: dict, clip: dict, *, exclude: str | None = None):
@@ -898,8 +925,9 @@ def prepare(root, master, snapshot, document, *, target_seconds=DEFAULT_TARGET_S
     """Escribe el pedido de la Tarea 5. `snapshot` es la foto de capas ya escrita
     (`layers.json`), `document` el montaje actual (o None)."""
     import uuid
-    from editorial_io import atomic_write_json, atomic_write_text
+
     import editorial_chunks
+    from editorial_io import atomic_write_json, atomic_write_text
     root = Path(root)
     views = root / "views"
     passes = int((document or {}).get("analysis", {}).get("pass") or 0) if document else 0
@@ -1157,6 +1185,7 @@ def to_fcpxml(document: dict, media_path, fps: float, *, name: str = "Montaje") 
     """FCPXML 1.9 mínimo: un asset (el video fuente) y una secuencia con un asset-clip
     por tramo aplanado, en orden. Resolve lo importa como timeline editable."""
     from xml.sax.saxutils import escape as xml_escape
+
     import media_sequence
     import timeline_exchange
     if media_sequence.is_sequence(media_path):

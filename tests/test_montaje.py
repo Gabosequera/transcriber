@@ -8,6 +8,7 @@ import unittest
 from pathlib import Path
 
 import editorial_montaje as montaje
+import editorial_trims as trims
 
 FP = {"size": 10, "hash_muestreado": "m", "inventario_sha256": "i"}
 
@@ -24,6 +25,36 @@ def spans(doc, key="seq"):
 
 
 class ModelTests(unittest.TestCase):
+    def test_clips_from_active_cuts_are_independent_and_consecutive(self):
+        doc = doc_with((1, 3))
+        cuts = trims.new_document(FP, 100)
+        trims.add_cut(cuts, 2, 10, origin="ai")
+        trims.add_cut(cuts, 5, 12, origin="user")
+        trims.add_cut(cuts, 17, 19, origin="ai", enabled=False)
+        trims.add_cut(cuts, 98, 100, origin="user")
+        result = montaje.from_cuts(doc, cuts)
+        self.assertEqual(spans(result), [(0, 2), (2, 88)])
+        self.assertEqual(spans(result, "source"), [(0, 2), (12, 98)])
+        self.assertEqual(spans(doc, "source"), [(1, 3)])
+        self.assertEqual(result["clips"][0]["clip_id"], "clip-000002")
+        self.assertEqual(len(cuts["cuts"]), 4)
+        doc["tracks"][0]["locked"] = True
+        with self.assertRaisesRegex(ValueError, "bloqueada"):
+            montaje.from_cuts(doc, cuts)
+
+    def test_invalid_cuts_never_replace_the_montage(self):
+        doc = doc_with((1, 3))
+        cuts = trims.new_document(FP, 100)
+        with self.assertRaises(ValueError):
+            montaje.from_cuts(doc, cuts)
+        trims.add_cut(cuts, 0, 99.98, origin="user")
+        with self.assertRaisesRegex(ValueError, "fotograma"):
+            montaje.from_cuts(doc, cuts)
+        cuts["cuts"][0]["t_fin"] = 100
+        with self.assertRaisesRegex(ValueError, "toda"):
+            montaje.from_cuts(doc, cuts)
+        self.assertEqual(spans(doc, "source"), [(1, 3)])
+
     def test_ripple_edges_keep_source_clock_and_other_tracks(self):
         doc = doc_with((10, 15), (40, 45))
         doc, _ = montaje.add_clip(doc, 50, 53, track="V2", at=7)
