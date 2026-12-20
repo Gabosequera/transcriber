@@ -21,7 +21,7 @@ import hardware
 import podcast_export
 import medios
 from editorial_io import format_time, parse_time, read_json
-from editor_medios import EditorMedios, LANE_H
+from editor_medios import EditorMedios
 
 
 BG = "#121418"
@@ -1060,9 +1060,9 @@ class AutomaticWorkspace:
             self.mics.enabled.add(track["idx"])
         if index < 2 or self.mics.new_sync:
             selected.select()
-        selected.grid(row=0, column=3, padx=(3, 0), pady=(LANE_H // 2 - 13, 0))
+        selected.grid(row=0, column=3, padx=(3, 0), pady=(self.editor.lane_height // 2 - 13, 0))
         name=ctk.CTkFrame(row,fg_color="transparent")
-        name.grid(row=0,column=0,padx=(0,3),pady=(LANE_H//2-13,0))
+        name.grid(row=0,column=0,padx=(0,3),pady=(self.editor.lane_height//2-13,0))
         ctk.CTkLabel(name,text=f"A{index+1}",text_color="#7edaba",width=25,height=26,
                      font=ctk.CTkFont(size=11,weight="bold")).pack(side="left")
         label = ctk.CTkEntry(name, width=85, height=26,fg_color="#282f38",border_width=0,

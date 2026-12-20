@@ -241,8 +241,9 @@ class EditorMedios:
         self.f_ctl = ctk.CTkFrame(tlf, fg_color="transparent", width=ancho_ctl)
         self.f_ctl.grid(row=0, column=0, sticky="ns", padx=(8, 4), pady=6)
         self.f_ctl.grid_propagate(False)
+        self.lane_height = LANE_H
         self._ancho_ctl = ancho_ctl
-        self.tl = tk.Canvas(tlf, height=RULER_H + self._marks_height + LANE_H, bg="#121212",
+        self.tl = tk.Canvas(tlf, height=RULER_H + self._marks_height + self.lane_height, bg="#121212",
                             highlightthickness=0)
         self.tl.grid(row=0, column=1, sticky="nsew", padx=(0, 8), pady=6)
         self.tl.bind("<Button-1>", self._tl_press)
@@ -1193,9 +1194,9 @@ class EditorMedios:
                 self._drag_extra = (hit[0]["gesto"], hit[1])
                 return
         if self.clip_timing and e.y >= self._y0_pistas():
-            index = int((e.y-self._y0_pistas()) // LANE_H)
+            index = int((e.y-self._y0_pistas()) // self.lane_height)
             if self.clip_timing.press("audio", index, e, g):
-                self._drag_extra = (self.clip_timing.gesture, self._y0_pistas()+index*LANE_H)
+                self._drag_extra = (self.clip_timing.gesture, self._y0_pistas()+index*self.lane_height)
                 return
         self._scrub(e, g)
 
@@ -1544,7 +1545,21 @@ class EditorMedios:
 
     def _alto_total(self) -> int:
         n = max(len(self.info["pistas"]), 1) if self.info else 1
-        return self._y0_pistas() + LANE_H * n
+        return self._y0_pistas() + self.lane_height * n
+
+    def set_lane_height(self, height):
+        if height not in (36, 46, 68, 92) or self.lane_height == height:
+            return
+        self.lane_height = height
+        self._wave_keys.clear()
+        self._wave_view_cache.clear()
+        for controls in self._pista_ui:
+            row = controls["fila"]
+            row.configure(height=height)
+            for widget in row.winfo_children():
+                if widget.winfo_manager() == "grid":
+                    widget.grid_configure(pady=(height // 2 - 13, 0))
+        self.refrescar_layout()
 
     def _resize_tracks(self, event=None):
         viewport = self.timeline_view
@@ -1623,27 +1638,27 @@ class EditorMedios:
         # ---- carriles de pistas: imagen blitteada por carril ----
         y_pistas = self._y0_pistas()
         for fila, pista in enumerate(self.info["pistas"]):
-            y0 = y_pistas + fila * LANE_H
+            y0 = y_pistas + fila * self.lane_height
             img = self._wave_img(fila, pista, int(ancho))
             if img is not None:
                 tl.create_image(x0, y0, image=img, anchor="nw")
             else:
-                tl.create_rectangle(x0, y0 + 2, x0 + ancho, y0 + LANE_H - 2,
+                tl.create_rectangle(x0, y0 + 2, x0 + ancho, y0 + self.lane_height - 2,
                                     fill="#181818", outline="#242424")
                 frac = self._env_prog.get(pista["idx"])
-                tl.create_text(x0 + 8, y0 + LANE_H / 2,
+                tl.create_text(x0 + 8, y0 + self.lane_height / 2,
                                text=f"cargando… {frac:.0%}" if frac else "esperando…",
                                anchor="w", fill="#555", font=("TkDefaultFont", 9))
                 if frac:                       # barra de progreso sutil en el carril
-                    tl.create_rectangle(x0, y0 + LANE_H - 4, x0 + ancho * frac,
-                                        y0 + LANE_H - 2, fill="#2e6b45", outline="")
+                    tl.create_rectangle(x0, y0 + self.lane_height - 4, x0 + ancho * frac,
+                                        y0 + self.lane_height - 2, fill="#2e6b45", outline="")
             if self.clip_timing and self.mapa_tiempo is None:
                 offset,scale,length = self._audio_clock(fila)
                 start,end = max(x0,self._t2x(offset,g)),min(x0+ancho,self._t2x(offset+length*scale,g))
                 if end > start:
                     moving = ("audio",fila) in self.clip_timing.preview
                     color = "#f3c477" if moving else "#33745d"
-                    tl.create_rectangle(start,y0+1,end,y0+LANE_H-2,outline=color,width=2 if moving else 1)
+                    tl.create_rectangle(start,y0+1,end,y0+self.lane_height-2,outline=color,width=2 if moving else 1)
                     if (offset>0 or moving) and end-start>78:
                         tl.create_rectangle(start+1,y0+2,start+77,y0+16,fill="#16342d",outline="")
                         tl.create_text(start+5,y0+9,anchor="w",text=f"{offset:.3f} s",fill="#bbf1df",
@@ -1698,7 +1713,7 @@ class EditorMedios:
             self._wave_imgs[fila]=self._wave_view_cache[clave]
             return self._wave_imgs[fila]
         from PIL import Image, ImageDraw, ImageTk
-        alto = LANE_H
+        alto = self.lane_height
         img = Image.new("RGB", (max(ancho, 1), alto), "#181818")
         dr = ImageDraw.Draw(img)
         mid = alto / 2
@@ -2204,17 +2219,17 @@ class EditorMedios:
         self._esp.grid(row=0, column=0)
         self._esp.grid_propagate(False)
         for i, pista in enumerate((self.info or {}).get("pistas", [])):
-            fila = ctk.CTkFrame(self.f_ctl, fg_color="transparent", height=LANE_H,
+            fila = ctk.CTkFrame(self.f_ctl, fg_color="transparent", height=self.lane_height,
                                 width=self._ancho_ctl - 4)
             fila.grid(row=i + 1, column=0, sticky="w")
             fila.grid_propagate(False)
             w: dict = {"fila": fila}
             w["mute"] = ctk.CTkButton(fila, text="M", width=28, height=26, fg_color="gray25",
                                       command=lambda i=i: self._toggle(i, "mute"))
-            w["mute"].grid(row=0, column=1, padx=2, pady=(LANE_H // 2 - 13, 0))
+            w["mute"].grid(row=0, column=1, padx=2, pady=(self.lane_height // 2 - 13, 0))
             w["solo"] = ctk.CTkButton(fila, text="S", width=28, height=26, fg_color="gray25",
                                       command=lambda i=i: self._toggle(i, "solo"))
-            w["solo"].grid(row=0, column=2, padx=2, pady=(LANE_H // 2 - 13, 0))
+            w["solo"].grid(row=0, column=2, padx=2, pady=(self.lane_height // 2 - 13, 0))
             w["_mute"], w["_solo"] = False, False
             # widgets extra del dueño (columna 0 = nombre, 3+ = rol, etc.)
             if self.controles_pista_extra:

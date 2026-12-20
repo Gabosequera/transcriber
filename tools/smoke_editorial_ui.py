@@ -966,6 +966,12 @@ def run_smoke(args, root):
         path = workspace.projects.current.file
         workspace.track_widgets[1]["selected"].deselect()
         ed._toggle(1, "mute")
+        ed.set_lane_height(68)
+        workspace.sources.toggle(0, "locked")
+        workspace.sources.toggle(0, "linked")
+        workspace.sources.close()
+        assert not workspace.timing.press("video", 0, audio_event(1), geometry)
+        assert ed._pista_ui[0]["_mute"] is False and ed._pista_ui[1]["_mute"] is True
         ed.view = [1.0, 4.0]
         ed._set_playhead(2.25)
         ed._set_loop(1.25, 3.0)
@@ -976,6 +982,9 @@ def run_smoke(args, root):
         assert ed.view == [1.0, 4.0] and ed.t_play == 2.25 and ed.loop == (1.25,3.0)
         assert not workspace.track_widgets[1]["selected"].get() and ed._pista_ui[1]["_mute"]
         assert workspace.info["sequence"]["camera"] == 1
+        assert ed.lane_height == 68
+        assert workspace.info["sequence"]["tracks"][0]["locked"]
+        assert not workspace.info["sequence"]["tracks"][0]["linked"]
         assert controller.all()[0]["items"][-1]["comment"] == "Marca previa"
         assert controller.store.layers[layer["layer_id"]]["items"][0]["comment"] == "Pedido previo"
         workspace.projects.choose = lambda: root / "Copia"

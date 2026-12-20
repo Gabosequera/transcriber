@@ -17,7 +17,6 @@ from editorial_io import atomic_write_json
 
 AUDIO = "*.wav *.flac *.aif *.aiff *.m4a *.mp3 *.ogg *.opus *.mka *.aac *.caf *.wma"
 VIDEO = "*.mp4 *.mov *.mkv *.mxf *.webm *.avi *.m4v *.mts *.m2ts"
-LANE = 32
 
 
 class Sources:
@@ -540,14 +539,18 @@ class Sources:
             return [{"path": info["path"], "label": Path(info["path"]).stem, "duration": info["duracion"]}]
         return []
 
+    @property
+    def lane_height(self):
+        return max(28, self.w.editor.lane_height - 14)
+
     def empty_lanes(self, kind):
         def draw(canvas, g, y):
             canvas.create_rectangle(
-                g[0] + 1, y + 2, sum(g) - 1, y + LANE - 2, fill="#181f26", outline="#455263", dash=(4, 4)
+                g[0] + 1, y + 2, sum(g) - 1, y + self.lane_height - 2, fill="#181f26", outline="#455263", dash=(4, 4)
             )
             canvas.create_text(
                 g[0] + 9,
-                y + LANE / 2,
+                y + self.lane_height / 2,
                 anchor="w",
                 fill="#afbac7",
                 font=("TkDefaultFont", 11),
@@ -560,7 +563,7 @@ class Sources:
             return True
 
         return [
-            {"nombre": f"empty-{kind}-{i}", "empty": kind, "alto": LANE, "dibujar": draw, "gesto": fill}
+            {"nombre": f"empty-{kind}-{i}", "empty": kind, "alto": self.lane_height, "dibujar": draw, "gesto": fill}
             for i in range(self.empty.count(kind))
         ]
 
@@ -568,7 +571,7 @@ class Sources:
         cameras = [
             {
                 "nombre": f"camera-{i}",
-                "alto": LANE,
+                "alto": self.lane_height,
                 "dibujar": lambda canvas, g, y, i=i, v=v: self.draw(canvas, g, y, i, v),
                 "gesto": lambda phase, e, g, y, i=i: self.choose(phase, i, e, g, y),
             }
@@ -591,14 +594,14 @@ class Sources:
         offset = self.w.timing.position("video", i, v.get("offset", 0.0))
         start = max(left, ed._t2x(offset, g))
         end = min(left + width, ed._t2x(offset + v["duration"], g))
-        canvas.create_rectangle(left, y, left + width, y + LANE, fill="#161a20", outline="#282e35")
+        canvas.create_rectangle(left, y, left + width, y + self.lane_height, fill="#161a20", outline="#282e35")
         if end <= start:
             return
         canvas.create_rectangle(
             start + 1,
             y + 2,
             end,
-            y + LANE - 2,
+            y + self.lane_height - 2,
             fill="#264b76" if selected else "#263446",
             outline="#f3c477"
             if ("video", i) in self.w.timing.preview
@@ -612,7 +615,7 @@ class Sources:
         if end - start > 40:
             canvas.create_text(
                 start + 8,
-                y + LANE / 2,
+                y + self.lane_height / 2,
                 anchor="w",
                 text=label[: max(3, int((end - start - 14) / 7))],
                 fill="#e2edff" if selected else "#aabdd3",
@@ -630,8 +633,8 @@ class Sources:
             return
         win = self.dialog = ctk.CTkToplevel(self.w.f, fg_color="#16191e")
         win.title("Pistas de la secuencia")
-        win.geometry("742x450")
-        win.minsize(715, 340)
+        win.geometry("900x460")
+        win.minsize(860, 340)
         win.protocol("WM_DELETE_WINDOW", self.close)
         bar = ctk.CTkFrame(win, fg_color="transparent")
         bar.pack(fill="x", padx=15, pady=14)
@@ -678,6 +681,16 @@ class Sources:
                 )
                 position.pack(side="left", padx=(0, 6))
                 toolbar_ui.Tooltip(position, "Ajustar el inicio de esta pista en segundos.")
+                if self.w.info.get("sequence"):
+                    locked = r.get("locked")
+                    ctk.CTkButton(line, text="Desbloquear" if locked else "Bloquear", width=88,
+                                  height=24, fg_color="#694338" if locked else "#39414c",
+                                  command=lambda n=i: self.toggle(n, "locked")).pack(side="left", padx=3)
+                    if kind == "video" and any(a["kind"] == "audio" and a["path"] == r["path"] for a in rows):
+                        linked = r.get("linked", True)
+                        ctk.CTkButton(line, text="Desvincular" if linked else "Vincular", width=88,
+                                      height=24, fg_color="#39414c",
+                                      command=lambda n=i: self.toggle(n, "linked")).pack(side="left", padx=3)
                 if kind == "video":
                     on = pos == self.w.info.get("sequence", {}).get("camera", 0)
                     ctk.CTkButton(
@@ -691,6 +704,7 @@ class Sources:
                 for text, other in [("Quitar", None), ("↓", pos + 1), ("↑", pos - 1)]:
                     valid = len(rows) > 1 if other is None else 0 <= other < len(indices)
                     j = indices[other] if valid and other is not None else None
+                    valid = valid and not r.get("locked") and (j is None or not rows[j].get("locked"))
                     ctk.CTkButton(
                         line,
                         text=text,
@@ -725,8 +739,41 @@ class Sources:
         ctk.CTkButton(foot, text="Listo", width=90, command=self.close).pack(side="right")
         win.after(120, win.lift)
 
+    def toggle(self, index, flag):
+        w = self.w
+        if not w.projects.ready() or not w.info or "sequence" not in w.info:
+            return
+        rows = self.snapshot()
+        row = rows[index]
+        if flag == "linked":
+            value = not row.get("linked", True)
+            for child in rows:
+                if child["path"] == row["path"]:
+                    child["linked"] = value
+        else:
+            row["locked"] = not row.get("locked")
+        before = w.info["sequence"]
+        doc = dict(before, tracks=rows)
+        w.info["sequence"] = doc
+        try:
+            if w.projects.current:
+                if not w.projects.flush():
+                    w.info["sequence"] = before
+                    return
+            else:
+                atomic_write_json(w.info["path"], doc)
+        except OSError as exc:
+            w.info["sequence"] = before
+            w.editor.status(str(exc))
+            return
+        self.close()
+        self.manage()
+
     def change(self, i, j):
         rows = self.snapshot()
+        if rows[i].get("locked") or j is not None and rows[j].get("locked"):
+            self.w.editor.status("Desbloquea la pista antes de modificarla.")
+            return
         if j is None:
             rows.pop(i)
         else:

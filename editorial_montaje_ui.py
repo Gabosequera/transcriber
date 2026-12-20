@@ -14,7 +14,6 @@ import editorial_montaje as montaje
 import editorial_nav
 from editorial_io import format_time
 
-LANE_H = 34
 TOPICS_H = 16
 COL_ORIGIN = {"ai": "#9471bd", "user": "#c58e43"}
 EDGE_PX = 8
@@ -155,6 +154,10 @@ class MontageController:
                           "hacia arriba para crear una pista" if mode == "montage" else "Modo Fuente")
 
     # ---- carriles ----
+    @property
+    def lane_height(self):
+        return max(30, self.w.editor.lane_height - 12)
+
     def lanes(self):
         if self.mode != "montage":
             return []
@@ -162,7 +165,7 @@ class MontageController:
         tracks = montaje.track_ids(doc) if doc else ["V1"]
         out = []
         for tid in reversed(tracks):            # la más alta arriba
-            out.append(dict(nombre=LANE_PREFIX + tid, alto=LANE_H,
+            out.append(dict(nombre=LANE_PREFIX + tid, alto=self.lane_height,
                             dibujar=lambda c, g, y, t=tid: self.draw(t, c, g, y),
                             gesto=lambda phase, e, g, y, t=tid: self.gesture(t, phase, e, g, y)))
         out.append(dict(nombre=TOPICS_LANE, alto=TOPICS_H, dibujar=self.draw_topics))
@@ -175,7 +178,7 @@ class MontageController:
         editor = self.w.editor
         start, span = editor.view
         self._lane_y[track] = y
-        canvas.create_rectangle(g[0], y, sum(g), y + LANE_H, fill="#171c1a", outline="#343c37")
+        canvas.create_rectangle(g[0], y, sum(g), y + self.lane_height, fill="#171c1a", outline="#343c37")
         props = next((tr for tr in (self.doc or {}).get("tracks", []) if tr["track_id"] == track), {})
         flags = ("▸ " if self.target == track else "") + track
         if props.get("locked"):
@@ -184,7 +187,7 @@ class MontageController:
             flags += " · oculta"
         clips = self._clips_of(track)
         if not clips:
-            canvas.create_text(g[0] + 40, y + LANE_H / 2, anchor="w", fill="#4d5751",
+            canvas.create_text(g[0] + 40, y + self.lane_height / 2, anchor="w", fill="#4d5751",
                                text="pista vacía: suelta un clip aquí" if track != "V1"
                                else "sin clips: Ctrl+Shift+A añade la selección de la fuente",
                                font=("TkDefaultFont", 8))
@@ -197,7 +200,7 @@ class MontageController:
             selected = clip["clip_id"] in self.selection or clip["clip_id"] == self.selected
             accepted = clip["state"] == "accepted"
             color = COL_ORIGIN.get(clip["origin"], "#c58e43")
-            canvas.create_rectangle(a, y + 4, b, y + LANE_H - 4,
+            canvas.create_rectangle(a, y + 4, b, y + self.lane_height - 4,
                                     fill=color if clip["state"] != "disabled" and not props.get("hidden") else "",
                                     stipple="gray50" if clip["state"] == "proposed" else "",
                                     outline="#ffffff" if selected else "#35a978" if accepted else color,
@@ -206,11 +209,11 @@ class MontageController:
             if b - a > 40:
                 camera = f"V{clip['camera'] + 1} · " if clip.get("camera") is not None else ""
                 text = ("✓ " if accepted else "") + camera + (clip["label"] or clip["clip_id"])
-                canvas.create_text(a + 4, y + LANE_H * .64, anchor="w", fill="#ffffff",
+                canvas.create_text(a + 4, y + self.lane_height * .64, anchor="w", fill="#ffffff",
                                    text=text[:int((b - a) / 7)], font=("TkDefaultFont", 8))
             if selected:
                 for x in (a, b):
-                    canvas.create_line(x, y + 3, x, y + LANE_H - 3, fill="white", width=3)
+                    canvas.create_line(x, y + 3, x, y + self.lane_height - 3, fill="white", width=3)
         canvas.create_text(g[0] + 4, y + 1, anchor="nw", text=flags, fill="#a9e9ff",
                            font=("TkDefaultFont", 8, "bold"))
 
@@ -271,7 +274,7 @@ class MontageController:
 
     def _track_at(self, y):
         for track, ly in self._lane_y.items():
-            if track != TOPICS_LANE and ly <= y < ly + LANE_H:
+            if track != TOPICS_LANE and ly <= y < ly + self.lane_height:
                 return track
         return None
 
@@ -466,7 +469,7 @@ class MontageController:
                 clip = montaje.clip_by_id(self.doc, cid)
                 ly = self._lane_y.get(target_track if len(d["ids"]) == 1 else clip["track_id"], d["y"])
                 canvas.create_rectangle(editor._t2x(clip["seq_ini"] + delta, g), ly + 4,
-                                        editor._t2x(montaje.seq_fin(clip) + delta, g), ly + LANE_H - 4,
+                                        editor._t2x(montaje.seq_fin(clip) + delta, g), ly + self.lane_height - 4,
                                         outline="white", dash=(3, 2), tags="montage-drag")
             editor.status(f"mover {len(d['ids'])} clip(s) {delta:+.2f} s → {target_track} · suelta para guardar")
         elif d["kind"] == "edge":
@@ -479,7 +482,7 @@ class MontageController:
             else:
                 b += delta
             ly = self._lane_y.get(clip["track_id"], d["y"])
-            canvas.create_rectangle(editor._t2x(a, g), ly + 4, editor._t2x(b, g), ly + LANE_H - 4,
+            canvas.create_rectangle(editor._t2x(a, g), ly + 4, editor._t2x(b, g), ly + self.lane_height - 4,
                                     outline="white", dash=(3, 2), tags="montage-drag")
             editor.status(f"{'inicio' if d['mode'] == 'start' else 'fin'} {delta:+.2f} s · "
                           f"clip de {b - a:.1f} s")
@@ -506,13 +509,13 @@ class MontageController:
             return True
         editor = self.w.editor
         editor.tl.delete("montage-drag")
-        moved = abs(d.get("x1", d["x0"]) - d["x0"]) >= CLICK_PX or abs(d.get("y1", d["y0"]) - d["y0"]) >= LANE_H / 2
+        moved = abs(d.get("x1", d["x0"]) - d["x0"]) >= CLICK_PX or abs(d.get("y1", d["y0"]) - d["y0"]) >= self.lane_height / 2
         try:
             if d["kind"] == "box":
                 left, right = sorted((d["t0"], editor._x2t(e.x, g)))
                 top, bottom = sorted((d["y0"], e.y))
                 self.select([c["clip_id"] for track, y in self._lane_y.items()
-                             if track != TOPICS_LANE and top <= y + LANE_H and y <= bottom
+                             if track != TOPICS_LANE and top <= y + self.lane_height and y <= bottom
                              for c in self._clips_of(track)
                              if c["seq_ini"] < right and montaje.seq_fin(c) > left])
             elif d["kind"] == "move" and moved:

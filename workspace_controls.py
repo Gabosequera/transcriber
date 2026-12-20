@@ -125,6 +125,10 @@ def install_menus(app, w):
         ("Restaurar ancho del inspector", w._sash_reset),
     ]:
         command(view, label, action)
+    heights = tk.Menu(view, tearoff=False)
+    for label, pixels in (("Compacta", 36), ("Normal", 46), ("Grande", 68), ("Muy grande", 92)):
+        command(heights, label, lambda n=pixels: w.editor.set_lane_height(n))
+    view.add_cascade(label="Altura de pistas", menu=heights)
     view.add_separator()
     view.add_command(label="Ajustes…", command=app._abrir_ajustes)
     view.add_command(label="Buscar actualización…", command=app._buscar_actualizacion)
