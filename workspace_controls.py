@@ -7,6 +7,44 @@ import customtkinter as ctk
 import keymap
 
 
+def project_commands(file, projects, command):
+    command(file, "Nuevo proyecto…", projects.new, "project.new")
+    command(file, "Abrir proyecto…", projects.open, "project.open")
+    recent = tk.Menu(file, tearoff=False)
+
+    def populate():
+        recent.delete(0, "end")
+        for path in projects.recent():
+            recent.add_command(label=str(path.parent), command=lambda p=path: projects.open(p))
+        if recent.index("end") is None:
+            recent.add_command(label="Aún no hay proyectos", state="disabled")
+
+    recent.configure(postcommand=populate)
+    file.add_cascade(label="Abrir recientes", menu=recent)
+    command(file, "Guardar proyecto", projects.save, "project.save")
+    command(file, "Guardar como…", projects.save_as, "project.save_as")
+    command(file, "Recuperar versión…", lambda: projects.open(version=True))
+
+
+def popup_project_menu(w):
+    button = w.project_title
+    if getattr(w, "_project_menu", None):
+        w._project_menu.destroy()
+    menu = w._project_menu = tk.Menu(button, tearoff=False)
+
+    def command(parent, title, action, key=None):
+        parent.add_command(label=title, command=action,
+                           accelerator=keymap.pretty_chords(key) if key else "")
+
+    project_commands(menu, w.projects, command)
+    if not w.projects.current:
+        menu.entryconfigure("end", state="disabled")
+    try:
+        menu.tk_popup(button.winfo_rootx(), button.winfo_rooty() + button.winfo_height())
+    finally:
+        menu.grab_release()
+
+
 def install_menus(app, w):
     bar = tk.Menu(app, tearoff=False)
 
@@ -48,22 +86,7 @@ def install_menus(app, w):
     app.bind("<KeyPress>", project_command, add=True)
 
     file = submenu("Archivo")
-    command(file, "Nuevo proyecto…", w.projects.new, "project.new")
-    command(file, "Abrir proyecto…", w.projects.open, "project.open")
-    recent = tk.Menu(file, tearoff=False)
-
-    def populate():
-        recent.delete(0, "end")
-        for path in w.projects.recent():
-            recent.add_command(label=str(path.parent), command=lambda p=path: w.projects.open(p))
-        if recent.index("end") is None:
-            recent.add_command(label="Aún no hay proyectos", state="disabled")
-
-    recent.configure(postcommand=populate)
-    file.add_cascade(label="Abrir recientes", menu=recent)
-    command(file, "Guardar proyecto", w.projects.save, "project.save")
-    command(file, "Guardar como…", w.projects.save_as, "project.save_as")
-    command(file, "Recuperar versión…", lambda: w.projects.open(version=True))
+    project_commands(file, w.projects, command)
     file.add_separator()
     command(file, "Importar y añadir…", w._pick_media, "project.import")
     command(file, "Abrir otra secuencia…", lambda: w.sources.pick(replace=True))

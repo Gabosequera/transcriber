@@ -971,6 +971,22 @@ def run_smoke(args, root):
             spin(lambda: pane.yview()[0] > 0,timeout=2)
         # Proyecto nuevo, guardado y recuperación sin tocar el medio original.
         path = workspace.projects.current.file
+        assert Path(workspace.output_entry.get()) == path.parent
+        assert Path(workspace._session_dir()) == Path(workspace.info["path"]).parent
+        with mock.patch("workspace_controls.tk.Menu.tk_popup"):
+            workspace.project_title.invoke()
+            assert workspace._project_menu.entrycget(0, "label") == "Nuevo proyecto…"
+        workspace.jumps[2].invoke()
+        app.update()
+        assert workspace._active_section == 2
+        for suffix, button in workspace.exchange_buttons.items():
+            y = button.winfo_rooty() - workspace.panel._parent_canvas.winfo_rooty()
+            assert 0 <= y <= workspace.panel._parent_canvas.winfo_height() - button.winfo_height()
+            target = path.parent / "Exports" / "XML" / ("Fuente" + suffix)
+            with mock.patch("project_ui.filedialog.asksaveasfilename", return_value=str(target)):
+                button.invoke()
+            assert target.is_file() and ".tseq" not in target.read_text()
+        workspace.jumps[0].invoke()
         if ed.aqua:
             # El atajo nativo guarda desde el timeline y se ignora en entradas de texto.
             with mock.patch.object(workspace.projects, "flush", wraps=workspace.projects.flush) as flush:
@@ -1006,6 +1022,7 @@ def run_smoke(args, root):
         workspace.set_mode("source")
         assert workspace.projects.save()
         assert workspace.projects.new(root / "Vacío") and workspace.info is None
+        assert all(b.cget("state") == "disabled" for b in workspace.exchange_buttons.values())
         workspace.projects.open(path)
         spin(lambda: not workspace.sources.loading and workspace.info and not workspace.projects.pending)
         assert ed.view == [1.0, 4.0] and ed.t_play == 2.25 and ed.loop == (1.25,3.0)

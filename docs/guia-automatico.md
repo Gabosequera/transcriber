@@ -6,7 +6,7 @@ el resultado y exportar una secuencia editable o un video. Los originales quedan
 
 ## Crear, guardar y recuperar un proyecto
 
-1. En Mac, usa **Archivo → Nuevo proyecto** (⌘N). Elige una carpeta vacía o créala
+1. En Mac, usa **Archivo → Nuevo proyecto** (⌘N) o el menú ▾ junto al nombre del proyecto. Elige una carpeta vacía o créala
    en el selector. Si empiezas con **Importar** (⌘I), el editor te pedirá la carpeta
    antes de preparar la primera secuencia.
 2. Añade los videos y audios. Conviene sincronizar antes de procesar las voces.
@@ -562,7 +562,8 @@ Para obtener la misma duración, revisa los huecos antes de exportar.
 
 ## Exportar timeline
 
-Usa **Archivo → Exportar timeline** antes o después de transcribir. Desde **Fuente**
+Abre **Salida** y elige **Premiere / Resolve** o **Final Cut** en **Exportar timeline**.
+También puedes usar **Archivo → Exportar timeline** antes o después de transcribir. Desde **Fuente**
 se aplican los recortes activos. En **Montaje** se toma el tramo superior visible
 en cada intervalo. Las cámaras y los canales físicos se exportan por separado,
 con las rutas a los originales, sus entradas y salidas, los cambios de ángulo y

@@ -297,9 +297,12 @@ class AutomaticWorkspace:
         bar = ctk.CTkFrame(self.f, fg_color="transparent")
         bar.grid(row=0, column=0, sticky="ew", padx=12, pady=(5, 6))
         bar.grid_columnconfigure(0, weight=1)
-        self.project_title = ctk.CTkLabel(
-            bar, text="Nuevo proyecto", text_color=TEXT,
-            height=18, font=ctk.CTkFont(size=14, weight="bold"))
+        from workspace_controls import popup_project_menu
+        self.project_title = ctk.CTkButton(
+            bar, text="Nuevo proyecto  ▾", text_color=TEXT, anchor="w", width=0,
+            fg_color="transparent", hover_color=SURFACE_RAISED, corner_radius=4,
+            command=lambda: popup_project_menu(self),
+            height=20, font=ctk.CTkFont(size=14, weight="bold"))
         self.project_title.grid(row=0, column=0, sticky="w")
         self.project_status = ctk.CTkLabel(
             bar, text="EDICIÓN POR TRANSCRIPCIÓN", height=14, text_color=MUTED,
@@ -326,6 +329,7 @@ class AutomaticWorkspace:
             fg_color=SURFACE_RAISED, hover_color=BORDER, command=self.mics.open_live)
         self.live_button.grid(row=0, column=2, rowspan=2, padx=(8, 0))
         import toolbar_ui
+        toolbar_ui.Tooltip(self.project_title, "Crear, abrir, guardar o recuperar un proyecto.")
         toolbar_ui.Tooltip(self.sync_button, "Alinea las pistas por sonido usando la cámara en monitor o el primer audio.")
         toolbar_ui.Tooltip(self.tracks_button, "Añade, ordena y quita pistas. Pulsa el inicio para ajustar la sincronía.")
         toolbar_ui.Tooltip(self.import_button, "Añade archivos al timeline. Usa ⌘ o Mayús para seleccionar varios.")
@@ -507,9 +511,11 @@ class AutomaticWorkspace:
         location.grid_columnconfigure(0,weight=1)
         self.output_entry = ctk.CTkEntry(location, placeholder_text="Carpeta del proyecto")
         self.output_entry.grid(row=0, column=0, sticky="ew")
-        ctk.CTkButton(location, text="Elegir…", width=64, height=28, fg_color=SURFACE_RAISED,
-                      hover_color="#2a322d", command=self._pick_output).grid(
-                          row=0, column=1, padx=(5,0))
+        self.output_button = ctk.CTkButton(location, text="Elegir…", width=64, height=28,
+                                           fg_color=SURFACE_RAISED, hover_color=BORDER,
+                                           command=self._pick_output)
+        self.output_button.grid(row=0, column=1, padx=(5, 0))
+        toolbar_ui.Tooltip(self.output_entry, self.output_entry.get)
         self.log = ctk.CTkTextbox(panel, height=96, wrap="word", font=ctk.CTkFont(size=11))
         self.log.grid(row=22, column=0, sticky="nsew", padx=14, pady=7)
         self.log.configure(state="disabled")
@@ -539,6 +545,19 @@ class AutomaticWorkspace:
         self.agent_button.grid(row=13, column=0, sticky="ew", padx=14, pady=(0, 6))
         tip(self.agent_button, "Importa a mano un *.proposed.json de la AI. Normalmente no hace "
                                "falta: la app detecta sola los archivos en views/ cada 2 s.")
+        self.exchange = ctk.CTkFrame(panel, fg_color="transparent")
+        self.exchange.grid(row=14, column=0, sticky="ew", padx=14, pady=(4, 8))
+        self.exchange.grid_columnconfigure(0, weight=1)
+        ctk.CTkLabel(self.exchange, text="EXPORTAR TIMELINE", text_color=MUTED,
+                     font=ctk.CTkFont(size=10, weight="bold")).grid(row=0, columnspan=2, sticky="w")
+        self.exchange_buttons = {}
+        for col, (label, suffix) in enumerate((("Premiere / Resolve", ".xml"), ("Final Cut", ".fcpxml"))):
+            button = ctk.CTkButton(self.exchange, text=label, width=82, height=29,
+                                   fg_color="#24534f", hover_color="#306b65", state="disabled",
+                                   command=lambda ext=suffix: self.projects.export_timeline(ext))
+            button.grid(row=1, column=col, sticky="ew", padx=(6 if col else 0, 0))
+            tip(button, f"Exporta la vista activa con los medios originales en {suffix}, sin renderizar.")
+            self.exchange_buttons[suffix] = button
         self._build_trims_panel(panel, row=15)
         # Formato de salida: vale para los dos botones de exportación; se recuerda.
         export_row = ctk.CTkFrame(panel, fg_color="transparent")
@@ -580,9 +599,9 @@ class AutomaticWorkspace:
         tip(self.run_button, "Transcribe y analiza las pistas marcadas como VOZ (Whisper, MMS, "
                              "risa, intensidad). Reanudar retoma lo ya hecho. En un video "
                              "recortado no hace falta: la metadata viene heredada.")
-        for row, title in ((7, "EDICIÓN CON CODEX"), (14, "EXPORTACIÓN")):
-            ctk.CTkLabel(panel, text=title, text_color=MUTED, font=ctk.CTkFont(size=10, weight="bold")).grid(
-                row=row, column=0, sticky="w", padx=14, pady=(4, 2))
+        ctk.CTkLabel(panel, text="EDICIÓN CON CODEX", text_color=MUTED,
+                     font=ctk.CTkFont(size=10, weight="bold")).grid(
+                         row=7, column=0, sticky="w", padx=14, pady=(4, 2))
         self.layers_button = ctk.CTkButton(panel, text="Organizar carriles", fg_color=SURFACE_RAISED, command=self.layers.manage)
         self.layers_button.grid(row=12, column=0, sticky="ew", padx=14, pady=5)
         tip(self.layers_button, "Añade, renombra, reordena o borra carriles del timeline "
@@ -655,7 +674,8 @@ class AutomaticWorkspace:
     def _inspector_scrolled(self, start, end):
         self.panel._scrollbar.set(start,end)
         offset=float(start)*self.panel.winfo_height()
-        section=2 if float(end)>.994 else 1 if offset>=self.direct_row.winfo_y()-50 else 0
+        section = (2 if offset >= self.exchange.winfo_y() - 16 or float(end) > .994
+                   else 1 if offset >= self.direct_row.winfo_y() - 50 else 0)
         if section!=self._active_section:
             self._active_section=section
             for i,btn in enumerate(self.jumps):
@@ -665,7 +685,7 @@ class AutomaticWorkspace:
     def _jump_inspector(self, index):
         canvas = self.panel._parent_canvas
         self.panel.update_idletasks()
-        target = (0, self.direct_row.winfo_y()-36, self.panel.winfo_height())[index]
+        target = (0, self.direct_row.winfo_y()-36, self.exchange.winfo_y()-6)[index]
         canvas.yview_moveto(max(0,target) / max(1,self.panel.winfo_height()))
 
     def _tool_picked(self, label):
@@ -1079,6 +1099,22 @@ class AutomaticWorkspace:
     def _pick_media(self):
         self.sources.pick()
 
+    def _session_dir(self):
+        # Managed projects show their root to the user. Processing belongs to the active sequence.
+        if self.projects.current:
+            return str(Path(self.info["path"]).parent)
+        return self.output_entry.get().strip()
+
+    def _display_project(self, title, folder):
+        title = editorial_layers.elide(self.project_title.cget("font").measure, title, 224)
+        self.project_title.configure(text=title + "  ▾")
+        self.output_entry.configure(state="normal")
+        self.output_entry.delete(0, "end")
+        self.output_entry.insert(0, str(folder))
+        self.output_entry._entry.xview_moveto(1)
+        if self.projects.current:
+            self.output_entry.configure(state="disabled")
+
     def _pick_output(self):
         if self.projects.current:
             return self.projects.save_as()
@@ -1132,14 +1168,10 @@ class AutomaticWorkspace:
         title = source.parent.name.removesuffix(" - Pistas") + " · " + source.stem if info.get("sequence") else source.stem
         if self.projects.current:
             title = self.projects.current.root.name
-        self.project_title.configure(text=editorial_layers.elide(self.project_title.cget("font").measure, title, 244))
         self.project_status.configure(text=f"{editorial_layers.clock(info['duracion'])}  ·  "
                                       + ("1 pista de audio" if len(info["pistas"]) == 1 else f"{len(info['pistas'])} pistas de audio"))
         default = source.parent if self.projects.current else source.parent / source.stem
-        self.output_entry.configure(state="normal")
-        self.output_entry.delete(0, "end")
-        self.output_entry.insert(0, str(default))
-        self.output_entry._entry.xview_moveto(1)
+        self._display_project(title, self.projects.current.root if self.projects.current else default)
         # Las marcas y los pedidos manuales existen aun antes de transcribir.
         try:
             self.layers.store = editorial_layers.LayerStore(default / "editorial",
@@ -1209,6 +1241,9 @@ class AutomaticWorkspace:
         if active:
             self.mics.close()
         self.output_entry.configure(state="disabled" if self.projects.current else state)
+        self.output_button.configure(text="Guardar como…" if self.projects.current else "Elegir…", state=state)
+        for button in self.exchange_buttons.values():
+            button.configure(state=state if self.info else "disabled")
         self.open_project_button.configure(state=state)
         self.model_menu.configure(state=state)
         self.speaker_count_menu.configure(state=state)
@@ -1253,7 +1288,7 @@ class AutomaticWorkspace:
             self._pick_output()
             if not getattr(self, "_legacy_chosen", False):
                 return
-        project_dir = self.output_entry.get().strip()
+        project_dir = self._session_dir()
         if not project_dir:
             messagebox.showwarning("Falta la salida", "Elige una carpeta para el proyecto.")
             return
@@ -1572,7 +1607,7 @@ class AutomaticWorkspace:
             return Path(self.result["master"])
         if not self.info:
             return None
-        root = Path(self.output_entry.get().strip()) / "editorial"
+        root = Path(self._session_dir()) / "editorial"
         candidates = list(root.glob("*.editorial.master.json")) if root.is_dir() else []
         return candidates[0] if len(candidates) == 1 else None
 
