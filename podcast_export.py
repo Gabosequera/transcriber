@@ -444,7 +444,16 @@ def export_montage(master_path, montage, source, output_dir, *, fmt=DEFAULT_FORM
         fps = (info.get("video") or {}).get("fps") or 25.0
         from editorial_io import atomic_write_text
         atomic_write_text(stage / "montaje.edl", editorial_montaje.to_cmx3600(document, fps, reel=source.stem[:8]))
-        atomic_write_text(stage / "montaje.fcpxml", editorial_montaje.to_fcpxml(document, source, fps))
+        import timeline_exchange
+        interchange = timeline_exchange.plan(info, document)
+        atomic_write_text(stage / "montaje.fcpxml", timeline_exchange.fcpxml(interchange, "Montaje"))
+        try:
+            xml = timeline_exchange.xmeml(interchange, "Montaje")
+        except ValueError as error:
+            if log_cb:
+                log_cb(f"XML de Premiere omitido · {error}")
+        else:
+            atomic_write_text(stage / "montaje.xml", xml)
         atomic_write_json(stage / "exports.json", {
             "schema": "editorial-montage-export/1", "format": fmt,
             "files": [{"file": filename, "kept_seconds": round(expected, 3),

@@ -51,6 +51,8 @@ def install_menus(app, w):
     command(file, "Carpeta de salida…", w._pick_output)
     command(file, "Importar respuesta de IA…", w.agent_button.invoke)
     file.add_separator()
+    command(file, "Exportar timeline · Premiere / Resolve (.xml)…", w.projects.export_timeline)
+    command(file, "Exportar timeline · Final Cut (.fcpxml)…", lambda: w.projects.export_timeline(".fcpxml"))
     command(file, "Exportar con recortes…", w.trim_export_button.invoke)
     command(file, "Exportar bloques…", w.accept_button.invoke)
     command(file, "Exportar montaje…", w.montage_export_button.invoke)

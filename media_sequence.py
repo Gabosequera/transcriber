@@ -275,6 +275,7 @@ def compose(path, doc, *, cached=None):
         "t0": 0.0,
         "video": selected["video"] if selected else None,
         "video_path": selected["path"] if selected else None,
+        "frame_rate": files[selected["path"]].get("frame_rate") if selected else None,
         "videos": videos,
         "pistas": audio,
         "sequence": doc,

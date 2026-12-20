@@ -273,6 +273,36 @@ class Projects:
         ed.timeline_view.yview_moveto(ui.get("scroll", 0))
         self.flush(automatic=True)
 
+    def export_timeline(self, suffix=".xml"):
+        import timeline_exchange
+
+        if not self.ready() or not self.w.info or not self.flush():
+            return
+        w = self.w
+        document = w.montage.doc if w.montage.mode == "montage" else None
+        if w.montage.mode == "montage" and not document:
+            w.editor.status("Añade clips al montaje antes de exportarlo.")
+            return
+        filename = filedialog.asksaveasfilename(
+            parent=w.f.winfo_toplevel(),
+            title="Exportar timeline",
+            initialdir=self.exports("XML") or Path(w.info["path"]).parent,
+            initialfile=("Montaje" if document else "Fuente") + suffix,
+            defaultextension=suffix,
+            filetypes=[("Timeline", "*" + suffix)],
+        )
+        if not filename:
+            return
+        try:
+            if Path(filename).suffix.lower() != suffix:
+                raise ValueError(f"Usa la extensión {suffix}.")
+            marks = w.editor.reg.marcas if w.editor.reg else []
+            result = timeline_exchange.write(filename, w.info, document, w.trims, marks)
+            w._append_log(f"Timeline editable · {result}")
+            w.editor.status(f"Timeline exportado · {result.name}")
+        except (OSError, ValueError) as error:
+            messagebox.showerror("Exportar timeline", str(error))
+
     def exports(self, category):
         if self.current:
             return self.current.root / "Exports" / category

@@ -405,7 +405,8 @@ class Sources:
         except OSError as exc:
             w.editor.status(str(exc))
             return
-        info.update(video=v["video"], video_path=v["path"], sequence=doc)
+        info.update(video=v["video"], video_path=v["path"], sequence=doc,
+                    frame_rate=info["_sources"][v["path"]][0].get("frame_rate"))
         ed = w.editor
         playing = ed._playback_activo()
         ed._stop_preview()

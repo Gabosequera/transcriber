@@ -1088,7 +1088,8 @@ def import_proposal(root, master, snapshot, document, proposal, *, topics_layer=
 # montaje renderizado: en Resolve los clips llegan sueltos y editables. Puros.
 def _timecode(seconds: float, fps: float) -> str:
     fps_int = int(round(fps))
-    frames = int(round(float(seconds) * fps_int))
+    import timeline_exchange
+    frames = timeline_exchange.frames(seconds, timeline_exchange.rate(fps))
     h, rest = divmod(frames, 3600 * fps_int)
     m, rest = divmod(rest, 60 * fps_int)
     s, f = divmod(rest, fps_int)
@@ -1112,13 +1113,20 @@ def to_cmx3600(document: dict, fps: float, reel: str = "AX", *, title: str = "MO
 def to_fcpxml(document: dict, media_path, fps: float, *, name: str = "Montaje") -> str:
     """FCPXML 1.9 mínimo: un asset (el video fuente) y una secuencia con un asset-clip
     por tramo aplanado, en orden. Resolve lo importa como timeline editable."""
-    from xml.sax.saxutils import escape
-    fps_int = int(round(fps))
-    frame = f"1/{fps_int}s"
+    from xml.sax.saxutils import escape as xml_escape
+    import media_sequence
+    import timeline_exchange
+    if media_sequence.is_sequence(media_path):
+        info = media_sequence.inspect(media_path)
+        return timeline_exchange.fcpxml(timeline_exchange.plan(info, document), name)
+    def escape(text):
+        return xml_escape(text, {'"': '&quot;'})
+    exact = timeline_exchange.rate(fps)
+    frame = f"{exact.denominator}/{exact.numerator}s"
     duration_src = float(document["duration_source"])
 
     def t(seconds: float) -> str:
-        return f"{int(round(float(seconds) * fps_int))}/{fps_int}s"
+        return f"{timeline_exchange.frames(seconds, exact) * exact.denominator}/{exact.numerator}s"
     path = Path(media_path).resolve().as_uri()
     pieces = flatten(document)
     total = sum(p["source_fin"] - p["source_ini"] for p in pieces)

@@ -197,6 +197,7 @@ def inspeccionar(path) -> dict:
     dur = float(fmt.get("duration") or 0.0)
 
     video = None
+    frame_rate = None
     t0 = float(fmt.get("start_time") or 0.0)
     if vs:
         t0 = float(vs.get("start_time") or t0)
@@ -207,8 +208,12 @@ def inspeccionar(path) -> dict:
         # fps: r_frame_rate "60/1"
         fps = 0.0
         try:
-            num, den = (vs.get("avg_frame_rate") or vs.get("r_frame_rate") or "0/1").split("/")
-            fps = float(num) / float(den) if float(den) else 0.0
+            for candidate in (vs.get("avg_frame_rate"), vs.get("r_frame_rate")):
+                if candidate and candidate not in ("0/0", "0/1"):
+                    num, den = candidate.split("/")
+                    fps = float(num) / float(den)
+                    frame_rate = candidate
+                    break
         except Exception:
             pass
         w, h = int(vs.get("width") or 0), int(vs.get("height") or 0)
@@ -240,7 +245,9 @@ def inspeccionar(path) -> dict:
 
     st = path.stat()
     return {"path": str(path), "size": st.st_size, "mtime_ns": st.st_mtime_ns,
-            "duracion": dur, "t0": t0, "video": video, "pistas": pistas}
+            "duracion": dur, "t0": t0, "video": video, "pistas": pistas,
+            "frame_rate": frame_rate, "timecode": ((vs or {}).get("tags") or {}).get("timecode")
+            or (fmt.get("tags") or {}).get("timecode")}
 
 
 def _hash_muestreado(path: Path, size: int) -> str:
