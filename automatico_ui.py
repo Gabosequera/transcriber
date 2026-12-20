@@ -241,6 +241,7 @@ class AutomaticWorkspace:
         from editorial_montaje_ui import MontageController
         from codex_ui import Studio
         self.codex = Studio(self)
+        self.transcript = None
         self.layers = LayersController(self)
         self.montage = MontageController(self)
         self._last_layers_stamp = None
@@ -531,8 +532,7 @@ class AutomaticWorkspace:
                                          state="disabled", fg_color=SURFACE_RAISED,
                                          hover_color="#2a322d", command=self._show_conversation)
         self.view_button.grid(row=0, column=0, sticky="ew", padx=(0, 3))
-        tip(self.view_button, "Abre views/conversation.md: todas las pistas intercaladas con "
-                              "timecodes e IDs de intervención (solo lectura).")
+        tip(self.view_button, lambda: __import__("keymap").tooltip_text("view.transcript"))
         self.chunks_button = ctk.CTkButton(actions, text="Revisar bloques", width=110, height=28,
                                            state="disabled", fg_color=SURFACE_RAISED,
                                            hover_color="#2a322d", command=self._review_chunks)
@@ -735,6 +735,9 @@ class AutomaticWorkspace:
 
     def _action(self, action, e=None):
         """`acciones_extra` del editor: el modo decide quién atiende primero."""
+        if action == "view.transcript":
+            self._show_conversation()
+            return True
         if action == "view.mode_montage":
             self.set_mode("source" if self.montage.mode == "montage" else "montage")
             return True
@@ -769,9 +772,10 @@ class AutomaticWorkspace:
         return self.layers.menu_items(e, menu)
 
     def _supported_actions(self):
+        actions = self.montage.supported_actions() | {"view.transcript"}
         if self.montage.mode == "montage":
-            return self.montage.supported_actions()
-        return self.layers.supported_actions() | self.montage.supported_actions()
+            return actions
+        return self.layers.supported_actions() | actions
 
     # ---- formato de salida ----
     def _export_format(self) -> str:
@@ -1128,6 +1132,8 @@ class AutomaticWorkspace:
             self.output_entry.insert(0, path)
 
     def _reset_workspace(self, info, fingerprint):
+        if self.transcript:
+            self.transcript.close()
         self.codex.reset()
         self.montage.reset()
         self.mode_bar.set("Fuente")
@@ -1433,6 +1439,8 @@ class AutomaticWorkspace:
                         self.projects.restore()
                 elif kind == "layers_loaded":
                     if str(self._master_path()) == event["master"]:
+                        if self.transcript:
+                            self.transcript.close()
                         self.codex.reset()
                         self.layers.store = event["store"]
                         if not self.projects.current:
@@ -1626,6 +1634,17 @@ class AutomaticWorkspace:
         textbox.configure(state="disabled")
 
     def _show_conversation(self):
+        if self.transcript:
+            self.transcript.focus()
+        elif self._lines and self.layers.store:
+            from transcript_ui import Transcript
+            self.transcript = Transcript(self)
+        elif self.result:
+            self._conversation_file()
+        else:
+            self.editor.status("Procesa las voces para buscar en la transcripción.")
+
+    def _conversation_file(self):
         master = self._master_path()
         if master:
             self._show_text("Conversación global", master.parent / "views" / "conversation.md")
@@ -2314,6 +2333,8 @@ class AutomaticWorkspace:
         """Reproducción con «saltar recortes»: al entrar en un recorte activo se re-arranca la
         sesión al final del recorte (una vez por recorte; el re-arranque tarda unos cientos
         de ms — es una ayuda de revisión, no el render)."""
+        if self.transcript:
+            self.transcript.update(t)
         if self._lines and not self.info.get("video"):
             if self._audio_index(t) != self._line_index:
                 self.editor._redibujar()

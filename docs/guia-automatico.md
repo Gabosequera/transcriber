@@ -107,6 +107,25 @@ filtrar voces que se cuelan y usar una selección del timeline como muestra de u
 **vMix en vivo** propone planos sin transcribir y permite controlar las cámaras tras confirmar.
 Consulta la [guía de micrófonos y vMix](microfonos-y-vmix.md).
 
+## Buscar y seleccionar texto
+
+Después de procesar las voces, pulsa **⌘F** en el timeline o elige **Vista → Buscar en la
+transcripción**. También puedes pulsar **Conversación**. Busca una frase o el nombre
+de un hablante, con o sin tildes. **Intro** y **⇧ Intro** recorren las intervenciones
+que coinciden y llevan el cabezal a Fuente. Pulsa un tiempo para saltar a otra
+intervención. **Ir al cabezal** vuelve a la página de la posición actual.
+
+Selecciona texto con el ratón y pulsa **Marcar rango**. Los extremos se ajustan a
+palabras completas. Si la frase carece de tiempos por palabra o difiere de la
+alineación, se toma la intervención completa. El rango incluye las voces simultáneas
+y las pausas entre los extremos. Cada página muestra hasta 60 intervenciones.
+Para seleccionar más, marca el intervalo en la regla del timeline.
+
+**Preparar en Codex** marca el rango y abre **Podcast** con **Solo rango de Fuente**
+activado. Revisa los límites, el mínimo de duración, la pasada y tu instrucción
+antes de pulsar **Enviar a Codex**. **Ver Markdown** conserva la vista completa
+con los identificadores de las intervenciones.
+
 ## Zonas IA
 
 1. En **Automático → Fuente**, importa audio o video. Con **Selección**, arrastra en un

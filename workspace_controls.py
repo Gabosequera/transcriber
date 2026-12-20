@@ -153,6 +153,7 @@ def install_menus(app, w):
     for label, action in [
         ("Fuente", lambda: w.set_mode("source")),
         ("Montaje", lambda: w.set_mode("montage")),
+        ("Buscar en la transcripción…", w._show_conversation),
         ("Ajustar timeline", w.editor._fit),
         ("Acercar", lambda: w.editor._zoom(1.5)),
         ("Alejar", lambda: w.editor._zoom(1 / 1.5)),

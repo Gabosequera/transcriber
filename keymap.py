@@ -201,6 +201,7 @@ _register("view.zoom_in", "Zoom +", "Vista", "plus", "equal", "KP_Add", "Shift+p
 _register("view.zoom_out", "Zoom −", "Vista", "minus", "KP_Subtract")
 _register("view.fit", "Ver todo", "Vista", "Shift+Z")
 _register("view.zoom_sel", "Zoom a la selección", "Vista", "Z")
+_register("view.transcript", "Buscar en la transcripción y marcar un rango", "Vista", "Ctrl+F")
 _register("view.follow", "Seguir al playhead", "Vista", "F")
 _register("view.center", "Centrar el playhead", "Vista", "Shift+C")
 _register("view.skip_trims", "Saltar recortes al reproducir", "Vista", "Shift+T")

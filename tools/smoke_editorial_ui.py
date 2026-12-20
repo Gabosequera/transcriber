@@ -81,6 +81,18 @@ def run_smoke(args, root):
             import editorial_layers as layers
             from types import SimpleNamespace
             store = workspace.layers.store
+            assert workspace.editor.ejecutar("view.transcript")
+            app.update()
+            transcript = workspace.transcript
+            transcript.entry.insert(0, "ELIMINÁDO")
+            transcript.find(1)
+            assert transcript.matches == [0, 1] and workspace.editor.t_play == 1
+            transcript.text.tag_add("sel", "2.8", "2.13")
+            transcript.mark()
+            assert workspace.editor.loop == (4, 5) and workspace.editor.t_play == 4
+            workspace.editor._clear_loop()
+            transcript.close()
+            assert workspace.transcript is None
             layer = store.save(layers.new_layer(data, "Pedidos smoke"))
             workspace.editor.refrescar_layout()
             app.update()
