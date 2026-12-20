@@ -41,7 +41,7 @@ def signature(w):
         master,
         stamp(master),
         stamp(w.trims_path),
-        stamp(Path(store.master["media"]["path"]).with_suffix(".marcas.json")),
+        stamp(Path(w.info["path"]).with_suffix(".marcas.json")),
         digest_json(w.layers.all()),
         digest_json(w.trims),
     )
@@ -128,9 +128,17 @@ class Studio:
                 self.select(mode)
             return
         self.store = w.layers.store
-        self.prefs = load(settings(self.store), {})
-        self.base = (w.projects.current.root / "AI" / "chats" if w.projects.current else
-                     Path(self.prefs.get("folder") or self.store.root / ".transcriptor" / "codex"))
+        self.pref_path = settings(self.store)
+        self.prefs = load(self.pref_path, {})
+        if w.projects.current:
+            root = w.projects.current.root / "AI"
+            self.pref_path = root / (chat_origin(self.store) + ".json")
+            self.prefs = load(self.pref_path, self.prefs)
+            self.base = (root / self.prefs.get("chat_dir", "chats")).resolve()
+            if not self.base.is_relative_to(root):
+                self.base = root / "chats"
+        else:
+            self.base = Path(self.prefs.get("folder") or self.store.root / ".transcriptor" / "codex")
         win = self.win = ctk.CTkToplevel(w.f, fg_color="#111814")
         win.title("Codex · Transcriptor")
         parent = w.f.winfo_toplevel()
@@ -309,7 +317,8 @@ class Studio:
                 self.paths[name] = path
         self.chat.configure(values=list(self.paths))
         last = self.prefs.get("active", {}).get(mode)
-        self.read_chat(next((k for k, v in self.paths.items() if v and v.name == last), "Nuevo"))
+        fallback = next((k for k, v in self.paths.items() if v), "Nuevo") if self.w.projects.current else "Nuevo"
+        self.read_chat(next((k for k, v in self.paths.items() if v and v.name == last), fallback))
 
     def remember_draft(self):
         if self.draft_key:
@@ -366,10 +375,16 @@ class Studio:
             parent=self.win, initialdir=self.base if self.base.is_dir() else self.store.root
         )
         if choice:
-            if self.w.projects.current and not Path(choice).resolve().is_relative_to(self.w.projects.current.root):
-                self.status("Elige una carpeta dentro del proyecto.", True)
-                return
-            self.base = Path(choice).resolve() / ".transcriptor" / "codex"
+            if self.w.projects.current:
+                root = self.w.projects.current.root / "AI"
+                if not Path(choice).resolve().is_relative_to(root):
+                    self.status("Elige una carpeta dentro de AI para conservar los chats al duplicar.", True)
+                    return
+                self.base = Path(choice).resolve()
+                self.prefs["chat_dir"] = str(self.base.relative_to(root))
+                atomic_write_json(self.pref_path, self.prefs)
+            else:
+                self.base = Path(choice).resolve() / ".transcriptor" / "codex"
             self.list_chats()
 
     def options(self):
@@ -489,14 +504,18 @@ class Studio:
             path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
             if stamp(path) != self.chat_stamp:
                 raise ValueError("Otra ventana cambió el chat. Vuelve a seleccionarlo.")
-            self.prefs.update(folder=str(self.base), mode=mode, model=model, effort=effort, memory=memory)
+            if w.projects.current:
+                self.prefs.pop("folder", None)
+            else:
+                self.prefs["folder"] = str(self.base)
+            self.prefs.update(mode=mode, model=model, effort=effort, memory=memory)
             if mode == "Zonas":
                 self.prefs["zones_enabled"] = True
             if mode == "Podcast":
                 self.prefs.update(options)
             if mode == "Shorts":
                 self.prefs.update(limits=options)
-            atomic_write_json(settings(self.store), self.prefs)
+            atomic_write_json(self.pref_path, self.prefs)
             store, timeline, cuts = self.store, copy.deepcopy(w.layers.all()), copy.deepcopy(w.trims)
             turn = dict(
                 time=datetime.now().strftime("%d/%m %H:%M"),
@@ -610,7 +629,7 @@ class Studio:
                     path, dict(source=chat_origin(self.store), mode=mode, turns=pending["turns"] + [turn])
                 )
                 self.prefs.setdefault("active", {})[mode] = path.name
-                atomic_write_json(settings(self.store), self.prefs)
+                atomic_write_json(self.pref_path, self.prefs)
                 if self.win:
                     self.feedback.delete("1.0", "end")
                     self.list_chats()

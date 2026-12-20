@@ -27,6 +27,41 @@ class Projects(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.project.duplicate(self.project.root / "nested", self.project.load())
 
+    def test_invalid_ui_or_revision_is_rejected_early(self):
+        for state in [
+            {"view": [1, 0]},
+            {"options": {"model": "tiny"}},
+            {"selection": [["V1"]]},
+            {"clips": [{}]},
+        ]:
+            with self.assertRaises(ValueError):
+                ps.snapshot(editor=state)
+        with self.assertRaises(ValueError):
+            ps.validate(dict(ps.snapshot(), edits={"../other.json": "x"}))
+
+    @unittest.skipUnless(shutil.which("ffprobe"), "ffprobe")
+    def test_edits_only_changes_recover_without_overwriting_work(self):
+        audio = self.root / "A.wav"
+        with wave.open(str(audio), "wb") as f:
+            f.setparams((1, 2, 8000, 0, "NONE", ""))
+            f.writeframes(bytes(16000))
+        folder = self.project.new_folder()
+        path = folder / "Secuencia.tseq"
+        doc = {"schema": seq.SCHEMA, "tracks": seq.collect([audio]), "camera": 0}
+        info = seq.compose(path, doc)
+        state = ps.snapshot(folder.name, info["sequence"], info["sequence_fp"])
+        cut = "editorial/views/trims.json"
+        atomic_write_json(folder / cut, {"cuts": [1]})
+        self.project.save(state)
+        atomic_write_json(folder / cut, {"cuts": [2]})
+        self.assertTrue(self.project.save(state))
+        self.assertFalse(self.project.save(state))
+        revision = self.project.load(self.project.versions()[0])
+        restored = Path(self.project.prepare(revision)["path"]).parent
+        self.assertNotEqual(restored, folder)
+        self.assertEqual(read_json(restored / cut), {"cuts": [1]})
+        self.assertEqual(read_json(folder / cut), {"cuts": [2]})
+
     def test_versions_recover_after_truncation(self):
         for position in range(20):
             state = ps.snapshot(editor={"position": position})

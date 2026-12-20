@@ -59,6 +59,7 @@ def install_menus(app, w):
     file.add_separator()
     command(file, "Importar y añadir…", w._pick_media, "project.import")
     command(file, "Abrir otra secuencia…", lambda: w.sources.pick(replace=True))
+    command(file, "Abrir medio antiguo…", w.sources.open_legacy)
     command(file, "Abrir proyecto editorial…", w.open_project_button.invoke)
     command(file, "Guardar secuencia antigua", w.sources.save)
     file.add_separator()

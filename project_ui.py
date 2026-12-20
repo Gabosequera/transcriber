@@ -162,7 +162,10 @@ class Projects:
         if not destination:
             return
         project, data = self.current, self.capture()
-        self.open_data(project, data, destination=destination)
+        try:
+            self.open_data(project, data, destination=destination)
+        except (OSError, ValueError) as error:
+            messagebox.showerror("Guardar como", str(error))
 
     def open(self, path=None, *, version=False):
         if not self.ready() or not self.flush():
@@ -262,13 +265,23 @@ class Projects:
         (w.skip_check.select if ui.get("skip") else w.skip_check.deselect)()
         w.layers.set_tool(ui.get("tool", "select"))
         w.montage.snap = bool(ui.get("snap", True))
-        if ui.get("target") in [t["track_id"] for t in (w.montage.doc or {}).get("tracks", [])]:
+        if ui.get("target") in [
+            t["track_id"] for t in (w.montage.doc or {}).get("tracks", [])
+        ]:
             w.montage.target = ui["target"]
         if ui.get("mode") == "montage" and w.montage.doc:
             w.set_mode("montage")
-            w.montage.select(ui.get("clips", []))
-        elif ui.get("selection"):
-            w.layers.select([tuple(key) for key in ui["selection"]])
+        if w.montage.doc:
+            ids = {c["clip_id"] for c in w.montage.doc["clips"]}
+            w.montage.select([cid for cid in ui.get("clips", []) if cid in ids])
+        if ui.get("selection"):
+            valid = {
+                (lane["layer_id"], item["item_id"], n)
+                for lane in w.layers.all()
+                for item in lane["items"]
+                for n in range(len(item["ranges"]))
+            }
+            w.layers.select([tuple(k) for k in ui["selection"] if tuple(k) in valid])
         if ui.get("view"):
             ed.view = list(ui["view"])
             ed._clamp_view()

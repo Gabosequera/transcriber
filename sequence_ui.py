@@ -51,6 +51,16 @@ class Sources:
         if files:
             self.add(files, kind, replace=replace)
 
+    def open_legacy(self):
+        if not self.w.projects.ready():
+            return
+        path = filedialog.askopenfilename(
+            parent=self.w.f.winfo_toplevel(), title="Abrir medio de un proyecto anterior",
+            filetypes=[("Medios", AUDIO + " " + VIDEO + " *.tseq"), ("Todos", "*")],
+        )
+        if path:
+            self.add([path], replace=True, legacy=True)
+
     def snapshot(self):
         w = self.w
         rows = seq.tracks(w.info)
@@ -65,7 +75,7 @@ class Sources:
             )
         return rows
 
-    def add(self, files, kind=None, *, replace=False, rows=None, operation=None):
+    def add(self, files, kind=None, *, replace=False, rows=None, operation=None, legacy=False):
         if self.loading:
             self.queue.append((files, kind, replace))
             return
@@ -95,7 +105,7 @@ class Sources:
             w.editor.status("Para cambiar de secuencia usa Archivo → Abrir otra secuencia.")
             return
         # Opening an old .tseq remains explicit. All new imports use a project.
-        legacy = single and seq.is_sequence(files[0])
+        legacy = single and (legacy or seq.is_sequence(files[0]))
         project = w.projects.current
         if not legacy and (not project or replace):
             from project_store import Project

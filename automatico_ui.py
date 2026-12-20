@@ -692,8 +692,8 @@ class AutomaticWorkspace:
         import editorial_montaje
         doc = self.montage.doc
         summary = editorial_montaje.stats(doc) if doc else None
-        show = bool(self.result) and (self.montage.mode == "montage" or bool(summary and summary["total"])
-                                      or self.layers.store is not None)
+        show = bool(self.info) and (self.montage.mode == "montage" or bool(summary and summary["total"])
+                                      or self.result is not None)
         if show:
             self.montage_box.grid()
         else:
@@ -708,7 +708,7 @@ class AutomaticWorkspace:
             text = ("Sin clips. En modo Fuente selecciona un item y pulsa Ctrl+Shift+A, o pide "
                     "«Montaje por temas» a la AI.")
         self.montage_status.configure(text=text)
-        ready = bool(summary and summary["enabled"]) and bool(self.info) and not (
+        ready = bool(summary and summary["enabled"]) and bool(self.result) and not (
             self.worker and self.worker.is_alive())
         self.montage_export_button.configure(state="normal" if ready else "disabled")
 
@@ -1393,6 +1393,11 @@ class AutomaticWorkspace:
                     self._background_done()
                     self._refresh_trims_status()
                     self._append_log(f"Propuesta lista: {len(self.plan['chunks'])} bloques. Revisa el carril de colores antes de aceptar.")
+                elif kind == "edits_load_failed":
+                    if event["master"] == str(self._master_path()):
+                        self._append_log("Recortes · " + event["error"])
+                        self.projects.pending = None
+                        self.editor.status("No se pudieron cargar las ediciones. Revisa el registro o recupera una versión.")
                 elif kind == "trims_loaded":
                     self._on_trims_loaded(event)
                     if event.get("quiet") and event.get("master") == str(self._master_path()):
@@ -1485,7 +1490,7 @@ class AutomaticWorkspace:
                         self.output_entry.insert(0, str(Path(self.result["master"]).parent.parent))
                     self.editor.refrescar_layout()
                     self.run_button.configure(text="Reanudar", state="normal")
-                    self._load_trims_async()
+                    self._load_trims_async(event.get("data"))
                     self._refresh_plan_buttons()
                     self.pipeline_title.configure(text="Proyecto recuperado")
                     self.progress.set(1)
@@ -1720,6 +1725,9 @@ class AutomaticWorkspace:
             messagebox.showwarning("Falta el medio", "Importa primero el video de este proyecto.")
             return
         source = self.info["path"]
+        if self.projects.current and Path(path).resolve().parent != Path(source).parent / "editorial":
+            messagebox.showwarning("Otro proyecto", "Abre el proyecto que contiene este máster desde Archivo.")
+            return
         generation=self.editor._gen
         def work():
             master = read_json(path)
@@ -1731,7 +1739,7 @@ class AutomaticWorkspace:
             plan = editorial_chunks.validate_plan(read_json(saved), master) if saved.is_file() else None
             self.events.put({"tipo": "project_loaded", "plan": plan,
                              "generation":generation, "derived": bool(master.get("derivation")),
-                             "tracks": list(master["tracks"].values()),
+                             "tracks": list(master["tracks"].values()), "data": master,
                              "result": {"master": path, "source": source, "chunk_planner": "external"}})
         self._background(work, label="load:project")
 
@@ -1759,7 +1767,7 @@ class AutomaticWorkspace:
         master = self._master_path()
         return master.parent / "views" / "trims.json" if master else None
 
-    def _load_trims_async(self):
+    def _load_trims_async(self, loaded=None):
         """Carga silenciosa (sin bloquear la UI): el master es grande; el documento de
         recortes se valida contra la identidad del medio y se arma el índice de bordes."""
         master = self._master_path()
@@ -1769,7 +1777,7 @@ class AutomaticWorkspace:
 
         def work():
             try:
-                data = read_json(master)
+                data = loaded or read_json(master)
                 duration = float(data["media"]["duration"])
                 fingerprint = data["media"].get("fingerprint") or {}
                 document = editorial_trims.load_document(path, fingerprint=fingerprint,
@@ -1783,7 +1791,7 @@ class AutomaticWorkspace:
                 self.events.put({"tipo": "trims_loaded", "master": str(master), "path": str(path),
                                  "doc": document, "index": index, "quiet": True})
             except Exception as error:
-                self.events.put({"tipo": "log", "message": f"Recortes: {error}"})
+                self.events.put({"tipo": "edits_load_failed", "master": str(master), "error": str(error)})
         threading.Thread(target=work, daemon=True, name="trims-load").start()
 
     def _record_layers(self, before: dict, label: str):
@@ -2078,6 +2086,9 @@ class AutomaticWorkspace:
             messagebox.showinfo("Copia exacta", "Unir tramos exige recodificar: elige otro formato de salida.")
             return
         master, source = self._master_path(), self.info["path"]
+        if not self.result or not master:
+            self.editor.status("Para renderizar procesa las voces. Puedes exportar el timeline desde Archivo.")
+            return
         output = self.projects.exports('Render') or dialogs.open_dir("Carpeta para el montaje", remember="podcast_exports")
         if not output:
             return
