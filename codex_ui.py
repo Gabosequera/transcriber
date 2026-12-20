@@ -47,6 +47,13 @@ def signature(w):
     )
 
 
+def chat_origin(store):
+    key = store.master.get("chat_origin")
+    if isinstance(key, str) and len(key) == 64 and all(c in "0123456789abcdef" for c in key):
+        return key
+    return store.source_digest
+
+
 def settings(store):
     return (
         app_paths.STATE_DIR
@@ -282,7 +289,7 @@ class Studio:
 
     def list_chats(self):
         mode = self.mode.get()
-        self.root = self.base / self.store.source_digest / mode.lower()
+        self.root = self.base / chat_origin(self.store) / mode.lower()
         display = str(self.base)
         self.folder_text.configure(text=(display if len(display) < 58 else "…" + display[-57:]))
         self.paths = {"Nuevo": None}
@@ -318,7 +325,7 @@ class Studio:
         try:
             if self.path:
                 chat = read_json(self.path)
-                if chat["source"] != self.store.source_digest or chat["mode"] != self.mode.get():
+                if chat["source"] != chat_origin(self.store) or chat["mode"] != self.mode.get():
                     raise ValueError("El chat no corresponde al proyecto.")
                 self.turns = chat["turns"]
             for t in self.turns:
@@ -600,7 +607,7 @@ class Studio:
             turn = dict(pending["turn"], summary=event["summary"] + "\n" + report)
             try:
                 atomic_write_json(
-                    path, dict(source=self.store.source_digest, mode=mode, turns=pending["turns"] + [turn])
+                    path, dict(source=chat_origin(self.store), mode=mode, turns=pending["turns"] + [turn])
                 )
                 self.prefs.setdefault("active", {})[mode] = path.name
                 atomic_write_json(settings(self.store), self.prefs)

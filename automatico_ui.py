@@ -1353,6 +1353,8 @@ class AutomaticWorkspace:
                     self.pipeline_title.configure(text=label[:37])
                     self.editor.status(label)
                     self._append_log(label)
+                elif kind == "timing_ready":
+                    self.sources.reposition(event)
                 elif kind == "media_ready":
                     self.sources.receive(event)
                 elif kind == "sync_ready":
@@ -1905,7 +1907,7 @@ class AutomaticWorkspace:
                 document = editorial_trims.new_document(fingerprint, duration)
             audio = {track_id: master.parent / "tracks" / track_id / "audio.flac"
                      for track_id in data["tracks"]}
-            if data.get("derivation"):
+            if data.get("derivation") or data.get("retimed_from"):
                 from editorial_projects import ensure_track_audio
                 audio = ensure_track_audio(master, self.info["path"], cancel=self.cancel)
             analysis = editorial_trims.analyze_silences(

@@ -200,7 +200,9 @@ class TimelineSync:
             }[operation]
         self.w.pipeline_title.configure(text=label[:37])
         self.w._append_log(label)
-        if state.get("processed"):
+        if state.get("reused"):
+            self.w._append_log("Voces realineadas sin inferencia. Revisa los cortes, las zonas y los solapes.")
+        elif state.get("processed"):
             self.w._append_log(
                 "La transcripción anterior se conserva en la versión previa. Vuelve a procesar las voces."
             )

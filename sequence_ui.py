@@ -123,6 +123,10 @@ class Sources:
                 "trims": copy.deepcopy(w.trims),
                 "embeddings": w.mics.embeddings,
             }
+        store, plan, montage = w.layers.store, w.plan, w.montage.doc
+        fast = bool(operation and project is w.projects.current and store and not w.result and
+                    not store.layers and not state["marks"] and not state["trims"] and not montage and
+                    not w._master_path() and not (store.root / "tracks").exists() and not state["order"])
         if operation:
             state.update(
                 operation=operation,
@@ -174,15 +178,65 @@ class Sources:
                 for row in result[len(existing) :]:
                     if row["kind"] in empty:
                         empty.remove(row["kind"])
-                path = folder / "Secuencia.tseq"
+                path = Path(base["path"]) if fast else folder / "Secuencia.tseq"
                 doc = {"schema":seq.SCHEMA, "tracks":result, "camera":camera,
                        "embeddings":state.get("embeddings",True), "empty":empty}
                 info = seq.compose(path, doc, cached=base)
+                if operation and not fast and base.get("sequence"):
+                    import sequence_retime
+                    import shutil
+                    try:
+                        sequence_retime.publish_edits(base,info,state,store,plan,montage)
+                    except Exception:
+                        # Only the unpublished UUID directory created by this operation.
+                        shutil.rmtree(folder, ignore_errors=True)
+                        raise
                 atomic_write_json(path, info["sequence"])
+                if fast:
+                    w.events.put({"tipo":"timing_ready", "info":info, "state":state})
+                    return
             w.events.put({"tipo": "media_ready", "info":info, "state":state,
                           "project":None if legacy else project})
 
         w._background(work, label="media")
+
+    def reposition(self, event):
+        """Keep live widgets, original waveforms and worker generation on clock-only edits."""
+        w, ed = self.w, self.w.editor
+        info, state = event["info"], event["state"]
+        ed._stop_preview()
+        info["_waveforms"] = w.info["_waveforms"]
+        w.info = ed.info = info
+        w.fingerprint = ed.fp = info["sequence_fp"]
+        if ed.reg:
+            ed.reg.fp, ed.reg.dur = ed.fp, info["duracion"]
+        w.layers.store = editorial_layers.LayerStore(Path(info["path"]).parent / "editorial",
+                                                    editorial_layers.media_context(info, ed.fp))
+        for index, row in enumerate(r for r in info["sequence"]["tracks"] if r["kind"] == "audio"):
+            if row.get("sample"):
+                w.mics.samples[index] = row["sample"]
+            w.mics.protected[index] = copy.deepcopy(row.get("protected", []))
+        ed._tiles.clear()
+        ed._tiles_ver += 1
+        ed._wave_keys.clear()
+        ed._wave_view_cache.clear()
+        ed._fcache.clear()
+        ed._fcache_bytes = 0
+        ed._exact_frames.clear()
+        ed._clear_picture()
+        if ed.view[1] >= state["duration"] - 0.05:
+            ed.view = [0.0, info["duracion"]]
+        ed._clamp_view()
+        if ed.loop and ed.loop[1] > info["duracion"]:
+            ed._clear_loop()
+        ed._set_playhead(state["position"])
+        self.loading = False
+        w._set_processing(False)
+        w.run_button.configure(text="Procesar pistas", state="normal" if info["pistas"] else "disabled")
+        self.update_bar()
+        ed.refrescar_layout()
+        w.timing.loaded(state)
+        w.projects.flush(automatic=True)
 
     def receive(self, event):
         self.pending = event["state"]
