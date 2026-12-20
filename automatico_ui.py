@@ -1057,9 +1057,7 @@ class AutomaticWorkspace:
         selected = ctk.CTkCheckBox(row, text="VOZ", width=53, height=26,
             checkbox_width=16,checkbox_height=16,corner_radius=4,fg_color=ACCENT,
             hover_color=ACCENT_HOVER,font=ctk.CTkFont(size=11,weight="bold"),command=self.mics.refresh)
-        if self.mics.new_sync:
-            self.mics.enabled.add(track["idx"])
-        if index < 2 or self.mics.new_sync:
+        if index < 2:
             selected.select()
         selected.grid(row=0, column=3, padx=(3, 0), pady=(self.editor.lane_height // 2 - 13, 0))
         name=ctk.CTkFrame(row,fg_color="transparent")
@@ -1113,7 +1111,7 @@ class AutomaticWorkspace:
         self._last_trims_stamp = None
         self._last_montage_stamp = None
         self.track_widgets = []
-        self.mics.reset(info["path"] if info else None)
+        self.mics.reset()
         self.trims = None
         self.trims_path = None
         self.sel_cut = None
@@ -1358,11 +1356,6 @@ class AutomaticWorkspace:
                     self.sources.reposition(event)
                 elif kind == "media_ready":
                     self.sources.receive(event)
-                elif kind == "sync_ready":
-                    self._background_done()
-                    self.mics.synced = Path(event["path"])
-                    self.pipeline_title.configure(text="Pistas sincronizadas")
-                    self.editor.cargar(event["path"])
                 elif kind == "ui_done":
                     self.result = event["result"]
                     self._set_processing(False)

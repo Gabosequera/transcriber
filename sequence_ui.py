@@ -258,6 +258,7 @@ class Sources:
         w.projects.flush(automatic=True)
 
     def receive(self, event):
+        self.loading = True
         self.pending = event["state"]
         project = event.get("project")
         if project is not self.w.projects.current:

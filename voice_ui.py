@@ -31,18 +31,16 @@ def span(pair):
 class Microphones:
     def __init__(self, workspace):
         self.w = workspace
-        self.win = self.live = self.synced = None
+        self.win = self.live = None
         self.reset()
 
-    def reset(self, path=None):
+    def reset(self):
         self.close()
         self.enabled = set()
         self.samples = {}
         self.protected = {}
         self.reports = {}
         self.embeddings = True
-        self.new_sync = path is not None and self.synced == Path(path)
-        self.synced = None
         self.refresh()
 
     def refresh(self):
@@ -247,6 +245,11 @@ class Microphones:
         )
 
     def sync(self):
+        import project_store
+
+        w = self.w
+        if not w.projects.ready() or not w.projects.flush():
+            return
         files = filedialog.askopenfilenames(
             parent=self.win,
             title="Elige los micros y, si quieres, un video con sonido de cámara",
@@ -268,11 +271,22 @@ class Microphones:
         audios = [p for p in files if p != video]
         if len(audios) == 1 and not video and videos:
             video = videos[0]  # a single multitrack video retains its picture
+        project = w.projects.current
+        if not project:
+            chosen = w.projects.choose()
+            if not chosen:
+                return
+            project = project_store.Project(chosen)
+            try:
+                project.create()
+            except (ValueError, OSError) as error:
+                self.message.configure(text=str(error))
+                return
         ext = ".mkv" if video else ".mka"
         out = filedialog.asksaveasfilename(
             parent=self.win,
             title="Guardar copia sincronizada con nombre nuevo",
-            initialdir=str(Path(files[0]).parent),
+            initialdir=str(project.root / "Exports/Render"),
             initialfile="Podcast sincronizado" + ext,
             defaultextension=ext,
             filetypes=[("Matroska", "*" + ext)],
@@ -283,10 +297,11 @@ class Microphones:
             self.message.configure(text="Elige un archivo nuevo con extensión " + ext)
             return
         self.close()
-        w = self.w
         w.pipeline_title.configure(text="Sincronizando micros…")
 
         def work():
+            import media_sequence as seq
+            from editorial_io import atomic_write_json
             from medios import inspeccionar
             from voice_sync import assemble
 
@@ -305,7 +320,14 @@ class Microphones:
                 cancel=w.cancel,
                 log=lambda text: w.events.put(dict(tipo="log", message=text)),
             )
-            w.events.put(dict(tipo="sync_ready", path=out))
+            tracks = seq.collect([out], cancel=w.cancel)
+            for row in tracks:
+                if row["kind"] == "audio":
+                    row.update(voice=True, focus=True)
+            path = project.new_folder() / "Secuencia.tseq"
+            info = seq.compose(path, {"schema": seq.SCHEMA, "tracks": tracks, "camera": 0})
+            atomic_write_json(path, info["sequence"])
+            w.events.put({"tipo": "media_ready", "project": project, "info": info, "state": {}})
 
         w._background(work, label="sync")
 
