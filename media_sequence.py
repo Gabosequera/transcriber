@@ -76,6 +76,10 @@ def drift_filters(scale):
 def read(path):
     path = Path(path)
     doc = json.loads(path.read_text(encoding="utf-8"))
+    return validate(path, doc)
+
+
+def validate(path, doc):
     if (
         not isinstance(doc, dict)
         or doc.get("schema") != SCHEMA
@@ -178,9 +182,15 @@ def publish(rows, folder, name, camera=0, *, embeddings=True, empty=None):
 
 
 def inspect(path):
+    return compose(path, read(path))
+
+
+def compose(path, doc, *, cached=None):
+    """Build a new timebase from immutable stream inventories when only positions change."""
     import medios
 
-    doc = read(path)
+    doc = validate(Path(path), copy.deepcopy(doc))
+    sources = (cached or {}).get("_sources", {})
     files = {}
     fingerprints = {}
     audio, videos = [], []
@@ -188,8 +198,13 @@ def inspect(path):
     for row in doc["tracks"]:
         file = row["path"]
         if file not in files:
-            files[file] = medios.inspeccionar(file)
-            fingerprints[file] = medios.fingerprint(file, files[file])
+            stat = Path(file).stat()
+            previous = sources.get(file)
+            if previous and (previous[0]["size"], previous[0]["mtime_ns"]) == (stat.st_size, stat.st_mtime_ns):
+                files[file], fingerprints[file] = previous
+            else:
+                files[file] = medios.inspeccionar(file)
+                fingerprints[file] = medios.fingerprint(file, files[file])
         source = files[file]
         idx = row["stream"]
         offset, scale = timing(row)
@@ -264,6 +279,7 @@ def inspect(path):
         "pistas": audio,
         "sequence": doc,
         "sequence_fp": fp,
+        "_sources": {file: (source, fingerprints[file]) for file, source in files.items()},
     }
 
 
