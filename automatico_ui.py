@@ -671,22 +671,38 @@ class AutomaticWorkspace:
         self._active_section = None
         panel._parent_canvas.configure(yscrollcommand=self._inspector_scrolled)
 
+    def _inspector_stops(self):
+        # A tall inspector can show several sections. Keep Codex and Salida
+        # distinct even when scrolling directly to either heading hits bottom.
+        limit = self.panel.winfo_height() - self.panel._parent_canvas.winfo_height()
+        end = max(0, min(limit, self.exchange.winfo_y() - 6))
+        middle = max(0, min(self.direct_row.winfo_y() - 36, end - min(96, end // 2)))
+        return 0, middle, end
+
     def _inspector_scrolled(self, start, end):
-        self.panel._scrollbar.set(start,end)
-        offset=float(start)*self.panel.winfo_height()
-        section = (2 if offset >= self.exchange.winfo_y() - 16 or float(end) > .994
-                   else 1 if offset >= self.direct_row.winfo_y() - 50 else 0)
-        if section!=self._active_section:
-            self._active_section=section
-            for i,btn in enumerate(self.jumps):
-                btn.configure(fg_color="#3b4e68" if section==i else "transparent",
-                              text_color="#dbebff" if section==i else MUTED)
+        self.panel._scrollbar.set(start, end)
+        offset = float(start) * self.panel.winfo_height()
+        _, middle, last = self._inspector_stops()
+        if last < 4:
+            self._highlight_inspector(self._active_section or 0)
+            return
+        tolerance = min(12, last / 5)
+        section = 2 if offset >= last - tolerance else 1 if offset >= middle - tolerance else 0
+        self._highlight_inspector(section)
+
+    def _highlight_inspector(self, section):
+        if section != self._active_section:
+            self._active_section = section
+            for i, btn in enumerate(self.jumps):
+                btn.configure(fg_color="#3b4e68" if section == i else "transparent",
+                              text_color="#dbebff" if section == i else MUTED)
 
     def _jump_inspector(self, index):
         canvas = self.panel._parent_canvas
         self.panel.update_idletasks()
-        target = (0, self.direct_row.winfo_y()-36, self.exchange.winfo_y()-6)[index]
-        canvas.yview_moveto(max(0,target) / max(1,self.panel.winfo_height()))
+        target = self._inspector_stops()[index]
+        canvas.yview_moveto(target / max(1, self.panel.winfo_height()))
+        self._highlight_inspector(index)
 
     def _tool_picked(self, label):
         self.layers.set_tool("cut" if label == "Corte" else "select")

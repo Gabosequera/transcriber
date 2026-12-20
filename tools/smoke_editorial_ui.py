@@ -76,6 +76,15 @@ def run_smoke(args, root):
                 "tracks": list(data["tracks"].values()),
                 "result": {"master": str(project), "source": str(source), "chunk_planner": "external"}})
         spin(lambda: workspace.trims is not None)
+        for index in (1, 2, 0):
+            workspace.jumps[index].invoke()
+            app.update()
+            assert workspace._active_section == index
+            if index == 2:
+                canvas = workspace.panel._parent_canvas
+                for button in workspace.exchange_buttons.values():
+                    top = button.winfo_rooty() - canvas.winfo_rooty()
+                    assert 0 <= top <= canvas.winfo_height() - button.winfo_height()
         if hasattr(workspace, "layers"):
             spin(lambda: workspace.layers.store is not None)
             import editorial_layers as layers
