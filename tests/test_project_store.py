@@ -30,6 +30,10 @@ class Projects(unittest.TestCase):
     def test_invalid_ui_or_revision_is_rejected_early(self):
         for state in [
             {"view": [1, 0]},
+            {"other_view": {"view": [0, 0]}},
+            {"other_view": {"position": float("nan")}},
+            {"other_view": {"loop": [15, 3]}},
+            {"other_view": []},
             {"options": {"model": "tiny"}},
             {"selection": [["V1"]]},
             {"clips": [{}]},

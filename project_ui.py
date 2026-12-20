@@ -114,6 +114,8 @@ class Projects:
             "clips": list(w.montage.selection),
             "tool": w.layers.tool,
         }
+        if other := w.montage.other_view():
+            ui["other_view"] = other
         return storage.snapshot(active, doc, w.fingerprint, ui)
 
     def flush(self, *, automatic=False):
@@ -277,6 +279,7 @@ class Projects:
             w.montage.target = ui["target"]
         if ui.get("mode") == "montage" and w.montage.doc:
             w.set_mode("montage")
+        w.montage.restore_other_view(ui.get("other_view"))
         if w.montage.doc:
             ids = {c["clip_id"] for c in w.montage.doc["clips"]}
             w.montage.select([cid for cid in ui.get("clips", []) if cid in ids])

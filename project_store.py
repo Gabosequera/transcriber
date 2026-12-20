@@ -63,6 +63,30 @@ def _rebase_copy(folder):
                     atomic_write_json(target, doc)
 
 
+def _validate_view(ui):
+    if not isinstance(ui, dict):
+        raise ValueError("Vista del editor inválida.")
+    for name in ("view", "loop"):
+        pair = ui.get(name)
+        if pair is not None and (
+            not isinstance(pair, list)
+            or len(pair) != 2
+            or any(
+                type(x) not in (float, int) or not math.isfinite(x) or x < 0
+                for x in pair
+            )
+        ):
+            raise ValueError("Rango de edición inválido.")
+    for name in ("position", "scroll"):
+        n = ui.get(name, 0)
+        if type(n) not in (float, int) or not math.isfinite(n) or n < 0:
+            raise ValueError("Posición del editor inválida.")
+    if ui.get("view") and ui["view"][1] <= 0:
+        raise ValueError("Zoom inválido.")
+    if ui.get("loop") and ui["loop"][1] <= ui["loop"][0]:
+        raise ValueError("Rango de repetición inválido.")
+
+
 def validate(data):
     if not isinstance(data, dict) or data.get("schema") != SCHEMA:
         raise ValueError("Formato de proyecto desconocido.")
@@ -92,21 +116,9 @@ def validate(data):
         "montage",
     ):
         raise ValueError("Estado del editor inválido.")
-    for name in ("view", "loop"):
-        pair = ui.get(name)
-        if pair is not None and (
-            not isinstance(pair, list)
-            or len(pair) != 2
-            or any(
-                type(x) not in (float, int) or not math.isfinite(x) or x < 0
-                for x in pair
-            )
-        ):
-            raise ValueError("Rango de edición inválido.")
-    for name in ("position", "scroll"):
-        n = ui.get(name, 0)
-        if type(n) not in (float, int) or not math.isfinite(n) or n < 0:
-            raise ValueError("Posición del editor inválida.")
+    _validate_view(ui)
+    if "other_view" in ui:
+        _validate_view(ui["other_view"])
     options = ui.get("options", {})
     if (
         not isinstance(options, dict)
@@ -136,10 +148,8 @@ def validate(data):
         items = ui.get(name, [])
         if not isinstance(items, list) or not all(isinstance(s, str) for s in items):
             raise ValueError("Selección de pistas inválida.")
-    if ui.get("tool", "select") not in ("select", "cut") or (
-        ui.get("view") and ui["view"][1] <= 0
-    ):
-        raise ValueError("Herramienta o zoom inválido.")
+    if ui.get("tool", "select") not in ("select", "cut"):
+        raise ValueError("Herramienta inválida.")
     if "edits" in data:
         edits = data["edits"]
         if not isinstance(edits, dict) or any(

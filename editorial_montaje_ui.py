@@ -124,6 +124,19 @@ class MontageController:
         return self._map
 
     # ---- modo ----
+    def other_view(self):
+        saved = self._saved["montage" if self.mode == "source" else "source"]
+        if not saved:
+            return None
+        view, position, loop = saved
+        return {"view": list(view), "position": position, "loop": list(loop) if loop else None}
+
+    def restore_other_view(self, state):
+        other = "montage" if self.mode == "source" else "source"
+        if state and state.get("view"):
+            self._saved[other] = (list(state["view"]), state.get("position", 0),
+                                  tuple(state["loop"]) if state.get("loop") else None)
+
     def set_mode(self, mode, *, quiet=False):
         if mode not in ("source", "montage") or mode == self.mode:
             return
@@ -145,9 +158,11 @@ class MontageController:
             else:
                 editor.view = [0.0, max(editor._dur(), 2.0)]
                 editor.t_play = 0.0
+            if editor.loop and editor.loop[1] > editor._dur():
+                editor.loop = None
             editor._clamp_view()
             editor.refrescar_layout()
-            editor._set_playhead(min(editor.t_play, max(editor._dur() - 0.05, 0.0)))
+            editor._set_playhead(min(editor.t_play, editor._dur()))
         self._hover_state = None
         self.w.montage_changed()
         if not quiet:

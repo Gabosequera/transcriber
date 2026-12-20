@@ -371,9 +371,9 @@ class App(ctk.CTk):
     def _cerrar(self):
         """Cierre limpio: corta la audición de wizard Y Marcar, y pide cancelar un run
         activo (el estado queda committeado — se retoma al reabrir)."""
-        if self.automatico.projects.current and not self.automatico.sources.loading:
-            if not self.automatico.projects.pending and not self.automatico.projects.flush():
-                return
+        projects = self.automatico.projects
+        if projects.current and not self.automatico.sources.loading and not projects.pending and not projects.flush():
+            return
         for comp in (getattr(self, "automatico", None), getattr(self, "wizard", None),
                      getattr(self, "marcar", None)):
             try:

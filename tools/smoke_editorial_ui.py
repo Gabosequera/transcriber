@@ -975,11 +975,21 @@ def run_smoke(args, root):
         ed.view = [1.0, 4.0]
         ed._set_playhead(2.25)
         ed._set_loop(1.25, 3.0)
+        workspace.montage.add_range(0.5, 4.5)
+        workspace.set_mode("montage")
+        ed.view = [0.25, 2.0]
+        ed._set_playhead(1.5)
+        ed._set_loop(1.0, 2.0)
+        workspace.set_mode("source")
         assert workspace.projects.save()
         assert workspace.projects.new(root / "Vacío") and workspace.info is None
         workspace.projects.open(path)
         spin(lambda: not workspace.sources.loading and workspace.info and not workspace.projects.pending)
         assert ed.view == [1.0, 4.0] and ed.t_play == 2.25 and ed.loop == (1.25,3.0)
+        workspace.set_mode("montage")
+        assert ed.view == [0.25, 2.0] and ed.t_play == 1.5 and ed.loop == (1.0, 2.0)
+        workspace.set_mode("source")
+        assert ed.view == [1.0, 4.0] and ed.t_play == 2.25 and ed.loop == (1.25, 3.0)
         assert not workspace.track_widgets[1]["selected"].get() and ed._pista_ui[1]["_mute"]
         assert workspace.info["sequence"]["camera"] == 1
         assert ed.lane_height == 68
