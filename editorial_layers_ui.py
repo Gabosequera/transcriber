@@ -1598,7 +1598,7 @@ class LayersController:
         hovered = None
         item_hit = None
         state = ("empty", None, None, None)
-        if hit and g:
+        if hit and g and any(layer["layer_id"] == hit[0]["nombre"] for layer in self.all()):
             lid = hit[0]["nombre"]
             item_hit = self.hit(lid, e.x, g)
             if item_hit:
@@ -1666,6 +1666,8 @@ class LayersController:
         if not hit or not g or not self.store:
             return False
         lid = hit[0]["nombre"]
+        if not any(layer["layer_id"] == lid for layer in self.all()):
+            return False
         item_hit = self.hit(lid, e.x, g)
         layer, _ = self.find(lid)
         if not item_hit:

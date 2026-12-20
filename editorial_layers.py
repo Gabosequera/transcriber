@@ -155,6 +155,13 @@ class LayerStore:
             self.layers[layer["layer_id"]] = layer
             self.stamps[layer["layer_id"]] = digest_json(layer)
 
+    def detached(self):
+        """Worker copy. The transcript and its digest are immutable during an import."""
+        worker = copy.copy(self)
+        worker.layers = copy.deepcopy(self.layers)
+        worker.stamps = self.stamps.copy()
+        return worker
+
     def save(self, layer):
         value = validate_layer(layer, self.master)
         identifier = value["layer_id"]

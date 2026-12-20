@@ -917,6 +917,12 @@ def run_smoke(args, root):
         assert not workspace.sources.empty and ed.t_play == 2.5
         assert controller.all()[0]["items"][-1]["comment"] == "Marca previa"
         assert controller.store.layers[layer["layer_id"]]["items"][0]["comment"] == "Pedido previo"
+        # Camera lanes share the canvas, but have no editorial layer to look up.
+        y_camera = ed._y0_pistas() - 12
+        over_camera = NS(x=ed._t2x(1,ed._tl_geo()), y=y_camera, state=0)
+        assert ed._carril_en(y_camera)[0]["nombre"].startswith("camera-")
+        workspace._hover(over_camera)
+        assert not controller.menu_items(over_camera, None)
         workspace.sources.switch(1)
         assert Path(workspace.info["video_path"]) == source
         # Drag the first waveform, then undo. A new sequence must preserve prior edits.

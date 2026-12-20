@@ -1416,7 +1416,23 @@ class AutomaticWorkspace:
                         self._refresh_child_mode()
                         self._refresh_cycle_label()
                         self.montage_changed()
-                elif kind == "layers_imported":
+                elif kind in ("layers_imported", "topics_imported"):
+                    # Publish validated layer changes on Tk, never mutate a live lane
+                    # while the pointer is hit-testing the previous layout.
+                    if event["original"] is not self.layers.store:
+                        continue
+                    self.layers.store.layers = event["updated"].layers
+                    self.layers.store.stamps = event["updated"].stamps
+                    self.layers.leave()
+                    if kind == "topics_imported":
+                        self._last_import_error = None
+                        self._background_done()
+                        if event.get("pass") == 2:
+                            self._record_layers(event.get("before") or {}, "importar temas de la AI")
+                        self.editor.refrescar_layout()
+                        self._append_log(event["message"])
+                        self._refresh_cycle_label()
+                        continue
                     self._last_import_error = None
                     self._background_done()
                     self._record_layers(event.get("before") or {}, "importar propuesta de capa")
@@ -1424,14 +1440,6 @@ class AutomaticWorkspace:
                     self.editor.refrescar_layout()
                     self.editor.status("Respuesta de la IA importada · Revisa los nuevos tramos en el timeline.")
                     self._append_log("Propuesta de capa importada. Revisa sus tramos en el timeline.")
-                elif kind == "topics_imported":
-                    self._last_import_error = None
-                    self._background_done()
-                    if event.get("pass") == 2:
-                        self._record_layers(event.get("before") or {}, "importar temas de la AI")
-                    self.editor.refrescar_layout()
-                    self._append_log(event["message"])
-                    self._refresh_cycle_label()
                 elif kind == "montage_imported":
                     self._last_import_error = None
                     self._background_done()
@@ -2107,9 +2115,12 @@ class AutomaticWorkspace:
         if editorial_layers.zone_response_imported(self.layers.store, proposal):
             return
         before = {f"layer:{identifier}": self.layers._doc_snapshot(f"layer:{identifier}") for identifier in ids}
+        original = self.layers.store
+        updated = original.detached()
         def work():
-            editorial_layers.merge_response(self.layers.store, proposal, snapshot)
-            self.events.put({"tipo": "layers_imported", "before": before})
+            editorial_layers.merge_response(updated, proposal, snapshot)
+            self.events.put({"tipo": "layers_imported", "before": before,
+                             "original":original, "updated":updated})
         self._background(work, label="import:layers")
 
     def _prepare_zones(self):
@@ -2249,9 +2260,11 @@ class AutomaticWorkspace:
             before = {doc: self.layers._doc_snapshot(doc)} if request.get("layer_id") else {}
         except (OSError, ValueError):
             pass
+        updated = store.detached()
         def work():
-            result = editorial_topics.import_proposal(store, read_json(path), snapshot)
-            self.events.put({"tipo":"topics_imported", "before": before, **result})
+            result = editorial_topics.import_proposal(updated, read_json(path), snapshot)
+            self.events.put({"tipo":"topics_imported", "before": before,
+                             "original":store, "updated":updated, **result})
         self._background(work, label="import:topics")
 
     def _on_playhead(self, t: float):
