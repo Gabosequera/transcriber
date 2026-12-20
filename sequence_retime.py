@@ -16,6 +16,35 @@ from editorial_io import atomic_write_json
 from editorial_trims import identity, same_identity
 
 
+def _audio_key(track):
+    return track.get("source_path"), track["source_index"]
+
+
+def carries_speech(master, old, new):
+    available = {_audio_key(track) for track in new["pistas"]}
+    return all(
+        _audio_key(old["pistas"][t["stream_index"]]) in available
+        for t in master["tracks"].values()
+    )
+
+
+def remap_angles(montage, old, new):
+    """An explicit angle follows its file, even after reordering the camera list."""
+    document = copy.deepcopy(montage)
+    cameras = {row["path"]: index for index, row in enumerate(new.get("videos", []))}
+    for clip in document["clips"]:
+        index = clip.get("camera")
+        if index is None:
+            continue
+        path = old["videos"][index]["path"]
+        if path not in cameras:
+            raise ValueError(
+                "Hay clips que usan esta cámara. Elige otra cámara para ellos antes de quitarla."
+            )
+        clip["camera"] = cameras[path]
+    return document
+
+
 def reproject(master, old, new, digest):
     if not same_identity(master["media"]["fingerprint"], old["sequence_fp"]):
         raise ValueError("La transcripción no coincide con esta secuencia.")
@@ -25,9 +54,13 @@ def reproject(master, old, new, digest):
     duration = round(new["duracion"], 3)
     rows = [row for row in seq.tracks(new) if row["kind"] == "audio"]
     speech = []
+    indices = {_audio_key(t): i for i, t in enumerate(new["pistas"])}
     for track in data["tracks"].values():
-        index = track["stream_index"]
-        before, after = old["pistas"][index], new["pistas"][index]
+        before = old["pistas"][track["stream_index"]]
+        index = indices.get(_audio_key(before))
+        if index is None:
+            raise ValueError("Falta una pista transcrita.")
+        after = new["pistas"][index]
         if before["source_index"] != after["source_index"] or not same_identity(
             before["source_fp"], after["source_fp"]
         ):
@@ -39,6 +72,7 @@ def reproject(master, old, new, digest):
             return min(duration, max(0.0, round(offset + (t - start) * ratio, 6)))
 
         track.update(
+            stream_index=index,
             offset=after["delta"],
             sample=rows[index].get("sample"),
             protected=rows[index].get("protected", []),
@@ -98,8 +132,9 @@ def publish_edits(old, new, state, store, plan, montage):
         trims = dict(state["trims"], media=identity(fp), duration=length)
         editorial_trims.save_document(root / "views/trims.json", trims)
     if montage:
-        doc = dict(montage, media=identity(fp), duration_source=length)
-        editorial_montaje.save_document(root / "views/montaje.json", copy.deepcopy(doc))
+        doc = remap_angles(montage, old, new)
+        doc.update(media=identity(fp), duration_source=length)
+        editorial_montaje.save_document(root / "views/montaje.json", doc)
     if plan:
         updated = copy.deepcopy(plan)
         updated["source_master_digest"] = target.source_digest

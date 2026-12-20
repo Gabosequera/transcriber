@@ -131,6 +131,7 @@ class Sources:
                 "order": list(w.layers.lane_order),
                 "trims": copy.deepcopy(w.trims),
                 "embeddings": w.mics.embeddings,
+                "processed": bool(w.result),
             }
         store, plan, montage = w.layers.store, w.plan, w.montage.doc
         fast = bool(operation and project is w.projects.current and store and not w.result and
@@ -140,7 +141,6 @@ class Sources:
             state.update(
                 operation=operation,
                 before=[seq.timing(row) for row in existing],
-                processed=bool(w.result),
                 scroll=w.editor.timeline_view.yview()[0],
             )
         self.loading = True
@@ -191,11 +191,21 @@ class Sources:
                 doc = {"schema":seq.SCHEMA, "tracks":result, "camera":camera,
                        "embeddings":state.get("embeddings",True), "empty":empty}
                 info = seq.compose(path, doc, cached=base)
-                if operation and not fast and base.get("sequence"):
-                    import sequence_retime
+                if not fast and base and base.get("sequence"):
                     import shutil
+
+                    import sequence_retime
+
                     try:
-                        sequence_retime.publish_edits(base,info,state,store,plan,montage)
+                        if state["processed"] and not store.master.get("tracks"):
+                            raise ValueError("Espera a que termine de abrirse la transcripción.")
+                        if state["processed"] and not sequence_retime.carries_speech(store.master, base, info):
+                            # A microphone was deliberately removed. Keep the old master intact.
+                            state["processed"] = False
+                            state["removed_voice"] = True
+                        sequence_retime.publish_edits(
+                            base, info, state, store, plan if state["processed"] else None, montage
+                        )
                     except Exception:
                         # Only the unpublished UUID directory created by this operation.
                         shutil.rmtree(folder, ignore_errors=True)
@@ -339,9 +349,13 @@ class Sources:
                 "Ediciones en la secuencia anterior",
                 "Parte de las ediciones sigue en el proyecto anterior. " + " ".join(errors),
             )
-        else:
-            if not state.get("operation"):
-                w._append_log("Pistas actualizadas. Procesa las voces para actualizar la transcripción.")
+        elif state.get("removed_voice"):
+            w._append_log("Se retiró una voz transcrita. La transcripción se conserva en la versión anterior. "
+                          "Procesa las voces restantes antes de pedir nuevas propuestas.")
+        elif not state.get("operation") and state.get("reused"):
+            w._append_log("Se conserva la transcripción existente. Procesa las pistas para incluir voces nuevas.")
+        elif not state.get("operation"):
+            w._append_log("Pistas actualizadas. Procesa las voces para actualizar la transcripción.")
 
     def save(self):
         w = self.w

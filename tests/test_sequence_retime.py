@@ -52,6 +52,30 @@ class Reprojection(unittest.TestCase):
         with self.assertRaises(ValueError):
             sequence_retime.reproject(self.master, self.old, self.new, "digest")
 
+    def test_reordered_microphones_and_camera_keep_their_sources(self):
+        for info in [self.old, self.new]:
+            for i, track in enumerate(info["pistas"]):
+                track.update(source_path=f"/tmp/mic{i}.wav", source_index=0)
+        self.new["pistas"].reverse()
+        self.new["sequence"]["tracks"].reverse()
+        self.assertTrue(sequence_retime.carries_speech(self.master, self.old, self.new))
+        result = sequence_retime.reproject(self.master, self.old, self.new, "digest")
+        self.assertEqual(result["tracks"]["B"]["stream_index"], 0)
+        self.assertEqual(result["tracks"]["B"]["sample"], [12, 16])
+        self.assertEqual(result["tracks"]["A"]["stream_index"], 1)
+        self.new["pistas"].pop()
+        self.assertFalse(sequence_retime.carries_speech(self.master, self.old, self.new))
+
+        self.old["videos"] = [{"path": "one"}, {"path": "two"}]
+        self.new["videos"] = [{"path": "new"}, {"path": "two"}, {"path": "one"}]
+        doc = {"clips": [{"camera": 0}, {"camera": 1}, {}]}
+        mapped = sequence_retime.remap_angles(doc, self.old, self.new)
+        self.assertEqual(mapped["clips"], [{"camera": 2}, {"camera": 1}, {}])
+        self.assertEqual(doc["clips"][0]["camera"], 0)
+        self.new["videos"].pop()
+        with self.assertRaisesRegex(ValueError, "cámara"):
+            sequence_retime.remap_angles(doc, self.old, self.new)
+
     def test_retain_decisions_on_sequence_clock(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
