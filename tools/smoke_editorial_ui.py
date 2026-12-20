@@ -223,10 +223,10 @@ def run_smoke(args, root):
         ed._set_playhead(2)
         campo = workspace.min_gap_entry._entry            # el tk.Entry interno del CTkEntry
         assert ed._key_toplevel(ev(campo, "Right")) is None and ed.t_play == 2      # escribir, no navegar
-        assert ed._key_toplevel(ev(ed.tl, "Right")) == "break" and abs(ed.t_play - 2.5) < 1e-6
+        assert ed._key_toplevel(ev(ed.tl, "Right")) == "break" and abs(ed.t_play - 2.04) < 1e-6
         assert ed._key_toplevel(ev(ed.canvas, "Left")) == "break" and abs(ed.t_play - 2.0) < 1e-6
         assert ed._key_toplevel(ev(top, "Home")) == "break" and ed.t_play == 0
-        assert ed._key_toplevel(ev(ed.tl, "q")) is None                              # sin acción: propaga
+        assert ed._key_toplevel(ev(ed.tl, "u")) is None                              # sin acción: propaga
         ed.desactivar()
         assert ed._key_toplevel(ev(ed.tl, "Right")) is None and ed.t_play == 0      # editor inactivo
         ed.activar()
@@ -239,12 +239,12 @@ def run_smoke(args, root):
         assert ed._key_toplevel(ev(ed.tl, "Delete")) == "break" and len(ed.reg.marcas) == marcas_antes
         with tempfile.TemporaryDirectory() as tmp:
             override = Path(tmp) / "keymap.json"
-            keymap.save({"nav.step_next": ["Ctrl+Right"]}, override)
+            keymap.save({"nav.frame_next": ["Ctrl+Right"]}, override)
             keymap.reload(override)                                                   # = guardar en Ajustes
             assert ed._key_toplevel(ev(ed.tl, "Right")) is None and ed.t_play == 0
-            assert ed._key_toplevel(ev(ed.tl, "Right", keymap.STATE_CONTROL)) == "break" and ed.t_play == .5
+            assert ed._key_toplevel(ev(ed.tl, "Right", keymap.STATE_CONTROL)) == "break" and ed.t_play == .04
             app.keymap_settings.refresh()
-            assert "Ctrl+Right" in app.keymap_settings._rows["nav.step_next"]["chord"].cget("text")
+            assert "Ctrl+Right" in app.keymap_settings._rows["nav.frame_next"]["chord"].cget("text")
             keymap.reload(Path(tmp) / "no-existe.json")                               # defaults otra vez
         assert ed._key_toplevel(ev(ed.tl, "Left")) == "break" and ed.t_play == 0
         # ---- navegación (Fase 3): fotograma, bordes por bisect, silencios, ir a tiempo, selección, vista
@@ -652,13 +652,13 @@ def run_smoke(args, root):
         assert [1.0, 1.5] in editorial_trims.enabled_intervals(workspace.trims) or True
         assert (3.0 <= editorial_trims.enabled_intervals(workspace.trims)[1][0] < 3.02)
         controller.set_tool("select")
-        # pedidos para la AI encima del seleccionado; ▲ lo sube; Ctrl+N abre el selector
+        # pedidos para la AI encima del seleccionado; ▲ lo sube; Ctrl+Shift+N abre el selector
         pedidos_id = controller.create_lane("user", "Pedidos lanes")
         assert controller.order_ids().index(pedidos_id) == controller.order_ids().index(new_lane) - 1
         controller.move_lane(pedidos_id, -1)
         assert controller.order_ids().index(pedidos_id) == controller.order_ids().index(new_lane) - 2
         with mock.patch.object(controller, "new_lane_dialog", return_value=True) as dlg:
-            assert ed._key_toplevel(ev(ed.tl, "n", ctrl)) == "break" and dlg.called
+            assert ed._key_toplevel(ev(ed.tl, "n", ctrl | 1)) == "break" and dlg.called
         # borrar el carril moviendo sus cortes a «Recortes»; deshacerlo es UNA entrada (trims + lanes)
         depth = len(history)
         assert controller.delete_lane(new_lane, move_to_main=True) == 1
@@ -715,7 +715,7 @@ def run_smoke(args, root):
         assert abs(ed.t_play - (1.0 + 1 / fps)) < 1e-6, ed.t_play
         ed.botones["nav.home"].invoke(); assert ed.t_play == 0
         tip = ed.botones["nav.frame_next"].tooltip
-        assert tip.current_text().endswith("  ·  ."), tip.current_text()          # etiqueta · atajo vigente
+        assert tip.current_text().endswith("  ·  → · ."), tip.current_text()          # etiqueta · atajo vigente
         tip.show(); app.update(); assert tip._win is not None and tip._win.winfo_exists()
         tip.hide(); assert tip._win is None
         assert workspace.tool_buttons["edit.undo"].tooltip.current_text().endswith("Ctrl+Z")
@@ -804,6 +804,21 @@ def run_smoke(args, root):
         assert names == ["montage:V2", "montage:V1", "montage:topics"], names
         ed._fit(); app.update(); g = ed._tl_geo()
         assert all(k in montage._lane_y for k in ("V1", "V2"))
+        # Caja desde el hueco de V2, imán, recorte con cierre y bloqueo del montaje
+        for phase, x, y in (("press", .05, "V2"), ("motion", 3, "V1"), ("release", 3, "V1")):
+            montage.gesture("V2", phase, NS(x=ed._t2x(x, g), y=montage._lane_y[y] + 17, state=1),
+                            g, montage._lane_y["V2"])
+        assert len(montage.selection) == 2
+        assert ed.ejecutar("montage.snap") and not montage.snap
+        assert ed.ejecutar("montage.snap") and montage.snap
+        ed._set_playhead(1.0)
+        assert ed.ejecutar("montage.ripple_start") and montage.doc["clips"][1]["seq_ini"] == 1
+        assert ed.ejecutar("edit.undo") and montage.doc["clips"][1]["seq_ini"] == 2
+        montage._track_action("V1", "locked")
+        assert montage.doc["tracks"][0]["locked"]
+        assert ed.ejecutar("edit.undo") and not montage.doc["tracks"][0].get("locked")
+        montage.clear_selection()
+        ed._fit(); app.update(); g = ed._tl_geo()
         # arrastrar el segundo clip hacia ARRIBA: cae en V2 (sobre el tercero); V1 cierra el hueco
         y1, y2 = montage._lane_y["V1"] + 17, montage._lane_y["V2"] + 17
         clip2 = montage.doc["clips"][1]

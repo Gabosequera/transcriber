@@ -101,6 +101,8 @@ class Projects:
         )
         ui = {
             "mode": w.montage.mode,
+            "snap": w.montage.snap,
+            "target": w.montage.target,
             "position": ed.t_play,
             "view": list(ed.view),
             "loop": list(ed.loop) if ed.loop else None,
@@ -259,6 +261,9 @@ class Projects:
                     (check.select if options["steps"][key] else check.deselect)()
         (w.skip_check.select if ui.get("skip") else w.skip_check.deselect)()
         w.layers.set_tool(ui.get("tool", "select"))
+        w.montage.snap = bool(ui.get("snap", True))
+        if ui.get("target") in [t["track_id"] for t in (w.montage.doc or {}).get("tracks", [])]:
+            w.montage.target = ui["target"]
         if ui.get("mode") == "montage" and w.montage.doc:
             w.set_mode("montage")
             w.montage.select(ui.get("clips", []))

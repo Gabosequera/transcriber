@@ -13,6 +13,8 @@ def install_menus(app, w):
         bar.add_cascade(label=title, menu=sub)
         return sub
 
+    shortcuts = {}
+
     def command(menu, title, action, key=None):
         def run(*_):
             if app._vista_actual != "automatico":
@@ -21,13 +23,25 @@ def install_menus(app, w):
             action()
             return "break"
 
-        menu.add_command(label=title, command=run, accelerator="Command+" + key.upper() if key else "")
+        import keymap
+        accelerator = keymap.pretty_chords(key).replace("Ctrl+", "Command+") if key else ""
+        menu.add_command(label=title, command=run, accelerator=accelerator)
         if key:
-            app.bind(f"<Command-{key}>", run, add=True)
+            shortcuts[key] = run
+
+    def project_command(event):
+        import keymap
+        if not w.editor._foco_permite_teclas(event.widget, app):
+            return
+        command = shortcuts.get(keymap.resolve_event(event.keysym, event.state))
+        if command:
+            return command()
+
+    app.bind("<KeyPress>", project_command, add=True)
 
     file = submenu("Archivo")
-    command(file, "Nuevo proyecto…", w.projects.new, "n")
-    command(file, "Abrir proyecto…", w.projects.open, "o")
+    command(file, "Nuevo proyecto…", w.projects.new, "project.new")
+    command(file, "Abrir proyecto…", w.projects.open, "project.open")
     recent = tk.Menu(file, tearoff=False)
 
     def populate():
@@ -39,11 +53,11 @@ def install_menus(app, w):
 
     recent.configure(postcommand=populate)
     file.add_cascade(label="Abrir recientes", menu=recent)
-    command(file, "Guardar proyecto", w.projects.save, "s")
-    command(file, "Guardar como…", w.projects.save_as)
+    command(file, "Guardar proyecto", w.projects.save, "project.save")
+    command(file, "Guardar como…", w.projects.save_as, "project.save_as")
     command(file, "Recuperar versión…", lambda: w.projects.open(version=True))
     file.add_separator()
-    command(file, "Importar y añadir…", w._pick_media, "i")
+    command(file, "Importar y añadir…", w._pick_media, "project.import")
     command(file, "Abrir otra secuencia…", lambda: w.sources.pick(replace=True))
     command(file, "Abrir proyecto editorial…", w.open_project_button.invoke)
     command(file, "Guardar secuencia antigua", w.sources.save)
@@ -62,6 +76,9 @@ def install_menus(app, w):
         ("Rehacer", "edit.redo"),
         ("Dividir", "edit.split"),
         ("Eliminar selección", "edit.delete"),
+        ("Borrar y cerrar hueco", "montage.ripple_delete"),
+        ("Cerrar huecos de pista", "montage.close_gaps"),
+        ("Imán de montaje", "montage.snap"),
         ("Añadir carril de notas", "layers.new_lane"),
     ]:
         command(edit, title, lambda a=action: w.editor.ejecutar(a))

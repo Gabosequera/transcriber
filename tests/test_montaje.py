@@ -24,6 +24,36 @@ def spans(doc, key="seq"):
 
 
 class ModelTests(unittest.TestCase):
+    def test_ripple_edges_keep_source_clock_and_other_tracks(self):
+        doc = doc_with((10, 15), (40, 45))
+        doc, _ = montaje.add_clip(doc, 50, 53, track="V2", at=7)
+        changed = montaje.ripple_trim(doc, "clip-000001", "start", 2)
+        self.assertEqual(spans(changed), [(0, 3), (3, 8), (7, 10)])
+        self.assertEqual(spans(changed, "source"), [(12, 15), (40, 45), (50, 53)])
+        changed = montaje.ripple_trim(changed, "clip-000002", "end", 6)
+        self.assertEqual(spans(changed, "source")[1], (40, 43))
+        with self.assertRaises(ValueError):
+            montaje.ripple_trim(doc, "clip-000001", "end", 6)
+        self.assertEqual(spans(doc)[0], (0, 5))
+
+    def test_half_open_edits_hidden_track_and_locks(self):
+        doc = doc_with((10, 15), (40, 45))
+        doc, _ = montaje.add_clip(doc, 70, 75, track="V2", at=3)
+        doc["tracks"][1].update(hidden=True, locked=True)
+        doc["clips"][1]["camera"] = 1
+        self.assertEqual(montaje.seq_to_source(doc, 5)["source_t"], 40)
+        pieces = montaje.flatten(doc)
+        self.assertEqual(pieces[1]["camera"], 1)
+        self.assertEqual(len(pieces), 2)
+        changed, _ = montaje.remove(doc, "clip-000003")
+        with self.assertRaisesRegex(ValueError, "bloqueada"):
+            montaje.check_locks(doc, changed)
+        changed, _ = montaje.remove(doc, "clip-000001", ripple=False)
+        montaje.check_locks(doc, changed)
+        self.assertIsNone(montaje.seq_to_source(changed, 1))
+        self.assertEqual(spans(montaje.ripple_close_gaps(changed, "V1"))[0], (0, 5))
+
+
     def test_add_clips_end_to_end_and_spare_track(self):
         doc = doc_with((10, 15), (40, 42), (70, 80))
         self.assertEqual(spans(doc), [(0.0, 5.0), (5.0, 7.0), (7.0, 17.0)])

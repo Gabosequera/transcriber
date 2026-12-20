@@ -233,28 +233,39 @@ def flatten(document: dict, *, gaps: bool = False) -> list[dict]:
     (es lo que exporta ffmpeg y reproduce el preview); con `gaps=True` los huecos
     aparecen como `{"gap": True, seq_ini, seq_fin}` y los `seq_*` son los colocados
     (es lo que dibuja y recorre el timeline)."""
-    active = [c for c in document["clips"] if c["state"] != "disabled"]
+    hidden = {t["track_id"] for t in document["tracks"] if t.get("hidden")}
+    active = [c for c in document["clips"] if c["state"] != "disabled" and c["track_id"] not in hidden]
     if not active:
         return []
     rank = {t: i for i, t in enumerate(track_ids(document))}
-    points = sorted({c["seq_ini"] for c in active} | {seq_fin(c) for c in active})
-    pieces = []
+    # At most one clip per track covers any instant. Sweep the sorted boundaries
+    # once instead of scanning every clip again for every interval.
+    starts, ends = {}, {}
+    for clip in active:
+        starts.setdefault(clip["seq_ini"], []).append(clip)
+        ends.setdefault(seq_fin(clip), []).append(clip)
+    points = sorted(starts.keys() | ends.keys())
+    pieces, covering = [], {}
     for a, b in zip(points, points[1:]):
+        for clip in ends.get(a, ()):
+            if covering.get(clip["track_id"]) is clip:
+                del covering[clip["track_id"]]
+        for clip in starts.get(a, ()):
+            covering[clip["track_id"]] = clip
         if b - a <= EPS:
             continue
-        mid = (a + b) / 2
-        covering = [c for c in active if c["seq_ini"] - EPS <= mid <= seq_fin(c) + EPS
-                    and c["seq_ini"] < b and seq_fin(c) > a]
         if not covering:
             if gaps:
                 pieces.append({"gap": True, "seq_ini": _round(a), "seq_fin": _round(b)})
             continue
-        top = max(covering, key=lambda c: rank.get(c["track_id"], 0))
+        top = covering[max(covering, key=rank.get)]
         offset = a - top["seq_ini"]
         piece = {"seq_ini": _round(a), "seq_fin": _round(b), "clip_id": top["clip_id"],
                  "track_id": top["track_id"],
                  "source_ini": _round(top["source_ini"] + offset),
                  "source_fin": _round(top["source_ini"] + offset + (b - a))}
+        if top.get("camera") is not None:
+            piece["camera"] = top["camera"]
         last = pieces[-1] if pieces else None
         if (last and not last.get("gap") and last["clip_id"] == piece["clip_id"]
                 and abs(last["source_fin"] - piece["source_ini"]) <= EPS
@@ -285,7 +296,7 @@ def seq_to_source(document: dict, t: float) -> dict | None:
     for piece in flatten(document, gaps=True):
         if piece.get("gap"):
             continue
-        if piece["seq_ini"] - EPS <= t < piece["seq_fin"] + EPS:
+        if piece["seq_ini"] <= t < piece["seq_fin"]:
             return {**piece, "source_t": _round(piece["source_ini"] + (t - piece["seq_ini"]))}
     return None
 
@@ -329,11 +340,11 @@ class SequenceMap:
         self.total = _round(sum(p["seq_fin"] - p["seq_ini"] for p in self.pieces))
 
     def to_source(self, t: float):
-        index = bisect_right(self.starts, float(t) + EPS) - 1
+        index = bisect_right(self.starts, float(t)) - 1
         if index < 0:
             return None
         piece = self.pieces[index]
-        if t > piece["seq_fin"] + EPS:
+        if t >= piece["seq_fin"]:
             return None
         return {**piece, "index": index, "source_t": _round(piece["source_ini"] + max(0.0, t - piece["seq_ini"]))}
 
@@ -375,7 +386,7 @@ def ensure_spare_track(document: dict) -> dict:
     top = max((track_number(t) for t in used), default=0)
     ensure_track(document, top + 1)
     document["tracks"] = [t for t in document["tracks"]
-                          if track_number(t["track_id"]) <= top + 1]
+                          if track_number(t["track_id"]) <= top + 1 or t.get("locked") or t.get("hidden")]
     return document
 
 
@@ -437,15 +448,43 @@ def split(document: dict, clip_id: str, seq_t: float) -> tuple[dict, list[dict]]
 
 
 def ripple_close_gaps(document: dict, track: str) -> dict:
-    """Pega los clips de una pista uno tras otro desde el primero (sin huecos)."""
+    """Pega los clips de una pista uno tras otro desde cero (sin huecos)."""
     doc = _clone(document)
-    cursor = None
+    cursor = 0.0
     for clip in track_clips(doc, track):
-        if cursor is None:
-            cursor = clip["seq_ini"]
+        if clip["seq_ini"] != cursor:
+            clip["edited"] = True
         clip["seq_ini"] = _round(cursor)
         cursor = seq_fin(clip)
     return validate_document(doc)
+
+
+def ripple_trim(document, clip_id, edge, playhead):
+    """Remove part of a clip and move later edits on its track by the removed duration."""
+    doc = _clone(document)
+    clip = clip_by_id(doc, clip_id)
+    a, b = clip["seq_ini"], seq_fin(clip)
+    t = _round(finite_time(playhead, name="playhead"))
+    if edge not in ("start", "end") or not a < t < b:
+        raise ValueError("Coloca el cabezal dentro del clip.")
+    if edge == "start":
+        removed = t - a
+        clip["source_ini"] = _round(clip["source_ini"] + removed)
+    else:
+        removed = b - t
+        clip["source_fin"] = _round(clip["source_fin"] - removed)
+    clip["edited"] = True
+    for later in track_clips(doc, clip["track_id"], exclude=clip_id):
+        if later["seq_ini"] >= b - EPS:
+            later.update(seq_ini=_round(later["seq_ini"] - removed), edited=True)
+    return validate_document(doc)
+
+
+def check_locks(previous, current):
+    for track in (previous or {}).get("tracks", []):
+        tid = track["track_id"]
+        if track.get("locked") and track_clips(previous, tid) != track_clips(current, tid):
+            raise ValueError(f"{tid} está bloqueada.")
 
 
 def remove(document: dict, clip_id: str, *, ripple: bool = True) -> tuple[dict, dict]:
@@ -1065,6 +1104,7 @@ def import_proposal(root, master, snapshot, document, proposal, *, topics_layer=
     request = read_json(views / "montaje-request.json")
     validated = validate_proposal(proposal, master, request, snapshot, document)
     merged = merge_proposal(document, validated, master, request)
+    check_locks(document, merged)
     save_document(views / "montaje.json", merged)
     passes = int(validated["pass"])
     atomic_write_json(views / f"montaje-pass{passes}.json",

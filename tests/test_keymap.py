@@ -61,7 +61,7 @@ class KeymapTests(unittest.TestCase):
         km = keymap.Keymap()
         self.assertEqual(km.conflicts, [])
         self.assertEqual(km.warnings, [])
-        expected = {"space": "transport.play_pause", "Left": "nav.step_prev", "Shift+Right": "nav.step_next_5",
+        expected = {"space": "transport.play_pause", "Left": "nav.frame_prev", "Shift+Right": "nav.step_next_5",
                     "Home": "nav.home", "End": "nav.end", "plus": "view.zoom_in", "equal": "view.zoom_in",
                     "KP_Add": "view.zoom_in", "minus": "view.zoom_out", "KP_Subtract": "view.zoom_out",
                     "Shift+Z": "view.fit", "M": "marks.point", "I": "marks.in", "O": "marks.out",
@@ -71,14 +71,16 @@ class KeymapTests(unittest.TestCase):
                     "K": "transport.pause", "1": "transport.rate_1", "4": "transport.rate_4",
                     "Ctrl+Z": "edit.undo", "Ctrl+R": "edit.redo", "Ctrl+Shift+Z": "edit.redo",
                     "Ctrl+Y": "edit.redo", "B": "tools.cut", "V": "tools.select", "A": "tools.select",
-                    "Ctrl+A": "tools.select_all", "Ctrl+N": "layers.new_lane",
+                    "Ctrl+A": "tools.select_all", "Ctrl+Shift+N": "layers.new_lane", "Ctrl+N": "project.new",
+                    "Ctrl+I": "project.import", "Ctrl+S": "project.save", "Ctrl+O": "project.open",
+                    "S": "montage.snap", "Q": "montage.ripple_start", "W": "montage.ripple_end",
                     "bracketleft": "edit.trim_start", "bracketright": "edit.trim_end",
-                    "S": "edit.split", "E": "edit.accept", "Shift+E": "edit.accept_next",
+                    "Ctrl+K": "edit.split", "E": "edit.accept", "Shift+E": "edit.accept_next",
                     "Tab": "edit.item_next", "Shift+Tab": "edit.item_prev", "Up": "nav.prev_edge",
                     "Ctrl+Down": "nav.next_silence", "Ctrl+G": "nav.goto", "comma": "nav.frame_prev",
                     "Shift+period": "nav.frame_next_10", "Alt+Left": "edit.nudge_prev",
                     "Alt+Shift+Right": "edit.nudge_next_10", "Z": "view.zoom_sel", "F": "view.follow",
-                    "C": "view.center", "Shift+T": "view.skip_trims"}
+                    "C": "tools.cut", "Shift+C": "view.center", "Shift+T": "view.skip_trims"}
         for chord, action in expected.items():
             with self.subTest(chord=chord):
                 self.assertEqual(km.resolve(chord), action)
@@ -90,10 +92,10 @@ class KeymapTests(unittest.TestCase):
             self.assertTrue(action.label)
 
     def test_partial_overrides_conflicts_and_unknown_ids(self):
-        km = keymap.Keymap({"edit.split": ["Ctrl+S", "s"], "nav.next_edge": [],
+        km = keymap.Keymap({"edit.split": ["Ctrl+H", "h"], "nav.next_edge": [],
                             "transport.pause": ["space"], "no.such": ["Q"], "view.fit": "Z"})
-        self.assertEqual(km.resolve("Ctrl+S"), "edit.split")
-        self.assertEqual(km.resolve("S"), "edit.split")
+        self.assertEqual(km.resolve("Ctrl+H"), "edit.split")
+        self.assertEqual(km.resolve("H"), "edit.split")
         self.assertIsNone(km.resolve("Down"))
         self.assertEqual(km.chords("nav.next_edge"), ())
         # el acorde en dos acciones: gana la primera registrada, el conflicto se reporta
@@ -105,7 +107,7 @@ class KeymapTests(unittest.TestCase):
         self.assertEqual(km.resolve("Shift+Z"), "view.fit")        # el override inválido no aplica
         self.assertEqual(set(km.as_overrides()), {"edit.split", "nav.next_edge", "transport.pause"})
         # un override igual al default no cuenta como override
-        self.assertEqual(keymap.Keymap({"edit.split": ["s"]}).as_overrides(), {})
+        self.assertEqual(keymap.Keymap({"edit.split": ["Ctrl+K"]}).as_overrides(), {})
         changed = km.with_chords("transport.pause", ["K"])
         self.assertEqual(changed.conflicts, [])
         self.assertEqual(km.resolve("space"), "transport.play_pause")
@@ -113,18 +115,18 @@ class KeymapTests(unittest.TestCase):
     def test_save_writes_only_differences_and_load_reads_them_back(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "keymap.json"
-            keymap.save({"edit.split": ["ctrl+s"], "view.fit": ["Shift+Z"], "nav.goto": []}, path)
+            keymap.save({"edit.split": ["ctrl+h"], "view.fit": ["Shift+Z"], "nav.goto": []}, path)
             data = json.loads(path.read_text(encoding="utf-8"))
             self.assertEqual(data["schema"], keymap.SCHEMA)
-            self.assertEqual(data["bindings"], {"edit.split": ["Ctrl+S"], "nav.goto": []})
+            self.assertEqual(data["bindings"], {"edit.split": ["Ctrl+H"], "nav.goto": []})
             km = keymap.Keymap.load(path)
-            self.assertEqual(km.resolve("Ctrl+S"), "edit.split")
-            self.assertIsNone(km.resolve("S"))
+            self.assertEqual(km.resolve("Ctrl+H"), "edit.split")
+            self.assertIsNone(km.resolve("Ctrl+K"))
             self.assertIsNone(km.resolve("Ctrl+G"))
             self.assertEqual(km.warnings, [])
             path.write_text("{no json", encoding="utf-8")
             broken = keymap.Keymap.load(path)
-            self.assertEqual(broken.resolve("S"), "edit.split")
+            self.assertEqual(broken.resolve("Ctrl+K"), "edit.split")
             self.assertTrue(broken.warnings)
             self.assertEqual(keymap.Keymap.load(Path(tmp) / "nada.json").as_overrides(), {})
             current = keymap.reload(path)

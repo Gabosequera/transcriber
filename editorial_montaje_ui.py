@@ -6,6 +6,7 @@ dibuja, traduce gestos y escribe por `save()` dentro de `LayersController.transa
 from __future__ import annotations
 
 import copy
+import sys
 import tkinter as tk
 from pathlib import Path
 
@@ -30,6 +31,7 @@ class MontageController:
         self.doc = None
         self.path = None
         self.mode = "source"
+        self.snap, self.target = True, "V1"
         self.selection = []          # clip_ids, en orden de secuencia
         self.selected = None         # clip_id primario
         self.drag = None
@@ -43,6 +45,7 @@ class MontageController:
     # ---- documento ----
     def reset(self):
         self.doc, self.path = None, None
+        self.snap, self.target = True, "V1"
         self.selection, self.selected, self.drag = [], None, None
         self._map = self._map_key = None
         self._lane_y = {}
@@ -74,6 +77,7 @@ class MontageController:
         """Único punto de escritura: persiste (revisión +1) y refresca el mapa."""
         if self.path is None:
             raise ValueError("no hay proyecto abierto")
+        montaje.check_locks(self.doc, doc)
         montaje.save_document(self.path, doc)
         self.doc = doc
         self._map = self._map_key = None
@@ -168,6 +172,12 @@ class MontageController:
         start, span = editor.view
         self._lane_y[track] = y
         canvas.create_rectangle(g[0], y, sum(g), y + LANE_H, fill="#171c1a", outline="#343c37")
+        props = next((tr for tr in (self.doc or {}).get("tracks", []) if tr["track_id"] == track), {})
+        flags = ("▸ " if self.target == track else "") + track
+        if props.get("locked"):
+            flags += " · bloqueada"
+        if props.get("hidden"):
+            flags += " · oculta"
         clips = self._clips_of(track)
         if not clips:
             canvas.create_text(g[0] + 40, y + LANE_H / 2, anchor="w", fill="#4d5751",
@@ -184,19 +194,20 @@ class MontageController:
             accepted = clip["state"] == "accepted"
             color = COL_ORIGIN.get(clip["origin"], "#c58e43")
             canvas.create_rectangle(a, y + 4, b, y + LANE_H - 4,
-                                    fill=color if clip["state"] != "disabled" else "",
+                                    fill=color if clip["state"] != "disabled" and not props.get("hidden") else "",
                                     stipple="gray50" if clip["state"] == "proposed" else "",
                                     outline="#ffffff" if selected else "#35a978" if accepted else color,
                                     width=2 if selected or accepted else 1,
                                     dash=(3, 2) if clip["state"] == "disabled" else ())
             if b - a > 40:
                 text = ("✓ " if accepted else "") + (clip["label"] or clip["clip_id"])
-                canvas.create_text(a + 4, y + LANE_H / 2, anchor="w", fill="#ffffff",
+                canvas.create_text(a + 4, y + LANE_H * .64, anchor="w", fill="#ffffff",
                                    text=text[:int((b - a) / 7)], font=("TkDefaultFont", 8))
             if selected:
                 for x in (a, b):
                     canvas.create_line(x, y + 3, x, y + LANE_H - 3, fill="white", width=3)
-        canvas.create_text(g[0] + 4, y + 1, text=track, anchor="nw", fill="#aab6af", font=("TkDefaultFont", 8))
+        canvas.create_text(g[0] + 4, y + 1, anchor="nw", text=flags, fill="#a9e9ff",
+                           font=("TkDefaultFont", 8, "bold"))
 
     def _topics_layer(self):
         store = self.w.layers.store
@@ -389,6 +400,9 @@ class MontageController:
                 self._split_at(clip, t)
                 return True
             return False                        # vacío con Corte: scrub
+        if not hit and shift:
+            self.drag = dict(kind="box", t0=t, x0=e.x, y0=e.y)
+            return True
         if not hit:
             self.clear_selection()
             self._redraw()
@@ -408,11 +422,12 @@ class MontageController:
         else:
             self.selected = cid
         if mode in ("start", "end") and not shift:
-            self.drag = dict(kind="edge", clip=cid, mode=mode, t0=t, t1=t, x0=e.x, x1=e.x, y=y,
+            self.drag = dict(kind="edge", clip=cid, mode=mode, t0=t, t1=t, x0=e.x, x1=e.x, y=y, y0=e.y,
                              limits=montaje.edge_limits(self.doc, cid, mode))
         elif not shift:
             self.drag = dict(kind="move", ids=list(self.selection), t0=t, t1=t, x0=e.x, x1=e.x,
-                             y0=e.y, y1=e.y, y=y, track=track)
+                             y0=e.y, y1=e.y, y=y, track=track,
+                             overwrite=bool(state & (0x10 if sys.platform == "darwin" else 8)))
         self._redraw()
         self.sync_detail()
         return True
@@ -420,6 +435,8 @@ class MontageController:
     def _magnet(self, t, g):
         """Imán a bordes de otros clips y al playhead (±6 px)."""
         editor = self.w.editor
+        if not self.snap:
+            return t
         radius = MAGNET_PX * editor.view[1] / max(g[1], 1)
         candidates = montaje.clip_edges(self.doc) + [editor.t_play]
         best = min(candidates, key=lambda x: abs(x - t), default=None)
@@ -434,6 +451,9 @@ class MontageController:
         t = max(0.0, editor._x2t(e.x, g))
         d["t1"], d["x1"], d["y1"] = t, e.x, getattr(e, "y", d.get("y1", 0))
         canvas.delete("montage-drag")
+        if d["kind"] == "box":
+            canvas.create_rectangle(d["x0"], d["y0"], e.x, e.y, outline="#a9e9ff", tags="montage-drag")
+            return True
         if d["kind"] == "move":
             delta = self._magnet_delta(d, g)
             target_track = self._drop_track(d)
@@ -483,17 +503,24 @@ class MontageController:
         editor.tl.delete("montage-drag")
         moved = abs(d.get("x1", d["x0"]) - d["x0"]) >= CLICK_PX or abs(d.get("y1", d["y0"]) - d["y0"]) >= LANE_H / 2
         try:
-            if d["kind"] == "move" and moved:
+            if d["kind"] == "box":
+                left, right = sorted((d["t0"], editor._x2t(e.x, g)))
+                top, bottom = sorted((d["y0"], e.y))
+                self.select([c["clip_id"] for track, y in self._lane_y.items()
+                             if track != TOPICS_LANE and top <= y + LANE_H and y <= bottom
+                             for c in self._clips_of(track)
+                             if c["seq_ini"] < right and montaje.seq_fin(c) > left])
+            elif d["kind"] == "move" and moved:
                 delta = self._magnet_delta(d, g)
                 target = self._drop_track(d)
                 if len(d["ids"]) == 1:
                     cid = d["ids"][0]
                     clip = montaje.clip_by_id(self.doc, cid)
-                    new_doc, _ = montaje.move(self.doc, cid, clip["seq_ini"] + delta, target)
+                    new_doc, _ = montaje.move(self.doc, cid, clip["seq_ini"] + delta, target,
+                                               mode="overwrite" if d["overwrite"] else "insert")
                     self.transact("mover clip", lambda: self.save(new_doc))
                 else:
-                    first = montaje.clip_by_id(self.doc, d["ids"][0])
-                    track_delta = montaje.track_number(target) - montaje.track_number(first["track_id"])
+                    track_delta = montaje.track_number(target) - montaje.track_number(d["track"])
                     new_doc, _ = montaje.shift_clips(self.doc, d["ids"], delta, track_delta)
                     self.transact(f"mover {len(d['ids'])} clips", lambda: self.save(new_doc))
             elif d["kind"] == "move" and not moved and len(self.selection) > 1:
@@ -517,7 +544,7 @@ class MontageController:
     def add_range(self, source_ini, source_fin, *, label="", topic_ids=None, origin="user"):
         doc = copy.deepcopy(self.ensure_doc())
         new_doc, clip = montaje.add_clip(doc, source_ini, source_fin, origin=origin, label=label,
-                                         topic_ids=topic_ids or [], edited=True)
+                                         topic_ids=topic_ids or [], edited=True, track=self.target)
         self.transact("añadir clip", lambda: self.save(new_doc))
         self.select([clip["clip_id"]])
         return clip
@@ -577,6 +604,10 @@ class MontageController:
             return self.add_topic()
         if self.mode != "montage":
             return False
+        if action == "montage.snap":
+            self.snap = not self.snap
+            editor.status("Imán " + ("activo" if self.snap else "desactivado"))
+            return True
         if action.startswith("marks."):
             editor.status("las marcas del autor se editan en modo Fuente")
             return True
@@ -647,6 +678,10 @@ class MontageController:
         handlers = {
             "edit.split": self._split_selected,
             "edit.delete": self._delete_selected,
+            "montage.ripple_delete": lambda: self._delete_selected(ripple=True),
+            "montage.ripple_start": lambda: self._ripple("start"),
+            "montage.ripple_end": lambda: self._ripple("end"),
+            "montage.close_gaps": self._close_gaps,
             "edit.accept": lambda: self._state("accepted"),
             "edit.accept_next": lambda: (self._state("accepted"), self.action("edit.item_next"))[1],
             "edit.toggle": lambda: self._state("disabled"),
@@ -662,7 +697,7 @@ class MontageController:
             "montage.move_down": lambda: self._move_track(-1),
         }
         if len(self.selection) > 1 and action in ("nav.step_prev", "nav.step_next", "nav.step_prev_5",
-                                                   "nav.step_next_5"):
+                                                   "nav.step_next_5", "nav.frame_prev", "nav.frame_next"):
             frames = (-1 if "prev" in action else 1) * (10 if action.endswith("_5") else 1)
             handlers[action] = lambda f=frames: self._nudge(f)
         if action in handlers:
@@ -685,17 +720,44 @@ class MontageController:
             clip = montaje.clip_by_id(self.doc, piece["clip_id"])
         self._split_at(clip, t)
 
-    def _delete_selected(self):
+    def _ripple(self, edge):
+        t = self.w.editor.t_play
+        piece = self.map().to_source(t) if self.doc else None
+        if not piece:
+            raise ValueError("Coloca el cabezal sobre un clip.")
+        cid = piece["clip_id"]
+        start = montaje.clip_by_id(self.doc, cid)["seq_ini"]
+        doc = montaje.ripple_trim(self.doc, cid, edge, t)
+        self.transact("recortar y cerrar hueco", lambda: self.save(doc))
+        self.select([cid])
+        self.w.editor._mover_playhead(start if edge == "start" else t)
+
+    def _close_gaps(self):
+        doc = montaje.ripple_close_gaps(self.ensure_doc(), self.target)
+        self.transact("cerrar huecos en " + self.target, lambda: self.save(doc))
+
+    def _track_action(self, track, flag):
+        if flag == "target":
+            self.target = track
+            self._redraw()
+            self.w.editor.status("Pista de destino " + track)
+            return
+        doc = copy.deepcopy(self.ensure_doc())
+        tr = next(t for t in doc["tracks"] if t["track_id"] == track)
+        tr[flag] = not tr.get(flag)
+        self.transact("cambiar pista " + track, lambda: self.save(doc))
+
+    def _delete_selected(self, ripple=False):
         ids = list(self.selection) or ([self.selected] if self.selected else [])
         if not ids:
             raise ValueError("selecciona un clip del montaje")
         doc = self.doc
         for cid in sorted(ids, key=lambda i: -montaje.clip_by_id(doc, i)["seq_ini"]):
-            doc, _ = montaje.remove(doc, cid)
+            doc, _ = montaje.remove(doc, cid, ripple=ripple)
         new_doc = doc
         self.transact(f"borrar {len(ids)} clip(s)", lambda: self.save(new_doc))
         self.clear_selection()
-        self.w.editor.status(f"{len(ids)} clip(s) borrado(s); los siguientes cierran el hueco")
+        self.w.editor.status(f"{len(ids)} clip(s) borrado(s)" + (" con cierre" if ripple else ""))
 
     def _state(self, state):
         ids = list(self.selection) or ([self.selected] if self.selected else [])
@@ -742,7 +804,8 @@ class MontageController:
             "edit.deselect", "tools.cut", "tools.select", "tools.select_all", "nav.prev_edge", "nav.next_edge",
             "nav.sel_start", "nav.sel_end", "view.zoom_sel", "transport.play_from_item", "view.mode_montage",
             "montage.reveal_source", "montage.move_up", "montage.move_down", "montage.export",
-            "montage.add_selection", "montage.add_topic"})
+            "montage.snap", "montage.ripple_start", "montage.ripple_end", "montage.ripple_delete",
+            "montage.close_gaps", "montage.add_selection", "montage.add_topic"})
 
     def menu_items(self, e, menu):
         editor = self.w.editor
@@ -751,6 +814,12 @@ class MontageController:
         if not hit or not g or not hit[0]["nombre"].startswith(LANE_PREFIX) or hit[0]["nombre"] == TOPICS_LANE:
             return False
         track = hit[0]["nombre"][len(LANE_PREFIX):]
+        props = next((tr for tr in (self.doc or {}).get("tracks", []) if tr["track_id"] == track), {})
+        for flag, label in (("target", "Usar como destino"),
+                            ("locked", "Desbloquear" if props.get("locked") else "Bloquear"),
+                            ("hidden", "Mostrar" if props.get("hidden") else "Ocultar del programa")):
+            menu.add_command(label=f"{label} · {track}", command=lambda f=flag: self._track_action(track, f))
+        menu.add_separator()
         found = self.hit(track, e.x, g)
         if not found:
             menu.add_command(label=f"Pista {track} (montaje)", state="disabled")
@@ -770,7 +839,8 @@ class MontageController:
                               ("Desactivar (no se reproduce ni exporta)", "edit.toggle"),
                               ("Dividir en el playhead", "edit.split"),
                               ("Subir de pista", "montage.move_up"), ("Bajar de pista", "montage.move_down"),
-                              ("Borrar (los siguientes cierran el hueco)", "edit.delete")):
+                              ("Borrar dejando hueco", "edit.delete"),
+                              ("Borrar y cerrar hueco", "montage.ripple_delete")):
             menu.add_command(label=label, accelerator=keymap.pretty_chords(action),
                              command=lambda a=action: editor.ejecutar(a))
         return True

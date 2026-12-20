@@ -454,7 +454,7 @@ class LayersController:
                     self.on_tool_change(tool)
                 except Exception:
                     pass
-        self.w.editor.status("Herramienta: " + ("Corte (B): arrastra una caja; Shift resta; Ctrl mueve"
+        self.w.editor.status("Herramienta: " + ("Corte (C): arrastra una caja; Shift resta; Ctrl mueve"
                                                 if tool == "cut" else "Selección (A)"))
 
     def _set_cursor(self, cursor):
@@ -1470,7 +1470,8 @@ class LayersController:
             except Exception as error:
                 editor.status(f"⚠ {error}")
                 return True
-        if multi and action in ("nav.step_prev", "nav.step_next", "nav.step_prev_5", "nav.step_next_5"):
+        if multi and action in ("nav.step_prev", "nav.step_next", "nav.step_prev_5", "nav.step_next_5",
+                                 "nav.frame_prev", "nav.frame_next"):
             # con varios seleccionados las flechas mueven el conjunto (§3); Shift ±10
             frames = (-1 if "prev" in action else 1) * (10 if action.endswith("_5") else 1)
             try:
