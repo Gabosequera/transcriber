@@ -78,9 +78,10 @@ opcionales en una prueba rápida, añade `--no-prosody --no-laughter`.
 ```bash
 .venv/bin/python -m unittest discover -s tests
 .venv/bin/python tools/smoke_editorial_ui.py
+.venv/bin/python tools/smoke_project_ui.py
 ```
 
-La prueba de interfaz usa medios temporales y no consume cuota de Codex.
+Ambas pruebas usan medios temporales sin consumir cuota de Codex. La segunda abre dos veces la app y comprueba sincronía, edición, reapertura y exportación XML con dos cámaras y cuatro micrófonos.
 
 - Si pyannote avisa de incompatibilidad entre TorchCodec y FFmpeg, la app entrega
   el audio ya decodificado en memoria. El decodificador integrado de TorchCodec no

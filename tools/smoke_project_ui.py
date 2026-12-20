@@ -1,0 +1,203 @@
+"""Ejercicio multipista de Tk y FFmpeg con dos lanzamientos independientes, sin modelos."""
+
+from __future__ import annotations
+
+import hashlib
+import multiprocessing
+import subprocess
+import sys
+import tempfile
+import time
+import traceback
+import xml.etree.ElementTree as ET
+from pathlib import Path
+from unittest.mock import patch
+
+import numpy as np
+import soundfile as sf
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+import app_paths
+import editorial_layers
+import hardware
+import media_sequence
+import medios
+import project_store
+
+OFFSETS = [0.7, 1.1, 0.0, 0.4, 0.8, 1.3]
+
+
+def sources(root):
+    rate = 16_000
+    rng = np.random.default_rng(34)
+    count = rate * 36
+    shared = rng.normal(0, 0.06, count) * np.repeat(
+        rng.uniform(0.1, 1, count // 1600), 1600
+    )
+    paths = []
+    for i, offset in enumerate(OFFSETS):
+        path = root / f"Toma {i}.wav"
+        sf.write(
+            path, (shared + rng.normal(0, 0.003, count))[int(rate * offset) :], rate
+        )
+        if i < 2:
+            movie = root / f"Cámara {i + 1}.mov"
+            color = "red" if i == 0 else "blue"
+            subprocess.run(
+                [
+                    "ffmpeg",
+                    "-loglevel",
+                    "error",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    f"color={color}:size=320x180:rate=30000/1001",
+                    "-i",
+                    str(path),
+                    "-shortest",
+                    "-c:v",
+                    "libx264",
+                    "-pix_fmt",
+                    "yuv420p",
+                    "-c:a",
+                    "pcm_s16le",
+                    str(movie),
+                ],
+                timeout=40,
+                check=True,
+                **medios.flags_subprocess(),
+            )
+            path.unlink()
+            path = movie
+        paths.append(path)
+    return paths
+
+
+def session(root, paths, reopen):
+    app_paths.STATE_DIR = root / "state"
+    hardware._CONFIG = root / "config.json"
+    from app import App
+
+    project = root / "Sesión"
+    app = App()
+    w = app.automatico
+    ed = w.editor
+    failures = []
+    app.report_callback_exception = lambda *args: failures.append(
+        "".join(traceback.format_exception(*args))
+    )
+
+    def ready(condition=lambda: True):
+        deadline = time.monotonic() + 45
+        while time.monotonic() < deadline:
+            app.update()
+            if failures:
+                raise AssertionError(failures)
+            if (
+                not w.sources.loading
+                and not w.projects.pending
+                and not (w.worker and w.worker.is_alive())
+                and condition()
+            ):
+                return
+            time.sleep(0.02)
+        raise AssertionError(w.log.get("end-12l", "end"))
+
+    try:
+        if not reopen:
+            assert w.projects.new(project)
+            w.sources.add(paths)
+            ready(lambda: len(ed._envs) == 6)
+            rows = w.sources.snapshot()
+            generation = ed._gen
+            media_sequence.retime(rows[-1], 2, 1)
+            w.sources.add([], rows=rows, operation="move")
+            ready()
+            assert ed._gen == generation and ed.info["pistas"][-1]["offset"] == 2
+            w.timing.auto()
+            ready()
+            assert len(list(project.rglob("*.tseq"))) == 1
+            w.layers.persist(
+                "autor",
+                editorial_layers.new_item(2, 4, comment="Conservar"),
+                create=True,
+            )
+            w.montage.add_range(1, 31, label="Entrevista")
+            w.set_mode("montage")
+            ed._set_playhead(12)
+            for command, count in [
+                ("edit.split", 2),
+                ("edit.undo", 1),
+                ("edit.redo", 2),
+            ]:
+                assert ed.ejecutar(command)
+                assert len(w.montage.doc["clips"]) == count
+            w.montage.select([w.montage.doc["clips"][1]["clip_id"]])
+            w.montage.assign_camera(1)
+            ed.view = [5, 15]
+            ed._set_playhead(13)
+            assert w.projects.save()
+        else:
+            w.projects.open(project / project_store.NAME)
+            ready(lambda: w.info is not None and len(ed._envs) == 6)
+            assert (
+                w.montage.mode == "montage" and ed.t_play == 13 and ed.view == [5, 15]
+            )
+            assert len(ed.reg.marcas) == 1 and w.montage.doc["clips"][1]["camera"] == 1
+            for suffix in (".xml", ".fcpxml"):
+                target = project / "Exports/XML" / ("Entrega" + suffix)
+                with patch(
+                    "project_ui.filedialog.asksaveasfilename", return_value=str(target)
+                ):
+                    w.exchange_buttons[suffix].invoke()
+                ready(
+                    lambda target=target, suffix=suffix: (
+                        target.is_file()
+                        and w.exchange_buttons[suffix].cget("state") == "normal"
+                    )
+                )
+                assert ".tseq" not in target.read_text()
+                tree = ET.parse(target)
+                assert tree.findall(".//marker")
+                if suffix == ".xml":
+                    assert len(tree.findall("./sequence/media/video/track")) == 2
+                    assert len(tree.findall("./sequence/media/audio/track")) == 6
+        for row in w.sources.snapshot():
+            start, scale = media_sequence.timing(row)
+            offset = OFFSETS[paths.index(Path(row["path"]))]
+            for t in (2, 17, 33):
+                assert abs(start + t * scale - offset - t) < 0.003, row
+        assert not failures, failures
+    finally:
+        w.cerrar()
+        app.destroy()
+
+
+def main():
+    with tempfile.TemporaryDirectory(prefix="transcriptor-multi-") as tmp:
+        root = Path(tmp).resolve()
+        paths = sources(root)
+
+        def digest():
+            return [hashlib.sha256(path.read_bytes()).digest() for path in paths]
+
+        before = digest()
+        for reopen in (False, True):
+            child = multiprocessing.get_context("spawn").Process(
+                target=session, args=(root, paths, reopen)
+            )
+            child.start()
+            child.join(120)
+            if child.is_alive():
+                child.terminate()
+                child.join()
+                raise TimeoutError("La ventana de prueba no terminó a tiempo.")
+            assert child.exitcode == 0 and digest() == before
+    print(
+        "PROYECTO OK · dos cámaras, cuatro micros, sincronía, montaje, reapertura, XML y FCPXML"
+    )
+
+
+if __name__ == "__main__":
+    main()
