@@ -93,7 +93,7 @@ def source_matches(master, source, info=None):
                ("size", "hash_muestreado", "inventario_sha256"))
 
 
-def filter_script(kept, n_audio: int, has_video: bool) -> str:
+def filter_script(kept, n_audio: int, has_video: bool, *, cameras=None) -> str:
     """Grafo `trim`/`atrim` + `concat` para conservar SOLO `kept` (tiempos RELATIVOS al
     inicio del bloque: el `-ss` de entrada rebasa los timestamps a 0).
 
@@ -113,8 +113,19 @@ def filter_script(kept, n_audio: int, has_video: bool) -> str:
         raise ValueError("el medio no tiene video ni audio")
     lines = []
     for name, source, split, trim, setpts in streams:
-        outputs = "".join(f"[{name}_{k}]" for k in range(count))
-        lines.append(f"{source}{split}={count}{outputs}")
+        if name == "v" and cameras:
+            if len(cameras) != count:
+                raise ValueError("Falta la cámara de un segmento.")
+            # Route each occurrence independently. The same source time can
+            # appear more than once in the program, from different angles.
+            groups = {}
+            for k, camera in enumerate(cameras):
+                groups.setdefault(camera, []).append(f"[v_{k}]")
+            for index, labels in enumerate(groups.values()):
+                lines.append(f"[0:v:{index}]split={len(labels)}" + "".join(labels))
+        else:
+            outputs = "".join(f"[{name}_{k}]" for k in range(count))
+            lines.append(f"{source}{split}={count}{outputs}")
         for k, (start, end) in enumerate(kept):
             lines.append(f"[{name}_{k}]{trim}=start={start:.6f}:end={end:.6f},"
                          f"{setpts}=PTS-{start:.6f}/TB[{name}_{k}t]")
@@ -384,8 +395,12 @@ def export_montage(master_path, montage, source, output_dir, *, fmt=DEFAULT_FORM
     output.mkdir(parents=True, exist_ok=True)
     segments = [(p["source_ini"], p["source_fin"]) for p in pieces]
     key = {"montage": segments, "format": fmt}
-    if "sequence" in info:
-        key["camera"] = info["sequence"]["camera"]
+    cameras = None
+    if "sequence" in info and info["video"]:
+        default = info["sequence"]["camera"]
+        cameras = [piece.get("camera", default) for piece in pieces]
+        key["camera"] = default
+        key["angles"] = cameras
     destination = output / f"montaje-{digest_json(key)[:12]}"
     if destination.exists():
         raise FileExistsError(f"La exportación ya existe: {destination}")
@@ -405,10 +420,10 @@ def export_montage(master_path, montage, source, output_dir, *, fmt=DEFAULT_FORM
         filename = f"montaje.{extension}"
         target = stage / filename
         script = stage / "montaje.filters.txt"
-        script.write_text(filter_script(segments, n_audio, has_video), encoding="utf-8")
+        script.write_text(filter_script(segments, n_audio, has_video, cameras=cameras), encoding="utf-8")
         command = ["ffmpeg", "-hide_banner", "-nostdin", "-n"]
         if linked:
-            command += media_sequence.export_inputs(info, 0.0, duration, script)
+            command += media_sequence.export_inputs(info, 0.0, duration, script, cameras=cameras)
         else:
             command += ["-ss", f"{origin:.6f}", "-t", f"{duration:.6f}", "-i", str(source)]
         command += [filter_script_option(), str(script)]

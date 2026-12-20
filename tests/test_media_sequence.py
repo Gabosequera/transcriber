@@ -110,6 +110,28 @@ class SequenceTests(unittest.TestCase):
         self.assertEqual(cmd.count("-i"), 1)
         self.assertEqual(cmd[-6:], ["-map", "0:v:0", "-map", "0:a:0", "-map", "0:a:1"])
 
+    def test_repeated_source_time_switches_angle_and_keeps_ntsc_rate(self):
+        import podcast_export as export
+
+        red, blue = self.root / "red.mov", self.root / "blue.mov"
+        for path, size in ((red, "160x90"), (blue, "320x180")):
+            subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+                            f"color={path.stem}:size={size}:rate=30000/1001:d=1",
+                            "-c:v", "mpeg4", str(path)], check=True, **medios.flags_subprocess())
+        rows = sequence.collect([red, blue, self.a])
+        _, info = sequence.publish(rows, self.root, "Secuencia")
+        script = self.root / "graph.txt"
+        target = self.root / "program.mov"
+        angles = [1, 0, 1]
+        script.write_text(export.filter_script([(0, .4)] * 3, 1, True, cameras=angles))
+        inputs = sequence.export_inputs(info, 0, 1, script, cameras=angles)
+        subprocess.run(["ffmpeg", "-v", "error", *inputs, export.filter_script_option(), str(script),
+                        "-map", "[vout]", "-map", "[ac0]", "-c:v", "mpeg4", "-c:a", "pcm_s16le",
+                        str(target)], check=True, **medios.flags_subprocess())
+        self.assertEqual(medios.inspeccionar(target)["frame_rate"], "30000/1001")
+        for t, channel in ((.2, 2), (.6, 0), (1, 2)):
+            self.assertGreater(medios.frame_preview(target, t).getpixel((10, 10))[channel], 200)
+
     def test_clock_change_updates_fingerprint_and_preserves_voice_examples(self):
         rows = sequence.collect([self.a, self.b])
         before, old = sequence.publish(rows, self.root, "Secuencia")

@@ -95,6 +95,7 @@ class EditorMedios:
 
         self.q: queue.Queue = queue.Queue()
         self._gen = 0                          # token de generación (cambio de video)
+        self._program = None
         self.info: dict | None = None          # inspección del video actual
         self.fp: dict | None = None
         self.repro = medios.reproductor()
@@ -422,6 +423,7 @@ class EditorMedios:
         cancel = self._cancel_medios
         self._stop_preview()           # audio + stream + prefetch + timers (r1.13)
         self.btn_play.configure(text="▶")
+        self._program = None
         self.info = self.fp = None
         self._frame_pil = None
         self._frame_rev += 1
@@ -520,8 +522,30 @@ class EditorMedios:
             return info["videos"][info["sequence"]["camera"]]
         return {}
 
+    def _program_camera(self, piece):
+        """Keep the program monitor independent from the source and its audio mix."""
+        angle = (piece or {}).get("camera")
+        target = None
+        if angle is not None and self.info.get("videos"):
+            if angle >= len(self.info["videos"]):
+                self.status("Cámara ausente. Revisa la selección del clip.")
+            elif angle != self.info["sequence"]["camera"]:
+                video = self.info["videos"][angle]
+                target = dict(self.info, video=video["video"], video_path=video["path"],
+                              sequence=dict(self.info["sequence"], camera=angle))
+        if (target or {}).get("video_path") == (self._program or {}).get("video_path"):
+            return
+        self._program = target
+        self._preview_epoch += 1
+        self._frames.cancelar()
+        self._prefetch.parar()
+        self._fcache.clear()
+        self._fcache_bytes = 0
+        self._exact_frames.clear()
+        self._clear_picture()
+
     def _local_frame_time(self, src):
-        camera = self._camera(self.info)
+        camera = self._camera(self._program or self.info)
         return (src - camera.get("offset",0.0)) / camera.get("scale",1.0)
 
     def _picture_available(self, src):
@@ -529,7 +553,7 @@ class EditorMedios:
             return False
         if "sequence" not in self.info:
             return True
-        camera = self._camera(self.info)
+        camera = self._camera(self._program or self.info)
         return camera["offset"] <= src < camera["offset"]+camera["duration"]
 
     def _clear_picture(self):
@@ -554,16 +578,19 @@ class EditorMedios:
         else:
             self._mover_linea_playhead()
         if frame and self.info and self.info.get("video") and not self._playback_activo():
-            src, _ = self._src_of(self.t_play)
+            src, piece = self._src_of(self.t_play)
+            self._program_camera(piece)
             if src is None:
-                return                         # hueco del montaje: se conserva el último frame
+                self._clear_picture()
+                return
             if not self._picture_available(src):
                 self._clear_picture()
                 return
             src = self._local_frame_time(src)
             self._t_pedido = src
             W,_ = self._dims_preview()
-            width=min(max(480,W),self.info['video'].get('display_width',self.info['video']['width']))
+            video = (self._program or self.info)["video"]
+            width = min(max(480, W), video.get("display_width", video["width"]))
             exact=self._exact_frames.get(src,width)
             if exact is not None:
                 self._mostrar_frame(exact)
@@ -792,7 +819,8 @@ class EditorMedios:
                 or self._playback_activo():
             return
         W, _ = self._dims_preview()
-        self._frames.pedir(self.info.get("video_path") or self.info["path"], t, self.info,
+        monitor = self._program or self.info
+        self._frames.pedir(monitor.get("video_path") or monitor["path"], t, monitor,
                            (self._gen, self._preview_epoch),
                            lambda tok, tr, img, costo:
                            self.q.put(("frame", tok, tr, img, costo)),
@@ -937,8 +965,9 @@ class EditorMedios:
         if not self._picture_available(src):
             return
         W, H = self._dims_preview()
-        camera=self._camera(self.info)
-        self._prefetch.apuntar(self.info.get("video_path") or self.info["path"], self._local_frame_time(src), W, H,
+        monitor = self._program or self.info
+        camera = self._camera(monitor)
+        self._prefetch.apuntar(monitor.get("video_path") or monitor["path"], self._local_frame_time(src), W, H,
                                (self._gen, self._preview_epoch),
                                dur_total=camera.get("duration",self.info["duracion"])/camera.get("scale",1.))
 
@@ -2245,15 +2274,17 @@ class EditorMedios:
         tok = self._anim_tok
         self.t_play = t
         self._piece = piece
+        self._program_camera(piece)
+        monitor = self._program or self.info
         if not self._picture_available(src):
             self._clear_picture()
         # Prepare a delayed camera at frame zero, but display it only at its start.
         if self.info.get("video") and (self._picture_available(src) or self._local_frame_time(src)<0):
             W, H = self._dims_preview()
             try:
-                self._vses = medios.SesionVideo(self.info.get("video_path") or self.info["path"],
+                self._vses = medios.SesionVideo(monitor.get("video_path") or monitor["path"],
                                                 max(0.,self._local_frame_time(src)), W, H,
-                                                info=self.info, log=self.status,
+                                                info=monitor, log=self.status,
                                                 rate=self.rate)
             except ValueError:
                 self._vses = None
@@ -2266,7 +2297,7 @@ class EditorMedios:
         """Escala y offsets del frame dentro del canvas (letterbox). Trabaja en dims de
         DISPLAY (post-rotación) — el mismo espacio del preview y del crop de cara
         (ffmpeg autorrota antes de los filtros), así los rects caen donde se ven."""
-        v = (self.info or {}).get("video") or {}
+        v = (self._program or self.info or {}).get("video") or {}
         w = v.get("display_width") or v.get("width")
         h = v.get("display_height") or v.get("height")
         if not w:

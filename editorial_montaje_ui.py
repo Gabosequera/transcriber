@@ -105,8 +105,12 @@ class MontageController:
         self.w.montage_changed()
         editor = self.w.editor
         if self.mode == "montage":
+            if editor._playback_activo():
+                editor._stop_preview()
+                editor.btn_play.configure(text="▶")
             editor.mapa_tiempo = self.map()
             editor._clamp_view()
+            editor._set_playhead(editor.t_play)
         editor.refrescar_layout()
         self.sync_detail()
 
@@ -200,7 +204,8 @@ class MontageController:
                                     width=2 if selected or accepted else 1,
                                     dash=(3, 2) if clip["state"] == "disabled" else ())
             if b - a > 40:
-                text = ("✓ " if accepted else "") + (clip["label"] or clip["clip_id"])
+                camera = f"V{clip['camera'] + 1} · " if clip.get("camera") is not None else ""
+                text = ("✓ " if accepted else "") + camera + (clip["label"] or clip["clip_id"])
                 canvas.create_text(a + 4, y + LANE_H * .64, anchor="w", fill="#ffffff",
                                    text=text[:int((b - a) / 7)], font=("TkDefaultFont", 8))
             if selected:
@@ -736,6 +741,19 @@ class MontageController:
         doc = montaje.ripple_close_gaps(self.ensure_doc(), self.target)
         self.transact("cerrar huecos en " + self.target, lambda: self.save(doc))
 
+    def assign_camera(self, index):
+        doc = copy.deepcopy(self.ensure_doc())
+        if index is not None and not 0 <= index < len(self.w.info.get("videos", [])):
+            raise ValueError("La cámara no está disponible.")
+        for cid in self.selection:
+            clip = montaje.clip_by_id(doc, cid)
+            if index is None:
+                clip.pop("camera", None)
+            else:
+                clip["camera"] = index
+            clip["edited"] = True
+        self.transact("cambiar cámara", lambda: self.save(doc))
+
     def _track_action(self, track, flag):
         if flag == "target":
             self.target = track
@@ -833,6 +851,16 @@ class MontageController:
         self.sync_detail()
         import keymap
         menu.add_command(label=f"{track} · {clip['label'] or clip['clip_id']}", state="disabled")
+        cameras = self.w.info.get("videos", [])
+        if len(cameras) > 1:
+            angles = tk.Menu(menu, tearoff=False)
+            angles.add_command(label="Seguir monitor de Fuente", command=lambda: self.assign_camera(None))
+            for i, camera in enumerate(cameras):
+                prefix = "✓ " if clip.get("camera") == i else ""
+                angles.add_command(label=f"{prefix}V{i + 1} · {camera['label']}",
+                                   command=lambda n=i: self.assign_camera(n))
+            menu.add_cascade(label="Cámara de la selección", menu=angles,
+                             state="disabled" if props.get("locked") else "normal")
         for label, action in (("Ver en la fuente", "montage.reveal_source"),
                               ("Editar etiqueta y motivo", "edit.edit"),
                               ("Aceptar", "edit.accept"), ("Activar", "edit.activate"),

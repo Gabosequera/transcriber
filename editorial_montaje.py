@@ -97,6 +97,9 @@ def _normalize_clip(clip: dict, duration: float, index: int) -> dict:
     topics = clip.get("topic_ids") or []
     if not isinstance(topics, list) or not all(isinstance(t, str) for t in topics):
         raise ValueError(f"{clip_id}: topic_ids debe ser una lista de textos")
+    camera = clip.get("camera")
+    if camera is not None and (type(camera) is not int or camera < 0):
+        raise ValueError(f"{clip_id}: cámara inválida")
     confidence = clip.get("confidence")
     if confidence is not None:
         confidence = max(0.0, min(1.0, finite_time(confidence, name=f"{clip_id}.confidence")))

@@ -343,12 +343,17 @@ def mix(path, active, t, speed):
     return cmd + ["-f", "wav", "-"]
 
 
-def export_inputs(info, start, duration, script=None):
+def export_inputs(info, start, duration, script=None, *, cameras=None):
     """Build a synchronized window before splitting into the exported cuts."""
     doc = info["sequence"]
     rows = [r for r in doc["tracks"] if r["kind"] == "audio"]
+    angles = []
     if info["video"]:
-        rows.insert(0, [r for r in doc["tracks"] if r["kind"] == "video"][doc["camera"]])
+        video_rows = [r for r in doc["tracks"] if r["kind"] == "video"]
+        angles = list(dict.fromkeys(cameras or [doc["camera"]]))
+        if any(type(i) is not int or not 0 <= i < len(video_rows) for i in angles):
+            raise ValueError("El montaje usa una cámara ausente.")
+        rows = [video_rows[i] for i in angles] + rows
     args, streams = input_args(rows, start, duration)
     if script is None:
         if any(timing(row) != (0, 1) for row in rows):
@@ -358,20 +363,25 @@ def export_inputs(info, start, duration, script=None):
     prefix = []
     for pos, (row, stream) in enumerate(zip(rows, streams)):
         kind = row["kind"][0]
-        idx = 0 if kind == "v" else pos - int(bool(info["video"]))
+        idx = pos if kind == "v" else pos - len(angles)
         tag = f"linked{pos}"
         graph = graph.replace(f"[0:{kind}:{idx}]", f"[{tag}]")
         if kind == "v":
             offset, scale = timing(row)
-            v = info["videos"][doc["camera"]]
+            v = info["videos"][angles[pos]]
+            target = info["video"]
+            rate = info.get("frame_rate") or target.get("fps") or 25
+            width, height = target["display_width"], target["display_height"]
             delay = min(duration, max(0.0, offset - start))
             if start >= offset + v["duration"] or delay >= duration:
-                vid = v["video"]
-                filters = f"color=black:s={vid['display_width']}x{vid['display_height']}:r={vid['fps'] or 25}:d={duration:.8f}"
+                filters = f"color=black:s={width}x{height}:r={rate}:d={duration:.8f}"
             else:
                 filters = f"[{stream}]settb=AVTB,setpts=(PTS-STARTPTS)*{scale:.10f}"
-                if scale != 1 or offset:
-                    filters += f",fps={v['video']['fps'] or 25}"
+                if scale != 1 or offset or cameras:
+                    filters += f",fps={rate}"
+                if cameras:
+                    filters += (f",scale={width}:{height}:force_original_aspect_ratio=decrease,"
+                                f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1")
                 filters += f",tpad=start_duration={delay:.8f}:stop_duration={duration:.8f},trim=duration={duration:.8f}"
         else:
             filters = f"[{stream}]" + audio_filter(row, start, duration)
