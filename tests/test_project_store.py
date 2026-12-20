@@ -1,4 +1,7 @@
+import os
 import shutil
+import subprocess
+import sys
 import tempfile
 import unittest
 import wave
@@ -26,6 +29,41 @@ class Projects(unittest.TestCase):
                 self.project.folder(bad)
         with self.assertRaises(ValueError):
             self.project.duplicate(self.project.root / "nested", self.project.load())
+
+    @unittest.skipUnless(os.name == "posix", "bloqueo local de carpeta")
+    def test_directory_lock_survives_atomic_saves_reload_and_cancel(self):
+        other = ps.Project(self.project.root)
+        self.project.save(ps.snapshot(editor={"position": 1}))
+        with self.assertRaisesRegex(ValueError, "otra ventana"):
+            other.reserve()
+        reload = ps.Project.from_file(self.project.file)
+        reload.reserve(self.project)
+        reload.release()
+        with self.assertRaisesRegex(ValueError, "otra ventana"):
+            other.reserve()
+        reload.reserve(self.project)
+        self.project.release()
+        with self.assertRaisesRegex(ValueError, "otra ventana"):
+            other.reserve()
+        reload.release()
+        other.reserve()
+        self.assertEqual(other.load()["editor"]["position"], 1)
+        other.release()
+
+    @unittest.skipUnless(os.name == "posix", "bloqueo local de carpeta")
+    def test_exit_without_cleanup_releases_directory(self):
+        self.project.release()
+        script = """
+import os
+import sys
+import project_store
+p = project_store.Project(sys.argv[1])
+p.reserve()
+os._exit(0)
+"""
+        subprocess.run([sys.executable, "-c", script, str(self.project.root)], check=True, timeout=15)
+        self.project.reserve()
+        self.assertEqual(self.project.load(), self.project.last)
 
     def test_invalid_ui_or_revision_is_rejected_early(self):
         for state in [

@@ -29,6 +29,8 @@ class Projects:
         return []
 
     def activate(self, project):
+        if self.current and self.current is not project:
+            self.current.release()
         self.current = project
         if project:
             try:
@@ -186,6 +188,8 @@ class Projects:
             return
         try:
             project = self.current if version else storage.Project.from_file(path)
+            if not version:
+                project.reserve(self.current)
             if version and Path(path) not in project.versions():
                 raise ValueError("Elige una versión de este proyecto.")
             try:

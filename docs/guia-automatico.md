@@ -21,6 +21,11 @@ el resultado y exportar una secuencia editable o un video. Los originales quedan
    Se comprueba su huella. Un archivo distinto con el mismo nombre puede rechazarse.
    Para mover el proyecto, conserva la carpeta completa y lleva por separado los originales.
 
+En macOS, abre cada proyecto en una sola instancia de Transcriptor. Para cambiar
+de ventana, cierra primero el proyecto en la otra. El bloqueo de la carpeta se
+libera también si la aplicación termina de forma inesperada. Este mecanismo es
+local y no coordina la edición simultánea de copias en la nube.
+
 **Archivo → Recuperar versión** ofrece hasta doce estados anteriores en `Autosave/`.
 La reproducción, la navegación y el zoom se guardan sin gastar versiones automáticas.
 La copia adicional `Autosave/Actual.transcriptor` permite recuperar la última sesión

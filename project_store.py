@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import copy
 import math
+import os
 import re
 import shutil
 import time
 import uuid
+import weakref
 from pathlib import Path
 
 import media_sequence as seq
@@ -182,6 +184,37 @@ class Project:
         self.last = None
         self._cache = {}
         self._edits = {}
+        self._directory = None
+        self._release = None
+
+    def reserve(self, current=None):
+        """Protect sidecars as well as the manifest, which is replaced on save."""
+        if os.name != "posix" or self._directory is not None:
+            return
+        import fcntl
+
+        if current and current.root == self.root and current._directory is not None:
+            # Keep the old workspace protected until the reload succeeds.
+            fd = os.dup(current._directory)
+        else:
+            fd = os.open(self.root, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError as error:
+                os.close(fd)
+                raise ValueError(
+                    "Este proyecto está abierto en otra ventana. Ciérralo allí antes de editarlo aquí."
+                ) from error
+            except OSError:
+                os.close(fd)
+                raise
+        self._directory = fd
+        self._release = weakref.finalize(self, os.close, fd)
+
+    def release(self):
+        if self._release is not None:
+            self._release()
+            self._directory = self._release = None
 
     @classmethod
     def from_file(cls, path):
@@ -233,6 +266,7 @@ class Project:
 
     def create(self):
         self.root.mkdir(exist_ok=True, parents=True)
+        self.reserve()
         if any(p.name != ".DS_Store" for p in self.root.iterdir()):
             raise ValueError(
                 "Elige una carpeta vacía o crea una nueva con el selector."

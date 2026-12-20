@@ -2373,3 +2373,5 @@ class AutomaticWorkspace:
         self.cancel.set()
         self.mics.shutdown()
         self.editor.cerrar()
+        if self.projects.current and not (self.worker and self.worker.is_alive()):
+            self.projects.current.release()
