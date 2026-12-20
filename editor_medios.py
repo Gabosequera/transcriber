@@ -76,6 +76,7 @@ class EditorMedios:
         self.controles_pista_extra = controles_pista_extra
         self.overlay_preview = overlay_preview
         self.audio_preview = None
+        self.clip_timing = None
         self.carriles_extra = carriles_extra
         self.on_video_cargado = on_video_cargado
         self.on_playhead = on_playhead
@@ -457,7 +458,7 @@ class EditorMedios:
                 info = prepared or medios.inspeccionar(path)
                 fp = info.pop("_prepared_fingerprint", None) or medios.fingerprint(path, info)
                 self.q.put(("insp", gen, info, fp))
-                if info.get("video"):
+                if info.get("video") and not self._camera(info).get("offset"):
                     # el frame inicial TAMBIÉN va por el worker (cancelable/last-wins);
                     # el frame_preview síncrono acá dejaba ffmpeg de hasta 60s vivos al
                     # cambiar rápido de video (review impl h.6)
@@ -469,7 +470,9 @@ class EditorMedios:
                     # 4000 buckets globales (vista «todo»); el ZOOM pide tiles aparte.
                     # Con PROGRESO a la consola (r1.15) — throttled en medios.
                     from preview_cache import envelope
-                    env = envelope(path, pista["idx"], fp, info["duracion"], buckets=4000,
+                    # Cache by original stream, so repositioning never decodes an entire episode again.
+                    env = envelope(pista.get("source_path",path), pista.get("source_index",pista["idx"]),
+                                            pista.get("source_fp",fp), pista.get("source_duration",info["duracion"]), buckets=4000,
                                             cancel=cancel,
                                             progress=lambda f, i=pista["idx"]:
                                             self.q.put(("envprog", gen, i, f)))
@@ -508,12 +511,23 @@ class EditorMedios:
         self.lbl_status.configure(text="\n".join(partes))
 
     # ---- playhead / timeline (UNA línea de tiempo para audio y video) ----
+    @staticmethod
+    def _camera(info):
+        if info and info.get("videos"):
+            return info["videos"][info["sequence"]["camera"]]
+        return {}
+
+    def _local_frame_time(self, src):
+        camera = self._camera(self.info)
+        return (src - camera.get("offset",0.0)) / camera.get("scale",1.0)
+
     def _picture_available(self, src):
         if not self.info or not self.info.get("video") or src is None:
             return False
         if "sequence" not in self.info:
             return True
-        return src < self.info["videos"][self.info["sequence"]["camera"]]["duration"]
+        camera = self._camera(self.info)
+        return camera["offset"] <= src < camera["offset"]+camera["duration"]
 
     def _clear_picture(self):
         self._t_pedido = None
@@ -543,6 +557,7 @@ class EditorMedios:
             if not self._picture_available(src):
                 self._clear_picture()
                 return
+            src = self._local_frame_time(src)
             self._t_pedido = src
             W,_ = self._dims_preview()
             width=min(max(480,W),self.info['video'].get('display_width',self.info['video']['width']))
@@ -916,12 +931,13 @@ class EditorMedios:
                 or self._drag_marca is not None:
             return
         src, _ = self._src_of(self.t_play)
-        if src is None:
+        if not self._picture_available(src):
             return
         W, H = self._dims_preview()
-        self._prefetch.apuntar(self.info.get("video_path") or self.info["path"], src, W, H,
+        camera=self._camera(self.info)
+        self._prefetch.apuntar(self.info.get("video_path") or self.info["path"], self._local_frame_time(src), W, H,
                                (self._gen, self._preview_epoch),
-                               dur_total=self.info["duracion"])
+                               dur_total=camera.get("duration",self.info["duracion"])/camera.get("scale",1.))
 
     # ---- viewport (zoom/pan estilo editor — consenso q.4/q.5) ----
     def _tl_geo(self):
@@ -1143,6 +1159,11 @@ class EditorMedios:
                 consumido = False
             if consumido:                      # el carril del dueño capturó el gesto
                 self._drag_extra = (hit[0]["gesto"], hit[1])
+                return
+        if self.clip_timing and e.y >= self._y0_pistas():
+            index = int((e.y-self._y0_pistas()) // LANE_H)
+            if self.clip_timing.press("audio", index, e, g):
+                self._drag_extra = (self.clip_timing.gesture, self._y0_pistas()+index*LANE_H)
                 return
         self._scrub(e, g)
 
@@ -1584,7 +1605,19 @@ class EditorMedios:
                 if frac:                       # barra de progreso sutil en el carril
                     tl.create_rectangle(x0, y0 + LANE_H - 4, x0 + ancho * frac,
                                         y0 + LANE_H - 2, fill="#2e6b45", outline="")
-        self._pedir_tiles(int(ancho))          # tiles del zoom que falten (async)
+            if self.clip_timing and self.mapa_tiempo is None:
+                offset,scale,length = self._audio_clock(fila)
+                start,end = max(x0,self._t2x(offset,g)),min(x0+ancho,self._t2x(offset+length*scale,g))
+                if end > start:
+                    moving = ("audio",fila) in self.clip_timing.preview
+                    color = "#f3c477" if moving else "#33745d"
+                    tl.create_rectangle(start,y0+1,end,y0+LANE_H-2,outline=color,width=2 if moving else 1)
+                    if (offset>0 or moving) and end-start>78:
+                        tl.create_rectangle(start+1,y0+2,start+77,y0+16,fill="#16342d",outline="")
+                        tl.create_text(start+5,y0+9,anchor="w",text=f"{offset:.3f} s",fill="#bbf1df",
+                                       font=("TkDefaultFont",10))
+        if not self.clip_timing or not self.clip_timing.preview:
+            self._pedir_tiles(int(ancho))
 
         # ---- overlays: marcas + IN pendiente + playhead ----
         if self._marks_height:
@@ -1609,12 +1642,22 @@ class EditorMedios:
         self.tl.coords(self._ph, x, 0, x, self._alto_total())
 
     # ---- waveform blitteada (consenso q.6: refs vivas, PhotoImage solo en el hilo Tk) --
+    def _audio_clock(self, index):
+        track = self.info["pistas"][index]
+        if "source_path" not in track:
+            offset = self.clip_timing.position("audio",index,0.) if self.clip_timing else 0.
+            return offset,1.,self.info["duracion"]
+        start = track["offset"]
+        if self.clip_timing:
+            start = self.clip_timing.position("audio",index,start)
+        return start+track["delta"]-track["offset"],track["scale"],track["source_duration"]
+
     def _wave_img(self, fila, pista, ancho):
         env = self._envs.get(pista["idx"])
         if not env:
             return None
         clave = (round(self.view[0], 4), round(self.view[1], 4), ancho,
-                 self._tiles_ver, pista["idx"], id(self.mapa_tiempo))
+                 self._tiles_ver, pista["idx"], id(self.mapa_tiempo),self._audio_clock(fila))
         if self._wave_keys.get(fila) == clave:
             return self._wave_imgs.get(fila)
         if clave in self._wave_view_cache:
@@ -1660,7 +1703,7 @@ class EditorMedios:
         """(lo,hi,rms) POR PIXEL del viewport: tiles del nivel actual donde estén,
         envolvente global estirada donde falten (progresivo, sin bloqueo)."""
         env = self._envs.get(idx) or []
-        dur = self.info["duracion"]
+        offset,scale,dur=self._audio_clock(idx)
         t0, span = self.view
         nivel = self._nivel_zoom(ancho)
         dens = float(2 ** nivel)               # buckets/s de los tiles
@@ -1680,6 +1723,11 @@ class EditorMedios:
                 largo = tb - ta
                 ta = piece["source_t"]
                 tb = min(ta + largo, piece["source_fin"])
+            ta,tb=(ta-offset)/scale,(tb-offset)/scale
+            if tb<=0 or ta>=dur:
+                out.append((None,None,None))
+                continue
+            ta,tb=max(0.,ta),min(dur,tb)
             seg = None
             if usar_tiles:
                 seg = self._buckets_tiles(idx, nivel, dens, dur_tile, ta, tb)
@@ -1726,16 +1774,20 @@ class EditorMedios:
             idx = pista["idx"]
             if idx not in self._envs:
                 continue                       # la global primero (sigue cargando)
-            for ti in range(int(t0 / dur_tile), int((t0 + span) / dur_tile) + 1):
+            offset,scale,length=self._audio_clock(idx)
+            local_start=max(0.,(t0-offset)/scale)
+            local_end=min(length,(t0+span-offset)/scale)
+            if local_end<=local_start:
+                continue
+            for ti in range(int(local_start/dur_tile), int(local_end/dur_tile)+1):
                 clave = (idx, nivel, ti)
                 if clave in self._tiles:
                     self._tiles.move_to_end(clave)      # LRU touch
-                elif ti * dur_tile < dur:
+                elif ti * dur_tile < length:
                     faltan.append(clave)
         if faltan:
             with self._tile_cond:
-                self._tile_req = (self._gen, faltan, self.info["path"], dur,
-                                  self._cancel_medios)
+                self._tile_req = (self._gen, faltan, self.info, self._cancel_medios)
                 self._tile_cond.notify()
 
     def _tile_loop(self):
@@ -1745,7 +1797,7 @@ class EditorMedios:
             with self._tile_cond:
                 while self._tile_req is None:
                     self._tile_cond.wait()
-                gen, faltan, path, dur, cancel = self._tile_req
+                gen, faltan, info, cancel = self._tile_req
                 self._tile_req = None
             for (idx, nivel, ti) in faltan:
                 if gen != self._gen or cancel.is_set():
@@ -1756,11 +1808,13 @@ class EditorMedios:
                 dens = float(2 ** nivel)
                 dur_tile = TILE_B / dens
                 t0 = ti * dur_tile
-                largo = min(dur_tile, dur - t0)
+                pista=info["pistas"][idx]
+                largo = min(dur_tile, pista.get("source_duration",info["duracion"]) - t0)
                 if largo <= 0:
                     continue
                 try:
-                    env = medios.envolvente_ventana(path, idx, t0, largo,
+                    env = medios.envolvente_ventana(pista.get("source_path",info["path"]),
+                                                    pista.get("source_index",idx), t0, largo,
                                                     buckets=max(1, int(round(largo * dens))),
                                                     cancel=cancel)
                 except Exception:
@@ -1993,8 +2047,8 @@ class EditorMedios:
             t0, ini = self._warmup
             espera = time.monotonic() - ini
             listo = self._vses is None or self._vses.lista()
-            if self._vses is not None:         # mostrar el 1er frame apenas exista
-                img = self._vses.frame_para(t0)
+            if self._vses is not None and self._picture_available(t0):
+                img = self._vses.frame_para(self._local_frame_time(t0))
                 if img is not None:
                     self._mostrar_frame(img)
             if not listo and espera < WARMUP_MAX_S and not (self._vses and self._vses.fallida):
@@ -2092,7 +2146,7 @@ class EditorMedios:
         if self._vses is not None and not self._picture_available(clock_position):
             self._clear_picture()
         elif self._vses is not None:
-            img = self._vses.frame_para(clock_position)
+            img = self._vses.frame_para(self._local_frame_time(clock_position))
             if img is not None:
                 self._mostrar_frame(img)
             if self._vses.fallida:
@@ -2188,16 +2242,18 @@ class EditorMedios:
         tok = self._anim_tok
         self.t_play = t
         self._piece = piece
-        if self._picture_available(src):
+        if not self._picture_available(src):
+            self._clear_picture()
+        # Prepare a delayed camera at frame zero, but display it only at its start.
+        if self.info.get("video") and (self._picture_available(src) or self._local_frame_time(src)<0):
             W, H = self._dims_preview()
             try:
-                self._vses = medios.SesionVideo(self.info.get("video_path") or self.info["path"], src, W, H,
+                self._vses = medios.SesionVideo(self.info.get("video_path") or self.info["path"],
+                                                max(0.,self._local_frame_time(src)), W, H,
                                                 info=self.info, log=self.status,
                                                 rate=self.rate)
             except ValueError:
                 self._vses = None
-        elif self.info.get("video"):
-            self._clear_picture()
         self._warmup = (src, time.monotonic()) # las pistas se leen AL arrancar el
         self.btn_play.configure(text="⏹")      # audio (r3.5: mute durante el warm-up)
         self.f.after(30, self._anim_tick, tok)

@@ -65,7 +65,7 @@ class Sources:
             )
         return rows
 
-    def add(self, files, kind=None, *, replace=False, rows=None):
+    def add(self, files, kind=None, *, replace=False, rows=None, operation=None):
         if self.loading:
             self.queue.append((files, kind, replace))
             return
@@ -76,6 +76,14 @@ class Sources:
         if not files and not rows:
             return
         self.close()
+        if operation and w.editor._playback_activo():
+            w.editor._stop_preview()
+            w.editor.btn_play.configure(text="▶")
+        # Destroy cyclic widget references on the Tk thread before media workers
+        # allocate waveforms or import the audio analysis libraries.
+        import gc
+
+        gc.collect()
         base = w.info if not replace else None
         existing = self.snapshot() if base else []
         empty = [] if replace else self.empty.copy()
@@ -98,10 +106,24 @@ class Sources:
                 "trims": copy.deepcopy(w.trims),
                 "embeddings": w.mics.embeddings,
             }
+        if operation:
+            state.update(
+                operation=operation,
+                before=[seq.timing(row) for row in existing],
+                processed=bool(w.result),
+                scroll=w.editor.timeline_view.yview()[0],
+            )
         self.loading = True
         self.previous_title = w.pipeline_title.cget("text")
-        w.pipeline_title.configure(text="Importando medios…")
-        w.editor.status("Leyendo pistas…")
+        progress = (
+            "Sincronizando por audio…"
+            if operation == "sync"
+            else "Ajustando pistas…"
+            if operation
+            else "Importando medios…"
+        )
+        w.pipeline_title.configure(text=progress)
+        w.editor.status(progress)
 
         def work():
             if single:
@@ -119,6 +141,19 @@ class Sources:
                 cameras = [r["path"] for r in result if r["kind"] == "video"]
                 current = (base or {}).get("video_path") or str(first)
                 camera = cameras.index(current) if current in cameras else 0
+                if operation == "sync":
+                    from voice_sync import align_tracks
+
+                    result, skipped = align_tracks(
+                        result,
+                        camera,
+                        cancel=w.cancel,
+                        log=lambda text: w.events.put({"tipo": "log", "message": text}),
+                    )
+                    state["skipped"] = skipped
+                    if state["before"] == [seq.timing(row) for row in result]:
+                        w.events.put({"tipo": "already_synced", "skipped": skipped})
+                        return
                 for row in result[len(existing) :]:
                     if row["kind"] in empty:
                         empty.remove(row["kind"])
@@ -164,6 +199,7 @@ class Sources:
             self.restore(state)
         self.update_bar()
         w.editor.refrescar_layout()
+        w.timing.loaded(state)
         if self.queue:
             files, kind, replace = self.queue.pop(0)
             w.f.after(5, lambda: self.add(files, kind, replace=replace))
@@ -210,7 +246,8 @@ class Sources:
                 "Parte de las ediciones sigue en el proyecto anterior. " + " ".join(errors),
             )
         else:
-            w._append_log("Pistas actualizadas. Procesa las voces para actualizar la transcripción.")
+            if not state.get("operation"):
+                w._append_log("Pistas actualizadas. Procesa las voces para actualizar la transcripción.")
 
     def save(self):
         w = self.w
@@ -259,6 +296,7 @@ class Sources:
         info = w.info or {}
         v = len(info.get("videos", [])) or int(bool(info.get("video")))
         a = len(info.get("pistas", []))
+        w.sync_button.configure(state="normal" if a + v > 1 else "disabled")
         w.import_button.configure(text="＋ Añadir" if info else "＋ Importar")
         total_v = v + self.empty.count("video")
         total_a = a + self.empty.count("audio")
@@ -436,40 +474,51 @@ class Sources:
                 "nombre": f"camera-{i}",
                 "alto": LANE,
                 "dibujar": lambda canvas, g, y, i=i, v=v: self.draw(canvas, g, y, i, v),
-                "gesto": lambda phase, e, g, y, i=i: self.choose(phase, i),
+                "gesto": lambda phase, e, g, y, i=i: self.choose(phase, i, e, g, y),
             }
             for i, v in reversed(list(enumerate(self.videos())))
         ]
         return self.empty_lanes("video") + cameras + self.empty_lanes("audio")
 
-    def choose(self, phase, index):
-        if phase == "press":
-            self.switch(index)
-        return False  # continue normal playhead scrubbing
+    def choose(self, phase, index, event, g, y):
+        if phase != "press":
+            return self.w.timing.gesture(phase, event, g, y)
+        if self.w.timing.press("video", index, event, g):
+            return True
+        self.switch(index)
+        return False
 
     def draw(self, canvas, g, y, i, v):
         ed = self.w.editor
         left, width = g
         selected = i == self.w.info.get("sequence", {}).get("camera", 0)
-        end = min(left + width, ed._t2x(v["duration"], g))
+        offset = self.w.timing.position("video", i, v.get("offset", 0.0))
+        start = max(left, ed._t2x(offset, g))
+        end = min(left + width, ed._t2x(offset + v["duration"], g))
         canvas.create_rectangle(left, y, left + width, y + LANE, fill="#161a20", outline="#282e35")
-        if end <= left:
+        if end <= start:
             return
         canvas.create_rectangle(
-            left + 1,
+            start + 1,
             y + 2,
             end,
             y + LANE - 2,
             fill="#264b76" if selected else "#263446",
-            outline="#609ee9" if selected else "#394e67",
+            outline="#f3c477"
+            if ("video", i) in self.w.timing.preview
+            else "#609ee9"
+            if selected
+            else "#394e67",
         )
         label = f"V{i + 1}   {'●  ' if selected else ''}{v['label']}"
-        if end - left > 40:
+        if offset:
+            label = f"{offset:.3f} s  ·  {label}"
+        if end - start > 40:
             canvas.create_text(
-                left + 8,
+                start + 8,
                 y + LANE / 2,
                 anchor="w",
-                text=label[: max(3, int((end - left - 14) / 7))],
+                text=label[: max(3, int((end - start - 14) / 7))],
                 fill="#e2edff" if selected else "#aabdd3",
                 font=("TkDefaultFont", 11, "bold"),
             )
@@ -485,8 +534,8 @@ class Sources:
             return
         win = self.dialog = ctk.CTkToplevel(self.w.f, fg_color="#16191e")
         win.title("Pistas de la secuencia")
-        win.geometry("678x430")
-        win.minsize(640, 340)
+        win.geometry("742x450")
+        win.minsize(715, 340)
         win.protocol("WM_DELETE_WINDOW", self.close)
         bar = ctk.CTkFrame(win, fg_color="transparent")
         bar.pack(fill="x", padx=15, pady=14)
@@ -499,7 +548,7 @@ class Sources:
             )
         ctk.CTkLabel(
             win,
-            text="Video añade solo la imagen. Audio extrae las pistas del archivo. Medios incluye ambos.",
+            text="Arrastra los clips en el timeline o pulsa su tiempo de inicio. El audio de la cámara en monitor sirve de referencia.",
             text_color="#a6b3c5",
             anchor="w",
         ).pack(fill="x", padx=16, pady=(0, 8))
@@ -520,9 +569,19 @@ class Sources:
                     width=40,
                     text_color="#80b7ff" if kind == "video" else "#69d7aa",
                 ).pack(side="left", padx=3)
-                name = ctk.CTkLabel(line, text=r["label"][:32], width=220, anchor="w")
+                name = ctk.CTkLabel(line, text=r["label"][:23], width=190, anchor="w")
                 name.pack(side="left", pady=7)
                 toolbar_ui.Tooltip(name, r["path"])
+                position = ctk.CTkButton(
+                    line,
+                    text=f"{seq.timing(r)[0]:.3f} s",
+                    width=96,
+                    height=24,
+                    fg_color="#304052",
+                    command=lambda n=i: self.w.timing.precise(n),
+                )
+                position.pack(side="left", padx=(0, 6))
+                toolbar_ui.Tooltip(position, "Ajustar el inicio de esta pista en segundos.")
                 if kind == "video":
                     on = pos == self.w.info.get("sequence", {}).get("camera", 0)
                     ctk.CTkButton(

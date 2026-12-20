@@ -301,9 +301,14 @@ def extraer_pista(video, pista: dict, destino, *, mono=False, sample_rate=None, 
     video, destino = Path(video), Path(destino)
     destino.parent.mkdir(parents=True, exist_ok=True)
     delta = float(pista.get("delta") or 0.0)
-    af, op = [], "ninguna"
+    from media_sequence import drift_filters
+    af, op = drift_filters(pista.get("scale", 1.0)), "ninguna"
     if delta > 0:
-        af.append(f"adelay={int(round(delta * 1000))}:all=1")
+        if "source_path" in pista:
+            rate = 48000 if af else (pista.get("sample_rate") or 48000)
+            af.append(f"adelay={round(delta*rate)}S:all=1")
+        else:
+            af.append(f"adelay={int(round(delta * 1000))}:all=1")
         op = f"silencio antepuesto {delta * 1000:.0f} ms"
     elif delta < 0:
         af.append(f"atrim=start={-delta:.6f},asetpts=PTS-STARTPTS")
@@ -396,6 +401,10 @@ def frame_preview(video, t: float, info: dict | None = None, max_w: int = 1024):
         info = info or inspeccionar(video)
         video = info.get("video_path")
         if not video:
+            return None
+        camera = info["videos"][info["sequence"]["camera"]]
+        t = (t-camera["offset"])/camera["scale"]
+        if t < 0 or t >= camera["duration"]/camera["scale"]:
             return None
     cmd = ["ffmpeg", "-v", "error", "-nostdin", "-ss", f"{max(0.0, t):.3f}", "-i", str(video),
            "-frames:v", "1", "-an", "-sn", "-dn",

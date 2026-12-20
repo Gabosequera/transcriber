@@ -196,6 +196,8 @@ def export_plan(master_path, document, source, output_dir, *, trims=None, fmt=DE
     info = medios.inspeccionar(source)
     if not source_matches(master, source, info):
         raise ValueError("El video no corresponde a la metadata del proyecto.")
+    if copy_mode and any(media_sequence.timing(r)!=(0,1) for r in info.get("sequence",{}).get("tracks",[])):
+        raise ValueError("Elige un formato con recodificación para conservar la sincronía de las pistas.")
     output = Path(output_dir).resolve()
     output.mkdir(parents=True, exist_ok=True)
     key = {"plan": plan, "trims": intervals} if intervals else plan
@@ -278,7 +280,11 @@ def export_plan(master_path, document, source, output_dir, *, trims=None, fmt=DE
             if has_video:
                 command += spec["video"]
             # Sin video no hay ProRes ni PCM que valga: AAC en .m4a (salvo copia).
-            command += spec["audio"] if has_video or copy_mode else FORMATS[DEFAULT_FORMAT]["audio"]
+            audio_options = spec["audio"] if has_video or copy_mode else FORMATS[DEFAULT_FORMAT]["audio"]
+            command += audio_options
+            if linked and audio_options == _AAC:
+                # FFmpeg's two-loop AAC coder can stall on padded mono streams at 192 kb/s.
+                command += ["-aac_coder", "fast"]
             if copy_mode:
                 command += ["-avoid_negative_ts", "make_zero"]
             if extension in ("mp4", "mov", "m4a"):
@@ -412,7 +418,10 @@ def export_montage(master_path, montage, source, output_dir, *, fmt=DEFAULT_FORM
         command += ["-map_metadata", "0", "-map_chapters", "-1"]
         if has_video:
             command += spec["video"]
-        command += spec["audio"] if has_video else FORMATS[DEFAULT_FORMAT]["audio"]
+        audio_options = spec["audio"] if has_video else FORMATS[DEFAULT_FORMAT]["audio"]
+        command += audio_options
+        if linked and audio_options == _AAC:
+            command += ["-aac_coder", "fast"]
         if extension in ("mp4", "mov", "m4a"):
             command += ["-movflags", "+faststart"]
         command += ["-progress", "pipe:1", "-loglevel", "error", str(target)]

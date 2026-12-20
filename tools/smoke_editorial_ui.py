@@ -44,7 +44,8 @@ def run_smoke(args, root):
     app = App()
     app.title("Transcriptor — smoke modular")
     failures = []
-    app.report_callback_exception = lambda *error: failures.append(str(error))
+    import traceback
+    app.report_callback_exception = lambda *error: failures.append("".join(traceback.format_exception(*error)))
     workspace = app.automatico
     workspace.editor.cargar(str(source))
 
@@ -916,6 +917,23 @@ def run_smoke(args, root):
         assert controller.store.layers[layer["layer_id"]]["items"][0]["comment"] == "Pedido previo"
         workspace.sources.switch(1)
         assert Path(workspace.info["video_path"]) == source
+        # Drag the first waveform, then undo. A new sequence must preserve prior edits.
+        controller.set_tool("select")
+        ed._fit()
+        geometry = ed._tl_geo()
+        y = ed._y0_pistas()+18
+        def audio_event(t):
+            return NS(x=ed._t2x(t,geometry),y=y,state=0)
+        ed._tl_press(audio_event(1.))
+        ed._tl_motion(audio_event(1.75))
+        assert workspace.timing.preview[("audio",0)] == .75
+        ed._tl_release(audio_event(1.75))
+        spin(lambda: not workspace.sources.loading)
+        assert workspace.info["pistas"][0]["offset"] == .75
+        assert controller.all()[0]["items"][-1]["comment"] == "Marca previa"
+        ed.ejecutar("edit.undo")
+        spin(lambda: not workspace.sources.loading)
+        assert workspace.info["pistas"][0]["offset"] == 0
         if ed.aqua and app.tk.call("info", "commands", "::tk::PreciseScrollDeltas"):
             pane = workspace.panel._parent_canvas
             pane.yview_moveto(0)

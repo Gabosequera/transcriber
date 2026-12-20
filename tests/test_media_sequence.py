@@ -109,3 +109,94 @@ class SequenceTests(unittest.TestCase):
         cmd = sequence.export_inputs(info, 0, 1)
         self.assertEqual(cmd.count("-i"), 1)
         self.assertEqual(cmd[-6:], ["-map", "0:v:0", "-map", "0:a:0", "-map", "0:a:1"])
+
+    def test_clock_change_updates_fingerprint_and_preserves_voice_examples(self):
+        rows = sequence.collect([self.a, self.b])
+        before, old = sequence.publish(rows, self.root, "Secuencia")
+        rows[0].update(sample=[0.1, 0.8], protected=[[0.15, 0.32]])
+        sequence.retime(rows[0], 1.5, 1.0002)
+        path, current = sequence.publish(rows, self.root, "Secuencia")
+        self.assertNotEqual(current["sequence_fp"], old["sequence_fp"])
+        self.assertAlmostEqual(current["duracion"], 2.5002)
+        self.assertAlmostEqual(sequence.read(path)["tracks"][0]["sample"][1], 2.30016)
+        self.assertEqual(sequence.timing(sequence.read(before)["tracks"][0]), (0, 1))
+        sequence.retime(rows[0], 0, 1)
+        self.assertEqual(rows[0]["protected"], [[0.15, 0.32]])
+        self.assertEqual(rows[0]["sample"], [0.1, 0.8])
+
+    def test_synchronized_audio_survives_seek_and_extraction(self):
+        rows = sequence.collect([self.a, self.b])
+        sequence.retime(rows[0], 0.5, 1.0)
+        path, info = sequence.publish(rows, self.root, "Secuencia")
+        for position in (0.0, 0.25, 0.75):
+            raw = subprocess.check_output(
+                medios.comando_mezcla(path, [0], position), **medios.flags_subprocess()
+            )
+            with wave.open(io.BytesIO(raw), "rb") as f:
+                rate = f.getframerate()
+                audio = f.readframes(2 * rate)
+            self.assertAlmostEqual(len(audio) / (2 * rate), 2 - position, places=3)
+            silent = round(max(0, 0.5 - position) * rate) * 2
+            self.assertFalse(any(audio[:silent]))
+            self.assertTrue(any(audio[silent : silent + 512]))
+            self.assertFalse(any(audio[-1000:]))
+        out = self.root / "clock.flac"
+        result = medios.extraer_pista(path, info["pistas"][0], out, mono=True, sample_rate=16000)
+        self.assertAlmostEqual(result["duracion"], 1.5, places=3)
+        with self.assertRaisesRegex(ValueError, "recodificación"):
+            sequence.export_inputs(info, 0, 2)
+
+    def test_video_only_import_uses_embedded_sound_and_preserves_preroll(self):
+        try:
+            import numpy as np
+
+            from voice_sync import RATE, align_tracks
+        except ImportError:
+            self.skipTest("requires scipy")
+        rng = np.random.default_rng(117)
+        sound = (rng.standard_normal(RATE * 10) * np.repeat(rng.uniform(10, 3100, 100), RATE // 10)).astype(
+            "<i2"
+        )
+
+        def record(name, delay):
+            file = self.root / name
+            with wave.open(str(file), "wb") as f:
+                f.setparams((1, 2, RATE, 0, "NONE", ""))
+                f.writeframes(sound[round(delay * RATE) :].tobytes())
+            return file
+
+        full = record("mic.wav", 0)
+        later = record("later.wav", 2.25)
+        cam = self.root / "cam.mkv"
+        guide = record("guide.wav", 1)
+        subprocess.run(
+            [
+                "ffmpeg",
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=blue:size=64x48:duration=9",
+                "-i",
+                str(guide),
+                "-c:v",
+                "ffv1",
+                "-c:a",
+                "copy",
+                str(cam),
+            ],
+            check=True,
+            **medios.flags_subprocess(),
+        )
+        rows = sequence.collect([cam], kind="video")
+        rows = sequence.collect([full, later, self.a], rows)
+        sequence.retime(rows[-1], 0.2, 1)
+        aligned, skipped = align_tracks(rows)
+        self.assertEqual(skipped, ["Mic A"])
+        self.assertEqual([sequence.timing(r)[0] for r in aligned], [1.0, 0.0, 2.25, 0.2])
+        self.assertEqual(sequence.timing(rows[0]), (0, 1))
+        path, info = sequence.publish(aligned, self.root, "Secuencia")
+        self.assertEqual(len(info["pistas"]), 3)
+        self.assertIsNone(medios.frame_preview(path, 0.1, info))
+        self.assertGreater(medios.frame_preview(path, 1.5, info).getpixel((2, 2))[2], 210)

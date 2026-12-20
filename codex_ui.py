@@ -658,6 +658,10 @@ class Studio:
                     "Guarda un JSON fuera de la carpeta editorial y de los documentos del proyecto."
                 )
             atomic_write_json(path, plan)
-            self.status(f"JSON de {mode} guardado en {path}")
+            rows = (self.w.info or {}).get("sequence", {}).get("tracks", [])
+            note = ""
+            if any(r.get("offset") or r.get("scale", 1) != 1 for r in rows):
+                note = " · Usa la misma sincronía en Premiere. El JSON contiene los cortes en tiempo de secuencia."
+            self.status(f"JSON de {mode} guardado en {path}{note}")
         except Exception as error:
             self.status(str(error), True)

@@ -73,7 +73,8 @@ def install_menus(app, w):
         if w.mics.win:
             w.mics.sync()
 
-    command(tracks, "Sincronizar archivos…", sync)
+    command(tracks, "Sincronizar pistas por audio", w.sync_button.invoke)
+    command(tracks, "Crear copia sincronizada…", sync)
     command(tracks, "Micrófonos…", w.mics.launcher.invoke)
     command(tracks, "Organizar carriles…", w.layers.manage)
     command(tracks, "vMix en vivo…", w.mics.open_live)

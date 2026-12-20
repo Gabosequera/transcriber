@@ -42,8 +42,18 @@ decide en el timeline; el video se corta solo al pulsar exportar**.
   Marca **VOZ** solo en las pistas que quieras transcribir.
 - Selecciona **V1**, **V2** u otra cámara para verla en el monitor. La cámara elegida se
   usa en toda la exportación. La selección no crea cortes de cámara por intervalos.
-- Las grabaciones empiezan juntas en cero. Si empezaron en momentos distintos usa
-  **Micrófonos → Sincronizar archivos** antes de editar.
+- En **Fuente → Selección**, arrastra una onda o un clip horizontalmente para ajustar su
+  inicio. El video lleva consigo el audio del mismo archivo que ya esté alineado con él.
+  Mantén **⌥** al empezar el arrastre para mover solo la imagen. Pulsa **Esc** para
+  cancelar el gesto o **⌘Z** para deshacerlo. En **Pistas** puedes pulsar el tiempo de
+  inicio e introducir los segundos exactos.
+- **Sincronizar** compara el sonido de las grabaciones con la cámara en monitor, incluso
+  si la añadiste con **+ Video**. Si falta sonido prueba con otra cámara disponible.
+  En proyectos de solo audio usa la primera pista con señal. La app conserva el audio
+  previo al inicio de cámara y señala las pistas sin coincidencia fiable para revisarlas.
+- Sincroniza antes de transcribir. Mover una pista genera otra versión y requiere procesar
+  otra vez las voces. Las marcas siguen en su tiempo de secuencia. Al exportar elige un
+  formato con recodificación. El JSON de cortes presupone la misma sincronía en Premiere.
 - Desliza dos dedos sobre el inspector derecho para recorrerlo. En el timeline, desliza
   verticalmente para ver más pistas y horizontalmente para moverte por el tiempo al ampliar.
 

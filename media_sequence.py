@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import copy
 import json
+import math
+from fractions import Fraction
 from pathlib import Path
 
 from editorial_io import atomic_write_json, digest_json
@@ -38,6 +40,39 @@ def key(row):
     return (row["kind"], str(Path(row["path"]).resolve()), row["stream"])
 
 
+def timing(row):
+    """Map original file time to timeline seconds with offset + time * scale."""
+    return row.get("offset", 0.0), row.get("scale", 1.0)
+
+
+def retime(row, offset, scale):
+    """Keep voice examples and protected ranges attached to their original recording."""
+    old, speed = timing(row)
+    offset, scale = round(offset, 6), round(scale, 10)
+    if (old, speed) == (offset, scale):
+        return
+
+    def move(pair):
+        return [max(0.0, round(offset + (v - old) * scale / speed, 6)) for v in pair]
+
+    if row.get("sample"):
+        row["sample"] = move(row["sample"])
+    if row.get("protected"):
+        row["protected"] = [move(pair) for pair in row["protected"]]
+    row.update(offset=offset, scale=scale)
+
+
+def drift_filters(scale):
+    """Correct small recorder clock differences without rounding to whole Hz."""
+    if scale == 1:
+        return []
+    ratio = Fraction(scale).limit_denominator(384000)
+    if ratio.numerator == ratio.denominator:
+        return []
+    mult = max(1, 96000 // ratio.denominator)
+    return [f"aresample={ratio.numerator * mult}", f"asetrate={ratio.denominator * mult}", "aresample=48000"]
+
+
 def read(path):
     path = Path(path)
     doc = json.loads(path.read_text(encoding="utf-8"))
@@ -58,6 +93,16 @@ def read(path):
             or row["stream"] < 0
         ):
             raise ValueError("Referencia de pista no válida.")
+        offset, scale = timing(row)
+        if (
+            not all(
+                type(t) in (int, float) and math.isfinite(t)
+                for t in (offset, scale, row.get("source_delta", 0))
+            )
+            or offset < 0
+            or not 0.99 <= scale <= 1.01
+        ):
+            raise ValueError("Posición o reloj de pista no válido.")
         file = Path(row["path"])
         if not file.is_absolute():
             file = path.parent / file
@@ -147,6 +192,7 @@ def inspect(path):
             fingerprints[file] = medios.fingerprint(file, files[file])
         source = files[file]
         idx = row["stream"]
+        offset, scale = timing(row)
         if row["kind"] == "video":
             if idx or not source["video"]:
                 raise ValueError("No se encuentra la imagen de " + file)
@@ -154,17 +200,36 @@ def inspect(path):
                 {
                     "path": file,
                     "label": row["label"],
-                    "duration": source["duracion"],
+                    "duration": source["duracion"] * scale,
+                    "offset": offset,
+                    "scale": scale,
+                    "has_audio": bool(source["pistas"]),
                     "video": source["video"],
                 }
             )
-            end = max(end, source["duracion"])
+            end = max(end, offset + source["duracion"] * scale)
         else:
             if idx >= len(source["pistas"]):
                 raise ValueError(f"Falta la pista {idx + 1} en {file}.")
             p = source["pistas"][idx]
-            audio.append(dict(p, idx=len(audio), titulo=row["label"], source_path=file, source_index=idx))
-            end = max(end, p["duracion"] + p["delta"])
+            row["source_delta"] = p["delta"]
+            delta = offset + p["delta"] * scale
+            audio.append(
+                dict(
+                    p,
+                    idx=len(audio),
+                    titulo=row["label"],
+                    source_path=file,
+                    source_index=idx,
+                    source_fp=fingerprints[file],
+                    source_duration=p["duracion"],
+                    offset=offset,
+                    scale=scale,
+                    delta=delta,
+                    duracion=p["duracion"] * scale,
+                )
+            )
+            end = max(end, p["duracion"] * scale + delta)
     camera = doc["camera"]
     doc["duration"] = end
     selected = videos[camera] if videos else None
@@ -178,6 +243,9 @@ def inspect(path):
         )
         for r in doc["tracks"]
     ]
+    # Preserve the original identity of pre-sync .tseq projects at zero.
+    if any(timing(r) != (0, 1) for r in doc["tracks"]):
+        ids.append(["timing", [timing(r) for r in doc["tracks"]]])
     fp = {
         "size": sum(f["size"] for f in fingerprints.values()),
         "mtime_ns": max(f["mtime_ns"] for f in fingerprints.values()),
@@ -203,56 +271,93 @@ def audio_refs(path):
     return [(row["path"], row["stream"]) for row in read(path)["tracks"] if row["kind"] == "audio"]
 
 
-def input_args(refs, start=0.0, duration=None):
-    """Open each original once. Return matching stream specifiers in track order."""
+def input_args(rows, start=0.0, duration=None):
+    """Seek each file at the local time of the requested timeline window."""
     args, inputs, streams = [], {}, []
-    for path, kind, stream in refs:
-        if path not in inputs:
-            inputs[path] = len(inputs)
-            if start > 0:
-                args += ["-ss", f"{start:.6f}"]
+    for row in rows:
+        offset, scale = timing(row)
+        seek = max(0.0, (start - offset) / scale)
+        key = (row["path"], seek, scale)
+        if key not in inputs:
+            inputs[key] = len(inputs)
+            if seek:
+                args += ["-ss", f"{seek:.8f}"]
             if duration is not None:
-                args += ["-t", f"{duration:.6f}"]
-            args += ["-i", path]
-        streams.append(f"{inputs[path]}:{kind}:{stream}")
+                args += ["-t", f"{duration / scale:.8f}"]
+            args += ["-i", row["path"]]
+        streams.append(f"{inputs[key]}:{row['kind'][0]}:{row['stream']}")
     return args, streams
+
+
+def audio_filter(row, start, duration):
+    offset, scale = timing(row)
+    delay = offset + row.get("source_delta", 0) * scale - start
+    filters = ["asetpts=PTS-STARTPTS", *drift_filters(scale)]
+    if delay > 0:
+        if scale == 1:
+            filters.append("aresample=48000")
+        filters.append(f"adelay={round(min(duration, delay) * 48000)}S:all=1")
+    # A stream may have ended before the seek, or may not have started yet.
+    filters.extend([f"apad=whole_dur={duration:.8f}", f"atrim=duration={duration:.8f}"])
+    return ",".join(filters)
 
 
 def mix(path, active, t, speed):
     doc = read(path)
-    audio = [(r["path"], r["stream"]) for r in doc["tracks"] if r["kind"] == "audio"]
-    # Keep the clock running through silent tails, including when a short mic is soloed.
-    remaining = max(0.0, float(doc.get("duration", 0)) - max(0.0, t))
-    filters = ",".join(f for f in (f"apad=whole_dur={remaining:.6f}" if remaining else "", speed) if f)
-    args, streams = input_args([(audio[i][0], "a", audio[i][1]) for i in active], max(0.0, t))
+    audio = [r for r in doc["tracks"] if r["kind"] == "audio"]
+    rows = [audio[i] for i in active]
+    start = max(0.0, t)
+    remaining = max(0.0, float(doc["duration"]) - start)
+    args, streams = input_args(rows, start)
     cmd = ["ffmpeg", "-v", "error", "-nostdin", *args]
+    filters = [audio_filter(r, start, remaining) for r in rows]
+    tail = "," + speed if speed else ""
     if len(streams) == 1:
-        cmd += ["-map", streams[0]]
-        if filters:
-            cmd += ["-af", filters]
+        cmd += ["-map", streams[0], "-af", filters[0] + tail]
     else:
-        graph = "".join(f"[{s}]" for s in streams) + f"amix=inputs={len(streams)}:normalize=1"
-        cmd += ["-filter_complex", graph + ("," + filters if filters else "") + "[out]", "-map", "[out]"]
+        prefix = [f"[{s}]{f}[mic{i}]" for i, (s, f) in enumerate(zip(streams, filters))]
+        graph = (
+            "".join(f"[mic{i}]" for i in range(len(rows)))
+            + f"amix=inputs={len(rows)}:normalize=1"
+            + tail
+            + "[out]"
+        )
+        cmd += ["-filter_complex", ";".join(prefix + [graph]), "-map", "[out]"]
     return cmd + ["-f", "wav", "-"]
 
 
 def export_inputs(info, start, duration, script=None):
-    """Map linked streams to the existing trim/concat graph, or stream-copy them."""
-    refs = []
+    """Build a synchronized window before splitting into the exported cuts."""
+    doc = info["sequence"]
+    rows = [r for r in doc["tracks"] if r["kind"] == "audio"]
     if info["video"]:
-        refs.append((info["video_path"], "v", 0))
-    refs.extend((p["source_path"], "a", p["source_index"]) for p in info["pistas"])
-    args, streams = input_args(refs, start, duration)
+        rows.insert(0, [r for r in doc["tracks"] if r["kind"] == "video"][doc["camera"]])
+    args, streams = input_args(rows, start, duration)
     if script is None:
+        if any(timing(row) != (0, 1) for row in rows):
+            raise ValueError("Para conservar la sincronía elige un formato con recodificación.")
         return args + [part for stream in streams for part in ("-map", stream)]
     graph = script.read_text(encoding="utf-8")
     prefix = []
-    for pos, (ref, stream) in enumerate(zip(refs, streams)):
-        kind = ref[1]
+    for pos, (row, stream) in enumerate(zip(rows, streams)):
+        kind = row["kind"][0]
         idx = 0 if kind == "v" else pos - int(bool(info["video"]))
         tag = f"linked{pos}"
         graph = graph.replace(f"[0:{kind}:{idx}]", f"[{tag}]")
-        pad = "tpad=stop_mode=add:stop_duration" if kind == "v" else "apad=whole_dur"
-        prefix.append(f"[{stream}]{pad}={duration:.6f}[{tag}]")
+        if kind == "v":
+            offset, scale = timing(row)
+            v = info["videos"][doc["camera"]]
+            delay = min(duration, max(0.0, offset - start))
+            if start >= offset + v["duration"] or delay >= duration:
+                vid = v["video"]
+                filters = f"color=black:s={vid['display_width']}x{vid['display_height']}:r={vid['fps'] or 25}:d={duration:.8f}"
+            else:
+                filters = f"[{stream}]settb=AVTB,setpts=(PTS-STARTPTS)*{scale:.10f}"
+                if scale != 1 or offset:
+                    filters += f",fps={v['video']['fps'] or 25}"
+                filters += f",tpad=start_duration={delay:.8f}:stop_duration={duration:.8f},trim=duration={duration:.8f}"
+        else:
+            filters = f"[{stream}]" + audio_filter(row, start, duration)
+        prefix.append(f"{filters}[{tag}]")
     script.write_text(";\n".join(prefix + [graph]), encoding="utf-8")
     return args

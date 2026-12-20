@@ -2,15 +2,16 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from pathlib import Path
+import os
 import subprocess
 import tempfile
-import os
-from fractions import Fraction
+from dataclasses import dataclass
+from pathlib import Path
 
 import numpy as np
 from scipy import signal
+
+from media_sequence import drift_filters
 
 RATE = 16000
 
@@ -37,7 +38,7 @@ def _envelope(x):
 def _peak(ref, sample):
     # Phase whitening makes room reflections and different mic EQ less dominant.
     n = len(ref) + len(sample)
-    from scipy.fft import next_fast_len, rfft, irfft
+    from scipy.fft import irfft, next_fast_len, rfft
 
     n = next_fast_len(n)
     prod = rfft(ref, n) * rfft(sample, n).conj()
@@ -208,12 +209,7 @@ def assemble(inputs, destination, *, video=None, cancel=None, log=lambda text: N
             args.extend(["-map", "0:v:0", "-c:v", "copy"])
         for i, ((path, idx, label), clock) in enumerate(zip(inputs, clocks)):
             filters = ["asetpts=PTS-STARTPTS"]
-            if clock.scale != 1.0:
-                ratio = Fraction(clock.scale).limit_denominator(384000)
-                if ratio.numerator != ratio.denominator:
-                    mult = max(1, 96000 // ratio.denominator)
-                    filters += [f"aresample={ratio.numerator * mult}", f"asetrate={ratio.denominator * mult}"]
-            filters.append("aresample=48000")
+            filters.extend(drift_filters(clock.scale) or ["aresample=48000"])
             delay = round((clock.offset - zero) * 48000)
             if delay > 0:
                 filters.append(f"adelay={delay}S:all=1")
@@ -249,3 +245,102 @@ def assemble(inputs, destination, *, video=None, cancel=None, log=lambda text: N
                     dest.unlink(missing_ok=True)
                     raise
     return clocks
+
+
+def align_tracks(rows, camera=0, *, cancel=None, log=lambda text: None):
+    """Match original recorder clocks, even when only the picture is on the timeline."""
+    import copy
+
+    from media_sequence import retime, timing
+    from medios import inspeccionar
+
+    aligned = copy.deepcopy(rows)
+    cameras = [r for r in aligned if r["kind"] == "video"]
+    files = {}
+    for row in aligned:
+        files.setdefault(row["path"], []).append(row)
+    if len(aligned) < 2:
+        raise ValueError("Añade otra cámara o un micrófono para sincronizar.")
+    candidates = (
+        [cameras[camera]] + [r for i, r in enumerate(cameras) if i != camera]
+        if cameras
+        else [group[0] for group in files.values()]
+    )
+    skipped = []
+    unavailable = set()
+    with tempfile.TemporaryDirectory(prefix="transcriptor-audio-") as tmp:
+
+        def decode(path, name):
+            check(cancel)
+            info = inspeccionar(path)
+            if not info["pistas"]:
+                raise ValueError("sin audio de cámara")
+            # A camera retains its guide track even after importing only its picture.
+            streams = (
+                range(len(info["pistas"]))
+                if any(r["kind"] == "video" for r in files[path])
+                else [r["stream"] for r in files[path]]
+            )
+            target = Path(tmp, name)
+            for idx in streams:
+                target.unlink(missing_ok=True)
+                _ffmpeg(
+                    ["-i", path, "-map", f"0:a:{idx}", "-ac", 1, "-ar", RATE, "-f", "f32le", target], cancel
+                )
+                if target.stat().st_size >= 2 * RATE * 4:
+                    sound = np.memmap(target, dtype="<f4", mode="r")
+                    if np.max(_envelope(sound)) >= 0.01:
+                        return sound, info["pistas"][idx]["delta"]
+                    del sound
+            raise ValueError("se necesitan al menos dos segundos de audio con variación")
+
+        for anchor in candidates:
+            reference = anchor["path"]
+            try:
+                ref, ref_delta = decode(reference, "anchor")
+                break
+            except ValueError as exc:
+                log(f"{anchor['label']} · Sin cambios · {exc}")
+                skipped.append(anchor["label"])
+                unavailable.add(reference)
+        else:
+            raise ValueError("Falta sonido de referencia. Revisa el audio de las cámaras o alinea a mano.")
+        reference_start = timing(anchor)[0]
+        clocks = {reference: Clock(reference_start)}
+        log(f"Referencia · {anchor['label']}")
+        for path, group in files.items():
+            if path == reference or path in unavailable:
+                continue
+            check(cancel)
+            name = group[0]["label"]
+            log(f"Comparando {name} con {anchor['label']}…")
+            try:
+                clip, delta = decode(path, "clip")
+                try:
+                    clock = estimate(ref, clip)
+                finally:
+                    del clip
+                # The acoustic lag compares first decoded samples, not container origins.
+                offset = reference_start + ref_delta + clock.offset - clock.scale * delta
+                clocks[path] = Clock(offset, clock.scale, clock.matches, clock.error_ms)
+                log(
+                    f"{name} · {offset - reference_start:+.4f} s · {clock.matches} coincidencias · error {clock.error_ms:g} ms"
+                )
+            except ValueError as error:
+                skipped.append(name)
+                log(f"{name} · Sin cambios · {error}")
+            finally:
+                Path(tmp, "clip").unlink(missing_ok=True)
+        del ref
+    check(cancel)
+    if len(files) > 1 and len(clocks) == 1:
+        raise ValueError(
+            "Sin coincidencias fiables. Revisa la cámara del monitor o alinea las pistas a mano."
+        )
+    # Move the timeline origin back if a recorder started before the reference.
+    lead = max(0.0, -min(c.offset for c in clocks.values()))
+    for r in aligned:
+        c = clocks.get(r["path"])
+        if c:
+            retime(r, c.offset + lead, c.scale)
+    return aligned, skipped

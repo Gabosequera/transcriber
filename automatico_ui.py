@@ -280,8 +280,11 @@ class AutomaticWorkspace:
         self.mics = Microphones(self)
         from sequence_ui import Sources
         self.sources = Sources(self)
+        from timeline_sync import TimelineSync
+        self.timing = TimelineSync(self)
         self._build_project_bar()
         self._build_workspace()
+        self.editor.clip_timing = self.timing
         self.editor.on_tracks_ready = self.sources.finish
         self.editor.on_track_layout = self.sources.rail
         from workspace_controls import install_scroll
@@ -303,10 +306,14 @@ class AutomaticWorkspace:
         self.import_button = ctk.CTkButton(
             bar, text="＋ Importar", width=106, height=28, fg_color=ACCENT,
             hover_color=ACCENT_HOVER, command=self._pick_media)
-        self.import_button.grid(row=0, column=5, rowspan=2, sticky="e")
+        self.import_button.grid(row=0, column=6, rowspan=2, sticky="e")
         self.tracks_button = ctk.CTkButton(bar, text="Pistas", height=28, width=108,
             fg_color=SURFACE_RAISED, hover_color=BORDER, command=self.sources.manage)
-        self.tracks_button.grid(row=0, column=4, rowspan=2, padx=(0, 6))
+        self.tracks_button.grid(row=0, column=5, rowspan=2, padx=(0, 6))
+        self.sync_button = ctk.CTkButton(bar, text="Sincronizar", height=28, width=104,
+            fg_color="#24534f", hover_color="#306b65", text_color="#baf4e5",
+            command=self.timing.auto, state="disabled")
+        self.sync_button.grid(row=0, column=4, rowspan=2, padx=(0,6))
         self.zone_button = ctk.CTkButton(bar, text="Zonas → Codex", height=28, width=120,
             fg_color="#453760", hover_color="#604c85", state="disabled", command=self.codex.quick)
         self.zone_button.grid(row=0, column=3, rowspan=2, padx=(8, 10))
@@ -317,7 +324,8 @@ class AutomaticWorkspace:
             fg_color=SURFACE_RAISED, hover_color=BORDER, command=self.mics.open_live)
         self.live_button.grid(row=0, column=2, rowspan=2, padx=(8, 0))
         import toolbar_ui
-        toolbar_ui.Tooltip(self.tracks_button, "Añade, ordena y quita pistas. Elige la cámara del monitor.")
+        toolbar_ui.Tooltip(self.sync_button, "Alinea las pistas por sonido usando la cámara en monitor o el primer audio.")
+        toolbar_ui.Tooltip(self.tracks_button, "Añade, ordena y quita pistas. Pulsa el inicio para ajustar la sincronía.")
         toolbar_ui.Tooltip(self.import_button, "Añade archivos al timeline. Usa ⌘ o Mayús para seleccionar varios.")
         toolbar_ui.Tooltip(self.mics.launcher, "Sincroniza archivos y elige qué voces aislar por pista.")
         toolbar_ui.Tooltip(self.zone_button, "Envía las zonas y la transcripción con la configuración del proyecto. La primera vez podrás revisar el modelo.")
@@ -716,6 +724,8 @@ class AutomaticWorkspace:
                 return True
             if self.montage.mode == "montage":
                 return False                  # transporte, zoom…: el editor
+        if self.timing.action(action):
+            return True
         return self.layers.action(action, e)
 
     def _hover(self, e):
@@ -1109,7 +1119,7 @@ class AutomaticWorkspace:
             label.configure(text="—", text_color=MUTED)
         self.progress.set(0)
         title = source.parent.name.removesuffix(" - Pistas") + " · " + source.stem if info.get("sequence") else source.stem
-        self.project_title.configure(text=editorial_layers.elide(self.project_title.cget("font").measure, title, 325))
+        self.project_title.configure(text=editorial_layers.elide(self.project_title.cget("font").measure, title, 244))
         self.project_status.configure(text=f"{editorial_layers.clock(info['duracion'])}  ·  "
                                       + ("1 pista de audio" if len(info["pistas"]) == 1 else f"{len(info['pistas'])} pistas de audio"))
         default = source.parent / source.stem
@@ -1169,6 +1179,8 @@ class AutomaticWorkspace:
         state = "disabled" if active else "normal"
         self.import_button.configure(state=state)
         self.tracks_button.configure(state=state)
+        count = len((self.info or {}).get("pistas",[]))+len(self.sources.videos())
+        self.sync_button.configure(state=state if count>1 else "disabled")
         for button in self.add_track_buttons:
             button.configure(state=state)
         self.mics.launcher.configure(state=state)
@@ -1302,6 +1314,15 @@ class AutomaticWorkspace:
                                     "skipped": ("OMITIDO", MUTED)}.get(
                                         status, (str(status).upper(), MUTED)))
                     self.stage_labels[group].configure(text=text, text_color=color)
+                elif kind == "already_synced":
+                    self.sources.loading=False
+                    self._set_processing(False)
+                    self.run_button.configure(text="Reanudar" if self.result else "Procesar pistas",
+                        state="normal" if self.info["pistas"] else "disabled")
+                    label="Revisar · "+", ".join(event["skipped"]) if event["skipped"] else "Pistas ya sincronizadas"
+                    self.pipeline_title.configure(text=label[:37])
+                    self.editor.status(label)
+                    self._append_log(label)
                 elif kind == "media_ready":
                     self.sources.receive(event)
                 elif kind == "sync_ready":
