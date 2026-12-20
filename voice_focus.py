@@ -8,13 +8,14 @@ from __future__ import annotations
 
 import importlib.util
 import math
-from pathlib import Path
 import unicodedata
+from contextlib import ExitStack
 from itertools import combinations
+from pathlib import Path
 
 import numpy as np
+from scipy.fft import irfft, rfft
 from scipy.ndimage import maximum_filter1d, median_filter, uniform_filter1d
-from scipy.fft import rfft, irfft
 
 RATE = 16000
 HOP = 512
@@ -225,6 +226,28 @@ def decide(level, prob, risk, similarity, own, other, calibration, manual=False)
     return active, adjusted
 
 
+class SpeechWindows:
+    """Bounded, sample-exact views for VAD and random-access speaker enrollment."""
+
+    def __init__(self, key, reader):
+        self.reader = reader
+        if reader.samplerate != RATE or reader.channels != 1 or not len(reader):
+            raise ValueError(f"{key} debe ser audio mono a 16 kHz.")
+
+    def __len__(self):
+        return len(self.reader)
+
+    def __getitem__(self, window):
+        start, end, step = window.indices(len(self))
+        if step != 1:
+            raise ValueError("La muestra debe ser continua.")
+        if end <= start:
+            return np.empty(0, dtype=np.float32)
+        if self.reader.tell() != start:
+            self.reader.seek(start)
+        return self.reader.read(end - start, dtype="float32")
+
+
 def analyze(paths, targets, model, *, samples=None, embeddings=True, protected=None, progress=lambda f: None):
     """paths = {track_id: path}; all are references, only targets receive masks.
 
@@ -237,12 +260,12 @@ def analyze(paths, targets, model, *, samples=None, embeddings=True, protected=N
     selected = [keys.index(k) for k in targets]
     if not selected or len(keys) < 2:
         raise ValueError("Para comparar micros marca al menos dos pistas de VOZ.")
-    data = []
-    for key, path in paths.items():
-        x, sr = sf.read(path, dtype="float32")
-        if sr != RATE or x.ndim != 1 or not len(x):
-            raise ValueError(f"{key} debe ser audio mono a 16 kHz.")
-        data.append(x)
+    with ExitStack() as stack:
+        data = [SpeechWindows(key, stack.enter_context(sf.SoundFile(path))) for key, path in paths.items()]
+        return _analyze_windows(data, keys, selected, model, samples, embeddings, protected, progress)
+
+
+def _analyze_windows(data, keys, selected, model, samples, embeddings, protected, progress):
     n = len(keys)
     frames = math.ceil(max(map(len, data)) / HOP)
     levels = np.empty((n, frames), np.float32)
@@ -302,7 +325,7 @@ def analyze(paths, targets, model, *, samples=None, embeddings=True, protected=N
                 profiles,
                 i,
                 encode,
-                lambda f: progress(0.5 + 0.49 * (pos + f) / len(selected)),
+                lambda f, pos=pos: progress(0.5 + 0.49 * (pos + f) / len(selected)),
             )
         active, score = decide(
             levels[i],

@@ -1,8 +1,8 @@
 """Regression checks without model downloads, hardware or microphone access."""
 
-from importlib.util import find_spec
 import threading
 import unittest
+from importlib.util import find_spec
 from unittest.mock import patch
 
 import numpy as np
@@ -49,7 +49,7 @@ class AudioTests(unittest.TestCase):
         import tempfile
         from pathlib import Path
 
-        from voice_sync import AudioWindows, RATE, _envelope
+        from voice_sync import RATE, AudioWindows, _envelope
 
         samples = np.random.default_rng(20).normal(size=RATE * 61 + 43).astype("<f4")
         with tempfile.TemporaryDirectory() as root:
@@ -65,8 +65,9 @@ class AudioTests(unittest.TestCase):
                 reader[1:100]
 
     def test_signed_delay_and_drift(self):
-        from voice_sync import estimate, RATE
         from scipy.signal import resample_poly
+
+        from voice_sync import RATE, estimate
 
         rng = np.random.default_rng(217)
         voice = rng.normal(size=RATE * 40).astype(np.float32)
@@ -91,8 +92,40 @@ class AudioTests(unittest.TestCase):
         self.assertGreater(risk[1, 50], 0.6)
         self.assertEqual(risk[0, 50], 0)
 
+    @unittest.skipUnless(find_spec("soundfile"), "Se necesita soundfile")
+    def test_streaming_mic_masks_match_in_memory_for_unequal_tracks(self):
+        import tempfile
+        from pathlib import Path
+
+        import soundfile as sf
+
+        import voice_focus as focus
+
+        rng = np.random.default_rng(316)
+        with tempfile.TemporaryDirectory() as root, patch.object(focus, "Speech") as speech:
+            speech.return_value.step.return_value = np.array([.9,.9])
+            paths = {key: Path(root) / (key + ".flac") for key in "AB"}
+            for key, length in zip(paths, (155037, 98231)):
+                sf.write(paths[key], rng.normal(0, .03, length), focus.RATE)
+            audio = [sf.read(p, dtype="float32")[0] for p in paths.values()]
+            protected = {"A": [(1, 1.3)]}
+            expected, masks = focus._analyze_windows(
+                audio, list(paths), [0,1], None, {}, False, protected, lambda _: None)
+            with patch.object(sf, "read", side_effect=AssertionError("full file")):
+                report, actual = focus.analyze(paths, list(paths), None, embeddings=False,
+                                               protected=protected)
+            self.assertEqual(report, expected)
+            for key in paths:
+                for name, field in masks[key].items():
+                    np.testing.assert_array_equal(actual[key][name], field)
+            self.assertTrue(actual["A"]["active"][32:40].all())
+            with sf.SoundFile(paths["B"]) as stream:
+                x=focus.SpeechWindows("B", stream)
+                np.testing.assert_array_equal(x[-512:],audio[1][-512:])
+                np.testing.assert_array_equal(x[:961],audio[1][:961])
+
     def test_manual_enrollment_wins_over_stronger_voice(self):
-        from voice_focus import enroll, HOP
+        from voice_focus import HOP, enroll
 
         x = np.repeat([0.2, 0.8], HOP * 100)
         prob = np.ones(200)
