@@ -98,6 +98,29 @@ class Exchange(unittest.TestCase):
             "idea & contexto",
         )
 
+    def test_per_camera_formats_and_recorded_timecode(self):
+        info = fixture(25)
+        video = next(iter(info["_sources"].values()))[0]
+        video.update(frame_rate="30000/1001", timecode="01:00:00;00")
+        cuts = {"cuts": [{"enabled": True, "t_ini": 0, "t_fin": 2}]}
+        data = xml.plan(info, cuts=cuts)
+        x = ET.fromstring(xml.xmeml(data, "NTSC"))
+        self.assertEqual(x.findtext(".//file/timecode/frame"), "107892")
+        self.assertEqual(x.findtext(".//file/timecode/displayformat"), "DF")
+        f = ET.fromstring(xml.fcpxml(data, "NTSC"))
+        asset = f.find("resources/asset")
+        fmt = f.find(f"resources/format[@id='{asset.get('format')}']")
+        self.assertEqual(fmt.get("frameDuration"), "1001/30000s")
+        self.assertEqual(asset.get("start"), f"{107892 * 1001}/30000s")
+        clip = f.find(".//asset-clip")
+        self.assertEqual(clip.get("start"), f"{(107892 + 60) * 1001}/30000s")
+        self.assertEqual(clip.get("tcFormat"), "DF")
+        self.assertEqual(clip.get("offset"), "0/25s")
+        self.assertEqual(xml.source_origin("00:01:00;04", xml.rate(59.94)), 3600)
+        self.assertEqual(xml.source_origin("00:10:00;00", xml.rate(59.94)), 35964)
+        with self.assertRaises(ValueError):
+            xml.source_origin("00:01:00;00", xml.rate(29.97))
+
     def test_camera_switch_and_gap(self):
         doc = montage.new_document({}, 14400)
         doc, _ = montage.add_clip(doc, 60, 62)

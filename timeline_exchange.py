@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import xml.etree.ElementTree as ET
 from fractions import Fraction
 from pathlib import Path
@@ -149,10 +150,34 @@ def add_rate(parent, fps):
     node(r, "ntsc", str(ntsc).upper())
 
 
+def source_origin(tc, fps):
+    """Convert a SMPTE label to elapsed frames, including 29.97/59.94 drop frame."""
+    if not tc:
+        return 0
+    match = re.fullmatch(r"(\d{2}):(\d{2}):(\d{2})([:;])(\d{2,3})", tc)
+    if not match:
+        raise ValueError(f"Código de tiempo no reconocido: {tc}")
+    hour, minute, second, frame = (int(match[i]) for i in (1, 2, 3, 5))
+    nominal = round(fps)
+    if max(minute, second) >= 60 or frame >= nominal:
+        raise ValueError(f"Código de tiempo fuera de rango: {tc}")
+    minutes = hour * 60 + minute
+    position = (minutes * 60 + second) * nominal + frame
+    if match[4] == ";":
+        if fps not in (Fraction(30000, 1001), Fraction(60000, 1001)):
+            raise ValueError(f"Drop frame incompatible con {fps} fps.")
+        skip = nominal // 15
+        if minute % 10 and not second and frame < skip:
+            raise ValueError(f"Código de tiempo drop frame inválido: {tc}")
+        position -= skip * (minutes - minutes // 10)
+    return position
+
+
 def timecode(parent, fps, tc=None):
     t = node(parent, "timecode")
     add_rate(t, fps)
     node(t, "string", tc or "00:00:00:00")
+    node(t, "frame", source_origin(tc, fps))
     node(t, "displayformat", "DF" if ";" in (tc or "") else "NDF")
 
 
@@ -218,6 +243,8 @@ def xmeml(data, name):
                     picture(node(streams, "video"), source["video"], src_rate)
                 for i, stream in enumerate(source["pistas"], 1):
                     sound = node(streams, "audio")
+                    if stream.get("sample_rate"):
+                        node(node(sound, "samplecharacteristics"), "samplerate", stream["sample_rate"])
                     node(sound, "channelcount", stream["canales"])
                     node(sound, "trackindex", i)
             ref = node(item, "sourcetrack")
@@ -249,20 +276,24 @@ def xmeml(data, name):
 def fcpxml(data, name):
     fps = data["fps"]
 
-    def t(f):
-        return f"{f * fps.denominator}/{fps.numerator}s"
+    def t(f, clock=fps):
+        return f"{f * clock.denominator}/{clock.numerator}s"
 
     root = ET.Element("fcpxml", version="1.9")
     resources = node(root, "resources")
-    vid = data["video"]
-    node(
-        resources,
-        "format",
-        id="r1",
-        frameDuration=t(1),
-        width=str(vid.get("display_width", 1920)),
-        height=str(vid.get("display_height", 1080)),
-    )
+    formats = {}
+
+    def format_id(vid, clock):
+        size = (vid.get("display_width", 1920), vid.get("display_height", 1080))
+        key = (*size, clock)
+        if key not in formats:
+            identifier = f"r{len(formats) + 1}"
+            formats[key] = identifier
+            node(resources, "format", id=identifier, frameDuration=t(1, clock),
+                 width=str(size[0]), height=str(size[1]))
+        return formats[key]
+
+    format_id(data["video"], fps)
     project = node(
         node(node(root, "library"), "event", name="Transcriptor"), "project", name=name
     )
@@ -281,18 +312,20 @@ def fcpxml(data, name):
     for row in data["tracks"]:
         file = Path(row["path"]).resolve()
         source = row["source"]
+        clock = rate(source.get("frame_rate") or (source.get("video") or {}).get("fps") or fps)
+        origin = source_origin(source.get("timecode"), clock)
         if file not in files:
-            files[file] = f"r{len(files) + 2}"
+            files[file] = f"asset{len(files) + 1}"
             asset = node(
                 resources,
                 "asset",
                 id=files[file],
                 name=file.name,
-                start="0s",
-                duration=t(frames(source["duracion"], fps)),
+                start=t(origin, clock),
+                duration=t(frames(source["duracion"], clock), clock),
             )
             if source["video"]:
-                asset.attrib.update(hasVideo="1", format="r1")
+                asset.attrib.update(hasVideo="1", format=format_id(source["video"], clock))
             if source["pistas"]:
                 asset.attrib.update(
                     hasAudio="1",
@@ -304,7 +337,7 @@ def fcpxml(data, name):
         lane = (row["number"] + 1) * (-1 if audio else 1)
         for p in row["pieces"]:
             length = p["end"] - p["start"]
-            start = frames(p["in"], fps)
+            start = origin + frames(p["in"], clock)
             clip = node(
                 gap,
                 "asset-clip",
@@ -312,19 +345,21 @@ def fcpxml(data, name):
                 name=p["name"],
                 lane=str(lane),
                 offset=t(p["start"]),
-                start=t(start),
+                start=t(start, clock),
                 duration=t(length),
+                tcFormat="DF" if ";" in (source.get("timecode") or "") else "NDF",
                 srcEnable=row["kind"],
                 enabled=str(int(p["enabled"])),
             )
             if p["scale"] != 1:
                 curve = node(clip, "timeMap")
-                node(curve, "timept", time=t(start), value=t(start), interp="linear")
+                node(curve, "timept", time=t(start, clock), value=t(start, clock), interp="linear")
+                span = length * clock / fps
                 node(
                     curve,
                     "timept",
-                    time=t(start + length),
-                    value=t(start + round(length / p["scale"])),
+                    time=t(start + round(span), clock),
+                    value=t(start + round(span / p["scale"]), clock),
                     interp="linear",
                 )
             if audio and len(source["pistas"]) > 1:
