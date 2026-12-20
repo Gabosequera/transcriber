@@ -1502,6 +1502,12 @@ class AutomaticWorkspace:
                                      "Pide a la AI la Tarea 2 de la skill transcriptor; su "
                                      "trims.proposed.json se importa solo al aparecer.")
                     self._refresh_cycle_label()
+                elif kind == "timeline_done":
+                    self._set_processing(False)
+                    self.run_button.configure(text="Reanudar" if self.result else "Procesar pistas",
+                                              state="normal" if self.info["pistas"] else "disabled")
+                    self._append_log(f"Timeline editable · {event['path']}")
+                    self.editor.status(f"Timeline exportado · {event['path'].name}")
                 elif kind == "export_done":
                     self._background_done()
                     self.progress.set(1)

@@ -85,7 +85,7 @@ class PodcastContractTests(unittest.TestCase):
         import editorial_master
         events = [{"t_ini": 0, "t_fin": 100}, {"t_ini": 10, "t_fin": 12},
                   {"t_ini": 20, "t_fin": 30}, {"t_ini": 30, "t_fin": 40}]
-        index = editorial_master._EventIndex(events)
+        index = editorial_master.EventIndex(events)
         self.assertEqual(index.between(25, 30), [events[0], events[2]])
         self.assertEqual(index.between(100, 101), [])
 

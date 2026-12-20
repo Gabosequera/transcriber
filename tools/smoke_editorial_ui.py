@@ -1015,7 +1015,8 @@ def run_smoke(args, root):
             target = path.parent / "Exports" / "XML" / ("Fuente" + suffix)
             with mock.patch("project_ui.filedialog.asksaveasfilename", return_value=str(target)):
                 button.invoke()
-            assert target.is_file() and ".tseq" not in target.read_text()
+            spin(lambda path=target, btn=button: path.is_file() and btn.cget("state") == "normal")
+            assert ".tseq" not in target.read_text()
         workspace.jumps[0].invoke()
         if ed.aqua:
             # El atajo nativo guarda desde el timeline y se ignora en entradas de texto.

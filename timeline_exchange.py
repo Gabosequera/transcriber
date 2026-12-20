@@ -5,12 +5,14 @@ from __future__ import annotations
 import re
 import xml.etree.ElementTree as ET
 from fractions import Fraction
+from functools import lru_cache
 from pathlib import Path
 
 import editorial_montaje as montage
 import editorial_trims as trims
 import media_sequence as seq
 from editorial_io import atomic_write_text
+from editorial_master import EventIndex
 
 
 def rate(value):
@@ -51,7 +53,12 @@ def spans(info, document=None, cuts=None):
             cursor += b - a
 
 
-def plan(info, document=None, cuts=None, marks=()):
+def _check_cancel(cancel):
+    if cancel is not None and cancel.is_set():
+        raise InterruptedError("Exportación de timeline cancelada.")
+
+
+def plan(info, document=None, cuts=None, marks=(), *, cancel=None):
     fps = rate(info.get("frame_rate") or (info.get("video") or {}).get("fps"))
     camera = info.get("sequence", {}).get("camera", 0)
     rows = seq.tracks(info)
@@ -73,31 +80,36 @@ def plan(info, document=None, cuts=None, marks=()):
         else:
             p = info["pistas"][n]
             row["start"], row["length"] = p["delta"], p["duracion"]
+
+    @lru_cache(maxsize=64)
+    def frame(t):
+        # All synchronized streams frequently share both boundaries of the same clip.
+        return frames(t, fps)
+
+    events = []
+    for mark in marks:
+        start = mark.get("t", mark.get("t_ini", 0))
+        events.append({"t_ini": start, "t_fin": mark.get("t_fin", start),
+                       "name": mark.get("prompt") or mark.get("id") or "Marca"})
+    index = EventIndex(events)
     markers = []
     end = 0
     for at, a, b, angle, label in spans(info, document, cuts):
+        _check_cancel(cancel)
         angle = camera if angle is None else angle
         if videos and not 0 <= angle < len(videos):
             raise ValueError("El montaje usa una cámara ausente.")
-        end = max(end, frames(at + b - a, fps))
-        for mark in marks:
-            x = mark.get("t", mark.get("t_ini", 0))
-            y = mark.get("t_fin", x)
-            if a <= x < b or x < a < y:
-                markers.append(
-                    (
-                        frames(at + max(x, a) - a, fps),
-                        frames(at + min(y, b) - a, fps),
-                        mark.get("prompt") or mark.get("id") or "Marca",
-                    )
-                )
+        end = max(end, frame(at + b - a))
+        for mark in index.between(a, b, points=True):
+            x, y = max(mark["t_ini"], a), min(mark["t_fin"], b)
+            markers.append((frame(at + x - a), frame(at + y - a), mark["name"]))
         for row in rows:
             left = max(a, row["start"])
             right = min(b, row["start"] + row["length"])
             if right <= left:
                 continue
-            start = frames(at + left - a, fps)
-            stop = frames(at + right - a, fps)
+            start = frame(at + left - a)
+            stop = frame(at + right - a)
             if stop <= start:
                 continue
             offset, scale = seq.timing(row)
@@ -378,10 +390,13 @@ def fcpxml(data, name):
     return serialize(root)
 
 
-def write(path, info, document=None, cuts=None, marks=()):
+def write(path, info, document=None, cuts=None, marks=(), *, cancel=None):
     path = Path(path)
     writer = {".xml": xmeml, ".fcpxml": fcpxml}.get(path.suffix.lower())
     if not writer:
         raise ValueError("Elige .xml o .fcpxml.")
-    data = plan(info, document, cuts, marks)
-    return atomic_write_text(path, writer(data, path.stem))
+    _check_cancel(cancel)
+    data = plan(info, document, cuts, marks, cancel=cancel)
+    text = writer(data, path.stem)
+    _check_cancel(cancel)
+    return atomic_write_text(path, text)

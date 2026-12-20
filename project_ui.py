@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from copy import deepcopy
 from pathlib import Path
 from tkinter import filedialog, messagebox
 
@@ -308,15 +309,18 @@ class Projects:
         )
         if not filename:
             return
-        try:
-            if Path(filename).suffix.lower() != suffix:
-                raise ValueError(f"Usa la extensión {suffix}.")
-            marks = w.editor.reg.marcas if w.editor.reg else []
-            result = timeline_exchange.write(filename, w.info, document, w.trims, marks)
-            w._append_log(f"Timeline editable · {result}")
-            w.editor.status(f"Timeline exportado · {result.name}")
-        except (OSError, ValueError) as error:
-            messagebox.showerror("Exportar timeline", str(error))
+        if Path(filename).suffix.lower() != suffix:
+            messagebox.showerror("Exportar timeline", f"Usa la extensión {suffix}.")
+            return
+        marks = w.editor.reg.marcas if w.editor.reg else []
+        snapshot = deepcopy((w.info, document, w.trims, marks))
+        w.editor.status("Preparando el timeline…")
+
+        def work():
+            result = timeline_exchange.write(filename, *snapshot, cancel=w.cancel)
+            w.events.put({"tipo": "timeline_done", "path": result})
+
+        w._background(work, label="export:timeline")
 
     def exports(self, category):
         if self.current:

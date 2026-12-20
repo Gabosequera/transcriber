@@ -10,7 +10,7 @@ from editorial_io import (SCHEMA_MASTER, atomic_write_json, atomic_write_text,
                           format_time, overlaps, read_json)
 
 
-class _EventIndex:
+class EventIndex:
     """Consulta temporal O(log N + coincidencias), incluidos eventos anidados."""
     def __init__(self, events):
         self.events = sorted(events, key=lambda event: event["t_ini"])
@@ -21,10 +21,12 @@ class _EventIndex:
             maximum = max(maximum, event["t_fin"])
             self.ends.append(maximum)
 
-    def between(self, start, end):
-        left = bisect_right(self.ends, start)
+    def between(self, start, end, *, points=False):
+        """Half-open intervals. Point markers at the start belong to this clip only."""
+        left = (bisect_left if points else bisect_right)(self.ends, start)
         right = bisect_left(self.starts, end)
-        return [event for event in self.events[left:right] if event["t_fin"] > start]
+        return [event for event in self.events[left:right]
+                if event["t_fin"] > start or points and event["t_ini"] == start]
 
 
 def _event_average(events: list[dict], start: float, end: float, key: str) -> float | None:
@@ -105,7 +107,7 @@ def _canonical_track(track: dict, position: int) -> dict:
         copy.update({"event_id": f"{track_id}-arousal-{index + 1:06d}", "track_id": track_id})
         arousal_events.append(copy)
 
-    laughter_index, arousal_index = _EventIndex(laughter_events), _EventIndex(arousal_events)
+    laughter_index, arousal_index = EventIndex(laughter_events), EventIndex(arousal_events)
     utterances = []
     cursor = 0
     for index, segment in enumerate(source_segments):

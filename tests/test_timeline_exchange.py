@@ -1,3 +1,5 @@
+import tempfile
+import threading
 import unittest
 import xml.etree.ElementTree as ET
 from fractions import Fraction
@@ -97,6 +99,30 @@ class Exchange(unittest.TestCase):
             ET.fromstring(xml.fcpxml(data, "test")).find(".//marker").get("value"),
             "idea & contexto",
         )
+
+    def test_cut_edge_marks_are_not_doubled_and_ranges_survive_reordering(self):
+        doc = montage.new_document({}, 14400)
+        doc, _ = montage.add_clip(doc, 6, 10)
+        doc, _ = montage.add_clip(doc, 2, 6)
+        doc, _ = montage.add_clip(doc, 6, 10)
+        marks = [{"t": 6, "prompt": "justo"}, {"t_ini": 4, "t_fin": 8, "prompt": "larga"},
+                 {"t": 10, "prompt": "fin"}, {"t_ini": 4, "t_fin": 6, "prompt": "antes"}]
+        result = xml.plan(fixture(25), doc, marks=marks)["markers"]
+        self.assertEqual([a for a, b, title in result if title == "justo"], [0, 200])
+        self.assertEqual([(a, b) for a, b, title in result if title == "larga"],
+                         [(0, 50), (150, 200), (200, 250)])
+        self.assertEqual([a for a, b, title in result if title == "antes"], [150])
+        self.assertNotIn("fin", [title for a, b, title in result])
+
+    def test_cancel_does_not_replace_a_previous_delivery(self):
+        cancel = threading.Event()
+        cancel.set()
+        with tempfile.TemporaryDirectory() as scratch:
+            target = Path(scratch) / "Secuencia.xml"
+            target.write_text("Anterior")
+            with self.assertRaises(InterruptedError):
+                xml.write(target, fixture(25), cancel=cancel)
+            self.assertEqual(target.read_text(), "Anterior")
 
     def test_per_camera_formats_and_recorded_timecode(self):
         info = fixture(25)
