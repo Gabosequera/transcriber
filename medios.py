@@ -511,6 +511,7 @@ class FrameWorker:
                 with self._cond:
                     if self._proc is not None and self._proc.poll() is None:
                         self._proc.kill()
+                        self._proc.wait()
                     self._proc = None
             try:
                 cb(token, t, img, time.monotonic() - t0)
@@ -967,16 +968,25 @@ def _envolvente_stream(cmd: list, total: int, buckets: int,
                         progreso(frac)
                     except Exception:
                         pass
-            idx = (pos + np.arange(a.size, dtype=np.int64)) * buckets // max(total, 1)
-            np.clip(idx, 0, buckets - 1, out=idx)
+            # Invert bucket(i) = floor(i * buckets / total). For long recordings
+            # there are a handful of boundaries per chunk and 131072 samples.
+            if total >= buckets:
+                first = min(buckets - 1, pos * buckets // total)
+                last = min(buckets - 1, (pos + a.size - 1) * buckets // total)
+                ids = np.arange(first, last + 1, dtype=np.int64)
+                starts = (ids * total + buckets - 1) // buckets - pos
+                starts[0] = 0
+            else:
+                idx = (pos + np.arange(a.size, dtype=np.int64)) * buckets // max(total, 1)
+                np.clip(idx, 0, buckets - 1, out=idx)
+                starts = np.concatenate(([0], np.flatnonzero(np.diff(idx)) + 1))
+                ids = idx[starts]
             pos += a.size
             af = a.astype(np.float32)
-            starts = np.concatenate(([0], np.flatnonzero(np.diff(idx)) + 1))
             mins = np.minimum.reduceat(af, starts)
             maxs = np.maximum.reduceat(af, starts)
             sums = np.add.reduceat(af * af, starts)
             cnts = np.diff(np.concatenate((starts, [a.size])))
-            ids = idx[starts]
             for i in range(len(starts)):       # ~1 iteración por bucket TOCADO (no por muestra)
                 bid = int(ids[i])
                 if pend is not None and pend[0] == bid:
@@ -998,6 +1008,8 @@ def _envolvente_stream(cmd: list, total: int, buckets: int,
         done.set()                             # apaga el vigilante
         if p.poll() is None:
             p.kill()
+        p.wait()
+        p.stdout.close()
     return out
 
 

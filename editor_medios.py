@@ -458,12 +458,20 @@ class EditorMedios:
             return
         self.status("Inspeccionando el video…")
         epoch = self._preview_epoch
+        ready = threading.Event()
 
         def work():
             try:
                 info = prepared or medios.inspeccionar(path)
                 fp = info.pop("_prepared_fingerprint", None) or medios.fingerprint(path, info)
-                self.q.put(("insp", gen, info, fp))
+                self.q.put(("insp", gen, info, fp, ready))
+                # Wait until Tk has disposed of the previous rows. Loading thousands
+                # of JSON arrays before that can run Tk font finalizers off-thread.
+                while not ready.wait(0.1):
+                    if cancel.is_set():
+                        return
+                if cancel.is_set():
+                    return
                 if info.get("video") and not self._camera(info).get("offset"):
                     # el frame inicial TAMBIÉN va por el worker (cancelable/last-wins);
                     # el frame_preview síncrono acá dejaba ffmpeg de hasta 60s vivos al
@@ -2363,8 +2371,9 @@ class EditorMedios:
                 m = self.q.get_nowait()
                 k = m[0]
                 if k == "insp":
-                    _, gen, info, fp = m
+                    _, gen, info, fp, ready = m
                     if gen != self._gen:
+                        ready.set()
                         continue
                     self.info, self.fp = info, fp
                     self.view = [0.0, info["duracion"]]
@@ -2412,9 +2421,16 @@ class EditorMedios:
                             self.on_video_cargado(info, fp)
                         except Exception as error:
                             self._info_line += f" · No se pudo preparar el editor: {error}"
-                    self._armar_pistas()
-                    if getattr(self, "on_tracks_ready", None):
-                        self.on_tracks_ready()
+                    try:
+                        replacing = bool(self._pista_ui)
+                        self._armar_pistas()
+                        if getattr(self, "on_tracks_ready", None):
+                            self.on_tracks_ready()
+                        if replacing:
+                            import gc
+                            gc.collect()
+                    finally:
+                        ready.set()
                     self._redibujar()
                     self._refrescar_status()
                     self._reapuntar_prefetch()         # ventana inicial desde t=0

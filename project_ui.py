@@ -246,6 +246,10 @@ class Projects:
                 }
             )
 
+        # Dispose dialogs and fonts on Tk before loading the next set of probes.
+        import gc
+
+        gc.collect()
         w.sources.loading = True
         w.sources.previous_title = w.pipeline_title.cget("text")
         w.pipeline_title.configure(text="Abriendo proyecto…")
