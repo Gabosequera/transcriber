@@ -450,6 +450,9 @@ class EditorMedios:
         self._carga_t0 = time.monotonic()
         self.btn_reasociar.grid_remove()
         self.btn_adoptar.grid_remove()
+        if path is None:
+            self._redibujar()
+            return
         self.status("Inspeccionando el video…")
         epoch = self._preview_epoch
 
@@ -473,7 +476,7 @@ class EditorMedios:
                     # Cache by original stream, so repositioning never decodes an entire episode again.
                     env = envelope(pista.get("source_path",path), pista.get("source_index",pista["idx"]),
                                             pista.get("source_fp",fp), pista.get("source_duration",info["duracion"]), buckets=4000,
-                                            cancel=cancel,
+                                            cancel=cancel, cache_dir=info.get("_waveforms"),
                                             progress=lambda f, i=pista["idx"]:
                                             self.q.put(("envprog", gen, i, f)))
                     if cancel.is_set():
@@ -2325,8 +2328,12 @@ class EditorMedios:
                     # tab-marcar h.1 — el wizard y la tab Marcar ven el mismo Registro)
                     avisos_reg = []
                     try:
-                        self.reg, avs = marcas_mod.registro_compartido(
-                            info["path"], fp, info["duracion"])
+                        if info.get("_waveforms"):
+                            self.reg = marcas_mod.Registro(info["path"], fp, info["duracion"], local=True)
+                            avs = []
+                        else:
+                            self.reg, avs = marcas_mod.registro_compartido(
+                                info["path"], fp, info["duracion"])
                         avisos_reg.extend(avs)
                         self.reg.suscribir(self._on_reg_cambio)
                     except Exception as e:

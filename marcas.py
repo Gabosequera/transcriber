@@ -154,7 +154,8 @@ class Registro:
     """El estado de marcas de UN video, con carga/guardado resueltos. La UI lo usa
     directo (agregar/editar/borrar guardan al toque); el pipeline usa `resolver()`."""
 
-    def __init__(self, video, fp: dict, dur: float):
+    def __init__(self, video, fp: dict, dur: float, *, local=False):
+        self.local = local
         self.video, self.fp, self.dur = Path(video), fp, float(dur)
         self.marcas: list[dict] = []           # solo las VÁLIDAS
         self.cuarentena: list[dict] = []       # [{marca, motivo}]
@@ -209,7 +210,7 @@ class Registro:
     def _cargar(self):
         cands = []
         sc = _leer(sidecar_path(self.video))
-        st = _leer(store_path(self.fp))
+        st = None if self.local else _leer(store_path(self.fp))
         if sc is not None:
             if _identidad_ok(sc, self.fp):
                 cands.append(("sidecar", sc))
@@ -468,12 +469,14 @@ class Registro:
                 destino = "sidecar"
                 # espejo: si el store existe, que nunca quede con una revisión más nueva
                 stp = store_path(self.fp)
-                if stp.exists():
+                if not self.local and stp.exists():
                     try:
                         _escribir_atomico(stp, datos)
                     except Exception:
                         pass
             except OSError:
+                if self.local:
+                    raise
                 stp = store_path(self.fp)
                 _escribir_atomico(stp, datos)  # si esto también falla, la excepción SUBE
                 destino = "store"

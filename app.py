@@ -371,6 +371,9 @@ class App(ctk.CTk):
     def _cerrar(self):
         """Cierre limpio: corta la audición de wizard Y Marcar, y pide cancelar un run
         activo (el estado queda committeado — se retoma al reabrir)."""
+        if self.automatico.projects.current and not self.automatico.sources.loading:
+            if not self.automatico.projects.pending and not self.automatico.projects.flush():
+                return
         for comp in (getattr(self, "automatico", None), getattr(self, "wizard", None),
                      getattr(self, "marcar", None)):
             try:
@@ -1471,7 +1474,11 @@ if __name__ == "__main__":
     _t1 = time.monotonic()
     _app = App()
     if len(sys.argv) == 2 and Path(sys.argv[1]).is_file():
-        _app.automatico.editor.cargar(str(Path(sys.argv[1]).resolve()))
+        path = Path(sys.argv[1]).resolve()
+        if path.suffix == ".transcriptor":
+            _app.after(50, lambda: _app.automatico.projects.open(path))
+        else:
+            _app.after(50, lambda: _app.automatico.sources.add([path]))
     import release_state
     release_state.mark_healthy_from_environment()
     _t_ui = time.monotonic() - _t1

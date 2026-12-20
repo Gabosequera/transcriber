@@ -75,15 +75,18 @@ class Sources:
             return
         if not files and not rows:
             return
+        if w.codex.busy or w.projects.pending or not w.projects.flush():
+            w.editor.status("Espera a que termine la operación actual.")
+            return
         self.close()
         if operation and w.editor._playback_activo():
             w.editor._stop_preview()
             w.editor.btn_play.configure(text="▶")
         # Destroy cyclic widget references on the Tk thread before media workers
         # allocate waveforms or import the audio analysis libraries.
-        import gc
-
-        gc.collect()
+        if not operation:
+            import gc
+            gc.collect()
         base = w.info if not replace else None
         existing = self.snapshot() if base else []
         empty = [] if replace else self.empty.copy()
@@ -91,6 +94,20 @@ class Sources:
         if not single and any(seq.is_sequence(p) for p in files):
             w.editor.status("Para cambiar de secuencia usa Archivo → Abrir otra secuencia.")
             return
+        # Opening an old .tseq remains explicit. All new imports use a project.
+        legacy = single and seq.is_sequence(files[0])
+        project = w.projects.current
+        if not legacy and (not project or replace):
+            from project_store import Project
+            chosen = w.projects.choose()
+            if not chosen:
+                return
+            project = Project(chosen)
+            try:
+                project.create()
+            except (ValueError, OSError) as error:
+                messagebox.showerror("Carpeta de proyecto", str(error))
+                return
         if base and w.montage.mode == "montage":
             w.set_mode("source")
         state = {}
@@ -126,7 +143,7 @@ class Sources:
         w.editor.status(progress)
 
         def work():
-            if single:
+            if legacy:
                 path = Path(files[0]).resolve()
                 info = medios.inspeccionar(path)
                 info["_prepared_fingerprint"] = medios.fingerprint(path, info)
@@ -137,7 +154,7 @@ class Sources:
                 if w.cancel.is_set():
                     raise InterruptedError("Importación cancelada.")
                 first = Path(base["path"] if base else result[0]["path"])
-                folder = first.parent if seq.is_sequence(first) else first.parent / (first.stem + " - Pistas")
+                folder = project.new_folder()
                 cameras = [r["path"] for r in result if r["kind"] == "video"]
                 current = (base or {}).get("video_path") or str(first)
                 camera = cameras.index(current) if current in cameras else 0
@@ -157,15 +174,24 @@ class Sources:
                 for row in result[len(existing) :]:
                     if row["kind"] in empty:
                         empty.remove(row["kind"])
-                path, info = seq.publish(
-                    result, folder, "Secuencia", camera, embeddings=state.get("embeddings", True), empty=empty
-                )
-            w.events.put({"tipo": "media_ready", "info": info, "state": state})
+                path = folder / "Secuencia.tseq"
+                doc = {"schema":seq.SCHEMA, "tracks":result, "camera":camera,
+                       "embeddings":state.get("embeddings",True), "empty":empty}
+                info = seq.compose(path, doc, cached=base)
+                atomic_write_json(path, info["sequence"])
+            w.events.put({"tipo": "media_ready", "info":info, "state":state,
+                          "project":None if legacy else project})
 
         w._background(work, label="media")
 
     def receive(self, event):
         self.pending = event["state"]
+        project = event.get("project")
+        if project is not self.w.projects.current:
+            self.w.projects.activate(project)
+        if project:
+            event["info"]["_waveforms"] = str(project.root / "Cache/waveforms")
+        self.w.projects.pending = event.get("restore_ui")
         self.w.run_button.configure(state="disabled")
         self.w.editor.cargar(event["info"]["path"], prepared=event["info"])
 
@@ -200,6 +226,11 @@ class Sources:
         self.update_bar()
         w.editor.refrescar_layout()
         w.timing.loaded(state)
+        if w.projects.current:
+            if not w._master_path():
+                w.projects.restore()
+            if not w.projects.pending:
+                w.projects.flush(automatic=True)
         if self.queue:
             files, kind, replace = self.queue.pop(0)
             w.f.after(5, lambda: self.add(files, kind, replace=replace))

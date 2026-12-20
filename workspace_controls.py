@@ -26,10 +26,27 @@ def install_menus(app, w):
             app.bind(f"<Command-{key}>", run, add=True)
 
     file = submenu("Archivo")
+    command(file, "Nuevo proyecto…", w.projects.new, "n")
+    command(file, "Abrir proyecto…", w.projects.open, "o")
+    recent = tk.Menu(file, tearoff=False)
+
+    def populate():
+        recent.delete(0, "end")
+        for path in w.projects.recent():
+            recent.add_command(label=str(path.parent), command=lambda p=path: w.projects.open(p))
+        if recent.index("end") is None:
+            recent.add_command(label="Aún no hay proyectos", state="disabled")
+
+    recent.configure(postcommand=populate)
+    file.add_cascade(label="Abrir recientes", menu=recent)
+    command(file, "Guardar proyecto", w.projects.save, "s")
+    command(file, "Guardar como…", w.projects.save_as)
+    command(file, "Recuperar versión…", lambda: w.projects.open(version=True))
+    file.add_separator()
     command(file, "Importar y añadir…", w._pick_media, "i")
-    command(file, "Abrir otra secuencia…", lambda: w.sources.pick(replace=True), "o")
+    command(file, "Abrir otra secuencia…", lambda: w.sources.pick(replace=True))
     command(file, "Abrir proyecto editorial…", w.open_project_button.invoke)
-    command(file, "Guardar secuencia", w.sources.save, "s")
+    command(file, "Guardar secuencia antigua", w.sources.save)
     file.add_separator()
     command(file, "Carpeta de salida…", w._pick_output)
     command(file, "Importar respuesta de IA…", w.agent_button.invoke)

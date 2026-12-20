@@ -284,6 +284,8 @@ class AutomaticWorkspace:
         self.timing = TimelineSync(self)
         self._build_project_bar()
         self._build_workspace()
+        from project_ui import Projects
+        self.projects = Projects(self)
         self.editor.clip_timing = self.timing
         self.editor.on_tracks_ready = self.sources.finish
         self.editor.on_track_layout = self.sources.rail
@@ -1079,13 +1081,18 @@ class AutomaticWorkspace:
         self.sources.pick()
 
     def _pick_output(self):
+        if self.projects.current:
+            return self.projects.save_as()
+        if not self.info:
+            return self.projects.new()
         start = self.output_entry.get().strip() or None
         path = dialogs.open_dir("Carpeta del proyecto", start=start, remember="editorial_output")
+        self._legacy_chosen = bool(path)
         if path:
             self.output_entry.delete(0, "end")
             self.output_entry.insert(0, path)
 
-    def _on_media_loaded(self, info, fingerprint):
+    def _reset_workspace(self, info, fingerprint):
         self.codex.reset()
         self.montage.reset()
         self.mode_bar.set("Fuente")
@@ -1105,7 +1112,7 @@ class AutomaticWorkspace:
         self._last_trims_stamp = None
         self._last_montage_stamp = None
         self.track_widgets = []
-        self.mics.reset(info["path"])
+        self.mics.reset(info["path"] if info else None)
         self.trims = None
         self.trims_path = None
         self.sel_cut = None
@@ -1114,15 +1121,22 @@ class AutomaticWorkspace:
         self._review_stale = False
         self._reindex_trims()
         self._refresh_trims_status()
+
+    def _on_media_loaded(self, info, fingerprint):
+        if not info.get("_waveforms"):
+            self.projects.activate(None)
+        self._reset_workspace(info, fingerprint)
         source = Path(info["path"])
         for label in self.stage_labels.values():
             label.configure(text="—", text_color=MUTED)
         self.progress.set(0)
         title = source.parent.name.removesuffix(" - Pistas") + " · " + source.stem if info.get("sequence") else source.stem
+        if self.projects.current:
+            title = self.projects.current.root.name
         self.project_title.configure(text=editorial_layers.elide(self.project_title.cget("font").measure, title, 244))
         self.project_status.configure(text=f"{editorial_layers.clock(info['duracion'])}  ·  "
                                       + ("1 pista de audio" if len(info["pistas"]) == 1 else f"{len(info['pistas'])} pistas de audio"))
-        default = source.parent / source.stem
+        default = source.parent if self.projects.current else source.parent / source.stem
         self.output_entry.configure(state="normal")
         self.output_entry.delete(0, "end")
         self.output_entry.insert(0, str(default))
@@ -1132,6 +1146,8 @@ class AutomaticWorkspace:
             self.layers.store = editorial_layers.LayerStore(default / "editorial",
                 editorial_layers.media_context(info, fingerprint))
             if info.get("sequence"):
+                self.layers.lane_order = editorial_layers.load_lane_order(self.layers.store.root)
+                self.montage.load(default / "editorial" / "Secuencia.editorial.master.json", self.layers.store.master)
                 trims_path = self.layers.store.root / "views" / "trims.json"
                 self.trims = editorial_trims.load_document(trims_path, fingerprint=fingerprint,
                                                          duration=info["duracion"])
@@ -1155,6 +1171,13 @@ class AutomaticWorkspace:
         self._refresh_cycle_label()
         self.montage_changed()
         generation = self.editor._gen
+        if self.projects.current:
+            # One session per composition. Never scan the parent of the original.
+            master = self._master_path()
+            if master:
+                self.events.put({"tipo":"discovered","generation":generation,
+                                 "candidates":[{"path":str(master)}],"warnings":[]})
+            return
         def discover():
             import editorial_catalog
             try:
@@ -1186,7 +1209,7 @@ class AutomaticWorkspace:
         self.mics.launcher.configure(state=state)
         if active:
             self.mics.close()
-        self.output_entry.configure(state=state)
+        self.output_entry.configure(state="disabled" if self.projects.current else state)
         self.open_project_button.configure(state=state)
         self.model_menu.configure(state=state)
         self.speaker_count_menu.configure(state=state)
@@ -1224,6 +1247,13 @@ class AutomaticWorkspace:
         if any(t["focus"] for t in tracks) and len(tracks) < 2:
             messagebox.showwarning("Micrófonos", "Marca dos o más pistas VOZ o desactiva el filtro de micrófonos.")
             return
+        if self.projects.current:
+            if not self.projects.flush():
+                return
+        elif not self.result:
+            self._pick_output()
+            if not getattr(self, "_legacy_chosen", False):
+                return
         project_dir = self.output_entry.get().strip()
         if not project_dir:
             messagebox.showwarning("Falta la salida", "Elige una carpeta para el proyecto.")
@@ -1363,11 +1393,14 @@ class AutomaticWorkspace:
                     self._append_log(f"Propuesta lista: {len(self.plan['chunks'])} bloques. Revisa el carril de colores antes de aceptar.")
                 elif kind == "trims_loaded":
                     self._on_trims_loaded(event)
+                    if event.get("quiet") and event.get("master") == str(self._master_path()):
+                        self.projects.restore()
                 elif kind == "layers_loaded":
                     if str(self._master_path()) == event["master"]:
                         self.codex.reset()
                         self.layers.store = event["store"]
-                        self.mics.restore(self.layers.store)
+                        if not self.projects.current:
+                            self.mics.restore(self.layers.store)
                         rows = self.layers.store.master["conversation"]["utterances"]
                         self._lines = sorted((row for row in rows if not row.get("duplicate_secondary")),
                                              key=lambda row: row["t_ini"])
@@ -1431,14 +1464,15 @@ class AutomaticWorkspace:
                     self.plan = event["plan"]
                     self._set_processing(False)
                     tracks = {track["stream_index"]: track for track in event["tracks"]}
-                    for widget in self.track_widgets:
+                    for widget in ([] if self.projects.current else self.track_widgets):
                         track = tracks.get(widget["idx"])
                         widget["selected"].select() if track else widget["selected"].deselect()
                         if track:
                             widget["label"].delete(0, "end")
                             widget["label"].insert(0, track["label"])
-                    self.output_entry.delete(0, "end")
-                    self.output_entry.insert(0, str(Path(self.result["master"]).parent.parent))
+                    if not self.projects.current:
+                        self.output_entry.delete(0, "end")
+                        self.output_entry.insert(0, str(Path(self.result["master"]).parent.parent))
                     self.editor.refrescar_layout()
                     self.run_button.configure(text="Reanudar", state="normal")
                     self._load_trims_async()
@@ -1467,6 +1501,7 @@ class AutomaticWorkspace:
                         # «Abrir el video recortado» sin catálogo: el master que escribió la exportación
                         self._load_project(str(pending))
                 elif kind == "ui_error":
+                    self.projects.pending = None
                     import_failed = self.sources.loading
                     if import_failed:
                         self.sources.loading = False
@@ -1526,6 +1561,8 @@ class AutomaticWorkspace:
     def _master_path(self) -> Path | None:
         if self.result:
             return Path(self.result["master"])
+        if not self.info:
+            return None
         root = Path(self.output_entry.get().strip()) / "editorial"
         candidates = list(root.glob("*.editorial.master.json")) if root.is_dir() else []
         return candidates[0] if len(candidates) == 1 else None
@@ -1693,7 +1730,7 @@ class AutomaticWorkspace:
             return
         master, plan, source = self._master_path(), self.plan, self.info["path"]
         fmt = self._export_format()
-        output = dialogs.open_dir("Carpeta para los videos cortados", remember="podcast_exports")
+        output = self.projects.exports('Render') or dialogs.open_dir("Carpeta para los videos cortados", remember="podcast_exports")
         if not output:
             return
         self.progress.set(0)
@@ -1951,7 +1988,7 @@ class AutomaticWorkspace:
                                 "para partir en bloques sin recortar.")
             return
         master, plan, trims, source = self._master_path(), self.plan, self.trims, self.info["path"]
-        output = dialogs.open_dir("Carpeta para los videos recortados", remember="podcast_exports")
+        output = self.projects.exports('Render') or dialogs.open_dir("Carpeta para los videos recortados", remember="podcast_exports")
         if not output:
             return
         # las capas visibles del padre (temas, pedidos, capas de la AI) viajan al hijo
@@ -2006,6 +2043,8 @@ class AutomaticWorkspace:
         if not video.is_file():
             messagebox.showerror("No existe", f"No encuentro {video}")
             return
+        if not self.projects.flush():
+            return
         self._pending_child_master = child_master
         self.open_export_button.grid_remove()
         self.editor.cargar(str(video))
@@ -2029,7 +2068,7 @@ class AutomaticWorkspace:
             messagebox.showinfo("Copia exacta", "Unir tramos exige recodificar: elige otro formato de salida.")
             return
         master, source = self._master_path(), self.info["path"]
-        output = dialogs.open_dir("Carpeta para el montaje", remember="podcast_exports")
+        output = self.projects.exports('Render') or dialogs.open_dir("Carpeta para el montaje", remember="podcast_exports")
         if not output:
             return
         layers = self.layers.store.visible() if self.layers.store else None
@@ -2246,6 +2285,8 @@ class AutomaticWorkspace:
         self.editor.desactivar()
 
     def cerrar(self):
+        self.f.after_cancel(self.projects.timer)
+        self.projects.flush(automatic=True)
         self.cancel.set()
         self.mics.shutdown()
         self.editor.cerrar()

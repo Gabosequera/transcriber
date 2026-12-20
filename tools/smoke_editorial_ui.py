@@ -47,6 +47,8 @@ def run_smoke(args, root):
     import traceback
     app.report_callback_exception = lambda *error: failures.append("".join(traceback.format_exception(*error)))
     workspace = app.automatico
+    workspace.projects.recents = root / "recent.json"
+    workspace.projects.choose = lambda: root / "Nuevo"
     workspace.editor.cargar(str(source))
 
     def spin(predicate, timeout=20):
@@ -939,6 +941,27 @@ def run_smoke(args, root):
             pane.yview_moveto(0)
             workspace.model_menu.event_generate("<TouchpadScroll>", delta=(-100 & 0xffff))
             spin(lambda: pane.yview()[0] > 0,timeout=2)
+        # Proyecto nuevo, guardado y recuperación sin tocar el medio original.
+        path = workspace.projects.current.file
+        workspace.track_widgets[1]["selected"].deselect()
+        ed._toggle(1, "mute")
+        ed.view = [1.0, 4.0]
+        ed._set_playhead(2.25)
+        ed._set_loop(1.25, 3.0)
+        assert workspace.projects.save()
+        assert workspace.projects.new(root / "Vacío") and workspace.info is None
+        workspace.projects.open(path)
+        spin(lambda: not workspace.sources.loading and workspace.info and not workspace.projects.pending)
+        assert ed.view == [1.0, 4.0] and ed.t_play == 2.25 and ed.loop == (1.25,3.0)
+        assert not workspace.track_widgets[1]["selected"].get() and ed._pista_ui[1]["_mute"]
+        assert workspace.info["sequence"]["camera"] == 1
+        assert controller.all()[0]["items"][-1]["comment"] == "Marca previa"
+        assert controller.store.layers[layer["layer_id"]]["items"][0]["comment"] == "Pedido previo"
+        workspace.projects.choose = lambda: root / "Copia"
+        workspace.projects.save_as()
+        spin(lambda: not workspace.sources.loading and workspace.projects.current.root.name == "Copia")
+        assert workspace.projects.recent()[0].parent == root / "Copia"
+        assert ed.t_play == 2.25
         workspace.editor.cargar(str(child))
         spin(lambda:workspace.result and Path(workspace.result['master'])==exported/entry['project_master'])
         assert "torch" not in sys.modules and "transformers" not in sys.modules

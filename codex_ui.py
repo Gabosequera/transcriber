@@ -122,7 +122,8 @@ class Studio:
             return
         self.store = w.layers.store
         self.prefs = load(settings(self.store), {})
-        self.base = Path(self.prefs.get("folder") or self.store.root / ".transcriptor" / "codex")
+        self.base = (w.projects.current.root / "AI" / "chats" if w.projects.current else
+                     Path(self.prefs.get("folder") or self.store.root / ".transcriptor" / "codex"))
         win = self.win = ctk.CTkToplevel(w.f, fg_color="#111814")
         win.title("Codex · Transcriptor")
         parent = w.f.winfo_toplevel()
@@ -358,6 +359,9 @@ class Studio:
             parent=self.win, initialdir=self.base if self.base.is_dir() else self.store.root
         )
         if choice:
+            if self.w.projects.current and not Path(choice).resolve().is_relative_to(self.w.projects.current.root):
+                self.status("Elige una carpeta dentro del proyecto.", True)
+                return
             self.base = Path(choice).resolve() / ".transcriptor" / "codex"
             self.list_chats()
 
@@ -639,7 +643,7 @@ class Studio:
             path = filedialog.asksaveasfilename(
                 parent=self.win,
                 title="Exportar para Premiere",
-                initialdir=str(self.store.root.parent),
+                initialdir=str(self.w.projects.exports("Premiere") or self.store.root.parent),
                 initialfile=Path(plan["source_name"]).stem + suffix,
                 defaultextension=".json",
                 filetypes=[("JSON", "*.json")],
