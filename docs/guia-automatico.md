@@ -139,6 +139,9 @@ enviar una petición al modelo.
   de autor con **Incluir** protege ese tramo. Escucha el resultado con **Saltar recortes
   al reproducir**. Elige **General**, **Silencios**, **Muletillas**, **Ritmo**,
   **Desvíos**, **Duración**, **Continuidad** o **Empalmes**.
+  Codex recibe los intervalos de risa detectados. El editor rechaza recortes de
+  Podcast que partan una risa y, en **Silencios**, comprueba todas las pistas
+  transcritas y deja 250 ms de margen alrededor de cada risa detectada.
   Para trabajar en un fragmento, en Fuente arrastra con el botón derecho sobre
   la regla y marca **Solo rango de Fuente**. La transcripción de la propuesta y
   de su revisión se limita a las palabras completas del rango. Los comentarios

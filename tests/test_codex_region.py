@@ -132,6 +132,30 @@ class RegionTests(unittest.TestCase):
                 cut["junction_note"].startswith("palabra1 → palabra5 palabra6")
             )
 
+    def test_silence_respects_laughter_and_unlisted_interjections_on_other_mics(self):
+        self.opts["editorial_pass"] = "Silencios"
+        other = {"words": [], "laughter": [{"t_ini": 3.6, "t_fin": 3.7}]}
+        self.store.master["tracks"]["B"] = other
+        with self.assertRaisesRegex(ValueError, "risa"):
+            self.apply(3, 4)
+        other["laughter"].clear()
+        other["words"].append(dict(self.words[0], t_ini=3.62, t_fin=3.65))
+        with self.assertRaisesRegex(ValueError, "voz"):
+            self.apply(3, 4)
+        self.assertFalse(self.doc["cuts"])
+
+    def test_laughter_context_is_clipped_and_cuts_cannot_bisect_reactions(self):
+        self.store.master["tracks"]["A"]["laughter"] = [
+            {"t_ini": 1.1, "t_fin": 1.6}, {"t_ini": 2.8, "t_fin": 3.2},
+            {"t_ini": 4.3, "t_fin": 4.8}, {"t_ini": 7.9, "t_fin": 9.0},
+        ]
+        prompt, *_ = edit.prepare(self.store, [], self.doc, "Podcast", self.opts, [], "")
+        self.assertIn('"laughter":[[3,3.2],[4.3,4.8],[7.9,8]]', prompt)
+        for i in [3, 4]:
+            with self.assertRaisesRegex(ValueError, "risa"):
+                self.apply(i, i)
+        self.assertEqual(self.apply(5, 5)["cuts"][0]["t_ini"], 5)
+
     def test_pause_keeps_both_words_and_rejects_overlap(self):
         self.opts["editorial_pass"] = "Silencios"
         cut = self.apply(3, 4)["cuts"][0]
