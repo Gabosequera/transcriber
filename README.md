@@ -9,12 +9,21 @@ largas —podcasts y VODs de varias horas, multipista de OBS— en metadata prec
 con timestamps de ~50 ms, risas, intensidad y emoción acústica) y en propuestas de edición
 que una persona revisa sobre un timeline antes de que se corte nada.
 
-## macOS 0.5.0 · Codex y Premiere
+## macOS · Proyectos, edición y exportación
 
-Abre **Transcriptor.command** en un Mac con Apple Silicon. En **Automático**, procesa
-las pistas y abre **Codex · Edición y Premiere**. Puedes marcar zonas, conversar sobre
-una propuesta de podcast o montar shorts. La app valida y coloca las respuestas en el
-timeline. **Premiere · JSON** guarda un archivo para el panel CEP elegido.
+1. Abre **Transcriptor.app** o **Transcriptor.command**. En **Automático**, crea
+   un proyecto con ⌘N y elige una carpeta vacía. Con ⌘I añade cámaras y micrófonos.
+2. Sincroniza, selecciona las pistas **VOZ** y procesa el episodio. Puedes editar
+   manualmente o trabajar por rangos con **Codex · Edición y Premiere**.
+3. Revisa las sugerencias y desactiva los recortes que quieras descartar.
+   **Secuencia → Crear montaje con recortes activos** convierte lo conservado en clips.
+   Elige la cámara de cada clip con el menú contextual.
+4. **Archivo → Exportar timeline** genera XML para continuar editando sin render.
+   El formato JSON para paneles CEP sigue disponible. Guarda con ⌘S y vuelve a abrir
+   `Proyecto.transcriptor` con ⌘O.
+
+Consulta [proyectos y recuperación](docs/guia-automatico.md#crear-guardar-y-recuperar-un-proyecto)
+y [exportación de timelines](docs/guia-automatico.md#exportar-timeline).
 
 Consulta la [instalación en Mac](INSTALL-MACOS.md) y la
 [guía de modelos, chats y exportación](docs/guia-automatico.md#codex-y-premiere).
@@ -85,6 +94,9 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 | `app.py` | Interfaz: cabecera, menú ⋮, modo Automático y pestañas del modo Manual |
 | `codex_ui.py`, `codex_local.py` | Ventana de edición, contexto del proyecto y conexión con la sesión de Codex |
 | `codex_editor.py`, `premiere_json.py` | Selección de palabras, revisión de continuidad y JSON de podcast y shorts |
+| `project_store.py` · `project_ui.py` | Manifiesto, versiones, recuperación, duplicación y relocalización |
+| `media_sequence.py` · `sequence_retime.py` | Referencias multipista, relojes y proyección de la transcripción |
+| `timeline_exchange.py` | Intercambio multipista en XML clásico y FCPXML |
 | `automatico_ui.py` | Workspace Automático: pistas, progreso, carriles de bloques y recortes, exportación |
 | `editorial_pipeline.py` | Orquestador transaccional del perfil editorial (reanudable, CLI) |
 | `editorial_master.py` · `editorial_chunks.py` · `editorial_trims.py` | Master y vistas · bloques · recortes |

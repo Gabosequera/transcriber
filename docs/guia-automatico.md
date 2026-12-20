@@ -1,16 +1,45 @@
 # Guía del modo Automático (podcasts)
 
-El modo Automático convierte una grabación larga con varias pistas de voz en un paquete
-editorial revisable: transcripción alineada por pista, conversación global, bloques por
-tema propuestos por una AI, recortes de silencios y de contenido, y la exportación de los
-videos ya cortados. La regla de todo el flujo: **la app y la AI proponen; la persona
-decide en el timeline; el video se corta solo al pulsar exportar**.
+Automático sincroniza cámaras y micrófonos, transcribe por pista y reúne las voces
+en una conversación. Puedes editarla a mano, pedir propuestas a Codex, revisar
+el resultado y exportar una secuencia editable o un video. Los originales quedan vinculados.
+
+## Crear, guardar y recuperar un proyecto
+
+1. En Mac, usa **Archivo → Nuevo proyecto** (⌘N). Elige una carpeta vacía o créala
+   en el selector. Si empiezas con **Importar** (⌘I), el editor te pedirá la carpeta
+   antes de preparar la primera secuencia.
+2. Añade los videos y audios. Conviene sincronizar antes de procesar las voces.
+   Revisa una frase o palmada al principio, hacia la mitad y cerca del final.
+3. **⌘S** guarda el proyecto. El guardado automático revisa los cambios cada 15 s
+   cuando el editor está libre. También se guarda al cerrar. Usa **⌘O** y selecciona
+   `Proyecto.transcriptor` o elige **Archivo → Abrir recientes**.
+4. **Guardar como** (⇧⌘S) copia la secuencia activa, sus datos editoriales y la
+   carpeta AI a otra carpeta vacía. Las cachés, el historial anterior y las exportaciones
+   se quedan en el proyecto de origen. Ambos proyectos comparten los archivos de medios.
+5. Si falta un archivo, selecciona el original cuando el editor lo solicite.
+   Se comprueba su huella. Un archivo distinto con el mismo nombre puede rechazarse.
+   Para mover el proyecto, conserva la carpeta completa y lleva por separado los originales.
+
+**Archivo → Recuperar versión** ofrece hasta doce estados anteriores en `Autosave/`.
+Si el manifiesto principal está dañado, el editor propone la última copia legible.
+La recuperación abre las ediciones en otra secuencia y conserva la sesión anterior.
+Incluye marcas, capas, recortes y montaje. Conserva el chat y la transcripción
+disponibles en esa sesión. El historial de deshacer es local a la sesión abierta.
+Para guardar una versión duradera antes de un cambio importante, usa **Guardar como**.
+
+**Proyectos anteriores.** Abre el medio o `.tseq` desde **Archivo → Abrir medio antiguo**.
+También puedes elegir **Abrir proyecto editorial** para localizar un master anterior.
+Se conserva su sistema de carpetas. Para iniciar un proyecto nuevo con esos originales,
+crea una carpeta vacía e importa los archivos audiovisuales. Las ediciones antiguas
+se mantienen en el proyecto anterior.
 
 ## Conceptos
 
-- **Timeline canónica (T0).** Todos los tiempos son segundos absolutos del video original.
-  Las pistas de audio de OBS pueden arrancar con desfase; la app las normaliza a T0 al
-  extraerlas y nunca hay que sumar offsets a mano.
+- **Tiempo de Fuente.** Cada original tiene su propio cero. En la secuencia sincronizada,
+  un instante se coloca según `inicio + tiempo original × escala del reloj`. El audio
+  incluye su desfase interno. Cada clip de Montaje añade su propia entrada y posición.
+  Una palabra puede aparecer varias veces si reutilizas un tramo.
 - **Pista de voz.** Cada pista marcada como VOZ se procesa por separado: Whisper, alineación
   MMS (timestamps de palabra de ~50 ms), risa, intensidad y emoción acústica. Una pista
   puede contener varias personas. Con un micrófono por persona puedes atribuir la voz por pista.
@@ -40,8 +69,11 @@ decide en el timeline; el video se corta solo al pulsar exportar**.
   para elegir el archivo, o en la × para quitarla. En **Pistas** también puedes reordenar
   y quitar pistas sin modificar los originales. Los controles **M** y **S** afectan la escucha.
   Marca **VOZ** solo en las pistas que quieras transcribir.
-- Selecciona **V1**, **V2** u otra cámara para verla en el monitor. La cámara elegida se
-  usa en toda la exportación. La selección no crea cortes de cámara por intervalos.
+- Selecciona **V1**, **V2** u otra cámara para cambiar el monitor de Fuente.
+  En Montaje, el menú contextual **Cámara de la selección** fija el ángulo por clip.
+  Los clips sin ángulo explícito siguen al monitor. En **Pistas** puedes bloquear
+  medios o desvincular la cámara de su audio. En **Vista → Altura de pistas**
+  hay cuatro tamaños.
 - En **Fuente → Selección**, arrastra una onda o un clip horizontalmente para ajustar su
   inicio. El video lleva consigo el audio del mismo archivo que ya esté alineado con él.
   Mantén **⌥** al empezar el arrastre para mover solo la imagen. Pulsa **Esc** para
@@ -51,18 +83,19 @@ decide en el timeline; el video se corta solo al pulsar exportar**.
   si la añadiste con **+ Video**. Si falta sonido prueba con otra cámara disponible.
   En proyectos de solo audio usa la primera pista con señal. La app conserva el audio
   previo al inicio de cámara y señala las pistas sin coincidencia fiable para revisarlas.
-- Sincroniza antes de transcribir. Mover una pista genera otra versión y requiere procesar
-  otra vez las voces. Las marcas siguen en su tiempo de secuencia. Al exportar elige un
-  formato con recodificación. El JSON de cortes presupone la misma sincronía en Premiere.
+- Antes de transcribir, un ajuste sencillo de tiempo reutiliza las formas de onda.
+  Si ya hay edición o transcripción, la app prepara otra sesión dentro del proyecto.
+  Al cambiar un reloj, traslada los tiempos del habla de la pista correspondiente.
+  Los cortes y las marcas manuales quedan en su tiempo de Fuente. Revisa las uniones.
+  También se conserva la transcripción al reordenar pistas o añadir cámaras.
+  Procesa de nuevo para incorporar voces nuevas o recalcular el aislamiento.
+  Quitar una voz transcrita deja la transcripción en la versión anterior.
 - Desliza dos dedos sobre el inspector derecho para recorrerlo. En el timeline, desliza
   verticalmente para ver más pistas y horizontalmente para moverte por el tiempo al ampliar.
 
-Al combinar archivos, la app guarda una secuencia ligera `.tseq` en la carpeta
-`<primer archivo> - Pistas`, junto al primer original. Cada cambio de archivos u orden
-crea una versión numerada. Conserva los originales en su ubicación. Usa **⌘S** para
-guardar nombres y ajustes de las pistas y **⌘O** para abrir otra secuencia o grabación.
-Tras cambiar la composición, vuelve a procesar las voces para actualizar la transcripción.
-El proyecto anterior conserva sus resultados.
+Cada sesión guarda su `Secuencia.tseq` en `Sequences/<id>/`. El archivo contiene
+referencias. Las sesiones con ediciones y los derivados pueden ocupar espacio aunque
+el número de versiones de guardado sea limitado. No borres subcarpetas a mano.
 
 ## Micrófonos y vMix
 
@@ -100,13 +133,20 @@ enviar una petición al modelo.
 ### Elegir el resultado
 
 - **Zonas** responde con sugerencias sobre tus marcas. Puedes editar, mover, aceptar
-  o desactivar cada respuesta. El archivo `<medio>.marcas.json` conserva las notas
-  del autor junto al medio, con respaldo local si no se puede escribir allí.
-- **Podcast** pide la duración mínima del episodio final. Escribe `45:00` para
-  45 minutos. Codex selecciona qué quitar y la app suma la unión de todos los
-  recortes activos, incluidos los tuyos y los silencios. Se rechazan propuestas
-  por debajo del mínimo. Usa **Saltar recortes al reproducir** para revisar el
-  resultado. Una zona con **Incluir** protege ese tramo frente a nuevos recortes.
+  o desactivar cada respuesta. Las notas del autor se guardan en `Secuencia.marcas.json`.
+- **Podcast** pide el mínimo de duración del episodio completo. Escribe `45:00` para
+  45 minutos. El cálculo considera la unión de todos los recortes activos. Una zona
+  de autor con **Incluir** protege ese tramo. Escucha el resultado con **Saltar recortes
+  al reproducir**. Elige **General**, **Silencios**, **Muletillas**, **Ritmo**,
+  **Desvíos**, **Duración**, **Continuidad** o **Empalmes**.
+  Para trabajar en un fragmento, en Fuente arrastra con el botón derecho sobre
+  la regla y marca **Solo rango de Fuente**. La transcripción de la propuesta y
+  de su revisión se limita a las palabras completas del rango. Los comentarios
+  que lo cruzan y el historial elegido pueden contener información externa al rango.
+  La siguiente ronda solo puede sustituir propuestas pendientes de la misma pasada
+  dentro de la selección. Quedan protegidas las demás pasadas y las decisiones
+  manuales, aceptadas o desactivadas. Para recuperar una pregunta ya aceptada,
+  desactiva primero el recorte correspondiente.
 - **Shorts** busca piezas independientes, inicialmente de 40 a 120 segundos.
   Puedes ajustar cantidad y límites. Cada elemento del carril azul es un short
   con uno o varios fragmentos. El número del fragmento indica el orden de montaje.
@@ -134,10 +174,10 @@ vacía. El selector **Chat** recupera las anteriores. **Contexto** elige las úl
 guardados. La transcripción, las zonas y las decisiones visibles se vuelven a
 enviar incluso sin historial. Cambiar de chat no restaura una versión del timeline.
 
-**Carpeta** elige dónde guardar el historial y ejecutar los turnos temporales.
-La ubicación inicial es `editorial/.transcriptor/codex/<huella>/<modo>/`.
-Una ubicación elegida usa la misma estructura bajo la carpeta indicada. El chat
-se guarda al completar una ronda. Los ajustes viven en `.state/codex/` de la app.
+Los chats del proyecto se guardan en `AI/chats/<huella>/<modo>/`. **Carpeta**
+permite elegir otro directorio dentro de `AI/`. Los proyectos antiguos mantienen
+su ruta propia. El chat se guarda al completar la ronda. Los ajustes generales y
+la cuenta del CLI permanecen fuera del proyecto.
 Si cambias la ubicación, tus chats anteriores permanecen en la carpeta original.
 El historial contiene texto sensible. Evita carpetas públicas o compartidas.
 
@@ -146,11 +186,13 @@ entrada por stdin y salida JSON. No reanuda otros chats del CLI. Las reglas de
 edición están integradas en Transcriptor y no dependen de skills instaladas.
 Cada envío consume uso de Codex. Podcast y Shorts hacen una segunda lectura
 del montaje textual reconstruido y pueden repetir la propuesta y la revisión una
-vez si falla la validación. El máximo es de cuatro llamadas por envío. Si la
-entrada supera 550 000 bytes o el contexto del modelo, acorta el historial o
-divide el episodio. No se recorta silenciosamente el texto.
+vez si falla la validación. El máximo es de cuatro llamadas por envío. Si se supera
+el límite de contexto, acorta el historial y trabaja por rangos en Podcast.
 
 ### Llevar el resultado a Premiere
+
+Para trasladar una secuencia con sus fuentes independientes, usa el
+[intercambio XML](#exportar-timeline). La vía JSON sigue disponible para los paneles CEP.
 
 En **Podcast** o **Shorts**, revisa los elementos activos y pulsa **Premiere · JSON**.
 Se exportan las propuestas activas y las aceptadas. Desactiva lo que no quieras
@@ -216,14 +258,14 @@ profundos o el montaje por temas).
 
 ## 1. Importar y procesar las pistas de voz
 
-1. Pulsa **Importar** y elige los archivos. Aparece una forma de onda por pista de audio.
+1. Crea o abre el proyecto y pulsa **Importar**. Aparece una forma de onda por pista de audio.
 2. Marca **VOZ** en cada pista que quieras transcribir y ponle nombre. Si tienes archivos
    separados de cada micrófono, desmarca las pistas que repiten el sonido de las cámaras.
 3. En **Audio** elige el **modelo Whisper** (por defecto el de Ajustes,
    `large-v3-turbo`) y desmarca los pasos que no quieras en esta corrida: alineación MMS,
    intensidad + emoción, risa. Un paso desmarcado se omite y el master lo tolera.
-4. Elige la **carpeta del proyecto** (por defecto una carpeta con el nombre del video, al
-   lado del video) y pulsa **Procesar pistas**.
+4. Pulsa **Procesar pistas**. La salida se organiza dentro de la sesión activa.
+   Con medios antiguos sin proyecto, confirma la carpeta antes de procesar.
 
 Cada etapa publica sus archivos al terminar y guarda un manifest: si se cancela o se corta
 la corriente, **Reanudar** retoma desde lo ya hecho. Whisper y MMS son pasos separados, así
@@ -309,11 +351,10 @@ editaste, lo que creaste y los que desactivaste.
 
 ### Trabajar en el carril
 
-Hay dos herramientas, como en un editor de video, en la barra junto al transporte:
-**Selección** (`A`, también `V`; la predeterminada) y **Corte** (`B`), como en DaVinci: cada
-tecla lleva a su herramienta, sin alternar. El cursor cambia al pasar por un carril: flecha en vacío, mano de mover
-sobre el cuerpo, doble flecha a menos de 8 px de un borde (en items estrechos, un
-tercio del ancho), cruz con la herramienta Corte.
+Usa **Selección** (`V` o `A`) o **Corte** (`C` o `B`) en la barra del transporte.
+El cursor cambia al pasar por un carril. Aparece una flecha en vacío, una mano
+sobre el cuerpo y una doble flecha
+a menos de 8 px de un borde. La cruz indica la herramienta Corte.
 
 | Acción | Cómo |
 |---|---|
@@ -396,8 +437,8 @@ de todos los carriles.
 
 ## 5. Exportar con recortes
 
-**Exportar con recortes** (sección RECORTES) pide una carpeta de salida y produce, dentro de
-`podcast-<id>/`:
+**Exportar con recortes** publica el resultado en `Exports/Render/podcast-<id>/`.
+En proyectos antiguos puedes elegir la carpeta de salida.
 
 - `001.mp4`, `002.mp4`… un archivo por bloque (o uno solo si no hay bloques), con la
   unión de los recortes activos quitada, todas las pistas de audio con sus offsets, video
@@ -433,6 +474,12 @@ producen `.m4a` AAC salvo la copia, que conserva el original.
 
 ## 6. Volver a un proyecto
 
+Abre `Proyecto.transcriptor` con **⌘O**. Fuente y Montaje recuerdan por separado la
+posición del cabezal, el zoom y el rango de repetición. También se recuperan los
+ajustes de voz, la cámara, las selecciones y los controles de escucha de las pistas.
+
+### Videos derivados y proyectos antiguos
+
 Las exportaciones nuevas incluyen `projects/001/editorial/001.editorial.master.json`
 (y uno por cada video). Importar ese hijo y abrir su master recupera solo su
 transcripción y señales, en tiempos de su propio video. `derivation.segments`
@@ -454,8 +501,8 @@ hijo (por huella del contenido; si el catálogo aún no lo conoce, por la ruta q
 la exportación). Es el paso natural antes de pedir a la AI temas, recortes profundos o el
 montaje por temas sobre el video corto.
 
-Importa cualquier padre o hijo: la app busca automáticamente su master por fingerprint
-en la carpeta del medio y el conjunto vecino, carga el plan y los recortes sin repetir
+En **Abrir medio antiguo**, la app busca el master por huella
+en la carpeta del medio y el conjunto vecino, y carga el plan y los recortes sin repetir
 análisis. Si hay metadata distinta para el mismo contenido, ofrece las versiones.
 **Abrir proyecto existente** sigue disponible para metadata guardada fuera del conjunto.
 Las rutas guardadas no se usan para exportar: se usa el video cargado.
@@ -470,17 +517,19 @@ muestra el timeline. En **Fuente** ves el medio con sus capas y recortes, como s
 En **Montaje** ves la **secuencia**: una regla que mide el montaje desde 0, las pistas de
 video apiladas (**V1** abajo, **V2** encima, y siempre una vacía arriba del todo), una
 franja fina con los temas de cada clip y, debajo, las waveforms de las pistas de audio
-compuestas en tiempo de secuencia. Cada **clip** es un tramo del medio abierto (lo normal
-es trabajar sobre el video recortado) colocado en un tiempo de la secuencia; el audio
-sigue al video (un clip lleva todas las pistas de su tramo). **La pista de arriba tapa a
-la de abajo** durante su intervalo, en video y en audio. Nada se renderiza hasta pulsar
-**Exportar montaje**.
+compuestas en tiempo de secuencia. Cada clip reproduce un tramo de Fuente con
+todos sus audios. La pista activa superior cubre las inferiores durante su intervalo.
 
-Cómo se llenan las pistas:
+Para pasar del trabajo con Codex a la edición manual, desactiva los recortes
+que quieras descartar y usa **Secuencia → Crear montaje con recortes activos**.
+Las propuestas pendientes también cuentan si están activas. La acción coloca lo
+conservado en V1 y mantiene los recortes de Fuente. Pide confirmación antes de
+reemplazar clips y se puede deshacer. Los cambios posteriores en Fuente no
+modifican automáticamente los clips. También puedes añadir rangos sueltos.
 
 | Acción | Cómo |
 |---|---|
-| Añadir la selección de la fuente | En modo Fuente, selecciona un item de cualquier carril (un tema con varios tramos entra como varios clips, en orden) o define un rango a repetir en la regla, y pulsa `Ctrl` + `Shift` + `A`: se añade al final de V1 |
+| Añadir la selección | Selecciona un elemento de Fuente o define un rango de repetición y pulsa ⇧⌘A. Los tramos entran al final de la pista de destino |
 | Añadir un tema | Con un tema o subtema seleccionado, `Ctrl` + `Shift` + `T` |
 | Pedirle el montaje a la AI | **▾ → Montaje por temas** (§8) |
 
@@ -488,34 +537,54 @@ En modo Montaje valen las mismas herramientas y teclas que en los carriles:
 
 | Acción | Cómo |
 |---|---|
-| Seleccionar | Click (`Shift` + click añade al conjunto); `Ctrl` + `A` todos |
-| Mover | Arrastrar el cuerpo: el clip sale de su sitio (los de después cierran el hueco) y entra donde lo sueltes, con imán a los bordes de otros clips y al playhead. Un conjunto se mueve entero |
+| Seleccionar | Clic en un clip, ⇧ + clic para sumar o quitar, ⇧ + arrastre desde vacío para dibujar un rectángulo |
+| Mover | Arrastra el cuerpo para insertar un clip. Con ⌥ al comenzar, sobrescribe. Un grupo mantiene sus distancias y rechaza solapamientos en destino |
+| Ajustar | `S` alterna el imán. Acerca el inicio o el final al cabezal o a otro borde |
+| Cambiar la cámara | Clic derecho sobre los clips → **Cámara de la selección**. Puedes elegir un ángulo o seguir al monitor de Fuente |
+| Configurar una pista | Clic derecho → **Usar como destino**, **Bloquear** u **Ocultar del programa** |
 | Subir a otra pista | Arrastrar **hacia arriba** hasta la pista vacía: se crea una nueva encima. `Ctrl` + `Shift` + `↑` / `↓` cambian de pista sin mover el tiempo |
 | Estirar o encoger | Arrastrar un borde (8 px): el inicio mueve juntos el tiempo de fuente y el de secuencia; el fin solo alarga o acorta; ninguno pisa al vecino |
-| Cortar | Herramienta Corte (`B`) y click sobre el clip, o `S` en el playhead |
-| Recortar al playhead | `[` / `]` |
+| Cortar | `C` y clic sobre el clip, o ⌘K en el cabezal |
+| Recortar al cabezal | `[` / `]` ajustan el borde. `Q` / `W` recortan el inicio o final y cierran el hueco de esa pista |
 | Empujar | `Alt` + `←` / `→` (±1 fotograma; `Shift` ±10) |
 | Estados | `E` acepta, `X` desactiva (no se reproduce ni exporta, pero se conserva), `P` vuelve a propuesto |
-| Borrar | `Supr`: los clips siguientes de la pista cierran el hueco |
+| Borrar | `Supr` o retroceso deja hueco. ⇧ + `Supr` cierra el hueco. **Edición → Cerrar huecos de pista** compacta la pista de destino |
 | Recorrer | `Tab` / `Shift` + `Tab` (siguiente/anterior por tiempo de secuencia); `↑` / `↓` van a los bordes de clip |
 | Ver el clip en la fuente | Doble click o `Ctrl` + `Shift` + `R`: vuelve a modo Fuente con el playhead en el inicio del tramo |
 | Editar etiqueta y motivo | `Enter` o doble click en el menú contextual |
-| Deshacer / rehacer | `Ctrl` + `Z` / `Ctrl` + `R`, como todo lo demás |
+| Deshacer / rehacer | ⌘Z / ⇧⌘Z |
 
-La reproducción en modo Montaje recorre la secuencia clip a clip: al terminar un tramo
-la sesión se re-arma desde el siguiente (≈1 s de latencia por junta en un VOD HEVC, el
-mismo coste que un salto). Los huecos que dejes con «overwrite» o al desactivar un clip
-tapado no existen en el resultado: el montaje no tiene negro, y **Exportar montaje**
-(caja MONTAJE del panel) renderiza un solo video con los clips activos en su orden,
-todas las pistas de audio, y publica su proyecto hijo con `derivation.segments` en ese
-orden (para seguir con la AI sobre el resultado). Todo vive en `views/montaje.json`
-(`editorial-montaje/1`), atado a la huella del medio.
+La reproducción puede tardar al cambiar de clip porque abre el siguiente tramo.
+**Exportar montaje** produce un video y un proyecto hijo con los segmentos en orden.
+Requiere una transcripción y un formato con recodificación. La reproducción y el video
+saltan los huecos. El XML conserva las posiciones de los clips, incluidos los espacios.
+Para obtener la misma duración, revisa los huecos antes de exportar.
 
-**Para Resolve sin perder los cortes.** Junto al video, «Exportar montaje» deja
-`montaje.edl` (CMX3600) y `montaje.fcpxml`, que referencian el **video fuente** (el
-recortado), no el montaje renderizado: al importarlos en DaVinci Resolve los clips llegan
-sueltos y editables, en el mismo orden y con los mismos puntos de entrada y salida. Usa
-el video renderizado para revisar y el EDL/FCPXML para seguir editando.
+## Exportar timeline
+
+Usa **Archivo → Exportar timeline** antes o después de transcribir. Desde **Fuente**
+se aplican los recortes activos. En **Montaje** se toma el tramo superior visible
+en cada intervalo. Las cámaras y los canales físicos se exportan por separado,
+con las rutas a los originales, sus entradas y salidas, los cambios de ángulo y
+las marcas de autor que caen dentro del material conservado. Los ángulos alternativos
+quedan desactivados. Mute y solo son ajustes de escucha. Las capas editoriales,
+el historial y los diálogos de Codex se conservan en Transcriptor.
+
+- **Premiere / Resolve (.xml)** genera Final Cut Pro 7 XML (`xmeml`). Para Premiere,
+  importa el archivo desde el menú Archivo. En Resolve usa la opción para importar
+  una línea de tiempo. La guía de Adobe explica la diferencia entre
+  [XML clásico y FCPXML](https://helpx.adobe.com/premiere/desktop/organize-media/import-files/migrate-from-final-cut-pro-x.html).
+- **Final Cut (.fcpxml)** genera FCPXML 1.9 con tiempos racionales. Es una vía
+  experimental para Final Cut. Consulta la [referencia de Apple](https://developer.apple.com/documentation/professional-video-applications/creating-fcpxml-documents).
+- **CMX3600** se entrega junto al video de montaje. Es una lista básica de cortes
+  con una sola referencia y código no drop. Para varias fuentes usa XML.
+
+Al importar, verifica los enlaces, el orden de los canales, los ángulos habilitados
+y una unión al principio, en medio y al final. En particular, comprueba la velocidad
+cuando se haya corregido deriva de reloj. Cada editor puede interpretar el ajuste
+de manera distinta. Los cortes de intercambio se cuantizan a fotogramas. Las tasas
+23,976, 29,97 y 59,94 se expresan como 24000/1001, 30000/1001 y 60000/1001.
+En el render revisa `exports.json` si falta un formato de intercambio.
 
 ## 8. Montaje por temas con la AI (Tarea 5)
 
@@ -557,9 +626,18 @@ de temas/subtemas con varios rangos por tema. Ambos JSON se importan automática
 Doble click en el item permite corregir rangos y `parent_id`. Para repetir el bucle
 con tus correcciones, pulsa otra vez Solo temas. Las respuestas antiguas se rechazan.
 
+En un proyecto nuevo, `Proyecto.transcriptor` conserva la secuencia activa, las
+referencias y el estado de edición. `Cache/waveforms/` contiene ondas regenerables.
+Los destinos predeterminados son `Exports/XML/`, `Exports/Premiere/` y `Exports/Render/`.
+Las preferencias generales y los modelos siguen siendo comunes a la instalación.
+
+El procesamiento de voz genera la siguiente estructura en la sesión. Al ajustar
+relojes se conserva el master con tiempos trasladados. Los archivos intermedios de
+inferencia no se duplican y pueden faltar en esa nueva sesión.
+
 ```text
-<proyecto>/editorial/
-  <nombre>.editorial.master.json   # metadata combinada, tiempos absolutos del video
+<proyecto>/Sequences/<id>/editorial/
+  Secuencia.editorial.master.json   # metadata combinada, tiempos de Fuente
   run.json                         # resultado de la última corrida
   tracks/A/                        # una carpeta por pista de voz
     audio.flac                     # mono 16 kHz, normalizada a T0
@@ -640,7 +718,7 @@ Los recortes se ven en **carriles** del timeline que son vistas del mismo `trims
 siendo la unión de todos los activos, estén en el carril que estén. Los temas de la AI
 se muestran como **Temas** y **Subtemas** (carriles por nivel de la misma capa).
 
-- **Añadir capa** (`Ctrl` + `N` o «Capas…») pregunta el tipo: *Recortes*
+- **Añadir capa** (⇧⌘N o «Capas…») ofrece dos tipos. *Recortes*
   (dibujar una caja crea un corte que cuenta para la exportación, sin diálogo) o
   *Pedidos para la AI* (cada caja abre el pedido con el cursor ya en el texto). La capa
   nueva se coloca encima del carril seleccionado (sin selección, arriba de los recortes).
@@ -682,8 +760,8 @@ Opciones de `run`: `--model` (Whisper), `--language`, `--device auto|cpu|cuda`,
 ## Atajos del timeline
 
 **Organizar carriles** crea, renombra, cambia el color o elimina capas propias.
-Puedes dejar marcas y pedidos antes de transcribir; se guardan en
-`<nombre-del-video>/editorial/layers/` y se conservan al generar la metadata allí.
+Puedes dejar marcas y pedidos antes de transcribir. Las capas se guardan en
+`Sequences/<id>/editorial/layers/` y se conservan al generar la metadata allí.
 Para analizar temas hace falta el transcript del proyecto.
 En cada carril arrastra en vacío para crear un rango, arrastra cuerpo/bordes para
 moverlo/estirarlo y usa doble click para editar etiqueta, comentario, estado y lista
@@ -714,10 +792,15 @@ muestra en rojo con el nombre de la otra acción) y aplican al instante. Se guar
 máquina en `keymap.json`. En teclados latinos, `[` y `]` se escriben con AltGr y se
 reconocen igual.
 
+En Mac usa ⌘ para los atajos de teclado indicados con Ctrl y ⌥ para Alt.
+Los gestos de ratón que especifican Control usan esa tecla física. Estos valores
+siguen parte de las [convenciones de Premiere](https://helpx.adobe.com/premiere/desktop/get-started/keyboard-shortcuts/default-keyboard-shortcuts.html).
+J reduce la velocidad hasta pausar. La reproducción hacia atrás queda pendiente.
+
 | Tecla / gesto | Acción |
 |---|---|
-| Click o arrastre sobre las pistas | Mover el playhead (scrub) |
-| `←` / `→`, con `Shift` | ±0,5 s / ±5 s |
+| Clic o arrastre en la regla | Mover el cabezal |
+| `←` / `→`, con `Shift` | Un fotograma / cinco segundos |
 | `Inicio` / `Fin` | Ir al principio / al final |
 | Espacio | Reproducir / detener la mezcla (con mute `M` y solo `S` por pista) |
 | `K` | Pausa |
@@ -732,7 +815,7 @@ reconocen igual.
 | `Shift` + `I` / `O` | Inicio / fin del item seleccionado (o del IN/OUT) |
 | `+` / `−`, `Ctrl` + rueda | Zoom (la rueda centra en el cursor) |
 | `Z` | Zoom al item seleccionado (10 % de margen) |
-| `C` | Centrar el playhead |
+| `Shift` + `C` | Centrar el cabezal |
 | `F` | Seguir al playhead durante la reproducción (sí/no) |
 | `Shift` + `T` | Saltar recortes al reproducir (el checkbox de RECORTES) |
 | Botón derecho en la regla (arriba) | Rango a repetir: arrastrar lo define; click = entrada; `Ctrl` + click = salida (sobrescriben la que había); `Shift` + click o `Shift` + arrastre lo quita. Los dos puntos se arrastran con el mouse; al llegar a la salida la reproducción vuelve a la entrada (reinicia la sesión, ≈1 s en un VOD HEVC). También en el menú ⋮: «Repetir: entrada / salida / quitar», sin tecla asignada por defecto |
@@ -745,7 +828,7 @@ Edición sobre el item seleccionado (todo se guarda al momento y se puede deshac
 
 | Tecla | Acción |
 |---|---|
-| `S` | Dividir en el playhead (recortes: dos cortes; bloques: nuevo límite ajustado; marcas: dos regiones; capas: dos items) |
+| ⌘K | Dividir en el cabezal. Funciona en recortes, bloques, marcas de región, capas y clips de Montaje |
 | `[` / `]` | Recortar el inicio / el fin del tramo al playhead |
 | `Alt` + `←` / `→`, con `Shift` | Empujar ±1 / ±10 fotogramas (el playhead sigue al item) |
 | `Tab` / `Shift` + `Tab` | Item siguiente / anterior del carril (el playhead va a su inicio) |

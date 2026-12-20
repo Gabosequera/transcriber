@@ -2,7 +2,15 @@
 
 ## Podcast con un micrófono por persona
 
-1. Abre **Automático → Micrófonos → Sincronizar archivos…**. Selecciona juntos los audios originales y, si quieres imagen, un único video que tenga sonido de referencia. Elige un nombre de salida nuevo.
+Para conservar todas las cámaras y el audio previo al inicio de la imagen,
+crea un proyecto con ⌘N e importa los originales juntos con ⌘I. En Fuente elige
+la cámara de referencia y usa **Secuencia → Sincronizar pistas por audio**.
+Comprueba inicio, mitad y final. Puedes corregir un desfase arrastrando la pista
+o introduciendo un inicio en **Pistas**. Continúa en el paso 3.
+
+Si necesitas **una copia física** con un único video o solo audio, sigue estos pasos.
+
+1. Abre **Automático → Micrófonos → Sincronizar archivos…**. Selecciona juntos los audios originales y, si quieres imagen, un único video que tenga sonido de referencia. Elige un nombre de salida nuevo. La ubicación propuesta es `Exports/Render/` en el proyecto. La copia pasa a ser la fuente de la nueva secuencia.
 2. Transcriptor compara el sonido común en distintas partes de la toma y corrige la diferencia de arranque y la deriva de reloj. Abre una copia multipista con audio FLAC a 48 kHz. El archivo es MKA para audio o MKV con la imagen del video sin recodificar. Si ya tienes una grabación multipista sincronizada, usa **Importar audio o video**.
 3. Pon el nombre de la persona en cada pista y marca **VOZ** en los micros que participan. Deja fuera la mezcla general, la música y el retorno. Necesitas al menos dos pistas de voz. Cada archivo de micro debe tener su propia pista de audio. Dos voces mezcladas en un único stream estéreo requieren separarlas en pistas antes de este paso.
 4. En **Micrófonos**, elige **Todas las VOZ**, **Ninguna** o marca pistas individuales. Al crear la copia sincronizada se activan todas. Con una importación normal el filtro es opcional. Cada pista activa toma su nombre como identidad. Las demás sirven como referencia y conservan su procesamiento habitual, incluida la diarización si está marcada.
@@ -11,6 +19,13 @@
 Elige una toma continua con sonido común. Si hay cortes intermedios o no se confirma la sincronía, sincroniza cada toma aparte. Con video, el primer fotograma define el cero y el audio anterior queda fuera de la copia. Con audio solo, se conserva el comienzo más temprano. Mantén la misma referencia de tiempo en Premiere. El filtro afecta a la transcripción y conserva el sonido de los originales.
 
 ### Corregir la voz
+
+Una interrupción puede durar menos que la ventana que usa la huella de voz.
+El análisis de archivos conserva respuestas con habla independiente sostenida
+durante un solape aunque en el resto de la ventana domine otra persona. Revisa
+las respuestas cortas de oído. Si una falta, protege el tramo y procesa de nuevo.
+El campo `rescued_s` de `voice-focus.json`, cuando aparece, mide el tiempo que
+recuperó esta regla antes de añadir los márgenes para transcribir.
 
 La selección automática busca fragmentos sostenidos de habla por encima del nivel medio de la propia voz en la pista. Prioriza fragmentos fuertes con poca filtración y agrupa los que suenan como la misma persona. Si faltan muestras fiables se conserva el análisis acústico.
 

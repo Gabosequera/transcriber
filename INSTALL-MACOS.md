@@ -1,6 +1,7 @@
 # Transcriptor en Mac con Apple Silicon
 
-Abre **Transcriptor.command** desde Finder. La primera vez, el lanzador ejecuta
+Si ya tienes **Transcriptor.app** en Aplicaciones, ábrela desde allí. Para una
+instalación desde el repositorio, abre **Transcriptor.command** desde Finder. La primera vez, el lanzador ejecuta
 **setup-macos.command** si falta el entorno. También puedes ejecutar ese instalador
 para revisar la instalación. Usa Terminal nativo y deja la ventana abierta durante el uso.
 
@@ -32,14 +33,17 @@ La app no solicita ni guarda la contraseña o el token.
 
 La primera vez, abre **Codex · Edición y Premiere** y comprueba modelo,
 razonamiento y contexto antes de enviar. Consulta la [guía de uso](docs/guia-automatico.md#codex-y-premiere).
-Para importar hacen falta los paneles CEP compatibles de Premiere, que se instalan
-por separado. Los modelos locales, los chats, los plugins de Adobe y la cuenta
+Los paneles CEP se instalan aparte para importar JSON. Para enviar un montaje
+sin renderizar usa **Archivo → Exportar timeline · Premiere / Resolve (.xml)**.
+Los modelos locales, los chats, los plugins de Adobe y la cuenta
 de Codex no forman parte del ZIP de la aplicación.
 
 ## Uso
 
-**Automático** permite importar audio y video, marcar las pistas de voz, comentar
-tramos e iterar con Codex. Sigue la [guía de Zonas IA](docs/guia-automatico.md#zonas-ia).
+En **Automático**, pulsa ⌘N y elige una carpeta vacía. Añade los originales
+con ⌘I, sincroniza y elige las pistas **VOZ**. Guarda con ⌘S y abre
+`Proyecto.transcriptor` con ⌘O. Las revisiones se guardan en `Autosave/`.
+Para editar con Codex, comenta las regiones de interés. Sigue la [guía de Zonas IA](docs/guia-automatico.md#zonas-ia).
 Con audio, el visor muestra la conversación al mover el cursor o reproducir.
 **Manual → Transcribir** exporta los JSON, subtítulos y notas sin crear un proyecto.
 
@@ -49,7 +53,7 @@ es [Sherpa ONNX](https://github.com/k2-fsa/sherpa-onnx/blob/master/python-api-ex
 con segmentación pyannote 3.0 y vectores 3D-Speaker. Sus dos modelos se instalan
 en `models/sherpa/`. Community-1 sigue disponible con acceso de Hugging Face.
 
-La carpeta del proyecto contiene `editorial/tracks/A/` para la primera pista.
+En cada sesión de `Sequences/<id>/`, la primera voz procesada se guarda en `editorial/tracks/A/`.
 `words.aligned.json` guarda los tiempos MMS y `words.diarized.json` añade el
 hablante. `diarization.json` contiene los turnos. Las vistas de todas las pistas
 están en `editorial/views/`. Cambiar de motor o de recuento de personas permite
