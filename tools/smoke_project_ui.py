@@ -145,19 +145,60 @@ def session(root, paths, phase):
                 (original / "Secuencia.marcas.json").unlink()
                 damaged = original / "editorial/views/montaje.json"
                 damaged.write_text("{")
-                with patch("project_ui.messagebox.askyesno", return_value=True) as confirm:
+                with patch(
+                    "project_ui.messagebox.askyesno", return_value=True
+                ) as confirm:
                     w.projects.open(project / project_store.NAME)
                     confirm.assert_called_once()
             else:
                 w.projects.open(project / project_store.NAME)
             ready(lambda: w.info is not None and len(ed._envs) == 6)
             if phase == "recover":
-                assert Path(w.info["path"]).parent != original and damaged.read_text() == "{"
+                assert (
+                    Path(w.info["path"]).parent != original
+                    and damaged.read_text() == "{"
+                )
                 assert w.projects.save()
             assert (
                 w.montage.mode == "montage" and ed.t_play == 13 and ed.view == [5, 15]
             )
             assert len(ed.reg.marcas) == 1 and w.montage.doc["clips"][1]["camera"] == 1
+            if phase == "reopen":
+                assert (
+                    not w.result and w.montage_export_button.cget("state") == "normal"
+                )
+                w.montage_export_button.invoke()
+                ready(lambda: w._export_child is not None)
+                assert w.run_button.cget("text") == "Procesar pistas"
+                movie, master = w._export_child
+                assert master is None
+                rendered = medios.inspeccionar(movie)
+                assert len(rendered["pistas"]) == 6
+                assert abs(rendered["duracion"] - 30) < 0.05
+                for t, channel in [(4, 0), (15, 2)]:
+                    pixel = subprocess.check_output(
+                        [
+                            "ffmpeg",
+                            "-v",
+                            "error",
+                            "-ss",
+                            str(t),
+                            "-i",
+                            str(movie),
+                            "-frames:v",
+                            "1",
+                            "-vf",
+                            "scale=1:1",
+                            "-pix_fmt",
+                            "rgb24",
+                            "-f",
+                            "rawvideo",
+                            "-",
+                        ],
+                        timeout=15,
+                        **medios.flags_subprocess(),
+                    )
+                    assert pixel[channel] > 200, pixel
             for suffix in (".xml", ".fcpxml"):
                 target = project / "Exports/XML" / (phase + suffix)
                 with patch(

@@ -745,7 +745,7 @@ class AutomaticWorkspace:
             text = (f"En Fuente, añade una selección {keymap.pretty_chords('montage.add_selection')} "
                     "o usa Secuencia → Crear montaje con recortes activos.")
         self.montage_status.configure(text=text)
-        ready = bool(summary and summary["enabled"]) and bool(self.result) and not (
+        ready = bool(summary and summary["total_seconds"]) and not (
             self.worker and self.worker.is_alive())
         self.montage_export_button.configure(state="normal" if ready else "disabled")
 
@@ -1261,6 +1261,7 @@ class AutomaticWorkspace:
             button.configure(state=state)
         self.mics.launcher.configure(state=state)
         if active:
+            self.montage_export_button.configure(state="disabled")
             self.mics.close()
         self.output_entry.configure(state="disabled" if self.projects.current else state)
         self.output_button.configure(text="Guardar como…" if self.projects.current else "Elegir…", state=state)
@@ -1283,7 +1284,10 @@ class AutomaticWorkspace:
 
     def _background_done(self):
         self._set_processing(False)
-        self.run_button.configure(text="Reanudar", state="normal")
+        self.run_button.configure(
+            text="Reanudar" if self.result else "Procesar pistas",
+            state="normal" if self.info and self.info["pistas"] else "disabled",
+        )
 
     def _run_or_cancel(self):
         if self.worker and self.worker.is_alive():
@@ -2120,8 +2124,8 @@ class AutomaticWorkspace:
         self._export_child = (video, child_master)
         self.open_export_button.configure(text=f"Abrir el video recortado ({video.name})")
         self.open_export_button.grid()
-        self._append_log("Pulsa «Abrir el video recortado» para seguir sobre el video corto: "
-                         "temas y capas ya vienen heredados.")
+        self._append_log("Pulsa «Abrir el video recortado» para seguir sobre el video corto."
+                         + (" Se heredaron los temas y las capas." if child_master else ""))
 
     def _open_exported_child(self):
         pending = getattr(self, "_export_child", None)
@@ -2155,10 +2159,11 @@ class AutomaticWorkspace:
         if fmt == "copy":
             messagebox.showinfo("Copia exacta", "Unir tramos exige recodificar: elige otro formato de salida.")
             return
-        master, source = self._master_path(), self.info["path"]
-        if not self.result or not master:
-            self.editor.status("Para renderizar procesa las voces. Puedes exportar el timeline desde Archivo.")
+        if not self.projects.ready() or not self.projects.flush():
             return
+        master = self._master_path() if self.result else None
+        source = self.info["path"]
+        work_dir = (master.parent if master else self.layers.store.root) / ".work"
         output = self.projects.exports('Render') or dialogs.open_dir("Carpeta para el montaje", remember="podcast_exports")
         if not output:
             return
@@ -2172,7 +2177,7 @@ class AutomaticWorkspace:
         self._append_log(f"Montaje: {summary['enabled']} clips, {format_time(summary['total_seconds'])}…")
 
         def work():
-            with editorial_pipeline._RunLock(master.parent / ".work"):
+            with editorial_pipeline._RunLock(work_dir):
                 destination = podcast_export.export_montage(
                     master, frozen, source, output, fmt=fmt, layers=layers, lane_order=lane_order, marks=marks,
                     cancel=self.cancel,

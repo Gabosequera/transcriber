@@ -600,8 +600,9 @@ En modo Montaje valen las mismas herramientas y teclas que en los carriles:
 | Deshacer / rehacer | ⌘Z / ⇧⌘Z |
 
 La reproducción puede tardar al cambiar de clip porque abre el siguiente tramo.
-**Exportar montaje** produce un video y un proyecto hijo con los segmentos en orden.
-Requiere una transcripción y un formato con recodificación. La reproducción y el video
+**Exportar montaje** genera un video con los segmentos en orden. Elige un formato
+con recodificación. Puedes hacerlo antes de transcribir. Si procesaste las voces,
+también obtendrás un proyecto hijo con palabras y capas remapeadas. La reproducción y el video
 saltan los huecos. El XML conserva las posiciones de los clips, incluidos los espacios.
 Para obtener la misma duración, revisa los huecos antes de exportar.
 

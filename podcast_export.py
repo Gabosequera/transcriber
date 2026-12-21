@@ -439,21 +439,23 @@ def export_montage(master_path, montage, source, output_dir, *, fmt=DEFAULT_FORM
     if fmt == "copy":
         raise ValueError("La copia exacta no puede unir tramos: elige un formato que recodifique.")
     spec = FORMATS[fmt]
-    master = read_json(master_path)
-    duration = float(master["media"]["duration"])
-    document = editorial_montaje.validate_document(montage, fingerprint=master["media"]["fingerprint"],
-                                                   duration=duration)
+    source = Path(source).resolve()
+    info = medios.inspeccionar(source)
+    master = read_json(master_path) if master_path is not None else None
+    if master is not None and not source_matches(master, source, info):
+        raise ValueError("El video no corresponde a la metadata del proyecto.")
+    duration = float(info["duracion"])
+    fingerprint = master["media"]["fingerprint"] if master is not None else medios.fingerprint(source, info)
+    document = editorial_montaje.validate_document(montage, fingerprint=fingerprint, duration=duration)
     pieces = editorial_montaje.flatten(document)
     if not pieces:
         raise ValueError("El montaje no tiene clips activos.")
-    source = Path(source).resolve()
-    info = medios.inspeccionar(source)
-    if not source_matches(master, source, info):
-        raise ValueError("El video no corresponde a la metadata del proyecto.")
     output = Path(output_dir).resolve()
     output.mkdir(parents=True, exist_ok=True)
     segments = [(p["source_ini"], p["source_fin"]) for p in pieces]
     key = {"montage": editorial_montaje.content_digest(document), "format": fmt, "marks": marks}
+    if master is None:
+        key["manual"] = True
     cameras = None
     if "sequence" in info and info["video"]:
         default = info["sequence"]["camera"]
@@ -508,12 +510,14 @@ def export_montage(master_path, montage, source, output_dir, *, fmt=DEFAULT_FORM
             raise RuntimeError(f"Duración o pistas incorrectas en {filename}; no se publicó el montaje.")
         if bool(actual.get("video")) != has_video:
             raise RuntimeError(f"Falta el video en {filename}.")
-        import editorial_projects
-        child_root = stage / "projects" / "montaje" / "editorial"
-        child = editorial_projects.publish_child(
-            child_root, master, target, segments, parent_path=Path(master_path).resolve(),
-            final_media=destination / filename, layers=layers, lane_order=lane_order,
-            chronological=False)
+        child = None
+        if master is not None:
+            import editorial_projects
+            child_root = stage / "projects" / "montaje" / "editorial"
+            child = editorial_projects.publish_child(
+                child_root, master, target, segments, parent_path=Path(master_path).resolve(),
+                final_media=destination / filename, layers=layers, lane_order=lane_order,
+                chronological=False)
         atomic_write_json(stage / "accepted-montage.json", document)
         # El render ya se validó. Un formato de intercambio incompatible no debe descartarlo.
         fps = (info.get("video") or {}).get("fps") or 25.0
@@ -534,7 +538,7 @@ def export_montage(master_path, montage, source, output_dir, *, fmt=DEFAULT_FORM
             "files": [{"file": filename, "kept_seconds": round(expected, 3),
                        "pieces": [[p["seq_ini"], p["seq_fin"], p["source_ini"], p["source_fin"], p["clip_id"]]
                                   for p in pieces],
-                       "project_master": child.relative_to(stage).as_posix(),
+                       "project_master": child.relative_to(stage).as_posix() if child else None,
                        "fingerprint": medios.fingerprint(target, actual)}],
             "total_seconds": round(expected, 3), "clips": len(document["clips"]),
             "target_seconds": document.get("target_seconds")})
