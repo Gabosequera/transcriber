@@ -105,9 +105,17 @@ class Sources:
             return
         # Opening an old .tseq remains explicit. All new imports use a project.
         legacy = single and (legacy or seq.is_sequence(files[0]))
+        from project_store import Project, sequence_owner
+
+        if legacy and (owner := sequence_owner(files[0])):
+            target = owner.file if owner.file.is_file() else owner.recovery
+            messagebox.showwarning(
+                "Secuencia interna",
+                f"Abre el proyecto con ⌘O para proteger los cambios de esta sesión.\n{target}",
+            )
+            return
         project = w.projects.current
         if not legacy and (not project or replace):
-            from project_store import Project
             chosen = w.projects.choose()
             if not chosen:
                 return

@@ -188,6 +188,17 @@ def snapshot(active=None, sequence=None, fingerprint=None, editor=None):
     )
 
 
+def sequence_owner(path):
+    """Recognize internal sessions even through aliases or after manifest loss."""
+    folder = Path(path).resolve().parent
+    if folder.parent.name.casefold() != "sequences" or not re.fullmatch("[0-9a-f]{32}", folder.name):
+        return None
+    project = Project(folder.parent.parent)
+    if project.file.is_file() or project.history.is_dir():
+        return project
+    return None
+
+
 class Project:
     def __init__(self, root):
         self.root = Path(root).resolve()

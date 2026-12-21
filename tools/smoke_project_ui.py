@@ -152,8 +152,24 @@ def session(root, paths, phase):
                     w.projects.open(project / project_store.NAME)
                     confirm.assert_called_once()
             else:
+                owner = project_store.Project(project)
+                internal = owner.folder(owner.load()["active"]) / "Secuencia.tseq"
+                owner.reserve()
+                try:
+                    with patch("sequence_ui.messagebox.showwarning") as warning:
+                        w.sources.add([internal], replace=True, legacy=True)
+                        warning.assert_called_once()
+                        assert not w.sources.loading and not w.info
+                    legacy = root / "Anterior" / "Secuencia.tseq"
+                    legacy.parent.mkdir()
+                    legacy.write_bytes(internal.read_bytes())
+                    w.sources.add([legacy], replace=True, legacy=True)
+                    ready(lambda: w.info is not None and len(ed._envs) == 6)
+                    assert w.projects.current is None and Path(w.info["path"]) == legacy
+                finally:
+                    owner.release()
                 w.projects.open(project / project_store.NAME)
-            ready(lambda: w.info is not None and len(ed._envs) == 6)
+            ready(lambda: w.projects.current is not None and w.info is not None and len(ed._envs) == 6)
             if phase == "recover":
                 assert (
                     Path(w.info["path"]).parent != original

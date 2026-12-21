@@ -21,6 +21,22 @@ class Projects(unittest.TestCase):
         self.project = ps.Project(self.root / "Nuevo")
         self.project.create()
 
+    def test_internal_session_stays_managed_if_manifest_is_lost(self):
+        folder = self.project.new_folder()
+        folder.mkdir()
+        internal = folder / "Secuencia.tseq"
+        internal.touch()
+        legacy = self.root / "Secuencia.tseq"
+        legacy.touch()
+        self.assertIsNone(ps.sequence_owner(legacy))
+        self.assertEqual(ps.sequence_owner(internal).root, self.project.root)
+        self.project.file.unlink()
+        self.assertEqual(ps.sequence_owner(internal).recovery, self.project.recovery)
+        if os.name == "posix":
+            alias = self.root / "enlace.tseq"
+            alias.symlink_to(internal)
+            self.assertEqual(ps.sequence_owner(alias).root, self.project.root)
+
     def test_empty_only_and_no_escape(self):
         with self.assertRaises(ValueError):
             self.project.create()

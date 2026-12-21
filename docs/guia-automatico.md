@@ -105,7 +105,9 @@ se mantienen en el proyecto anterior.
   verticalmente para ver más pistas y horizontalmente para moverte por el tiempo al ampliar.
 
 Cada sesión guarda su `Secuencia.tseq` en `Sequences/<id>/`. El archivo contiene
-referencias. Las sesiones con ediciones y los derivados pueden ocupar espacio aunque
+referencias. Para proteger las ediciones, abre `Proyecto.transcriptor` con **⌘O**.
+La aplicación impide abrir una secuencia interna como medio antiguo.
+Las sesiones con ediciones y los derivados pueden ocupar espacio aunque
 el número de versiones de guardado sea limitado. No borres subcarpetas a mano.
 
 ## Micrófonos y vMix
