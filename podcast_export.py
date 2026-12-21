@@ -12,6 +12,7 @@ import editorial_chunks
 import editorial_trims
 import medios
 import media_sequence
+import voice_review
 from editorial_io import atomic_write_json, digest_json, read_json
 
 
@@ -285,6 +286,10 @@ def export_plan(master_path, document, source, output_dir, *, trims=None, fmt=DE
         key = {"plan": plan, "trims": intervals, "format": fmt}
     if "sequence" in info:
         key = {"plan":key, "camera":info["sequence"]["camera"]}
+    corrected = voice_review.reviewed_master(Path(master_path).parent, master)
+    if corrected is not master:
+        master = corrected
+        key = {"plan": key, "voices": editorial_chunks.source_master_digest(master)}
     plan_id = digest_json(key)[:12]
     destination = output / f"podcast-{plan_id}"
     if destination.exists():
@@ -471,6 +476,11 @@ def export_montage(master_path, montage, source, output_dir, *, fmt=DEFAULT_FORM
     key = {"montage": editorial_montaje.content_digest(document), "format": fmt, "marks": marks}
     if master is None:
         key["manual"] = True
+    else:
+        corrected = voice_review.reviewed_master(Path(master_path).parent, master)
+        if corrected is not master:
+            master = corrected
+            key["voices"] = editorial_chunks.source_master_digest(master)
     if has_gaps:
         key["positions"] = positions
     # Normalize a legacy single file through the same synchronized input graph

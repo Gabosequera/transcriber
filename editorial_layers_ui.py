@@ -123,9 +123,10 @@ class LayerDetailBar:
         x = self._text(x, cy, layers.ranges_summary(item["ranges"]), self.f_text,
                        colors["muted"], width * .3) + 12
         right = width - 12
-        hint_width = self.f_small.measure(self.HINT)
+        hint = "Doble clic para corregir · Clic derecho para escuchar" if item.get("voice") else self.HINT
+        hint_width = self.f_small.measure(hint)
         if right - x > hint_width + 180:
-            canvas.create_text(right, cy, text=self.HINT, anchor="e", fill=colors["muted"],
+            canvas.create_text(right, cy, text=hint, anchor="e", fill=colors["muted"],
                                font=self.f_small)
             right -= hint_width + 16
         comment = " ".join((item["comment"] or "").split())
@@ -171,6 +172,8 @@ class LayersController:
         if doc == "autor":
             reg = w.editor.reg
             return copy.deepcopy(reg.marcas) if reg is not None else None
+        if doc == "voices":
+            return w.voices.review.edits.copy()
         if doc == "trims":
             return copy.deepcopy(w.trims)
         if doc == "plan":
@@ -202,7 +205,9 @@ class LayersController:
         """Restaura un documento POR SU CAMINO DE GUARDADO (nunca escribiendo archivos
         a mano): la revisión sube y las protecciones siguen valiendo."""
         w = self.w
-        if doc == "autor":
+        if doc == "voices":
+            w.voices.restore(snapshot)
+        elif doc == "autor":
             w.editor.reg.reemplazar(snapshot or [])
         elif doc == "trims":
             if snapshot is None:

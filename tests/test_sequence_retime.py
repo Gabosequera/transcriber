@@ -9,6 +9,7 @@ import editorial_layers
 import editorial_montaje
 import editorial_trims
 import sequence_retime
+import voice_review
 from editorial_io import read_json
 
 
@@ -81,6 +82,8 @@ class Reprojection(unittest.TestCase):
             root = Path(tmp)
             self.new["path"] = str(root / "Secuencia.tseq")
             store = editorial_layers.LayerStore(root / "old", self.master)
+            voices = voice_review.Review(store.root, self.master)
+            voices.save({"B-w-0": voice_review.voice_name("Sol")})
             layer = editorial_layers.new_layer(self.master, "Revisar")
             layer["items"] = [editorial_layers.new_item(2, 4)]
             store.save(layer)
@@ -95,6 +98,9 @@ class Reprojection(unittest.TestCase):
             folder = root / "editorial"
             master = read_json(folder / "Secuencia.editorial.master.json")
             self.assertEqual(master["chat_origin"], store.source_digest)
+            moved = voice_review.Review(folder, master)
+            self.assertEqual(moved.edits, voices.edits)
+            self.assertEqual(moved.lanes["B"].at(12.5)["voice"], "@Sol")
             self.assertTrue(state["reused"])
             self.assertEqual(
                 editorial_layers.LayerStore(folder, master).visible()[0]["items"],

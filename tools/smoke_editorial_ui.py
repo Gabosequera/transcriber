@@ -41,6 +41,13 @@ def run_smoke(args, root):
     # La primera pareja es consecutiva. Las demás hablan simultáneamente.
     data["tracks"]["A"]["words"][0]["t_fin"] = 1.5
     data["tracks"]["B"]["words"][0]["t_ini"] = 1.5
+    data["speakers"] = {}
+    for tid, track in data["tracks"].items():
+        track["focus"] = True
+        sid = tid + "-MIC"
+        data["speakers"][sid] = {"label": "Mic " + tid, "track_id": tid}
+        for row in track["words"] + track["utterances"]:
+            row["speaker_id"] = sid
     data["media"].update(path=str(source), t0=0, fingerprint=medios.fingerprint(source))
     project = editorial_master.write_package(root / "padre" / "editorial", data)["master"]
     from app import App
@@ -95,6 +102,51 @@ def run_smoke(args, root):
             store = workspace.layers.store
             import json
             from unittest import mock
+
+            import customtkinter as ctk
+            editor = workspace.editor
+            editor._fit()
+            app.update()
+            voices = workspace.voices
+            assert [lane["nombre"] for lane in voices.lanes()] == ["voice:A", "voice:B"]
+            assert editor.tl.find_withtag("voice-turn")
+            g = editor._tl_geo()
+            voice_event = SimpleNamespace(x=editor._t2x(1.25, g), y=editor._y0_pistas()-editor._alto_extra()+12, state=0)
+            tid, part = voices.hit(voice_event)
+            assert tid == "A" and part["voice"] == "A-MIC"
+            editor._tl_press(voice_event)
+            editor._tl_release(voice_event)
+            assert editor.t_play == 1 and voices.hover(voice_event)
+            voices.gesture(tid, "doble", voice_event, g)
+            app.update()
+            combo = next(child for child in voices.window.winfo_children() if isinstance(child, ctk.CTkComboBox))
+            combo.set("Mic B · B-MIC")
+            listen = next(widget for child in voices.window.winfo_children() for widget in child.winfo_children()
+                          if isinstance(widget, ctk.CTkButton) and widget.cget("text") == "Escuchar en bucle")
+            previous_loop = editor.loop
+            with mock.patch.object(editor, "_play") as play:
+                listen.invoke()
+                assert editor.loop == (1, 1.5)
+                play.assert_called_once_with(reiniciar=True, desde=1)
+                listen.invoke()
+                assert editor.loop == previous_loop
+            save = next(widget for child in voices.window.winfo_children() for widget in child.winfo_children()
+                        if isinstance(widget, ctk.CTkButton) and widget.cget("text") == "Guardar")
+            save.invoke()
+            assert voices.window is None
+            assert voices.master["tracks"]["A"]["words"][0]["speaker_id"] == "B-MIC"
+            assert "A-MIC" == store.master["tracks"]["A"]["words"][0]["speaker_id"]
+            reviewed = root / "Reviewed.md"
+            with mock.patch("codex_ui.filedialog.asksaveasfilename", return_value=str(reviewed)):
+                workspace.timeline_ai_button.invoke()
+            spin(lambda: reviewed.exists() and workspace.agent_button.cget("state") == "normal")
+            first_turn = next(line for line in reviewed.read_text().splitlines() if line.startswith("T0001 "))
+            assert '"Mic B" "inicio"' in first_turn
+            workspace.layers.undo()
+            assert voices.master is store.master
+            workspace.layers.undo(redo=True)
+            assert voices.review.lanes["A"].at(1.25)["voice"] == "B-MIC"
+            workspace.layers.undo()
             markdown = root / "Timeline-IA.md"
             reply = root / "respuesta.json"
             assert workspace.timeline_ai_button.cget("state") == "normal"
@@ -127,6 +179,10 @@ def run_smoke(args, root):
             assert workspace.editor.ejecutar("view.transcript")
             app.update()
             transcript = workspace.transcript
+            assert voices.change(["A-w-0"], "!false-positive")
+            assert "A-w-0" not in transcript.index.words and "B-w-0" in transcript.index.words
+            assert [row["track_id"] for row in transcript.index.rows if "inicio" in row["text"]] == ["B"]
+            workspace.layers.undo()
             transcript.entry.insert(0, "ELIMINÁDO")
             transcript.find(1)
             assert transcript.matches == [0, 1] and workspace.editor.t_play == 1

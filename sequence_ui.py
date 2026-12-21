@@ -473,7 +473,7 @@ class Sources:
         names = {l["layer_id"]: l["name"] for l in w.layers.all()}
         videos = self.videos()
         camera = (w.info or {}).get("sequence", {}).get("camera", 0)
-        signature = (tuple((l["nombre"], l["alto"]) for l in lanes), tuple(names.items()), camera)
+        signature = (tuple((l["nombre"], l["alto"], l.get("title"), l.get("swatch")) for l in lanes), tuple(names.items()), camera)
         if getattr(panel, "signature", None) == signature:
             return
         panel.signature = signature
@@ -520,6 +520,10 @@ class Sources:
                     220, center, text="×", fill="#b0b8c3", font=("TkDefaultFont", 16), tags=tag + "-remove"
                 )
                 command(tag + "-remove", lambda k=kind: self.reserve(k, True))
+            elif lane.get("swatch"):
+                panel.create_rectangle(5, y+5, 10, y+h-5, fill=lane["swatch"], outline="")
+                panel.create_text(17, center, anchor="w", text=lane["title"][:30],
+                                  font=("TkDefaultFont", 11, "bold"), fill="#d3e2ed")
             elif name.startswith("camera-"):
                 i = int(name.split("-")[1])
                 tag = "video" + str(i)

@@ -241,6 +241,8 @@ class AutomaticWorkspace:
         from editorial_layers_ui import LayersController
         from editorial_montaje_ui import MontageController
         from codex_ui import Studio
+        from voice_review_ui import VoiceLanes
+        self.voices = VoiceLanes(self)
         self.codex = Studio(self)
         self.transcript = None
         self.layers = LayersController(self)
@@ -792,7 +794,7 @@ class AutomaticWorkspace:
     def _hover(self, e):
         if self.montage.mode == "montage":
             self.montage.hover(e)
-        else:
+        elif not self.voices.hover(e):
             self.layers.hover(e)
 
     def _leave(self, e=None):
@@ -804,7 +806,7 @@ class AutomaticWorkspace:
     def _menu_items(self, e, menu):
         if self.montage.mode == "montage":
             return self.montage.menu_items(e, menu)
-        return self.layers.menu_items(e, menu)
+        return self.voices.menu(e, menu) or self.layers.menu_items(e, menu)
 
     def _supported_actions(self):
         actions = self.montage.supported_actions() | {"view.transcript"}
@@ -1170,6 +1172,7 @@ class AutomaticWorkspace:
         if self.transcript:
             self.transcript.close()
         self.codex.reset()
+        self.voices.load(None)
         self.montage.reset()
         self.mode_bar.set("Fuente")
         self.layers.store = None
@@ -1485,11 +1488,7 @@ class AutomaticWorkspace:
                         self.layers.store = event["store"]
                         if not self.projects.current:
                             self.mics.restore(self.layers.store)
-                        rows = self.layers.store.master["conversation"]["utterances"]
-                        self._lines = sorted((row for row in rows if not row.get("duplicate_secondary")),
-                                             key=lambda row: row["t_ini"])
-                        self._line_starts = [row["t_ini"] for row in self._lines]
-                        self.editor._redibujar()
+                        self.voices.load(event["voices"])
                         self.layers.lane_order = editorial_layers.load_lane_order(event["store"].root)
                         self.layers.history.clear()          # historial por medio cargado
                         try:
@@ -1687,6 +1686,8 @@ class AutomaticWorkspace:
         elif self._lines and self.layers.store:
             from transcript_ui import Transcript
             self.transcript = Transcript(self)
+        elif self.voices.review and self.voices.review.edits:
+            self.editor.status("No quedan intervenciones activas. Restaura la detección desde el carril de voz.")
         elif self.result:
             self._conversation_file()
         else:
@@ -1888,7 +1889,9 @@ class AutomaticWorkspace:
                 index = editorial_trims.BoundaryIndex(data)
                 import editorial_layers
                 store = editorial_layers.LayerStore(master.parent, data)
-                self.events.put({"tipo": "layers_loaded", "master": str(master), "store": store})
+                from voice_review import Review
+                self.events.put({"tipo": "layers_loaded", "master": str(master), "store": store,
+                                 "voices": Review(master.parent, data)})
                 self.events.put({"tipo": "trims_loaded", "master": str(master), "path": str(path),
                                  "doc": document, "index": index, "quiet": True})
             except Exception as error:
@@ -2173,7 +2176,7 @@ class AutomaticWorkspace:
     def _cut_lanes(self):
         if self.montage.mode == "montage":
             return self.montage.lanes()
-        return self.layers.lanes() + self.sources.lanes()
+        return self.voices.lanes() + self.layers.lanes() + self.sources.lanes()
 
     def _export_montage(self):
         """«Exportar montaje»: un solo video con los clips activos en su orden."""
@@ -2290,10 +2293,12 @@ class AutomaticWorkspace:
             return
         i = self._line_index
         line = self._lines[i]
-        master = self.layers.store.master
+        master = self.voices.master
         track = master["tracks"][line["track_id"]]["label"]
         speaker = master.get("speakers", {}).get(line.get("speaker_id"), {}).get("label")
-        caption = f"{track}  /  {speaker}" if speaker else track
+        if line.get("unidentified"):
+            speaker = "Sin identificar"
+        caption = f"{track}  /  {speaker}" if speaker and speaker != track else track
         timecode = editorial_layers.clock(line["t_ini"]) + " – " + editorial_layers.clock(line["t_fin"])
         canvas.create_text(24, 22, anchor="w", text=caption, fill="#69d7a6", font=("TkDefaultFont", 13, "bold"))
         canvas.create_text(width-24, 22, anchor="e", text=timecode, fill="#a5b8ac", font=("TkFixedFont", 11))

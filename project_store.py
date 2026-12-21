@@ -25,6 +25,7 @@ NAVIGATION = {"position", "view", "loop", "scroll", "mode", "other_view", "selec
 EDIT_FILES = (
     "Secuencia.marcas.json",
     "editorial/views/trims.json",
+    "editorial/views/voice-review.json",
     "editorial/views/chunks.json",
     "editorial/views/lanes.json",
     "editorial/views/montaje.json",

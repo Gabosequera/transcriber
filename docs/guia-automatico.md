@@ -358,8 +358,37 @@ la corriente, **Reanudar** retoma desde lo ya hecho. Whisper y MMS son pasos sep
 que un fallo de MMS no repite la transcripción. Si la carpeta ya tiene trabajo previo, la
 app pregunta **Retomar con lo ya hecho** o **Empezar de cero (reescribir)**.
 
-Al terminar, **Conversación** abre `views/conversation.md`: todas las pistas intercaladas
-con timecodes e IDs de intervención.
+Cuando se completa la alineación, `words.aligned.json` y `utterances.json` quedan como
+referencia. Si desactivaste MMS, contienen los tiempos de Whisper. Los dos archivos
+temporales `*.whisper.json` sirven para retomar una alineación interrumpida. La app
+los retira tras publicar o verificar el resultado de la pista en **Procesar** o **Reanudar**.
+
+### Revisar voces en el timeline
+
+Al terminar el análisis o abrir un proyecto procesado, selecciona **Fuente**.
+Verás un carril **Voz** por pista con intervenciones de micrófono o diarización.
+Cada bloque representa palabras transcritas en el reloj de Fuente. El color identifica
+la voz y la fila identifica el micrófono de origen. Las filas pueden coincidir en el tiempo.
+
+- Un clic lleva el cabezal al inicio. Con clic derecho puedes **Escuchar en bucle**.
+  La reproducción respeta los controles de silencio y solo. Activa **S** en el micro
+  si quieres oír esa pista por separado. **Shift + clic derecho** en la regla quita el bucle.
+- Haz doble clic para corregir la intervención. Selecciona parte del texto para limitar
+  el cambio a esas palabras. Elige otra voz, escribe un nombre o marca **Sin identificar**.
+  **Guardar** actualiza el texto de **Conversación**. El micrófono original conserva su sitio.
+- El borde amarillo señala una atribución dudosa o riesgo de filtración. Un borde
+  verde indica una corrección. **Marcar falso positivo** tacha el bloque y omite esas
+  palabras en la transcripción revisada. El audio se conserva en todas las pistas.
+- Con clic derecho puedes **Restaurar detección** o **Nombrar esta voz en toda la pista…**.
+  Esta última opción respeta los tramos ya corregidos. Usa **⌘Z** para deshacer.
+
+Las correcciones quedan en `editorial/views/voice-review.json` desde la primera edición.
+Se aplican a la transcripción en pantalla, a los nuevos envíos de Codex, al archivo
+`Timeline-IA.md` que exportes y a nuevos proyectos derivados. Exporta otra vez si cambias
+una voz. El máster y `views/conversation.md` conservan la detección original.
+La app verifica que las palabras y sus tiempos coincidan antes de recuperar correcciones.
+Para recuperar voz que se descartó antes de transcribir, consulta
+[la opción Conservar](microfonos-y-vmix.md).
 
 ### Varias personas en una pista: diarización local
 
@@ -734,12 +763,19 @@ inferencia no se duplican y pueden faltar en esa nueva sesión.
 <proyecto>/Sequences/<id>/editorial/
   Secuencia.editorial.master.json   # metadata combinada, tiempos de Fuente
   run.json                         # resultado de la última corrida
+  voice-focus.json                 # resumen del análisis de micrófonos
+  voice-audit.json                 # palabras descartadas al verificar
   tracks/A/                        # una carpeta por pista de voz
     audio.flac                     # mono 16 kHz, normalizada a T0
-    words.whisper.json             # checkpoint de Whisper
-    utterances.whisper.json
-    words.aligned.json             # tras MMS (copia si MMS está desmarcado)
+    words.aligned.json             # tiempos finales de MMS o Whisper
     utterances.json
+    words.focus.json               # palabras verificadas por micrófono
+    utterances.focus.json          # tramos por micrófono
+    focus.npz                      # decisiones del detector por ventana
+    focus.flac                     # copia filtrada para transcribir
+    diarization.json               # turnos si se usó diarización
+    words.diarized.json
+    utterances.diarized.json
     words.json                     # enriquecido con intensidad y arousal
     laughter.json
     arousal.json
@@ -747,6 +783,7 @@ inferencia no se duplican y pueden faltar en esa nueva sesión.
     emotions.json
   views/
     conversation.md                # todas las pistas intercaladas
+    voice-review.json              # correcciones manuales de voz
     conversation-signals.md        # lo mismo con niveles de risa/arousal/énfasis
     map.json                       # índices de IDs a tiempos
     chunk-agent-request.md         # contrato de la Tarea 1 (bloques)

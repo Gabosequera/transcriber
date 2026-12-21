@@ -42,6 +42,7 @@ def signature(w):
         master,
         stamp(master),
         stamp(w.trims_path),
+        stamp(store.root / "views/voice-review.json"),
         stamp(Path(w.info["path"]).with_suffix(".marcas.json")),
         digest_json(w.layers.all()),
         digest_json(w.trims),
@@ -496,7 +497,7 @@ class Studio:
     def current_master(self):
         # When a project folder is moved, use the verified active sequence for CEP
         # while preserving the original master digest used by chats and layers.
-        master = self.store.master
+        master = self.w.voices.master
         if self.w.projects.current:
             return {**master, "media": {**master["media"], "path": self.w.info["path"]}}
         return master
@@ -703,7 +704,8 @@ class Studio:
             return
         try:
             before = None if destination else signature(w)
-            store = w.layers.store
+            store = copy.copy(w.layers.store)
+            store.master = w.voices.master
             trims_path = w.trims_path
             zones = next((layer["items"] for layer in w.layers.all() if layer["layer_id"] == "autor"), [])
             zones, cuts = copy.deepcopy((zones, w.trims))

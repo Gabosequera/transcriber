@@ -35,6 +35,13 @@ La selección automática busca fragmentos sostenidos de habla por encima del ni
 - Si una interjección legítima quedó fuera, selecciona su intervalo y pulsa **Conservar**. Así pasará al transcriptor aunque el detector la hubiera rechazado. Whisper todavía puede omitir palabras.
 - Pulsa **Listo → Reanudar**. El proyecto reutiliza los pasos válidos y recalcula los afectados. La configuración se recupera del proyecto procesado. Revisa el montaje si cambió el texto.
 
+**[Revisar voces en el timeline](guia-automatico.md#revisar-voces-en-el-timeline)**.
+Al abrir la fuente, los carriles de colores representan las intervenciones verificadas
+de `tracks/<id>/utterances.focus.json` con sus palabras de `words.focus.json`, integradas
+en el máster. Usa doble clic para corregir una atribución o clic derecho para marcar
+un falso positivo. El detector guarda su actividad por ventanas en `focus.npz`. Puede
+haber actividad sin palabras transcritas.
+
 Los archivos de auditoría están en `editorial/voice-focus.json` y `editorial/voice-audit.json`. El primero incluye tiempos de muestras y posibles filtraciones. El segundo registra descartes tras la alineación. Las copias de análisis están en `editorial/tracks/<id>/`. Los vectores de voz permanecen en memoria. Las pistas, los tiempos y las palabras elegidas se integran en el master que usan el timeline, Codex y Premiere.
 
 ## Tres cámaras y cuatro micros en vivo

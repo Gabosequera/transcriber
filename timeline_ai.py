@@ -8,6 +8,7 @@ from dataclasses import dataclass
 import editorial_trims as trims
 import premiere_json as cep
 from editorial_io import digest_json, format_time
+from voice_review import risk
 
 SCHEMA = "transcriptor-cuts/1"
 LANE = "ai-timeline"
@@ -22,13 +23,15 @@ def voice_legend(master, words):
     voices = {}
     for word in words:
         key = voice_key(word)
-        if key in voices:
-            continue
         speaker = master.get("speakers", {}).get(word.get("speaker_id"), {})
         tid = word.get("track_id") or speaker.get("track_id") or key
         track = master["tracks"].get(tid, {})
+        if key in voices:
+            if tid != voices[key]["track_id"]:
+                voices[key].setdefault("other_tracks", {})[tid] = track.get("label") or tid
+            continue
         name = speaker.get("label")
-        if not name and track.get("focus"):
+        if not name and track.get("focus") and word.get("speaker_assignment") != "manual":
             name = track.get("label")
         voices[key] = {
             "track_id": tid,
@@ -64,10 +67,7 @@ def _phrases(words):
         tid, voice = w["track_id"], voice_key(w)
         a, b, text = w["t_ini"], w["t_fin"], w["text"].strip()
         row, ref, count = previous.get(tid, (None, None, 0))
-        uncertain = (
-            w.get("speaker_assignment") in ("nearest", "unknown")
-            or (w.get("bleed_risk") or 0) >= 0.55
-        )
+        uncertain = risk(w)
         if (
             not row
             or row.voice != voice
@@ -151,6 +151,8 @@ class Timeline:
             lines.append(
                 f"- {codes[key]} · {name} · pista {v['track_id']} {_quote(v['track'])}"
             )
+            for tid, track in v.get("other_tracks", {}).items():
+                lines[-1] += f" · pista {tid} {_quote(track)}"
             if v["speaker"]:
                 codes[key] += " " + name
         lines.extend(["", "## Conversación en tiempo de fuente", "", "~~~text"])

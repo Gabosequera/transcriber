@@ -39,6 +39,8 @@ class TranscriptIndex:
             speaker = (
                 master.get("speakers", {}).get(row.get("speaker_id"), {}).get("label")
             )
+            if row.get("unidentified"):
+                speaker = "Sin identificar"
             name = display(
                 f"{track} · {speaker}" if speaker and speaker != track else track
             )
@@ -94,7 +96,7 @@ class Transcript:
 
     def __init__(self, workspace):
         self.w = workspace
-        self.index = TranscriptIndex(workspace.layers.store.master, workspace._lines)
+        self.index = TranscriptIndex(workspace.voices.master, workspace._lines)
         self.page = -1
         self.highlight = None
         self.query = None
@@ -194,6 +196,17 @@ class Transcript:
         win.bind("<Command-f>" if workspace.editor.aqua else "<Control-f>", self.focus)
         self.locate()
         win.after(90, self.focus)
+
+    def reload(self):
+        if not self.w._lines:
+            self.close()
+            return
+        self.index = TranscriptIndex(self.w.voices.master, self.w._lines)
+        self.query = self.highlight = self.match = None
+        self.matches = []
+        self.page = -1
+        self.locate()
+        self.count.configure(text="")
 
     def close(self, _event=None):
         self.w.transcript = None

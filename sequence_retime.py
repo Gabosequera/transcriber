@@ -115,6 +115,13 @@ def publish_edits(old, new, state, store, plan, montage):
     if state["processed"]:
         master = reproject(store.master, old, new, store.source_digest)
         editorial_master.write_package(root, master)
+        if (store.root / "views/voice-review.json").is_file():
+            from voice_review import Review
+            previous = Review(store.root, store.master)
+            if previous.error:
+                raise ValueError(previous.error)
+            if previous.edits:
+                Review(root, master).save(previous.edits)
     if state["marks"]:
         marcas.Registro(path, fp, length, local=True).reemplazar(state["marks"])
     target = editorial_layers.LayerStore(root, master)
