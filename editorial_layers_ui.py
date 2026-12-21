@@ -1150,7 +1150,7 @@ class LayersController:
         return True
 
     def nudge_selection(self, frames):
-        """Flechas con varios seleccionados / Alt+flechas: mueve el conjunto ±n
+        """Empuje explícito con varios seleccionados: mueve el conjunto ±n
         fotogramas (una escritura) y el playhead lo sigue."""
         import editorial_nav
         items = self.selected_items()
@@ -1477,17 +1477,9 @@ class LayersController:
             except Exception as error:
                 editor.status(f"⚠ {error}")
                 return True
-        if multi and action in ("nav.step_prev", "nav.step_next", "nav.step_prev_5", "nav.step_next_5",
-                                 "nav.frame_prev", "nav.frame_next"):
-            # con varios seleccionados las flechas mueven el conjunto (§3); Shift ±10
-            frames = (-1 if "prev" in action else 1) * (10 if action.endswith("_5") else 1)
-            try:
-                return self.nudge_selection(frames)
-            except Exception as error:
-                editor.status(f"⚠ {error}")
-                return True
         if multi and action.startswith("edit.nudge_"):
-            frames = (-1 if "prev" in action else 1) * (10 if action.endswith("_10") else 1)
+            step = 10 if action.endswith("_10") else 5 if action.endswith("_5") else 1
+            frames = (-1 if "prev" in action else 1) * step
             try:
                 return self.nudge_selection(frames)
             except Exception as error:
@@ -1503,6 +1495,8 @@ class LayersController:
                    "edit.trim_end": lambda: self.trim_edge("end"),
                    "edit.nudge_prev": lambda: self.nudge(-1),
                    "edit.nudge_next": lambda: self.nudge(+1),
+                   "edit.nudge_prev_5": lambda: self.nudge(-5),
+                   "edit.nudge_next_5": lambda: self.nudge(+5),
                    "edit.nudge_prev_10": lambda: self.nudge(-10),
                    "edit.nudge_next_10": lambda: self.nudge(+10),
                    "edit.item_prev": lambda: self.step_item(-1),
@@ -1655,6 +1649,7 @@ class LayersController:
     # acciones del keymap que este dueño atiende (para el menú contextual y la barra)
     SUPPORTED_ACTIONS = frozenset({
         "edit.undo", "edit.redo", "edit.split", "edit.trim_start", "edit.trim_end",
+        "edit.nudge_prev_5", "edit.nudge_next_5",
         "edit.nudge_prev", "edit.nudge_next", "edit.nudge_prev_10", "edit.nudge_next_10",
         "edit.item_prev", "edit.item_next", "edit.accept", "edit.accept_next", "edit.toggle", "edit.activate",
         "edit.delete", "edit.edit", "edit.deselect", "tools.cut", "tools.select", "tools.hand",

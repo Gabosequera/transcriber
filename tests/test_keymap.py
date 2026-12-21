@@ -62,7 +62,7 @@ class KeymapTests(unittest.TestCase):
         km = keymap.Keymap()
         self.assertEqual(km.conflicts, [])
         self.assertEqual(km.warnings, [])
-        expected = {"space": "transport.play_pause", "Left": "nav.frame_prev", "Shift+Right": "nav.step_next_5",
+        expected = {"space": "transport.play_pause", "Left": "nav.frame_prev", "Shift+Right": "nav.frame_next_5",
                     "Home": "nav.home", "End": "nav.end", "plus": "view.zoom_in", "equal": "view.zoom_in",
                     "KP_Add": "view.zoom_in", "minus": "view.zoom_out", "KP_Subtract": "view.zoom_out",
                     "Shift+Z": "view.fit", "M": "marks.point", "I": "marks.in", "O": "marks.out",
@@ -145,6 +145,23 @@ if __name__ == "__main__":
 
 
 class MenuTests(unittest.TestCase):
+    def test_aqua_punctuation_and_modifiers(self):
+        km = keymap.Keymap()
+        cases = [
+            ("=", 0, "view.zoom_in"), ("+", 1, "view.zoom_in"), ("-", 0, "view.zoom_out"),
+            ("notequal", 16, "view.audio_up"), ("endash", 16, "view.audio_down"),
+            ("±", 17, "view.audio_up"), ("+", 9, "view.video_up"), ("-", 8, "view.video_down"),
+            ("notequal", 24, "view.zoom_in"), ("endash", 24, "view.zoom_out"),
+            ("\\", 0, "view.toggle_fit"), ("<", 1, "nav.frame_prev_10"),
+            ("Right", 9, "edit.nudge_next_5"), ("Left", 8, "edit.nudge_prev"),
+            ("Left", 24, "montage.slip_left"), ("Right", 25, "montage.slip_right_5"),
+            ("BackSpace", 16, "montage.ripple_delete"),
+            ("Prior", 0, "view.page_prev"), ("Next", 0, "view.page_next"),
+        ]
+        for key, state, expected in cases:
+            with self.subTest(key=key, state=state):
+                self.assertEqual(km.resolve(keymap.chord_from_event(key, state, "darwin")), expected)
+
     @patch("keymap.sys.platform", "darwin")
     def test_mac_legends_retain_portable_config(self):
         self.assertEqual(keymap.normalize_chord("Cmd+K"), "Ctrl+K")

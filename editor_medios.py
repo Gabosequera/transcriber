@@ -245,7 +245,7 @@ class EditorMedios:
         self.f_ctl = ctk.CTkFrame(tlf, fg_color="transparent", width=ancho_ctl)
         self.f_ctl.grid(row=0, column=0, sticky="ns", padx=(8, 4), pady=6)
         self.f_ctl.grid_propagate(False)
-        self.lane_height = LANE_H
+        self.lane_height = self.video_height = LANE_H
         self._ancho_ctl = ancho_ctl
         self.tl = tk.Canvas(tlf, height=RULER_H + self._marks_height + self.lane_height, bg="#121212",
                             highlightthickness=0)
@@ -1562,9 +1562,18 @@ class EditorMedios:
             "view.zoom_in": lambda: self._zoom(1.5),
             "view.zoom_out": lambda: self._zoom(1 / 1.5),
             "view.fit": self._fit,
+            "view.toggle_fit": self.nav.toggle_fit,
+            "view.page_prev": lambda: self._pan(-self.view[1]),
+            "view.page_next": lambda: self._pan(self.view[1]),
+            "view.audio_up": lambda: self._step_height("audio", 1),
+            "view.audio_down": lambda: self._step_height("audio", -1),
+            "view.video_up": lambda: self._step_height("video", 1),
+            "view.video_down": lambda: self._step_height("video", -1),
             # ---- navegación (Fase 3); el dueño con carriles atiende antes ----
             "nav.frame_prev": lambda: self._paso_fotograma(-1),
             "nav.frame_next": lambda: self._paso_fotograma(+1),
+            "nav.frame_prev_5": lambda: self._paso_fotograma(-5),
+            "nav.frame_next_5": lambda: self._paso_fotograma(+5),
             "nav.frame_prev_10": lambda: self._paso_fotograma(-10),
             "nav.frame_next_10": lambda: self._paso_fotograma(+10),
             "nav.prev_edge": lambda: self._saltar_borde(-1),
@@ -1608,8 +1617,20 @@ class EditorMedios:
         n = max(len(self.info["pistas"]), 1) if self.info else 1
         return self._y0_pistas() + self.lane_height * n
 
-    def set_lane_height(self, height):
-        if height not in (36, 46, 68, 92) or self.lane_height == height:
+    HEIGHTS = (36, 46, 68, 92, 124, 160)
+
+    def _step_height(self, kind, direction):
+        current = self.lane_height if kind == "audio" else self.video_height
+        index = self.HEIGHTS.index(current) + direction
+        self.set_lane_height(self.HEIGHTS[max(0, min(index, len(self.HEIGHTS) - 1))], kind)
+
+    def set_lane_height(self, height, kind=None):
+        if height not in self.HEIGHTS:
+            return
+        if kind != "audio":
+            self.video_height = height
+        if kind == "video" or self.lane_height == height:
+            self.refrescar_layout()
             return
         self.lane_height = height
         self._wave_keys.clear()

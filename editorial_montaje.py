@@ -618,6 +618,25 @@ def move(document: dict, clip_id: str, seq_ini: float, track: str | None = None,
     return validate_document(doc), clip
 
 
+def slip_clips(document: dict, clip_ids, delta: float) -> dict:
+    """Move content to the right for positive delta, keeping all sequence edges fixed."""
+    ids = set(clip_ids)
+    if not ids:
+        raise ValueError("Selecciona un clip del montaje.")
+    doc = _clone(document)
+    selected = [c for c in doc["clips"] if c["clip_id"] in ids]
+    if len(selected) != len(ids):
+        raise ValueError("La selección contiene un clip que ya no existe.")
+    for clip in selected:
+        start = _round(clip["source_ini"] - delta)
+        end = _round(clip["source_fin"] - delta)
+        if start < 0 or end > doc["duration_source"]:
+            raise ValueError("Falta material de origen para deslizar la selección.")
+        clip.update(source_ini=start, source_fin=end, edited=True)
+    check_locks(document, doc)
+    return validate_document(doc)
+
+
 def shift_clips(document: dict, clip_ids, delta: float, track_delta: int = 0) -> tuple[dict, list[dict]]:
     """Desplaza un CONJUNTO de clips `delta` s (y `track_delta` pistas) sin ripple,
     acotando para que ninguno quede antes de 0 ni por debajo de `V1`; si el resultado

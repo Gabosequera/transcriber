@@ -30,12 +30,13 @@ from pathlib import Path
 SCHEMA = "keymap/1"
 MODIFIERS = ("Ctrl", "Alt", "Shift")
 _MOD_ALIASES = {"control": "Ctrl", "ctrl": "Ctrl", "alt": "Alt", "option": "Alt",
-                "shift": "Shift", "command": "Ctrl", "cmd": "Ctrl", "⌘": "Ctrl"}
+                "shift": "Shift", "command": "Ctrl", "cmd": "Ctrl", "⌘": "Ctrl", "⌥": "Alt", "⇧": "Shift"}
 _KEY_ALIASES = {" ": "space", "spacebar": "space", "esc": "Escape", "enter": "Return",
                 "del": "Delete", "supr": "Delete", "backspace": "BackSpace", "tab": "Tab",
                 "+": "plus", "-": "minus", "=": "equal", ",": "comma", ".": "period",
                 "[": "bracketleft", "]": "bracketright", "up": "Up", "down": "Down",
-                "left": "Left", "right": "Right", "home": "Home", "end": "End"}
+                "left": "Left", "right": "Right", "home": "Home", "end": "End",
+                "pageup": "Prior", "pagedown": "Next", "\\": "backslash"}
 # keysyms con nombre que NO son letras: se conservan tal cual (case-sensitive)
 _NAMED = {"space", "comma", "period", "plus", "minus", "equal", "bracketleft",
           "bracketright", "semicolon", "slash", "backslash", "apostrophe", "grave",
@@ -161,8 +162,12 @@ _register("nav.frame_prev_10", "10 fotogramas atrás", "Navegación", "Shift+com
 _register("nav.frame_next_10", "10 fotogramas adelante", "Navegación", "Shift+period")
 _register("nav.step_prev", "Paso atrás (0,5 s)", "Navegación")
 _register("nav.step_next", "Paso adelante (0,5 s)", "Navegación")
-_register("nav.step_prev_5", "Paso atrás (5 s)", "Navegación", "Shift+Left")
-_register("nav.step_next_5", "Paso adelante (5 s)", "Navegación", "Shift+Right")
+_register("nav.step_prev_5", "Paso atrás (5 s)", "Navegación", "Shift+J")
+_register("nav.step_next_5", "Paso adelante (5 s)", "Navegación", "Shift+K")
+_register("nav.frame_prev_5", "5 fotogramas atrás", "Navegación", "Shift+Left")
+_register("nav.frame_next_5", "5 fotogramas adelante", "Navegación", "Shift+Right")
+_register("view.page_prev", "Pantalla anterior", "Navegación", "Prior")
+_register("view.page_next", "Pantalla siguiente", "Navegación", "Next")
 _register("nav.home", "Inicio del medio", "Navegación", "Home")
 _register("nav.end", "Fin del medio", "Navegación", "End")
 _register("nav.prev_edge", "Borde anterior", "Navegación", "Up")
@@ -176,8 +181,10 @@ _register("nav.sel_end", "Fin de la selección", "Navegación", "Shift+O")
 _register("edit.split", "Dividir en el playhead", "Edición", "Ctrl+K")
 _register("edit.trim_start", "Recortar inicio al playhead", "Edición", "bracketleft")
 _register("edit.trim_end", "Recortar fin al playhead", "Edición", "bracketright")
-_register("edit.nudge_prev", "Empujar 1 fotograma atrás", "Edición", "Alt+Left")
-_register("edit.nudge_next", "Empujar 1 fotograma adelante", "Edición", "Alt+Right")
+_register("edit.nudge_prev", "Empujar 1 fotograma atrás", "Edición", "Ctrl+Left", "Alt+Left")
+_register("edit.nudge_next", "Empujar 1 fotograma adelante", "Edición", "Ctrl+Right", "Alt+Right")
+_register("edit.nudge_prev_5", "Empujar 5 fotogramas atrás", "Edición", "Ctrl+Shift+Left")
+_register("edit.nudge_next_5", "Empujar 5 fotogramas adelante", "Edición", "Ctrl+Shift+Right")
 _register("edit.nudge_prev_10", "Empujar 10 fotogramas atrás", "Edición", "Alt+Shift+Left")
 _register("edit.nudge_next_10", "Empujar 10 fotogramas adelante", "Edición", "Alt+Shift+Right")
 _register("edit.item_prev", "Item anterior del carril", "Edición", "Shift+Tab")
@@ -198,8 +205,13 @@ _register("tools.cut", "Herramienta Corte", "Herramientas", "C", "B")
 _register("tools.select_all", "Seleccionar todo el carril", "Herramientas", "Ctrl+A")
 _register("layers.new_lane", "Añadir capa…", "Herramientas", "Ctrl+Shift+N")
 
-_register("view.zoom_in", "Zoom +", "Vista", "plus", "equal", "KP_Add", "Shift+plus")
-_register("view.zoom_out", "Zoom −", "Vista", "minus", "KP_Subtract")
+_register("view.zoom_in", "Zoom +", "Vista", "plus", "equal", "KP_Add", "Shift+plus", "Ctrl+Alt+equal", "Ctrl+Alt+plus", "Ctrl+Alt+Shift+plus")
+_register("view.zoom_out", "Zoom −", "Vista", "minus", "KP_Subtract", "Ctrl+Alt+minus")
+_register("view.toggle_fit", "Alternar vista completa y zoom", "Vista", "backslash")
+_register("view.audio_up", "Aumentar altura de audio", "Vista", "Alt+equal", "Alt+plus", "Alt+Shift+plus")
+_register("view.audio_down", "Reducir altura de audio", "Vista", "Alt+minus")
+_register("view.video_up", "Aumentar altura de video", "Vista", "Ctrl+equal", "Ctrl+plus", "Ctrl+Shift+plus")
+_register("view.video_down", "Reducir altura de video", "Vista", "Ctrl+minus")
 _register("view.fit", "Ver todo", "Vista", "Shift+Z")
 _register("view.zoom_sel", "Zoom a la selección", "Vista", "Z")
 _register("view.transcript", "Buscar en la transcripción y marcar un rango", "Vista", "Ctrl+F")
@@ -222,7 +234,11 @@ _register("montage.export", "Exportar montaje…", "Montaje")
 _register("montage.snap", "Activar o desactivar imán", "Montaje", "S")
 _register("montage.ripple_start", "Recortar inicio y cerrar hueco", "Montaje", "Q")
 _register("montage.ripple_end", "Recortar final y cerrar hueco", "Montaje", "W")
-_register("montage.ripple_delete", "Borrar y cerrar hueco", "Montaje", "Shift+Delete", "Shift+BackSpace")
+_register("montage.ripple_delete", "Borrar y cerrar hueco", "Montaje", "Shift+Delete", "Shift+BackSpace", "Alt+BackSpace", "Alt+Delete")
+_register("montage.slip_left", "Deslizar contenido a la izquierda", "Montaje", "Ctrl+Alt+Left")
+_register("montage.slip_right", "Deslizar contenido a la derecha", "Montaje", "Ctrl+Alt+Right")
+_register("montage.slip_left_5", "Deslizar contenido 5 fotogramas a la izquierda", "Montaje", "Ctrl+Alt+Shift+Left")
+_register("montage.slip_right_5", "Deslizar contenido 5 fotogramas a la derecha", "Montaje", "Ctrl+Alt+Shift+Right")
 _register("montage.close_gaps", "Cerrar huecos de la pista", "Montaje")
 _register("project.new", "Nuevo proyecto…", "Edición", "Ctrl+N")
 _register("project.open", "Abrir proyecto…", "Edición", "Ctrl+O")
@@ -249,10 +265,17 @@ def chord_from_event(keysym: str, state: int, platform: str | None = None) -> st
     else:
         ctrl = bool(state & STATE_CONTROL)
         alt = bool(state & (STATE_ALT_WINDOWS if platform.startswith("win") else STATE_ALT_LINUX))
-    if len(keysym) == 1:
-        key = keysym.upper() if keysym.isalpha() else keysym
-    else:
-        key = keysym
+    # Aqua can report the resulting character instead of the X11 keysym.
+    # Option also translates the punctuation on the physical key.
+    if platform == "darwin":
+        if alt:
+            keysym = {"notequal": "equal", "≠": "equal", "±": "plus", "plusminus": "plus",
+                      "endash": "minus", "–": "minus", "emdash": "minus", "—": "minus"}.get(keysym, keysym)
+        if shift:
+            keysym = {"<": "comma", ">": "period", "less": "comma", "greater": "period"}.get(keysym, keysym)
+    key = _KEY_ALIASES.get(keysym, keysym)
+    if len(key) == 1 and key.isalpha():
+        key = key.upper()
     if platform.startswith("win") and ctrl and alt:
         # AltGr en teclados latinos: `]`, `[`, `@`, `{`… llegan con Ctrl+Alt
         if not (len(key) == 1 and key.isalnum()) and key not in _NAV_KEYS \
@@ -391,7 +414,7 @@ def resolve_event(keysym: str, state: int) -> str | None:
 
 # ---- menú / barra: el mismo inventario, para botones y click derecho ----
 _PRETTY = {"period": ".", "comma": ",", "bracketleft": "[", "bracketright": "]", "plus": "+",
-           "minus": "-", "equal": "=", "space": "Espacio", "Delete": "Supr", "BackSpace": "Retroceso",
+           "minus": "-", "equal": "=", "backslash": "\\", "space": "Espacio", "Delete": "Supr", "BackSpace": "Retroceso",
            "Return": "Enter", "Escape": "Esc", "Left": "←", "Right": "→", "Up": "↑", "Down": "↓",
            "Home": "Inicio", "End": "Fin", "KP_Add": "Num +", "KP_Subtract": "Num −", "Prior": "RePág",
            "Next": "AvPág"}

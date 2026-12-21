@@ -567,16 +567,18 @@ class Sources:
 
     @property
     def lane_height(self):
-        return max(28, self.w.editor.lane_height - 14)
+        return max(28, self.w.editor.video_height - 14)
 
     def empty_lanes(self, kind):
+        height = self.lane_height if kind == "video" else self.w.editor.lane_height
+
         def draw(canvas, g, y):
             canvas.create_rectangle(
-                g[0] + 1, y + 2, sum(g) - 1, y + self.lane_height - 2, fill="#181f26", outline="#455263", dash=(4, 4)
+                g[0] + 1, y + 2, sum(g) - 1, y + height - 2, fill="#181f26", outline="#455263", dash=(4, 4)
             )
             canvas.create_text(
                 g[0] + 9,
-                y + self.lane_height / 2,
+                y + height / 2,
                 anchor="w",
                 fill="#afbac7",
                 font=("TkDefaultFont", 11),
@@ -589,7 +591,7 @@ class Sources:
             return True
 
         return [
-            {"nombre": f"empty-{kind}-{i}", "empty": kind, "alto": self.lane_height, "dibujar": draw, "gesto": fill}
+            {"nombre": f"empty-{kind}-{i}", "empty": kind, "alto": height, "dibujar": draw, "gesto": fill}
             for i in range(self.empty.count(kind))
         ]
 

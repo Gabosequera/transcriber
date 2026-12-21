@@ -449,10 +449,15 @@ def run_smoke(args, root):
         starts = [round(c["t_ini"], 3) for c in workspace.trims["cuts"]]
         assert starts == [2.0, 3.0, 4.0], starts
         assert workspace.trims["revision"] == rev + 1 and len(controller.selection) == 3
-        # flechas con varios seleccionados: mueven el conjunto ±1 fotograma y el playhead sigue
-        assert ed._key_toplevel(ev(ed.tl, "Left")) == "break"
+        # Las flechas navegan incluso en selección múltiple. Solo un empuje explícito mueve el grupo.
+        ed._set_playhead(2)
+        assert ed._key_toplevel(ev(ed.tl, "Left")) == "break" and abs(ed.t_play - (2 - step)) < 1e-6
+        assert ed._key_toplevel(ev(ed.tl, "Right", 1)) == "break" and abs(ed.t_play - (2 + 4 * step)) < 1e-6
+        assert workspace.trims["revision"] == rev + 1
+        cmd = 8 if ed.aqua else keymap.STATE_CONTROL
+        assert ed._key_toplevel(ev(ed.tl, "Left", cmd)) == "break"
         assert [round(c["t_ini"], 3) for c in workspace.trims["cuts"]] == [round(2 - step, 3), round(3 - step, 3), round(4 - step, 3)]
-        assert ed._key_toplevel(ev(ed.tl, "Right")) == "break"
+        assert ed._key_toplevel(ev(ed.tl, "Right", cmd)) == "break"
         assert [round(c["t_ini"], 3) for c in workspace.trims["cuts"]] == [2.0, 3.0, 4.0]
         # Supr sobre el conjunto → una entrada; Ctrl+Z los devuelve
         assert ed._key_toplevel(ev(ed.tl, "Delete")) == "break" and workspace.trims["cuts"] == []
@@ -558,7 +563,7 @@ def run_smoke(args, root):
         controller.select_all()
         assert len(controller.selection) == 120
         t0 = time.perf_counter()
-        assert ed.ejecutar("nav.step_prev")           # el conjunto se mueve −1 fotograma
+        assert ed.ejecutar("edit.nudge_prev")         # el conjunto se mueve −1 fotograma
         app.update_idletasks()
         cost_ms = (time.perf_counter() - t0) * 1000
         assert all(abs(c["t_ini"] - (round(.5 + i * .06, 3) - step)) < 1e-6 for i, c in enumerate(workspace.trims["cuts"]))

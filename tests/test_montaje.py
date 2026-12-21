@@ -76,6 +76,25 @@ class ModelTests(unittest.TestCase):
             _, clip = montaje.trim_edge(doc, "clip-000001", edge, delta)
             self.assertGreaterEqual(montaje.clip_seconds(clip), montaje.MIN_CLIP_SECONDS)
 
+    def test_slip_moves_source_only_and_rejects_an_invalid_group(self):
+        doc = doc_with((2, 6), (9, 11), (14, 19))
+        ids = ["clip-000001", "clip-000002"]
+        result = montaje.slip_clips(doc, ids, 5 / 25)
+        self.assertEqual(spans(result), spans(doc))
+        self.assertEqual(spans(result, "source"), [(1.8, 5.8), (8.8, 10.8), (14, 19)])
+        self.assertEqual(spans(montaje.slip_clips(result, ids, -.2), "source"), spans(doc, "source"))
+        self.assertEqual(montaje.SequenceMap(result).to_source(1)["source_t"], 2.8)
+        with self.assertRaises(ValueError):
+            montaje.slip_clips(doc, ids, 2.1)
+        with self.assertRaises(ValueError):
+            montaje.slip_clips(doc, ids, -89.1)
+        with self.assertRaises(ValueError):
+            montaje.slip_clips(doc, ["missing"], .1)
+        doc["tracks"][0]["locked"] = True
+        with self.assertRaisesRegex(ValueError, "bloqueada"):
+            montaje.slip_clips(doc, ids, -.2)
+        self.assertEqual(spans(doc, "source"), [(2, 6), (9, 11), (14, 19)])
+
     def test_ripple_edges_keep_source_clock_and_other_tracks(self):
         doc = doc_with((10, 15), (40, 45))
         doc, _ = montaje.add_clip(doc, 50, 53, track="V2", at=7)

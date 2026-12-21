@@ -173,7 +173,7 @@ class MontageController:
     # ---- carriles ----
     @property
     def lane_height(self):
-        return max(30, self.w.editor.lane_height - 12)
+        return max(30, self.w.editor.video_height - 12)
 
     def lanes(self):
         if self.mode != "montage":
@@ -769,16 +769,18 @@ class MontageController:
             "edit.trim_end": lambda: self._trim_to_playhead("end"),
             "edit.nudge_prev": lambda: self._nudge(-1),
             "edit.nudge_next": lambda: self._nudge(+1),
+            "edit.nudge_prev_5": lambda: self._nudge(-5),
+            "edit.nudge_next_5": lambda: self._nudge(+5),
             "edit.nudge_prev_10": lambda: self._nudge(-10),
             "edit.nudge_next_10": lambda: self._nudge(+10),
             "edit.edit": self.edit_dialog,
+            "montage.slip_left": lambda: self._slip(-1),
+            "montage.slip_right": lambda: self._slip(1),
+            "montage.slip_left_5": lambda: self._slip(-5),
+            "montage.slip_right_5": lambda: self._slip(5),
             "montage.move_up": lambda: self._move_track(+1),
             "montage.move_down": lambda: self._move_track(-1),
         }
-        if len(self.selection) > 1 and action in ("nav.step_prev", "nav.step_next", "nav.step_prev_5",
-                                                   "nav.step_next_5", "nav.frame_prev", "nav.frame_next"):
-            frames = (-1 if "prev" in action else 1) * (10 if action.endswith("_5") else 1)
-            handlers[action] = lambda f=frames: self._nudge(f)
         if action in handlers:
             handlers[action]()
             return True
@@ -886,6 +888,16 @@ class MontageController:
         self.transact(f"empujar {len(ids)} clip(s)", lambda: self.save(new_doc))
         self.w.editor._mover_playhead(min(c["seq_ini"] for c in moved))
 
+    def _slip(self, frames):
+        fps = (self.w.info.get("video") or {}).get("fps")
+        delta = frames * editorial_nav.frame_step(fps)
+        ids = list(self.selection) or ([self.selected] if self.selected else [])
+        if not self.doc:
+            raise ValueError("Selecciona un clip del montaje.")
+        doc = montaje.slip_clips(self.doc, ids, delta)
+        self.transact("deslizar contenido", lambda: self.save(doc))
+        self.w.editor.status(f"Contenido desplazado {frames:+d} fotograma(s) · posición y duración intactas")
+
     def _move_track(self, delta):
         ids = list(self.selection) or ([self.selected] if self.selected else [])
         if not ids:
@@ -899,6 +911,8 @@ class MontageController:
             return frozenset({"montage.add_selection", "montage.add_topic", "view.mode_montage"})
         return frozenset({
             "edit.undo", "edit.redo", "edit.split", "edit.trim_start", "edit.trim_end", "edit.nudge_prev",
+            "edit.nudge_prev_5", "edit.nudge_next_5", "montage.slip_left", "montage.slip_right",
+            "montage.slip_left_5", "montage.slip_right_5",
             "edit.nudge_next", "edit.nudge_prev_10", "edit.nudge_next_10", "edit.item_prev", "edit.item_next",
             "edit.accept", "edit.accept_next", "edit.toggle", "edit.activate", "edit.delete", "edit.edit",
             "edit.deselect", "tools.cut", "tools.select", "tools.hand", "tools.select_all", "nav.prev_edge", "nav.next_edge",

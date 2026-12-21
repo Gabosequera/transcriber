@@ -108,6 +108,7 @@ class Projects:
             "loop": list(ed.loop) if ed.loop else None,
             "scroll": ed.timeline_view.yview()[0],
             "lane_height": ed.lane_height,
+            "video_height": ed.video_height,
             "options": w._run_options(),
             "skip": bool(w.skip_check.get()),
             "selection": [list(key) for key in w.layers.selection],
@@ -264,6 +265,8 @@ class Projects:
         (w.skip_check.select if ui.get("skip") else w.skip_check.deselect)()
         w.layers.set_tool(ui.get("tool", "select"))
         ed.set_lane_height(ui.get("lane_height", 46))
+        if "video_height" in ui:
+            ed.set_lane_height(ui["video_height"], "video")
         w.montage.snap = bool(ui.get("snap", True))
         if ui.get("target") in [
             t["track_id"] for t in (w.montage.doc or {}).get("tracks", [])

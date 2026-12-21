@@ -80,7 +80,10 @@ def pinch(ed):
     import AppKit
 
     ns = AppKit.NSApplication.sharedApplication()
-    window = ns.keyWindow()
+    window = next(w for w in ns.windows() if w.isVisible() and w.title() == ed.tl.winfo_toplevel().title())
+    window.makeKeyWindow()
+    ed.tl.update()
+    assert window.isKeyWindow(), window
     screen = AppKit.NSScreen.screens()[0].frame().size.height
     x = ed.tl.winfo_width() // 2
     location = window.convertPointFromScreen_(
@@ -188,6 +191,34 @@ def navigation(app, ed):
     assert ed.ejecutar("tools.select") and not ed.nav.hand
     assert ed.t_play == current
     ed._fit()
+    tl.focus_force()
+    app.update()
+
+    def key(symbol, state=0):
+        tl.event_generate("<KeyPress>", keysym=symbol, state=state)
+
+    key("equal")
+    assert ed.view[1] < total
+    start = ed.view[0]
+    key("Next")
+    assert ed.view[0] > start
+    key("Prior")
+    assert ed.view[0] == 0 and ed.t_play == current
+    key("backslash")
+    assert ed.view == [0., total]
+    if ed.aqua:
+        key("equal", 24)
+        assert ed.view[1] < total
+        key("minus", 24)
+        assert abs(ed.view[1] - total) < 1e-6
+        key("equal", option)
+        assert (ed.lane_height, ed.video_height) == (68, 46)
+        key("minus", option)
+        key("equal", command)
+        assert (ed.lane_height, ed.video_height) == (46, 68)
+        key("minus", command)
+        assert (ed.lane_height, ed.video_height) == (46, 46)
+    ed._fit()
 
 
 def session(root, paths, phase):
@@ -253,6 +284,17 @@ def session(root, paths, phase):
             navigation(app, ed)
             w.montage.select([w.montage.doc["clips"][1]["clip_id"]])
             w.montage.assign_camera(1)
+            if ed.aqua:
+                clip = w.montage.doc["clips"][1].copy()
+                ed.tl.event_generate("<KeyPress>", keysym="Left", state=25)
+                slipped = w.montage.doc["clips"][1]
+                assert slipped["seq_ini"] == clip["seq_ini"]
+                assert editorial_montaje.seq_fin(slipped) == editorial_montaje.seq_fin(clip)
+                assert abs(slipped["source_ini"] - clip["source_ini"] - 5 * 1001 / 30000) < .001
+                assert ed.ejecutar("edit.undo") and w.montage.doc["clips"][1] == clip
+                assert ed.ejecutar("edit.redo") and w.montage.doc["clips"][1] == slipped
+                assert ed.ejecutar("edit.undo")
+                ed.tl.event_generate("<KeyPress>", keysym="equal", state=8)
             ed.view = [5, 15]
             ed._set_playhead(13)
             assert w.projects.save()
@@ -287,6 +329,8 @@ def session(root, paths, phase):
                     owner.release()
                 w.projects.open(project / project_store.NAME)
             ready(lambda: w.projects.current is not None and w.info is not None and len(ed._envs) == 6)
+            if ed.aqua:
+                assert (ed.lane_height, ed.video_height) == (46, 68)
             if phase == "recover":
                 assert (
                     Path(w.info["path"]).parent != original
