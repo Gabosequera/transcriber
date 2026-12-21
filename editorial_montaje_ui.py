@@ -984,13 +984,8 @@ class MontageController:
         state.pack(pady=8)
 
         def close():
-            try:
-                win.destroy()
-            finally:
-                try:
-                    self.w.editor.tl.focus_set()
-                except tk.TclError:
-                    pass
+            from toolbar_ui import close_editor_dialog
+            close_editor_dialog(win, self.w.editor.tl)
 
         def save(_e=None):
             try:

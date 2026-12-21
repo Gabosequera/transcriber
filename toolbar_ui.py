@@ -14,6 +14,28 @@ DELAY_MS = 450
 COLORS = dict(bg="#252d28", border="#637368", text="#eef3ef")
 
 
+def close_editor_dialog(window, timeline):
+    """Return shortcuts to the timeline without taking focus from a different editor."""
+    focused = window.focus_get()
+    owned = focused is not None and focused.winfo_toplevel() is window
+    aqua = window.tk.call("tk", "windowingsystem") == "aqua"
+    window.destroy()
+    if not timeline.winfo_viewable() or (focused is not None and not owned):
+        return
+    timeline.focus_set()
+    if not (owned and aqua):
+        return
+
+    def restore():
+        # Aqua may clear the key window after the transient was destroyed.
+        # Only recover an empty focus if the timeline is still the requested target.
+        if (timeline.winfo_viewable() and timeline.focus_displayof() is None
+                and timeline.focus_lastfor() is timeline):
+            timeline.focus_force()
+
+    timeline.after_idle(restore)
+
+
 def edit_buttons(window, save, cancel):
     """Shared clip and layer dialogs. Retain the existing Escape shortcut to commit."""
     aqua = window.tk.call("tk", "windowingsystem") == "aqua"
