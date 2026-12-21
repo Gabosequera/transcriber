@@ -36,10 +36,27 @@ def time_map(segments, duration, *, chronological=True, positions=None):
     return result
 
 
+class SegmentIndex:
+    """Find matching source spans while preserving their order in the child."""
+
+    def __init__(self, mapping):
+        self.mapping = mapping
+        self.events = editorial_master.EventIndex(
+            {"t_ini": seg["source_ini"], "t_fin": seg["source_fin"], "index": i}
+            for i, seg in enumerate(mapping)
+        )
+
+    def between(self, start, end):
+        hits = self.events.between(start, end)
+        for i in sorted(hit["index"] for hit in hits):
+            yield i, self.mapping[i]
+
+
 def map_range(start, end, mapping):
     """Intersecciones con trazabilidad, también si un evento cruza varios recortes."""
     result = []
-    for index, segment in enumerate(mapping):
+    candidates = mapping.between(start, end) if isinstance(mapping, SegmentIndex) else enumerate(mapping)
+    for index, segment in candidates:
         a, b = max(start, segment["source_ini"]), min(end, segment["source_fin"])
         if b > a:
             result.append(dict(t_ini=round(segment["child_ini"] + a - segment["source_ini"], 6),
@@ -66,6 +83,7 @@ def derive_master(parent, child_info, child_fp, segments, *, name, parent_path=N
                   chronological=True, positions=None):
     mapping = time_map(segments, parent["media"]["duration"], chronological=chronological,
                        positions=positions)
+    index = SegmentIndex(mapping)
     tracks = {}
     excluded = editorial_master.excluded_words(parent)
     for position, (track_id, original) in enumerate(parent["tracks"].items()):
@@ -77,13 +95,13 @@ def derive_master(parent, child_info, child_fp, segments, *, name, parent_path=N
             raise ValueError(f"el hijo no conserva la pista {track_id}")
         track["offset"] = stream["delta"]
         for collection in ("words", "laughter", "arousal", "emotions", "intensity"):
-            track[collection] = _slice(original.get(collection, []), mapping,
+            track[collection] = _slice(original.get(collection, []), index,
                                         "word_id" if collection == "words" else "event_id")
         if original.get("diarization"):
             for collection in ("turns", "exclusive_turns"):
                 turns = []
                 for turn in original["diarization"].get(collection, []):
-                    for part in map_range(turn["start"], turn["end"], mapping):
+                    for part in map_range(turn["start"], turn["end"], index):
                         turns.append({**turn, "start": part["t_ini"], "end": part["t_fin"]})
                 track["diarization"][collection] = sorted(turns, key=lambda turn: turn["start"])
         track["sample"] = None
@@ -96,7 +114,9 @@ def derive_master(parent, child_info, child_fp, segments, *, name, parent_path=N
         for word in words:
             words_by_source.setdefault((word["source_id"], word["source_segment"]), []).append(word)
         track["utterances"] = []
-        for utterance in _slice(originals, mapping, "utterance_id"):
+        laughter = editorial_master.EventIndex(track["laughter"])
+        arousal = editorial_master.EventIndex(track["arousal"])
+        for utterance in _slice(originals, index, "utterance_id"):
             source = source_utterances[utterance["source_id"]]
             ids = set(source.get("word_ids", []))
             selected = sorted((w for identifier in ids for w in words_by_source.get(
@@ -112,10 +132,8 @@ def derive_master(parent, child_info, child_fp, segments, *, name, parent_path=N
                              t_fin=max(w["t_fin"] for w in selected))
             for key in ("overlap_group", "duplicate_group", "duplicate_secondary"):
                 utterance.pop(key, None)
-            laughs = [e for e in track["laughter"] if e["t_ini"] < utterance["t_fin"]
-                      and e["t_fin"] > utterance["t_ini"]]
-            arousals = [e for e in track["arousal"] if e["t_ini"] < utterance["t_fin"]
-                        and e["t_fin"] > utterance["t_ini"]]
+            laughs = laughter.between(utterance["t_ini"], utterance["t_fin"])
+            arousals = arousal.between(utterance["t_ini"], utterance["t_fin"])
             utterance["signals"] = {
                 "laughter_event_ids": [e["event_id"] for e in laughs],
                 "laughter_max": max((e.get("max_conf", e.get("conf", 0)) for e in laughs), default=None),
@@ -159,6 +177,7 @@ def derive_layers(parent_layers, mapping, *, child_fingerprint, child_digest, pa
     Estados y `edited` se conservan. Puro."""
     import editorial_trims
     result = []
+    index = SegmentIndex(mapping)
     for layer in parent_layers or []:
         if layer.get("deleted"):
             continue
@@ -166,7 +185,7 @@ def derive_layers(parent_layers, mapping, *, child_fingerprint, child_digest, pa
         for item in layer.get("items") or []:
             ranges = []
             for part in item.get("ranges") or []:
-                for hit in map_range(float(part["t_ini"]), float(part["t_fin"]), mapping):
+                for hit in map_range(float(part["t_ini"]), float(part["t_fin"]), index):
                     if hit["t_fin"] - hit["t_ini"] <= 0.0005:
                         continue
                     ranges.append({**{k: v for k, v in part.items() if k not in ("t_ini", "t_fin")},

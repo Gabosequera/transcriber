@@ -37,6 +37,18 @@ def fixture(duration=12):
 
 
 class ProjectTests(unittest.TestCase):
+    def test_index_preserves_child_order_repeats_gaps_and_half_open_edges(self):
+        mapping = projects.time_map([(9, 11), (1, 3), (0, 10), (1, 3), (3, 4)], 12,
+                                    chronological=False, positions=[1, 3, 7, 17, 21])
+        index = projects.SegmentIndex(mapping)
+        for start in range(24):
+            for width in (0.2, 1, 3, 10):
+                stop = start / 2 + width
+                self.assertEqual(projects.map_range(start / 2, stop, index),
+                                 projects.map_range(start / 2, stop, mapping))
+        self.assertEqual([p["segment"] for p in projects.map_range(2, 3, index)], [1, 2, 3])
+        self.assertEqual([p["child_ini"] for p in mapping], [1, 3, 7, 17, 21])
+
     def test_segment_conversion_keeps_evidence_and_rebuilds_text(self):
         parent = fixture()
         before = copy.deepcopy(parent)
