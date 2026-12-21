@@ -415,7 +415,7 @@ a menos de 8 px de un borde. La cruz indica la herramienta Corte.
 | Mover con Corte | `Ctrl` + arrastrar desde un item; `Ctrl` + arrastrar en vacío mueve el playhead |
 | Desactivar / activar | `X` / `P` (sobre varios: todos a la vez) o menú contextual |
 | Aceptar | `E` (borde verde y ✓; sobre varios: todos a la vez) |
-| Mover el conjunto con el teclado | Con dos o más seleccionados, `←` / `→` (±1 fotograma; `Shift` ±10) |
+| Mover el conjunto con el teclado | Con dos o más seleccionados, ⌘← / ⌘→ mueven un fotograma y ⇧⌘← / ⇧⌘→ mueven cinco |
 | Editar comentario y rangos | Doble click o `Enter` |
 | Borrar | `Supr`, `Retroceso` o `D` (sobre varios: todos, una sola entrada de deshacer) |
 | Deseleccionar | `Esc` |
@@ -593,9 +593,10 @@ En modo Montaje valen las mismas herramientas y teclas que en los carriles:
 | Estirar o encoger | Arrastrar un borde (8 px): el inicio mueve juntos el tiempo de fuente y el de secuencia; el fin solo alarga o acorta; ninguno pisa al vecino |
 | Cortar | `C` y clic sobre el clip, o ⌘K en el cabezal |
 | Recortar al cabezal | `[` / `]` ajustan el borde. `Q` / `W` recortan el inicio o final y cierran el hueco de esa pista |
-| Empujar | `Alt` + `←` / `→` (±1 fotograma; `Shift` ±10) |
+| Empujar | ⌘← / ⌘→ mueven la selección un fotograma. Añade ⇧ para mover cinco. También funcionan ⌥← / ⌥→ y ⇧⌥← / ⇧⌥→ para uno y diez |
+| Deslizar contenido | ⌥⌘← / ⌥⌘→ desplazan el contenido dentro del clip un fotograma. Añade ⇧ para cinco. Los bordes quedan fijos. Hacia la izquierda se ve material posterior del original. Si falta material o hay una pista bloqueada, se conserva toda la selección |
 | Estados | `E` acepta, `X` desactiva (no se reproduce ni exporta, pero se conserva), `P` vuelve a propuesto |
-| Borrar | `Supr` o retroceso deja hueco. ⇧ + `Supr` cierra el hueco. **Edición → Cerrar huecos de pista** compacta la pista de destino |
+| Borrar | `Supr` o retroceso deja hueco. ⌥ + Retroceso o ⇧ + `Supr` cierra el hueco. **Edición → Cerrar huecos de pista** compacta la pista de destino |
 | Recorrer | `Tab` / `Shift` + `Tab` (siguiente/anterior por tiempo de secuencia); `↑` / `↓` van a los bordes de clip |
 | Ver el clip en la fuente | Doble click o `Ctrl` + `Shift` + `R`: vuelve a modo Fuente con el playhead en el inicio del tramo |
 | Editar etiqueta y motivo | `Enter` o doble click en el menú contextual |
@@ -814,6 +815,36 @@ Opciones de `run`: `--model` (Whisper), `--language`, `--device auto|cpu|cuda`,
 
 ## Atajos del timeline
 
+### Gestos en Mac
+
+Pulsa **Gestos ?** junto a la barra inferior o abre **Vista → Gestos y atajos del timeline**.
+Los gestos actúan en el panel bajo el puntero. Prueba primero a ampliar un tramo,
+porque al ver toda la grabación no queda tiempo fuera de la pantalla para recorrer.
+
+| En Fuente y Montaje | Resultado |
+|---|---|
+| Dos dedos a la izquierda o derecha | Recorrer el tiempo con el zoom actual |
+| Dos dedos arriba o abajo | Recorrer pistas. Si caben todas, recorrer el tiempo |
+| Pellizco o ⌥ con la rueda o el trackpad | Ajustar el zoom bajo el puntero. Control físico también permite el zoom |
+| ⌥⌘ con la rueda o el trackpad | Ajustar el zoom con más precisión |
+| ⌘ o ⇧ con la rueda o el trackpad | Desplazar la vista en el tiempo |
+| ⇧⌥ con la rueda o el trackpad | Avanzar o retroceder el cabezal, incluso al ver toda la secuencia |
+| `H` y arrastrar, o arrastrar con el botón central | Mover la vista en ambos ejes. `V` vuelve a Selección |
+| Barra inferior | Arrastrar el centro para recorrer, los extremos para cambiar el zoom o hacer doble clic para alternar entre vista completa y zoom anterior |
+| `Page Up` / `Page Down` | Pantalla anterior o siguiente. En MacBook, fn↑ / fn↓ |
+| ⌥ con `=` o `-` | Aumentar o reducir la altura del audio |
+| ⌘ con `=` o `-` | Aumentar o reducir la altura del video |
+| ⌥⌘ con `=` o `-` | Ampliar o reducir el tiempo visible desde el teclado |
+
+La rueda del ratón recorre las pistas por defecto cuando hay desplazamiento vertical.
+En **Vista → Rueda del ratón en horizontal** puedes invertir la prioridad y usar ⇧ para
+recorrer las pistas. El trackpad conserva sus dos ejes. Si al reproducir apartas
+la vista del cabezal, ⇧C vuelve a centrarlo. Los originales permanecen intactos.
+
+Las [teclas de Premiere](https://helpx.adobe.com/premiere/desktop/get-started/keyboard-shortcuts/default-keyboard-shortcuts.html)
+y su [navegación de secuencias](https://helpx.adobe.com/premiere/desktop/edit-projects/change-clip-sequence/navigate-sequences-in-the-timeline.html)
+sirven de referencia. El zoom fino y el avance con ⇧⌥ son combinaciones de Transcriptor.
+
 **Organizar carriles** crea, renombra, cambia el color o elimina capas propias.
 Puedes dejar marcas y pedidos antes de transcribir. Las capas se guardan en
 `Sequences/<id>/editorial/layers/` y se conservan al generar la metadata allí.
@@ -829,7 +860,7 @@ no hay dos copias editables. `views/layers.json` (la foto que lee la AI) se escr
 sola tras cada cambio y en cada «Revisión completa».
 
 Todo lo que hace una tecla también se hace con el mouse. La barra sobre el timeline tiene,
-a la izquierda, las herramientas (Selección / Corte, deshacer, rehacer, dividir, recortar
+a la izquierda, las herramientas (Selección / Corte / Mano, deshacer, rehacer, dividir, recortar
 inicio y fin, aceptar, activar/desactivar, borrar, añadir capa); en el centro, el
 transporte (inicio, −0,5 s, −1 fotograma, play, +1 fotograma, +0,5 s, fin y la velocidad:
 click sube, click derecho baja); a la derecha, el reloj y el botón ⋮ con todas las
@@ -858,7 +889,8 @@ Pulsa K para consultar el fotograma preciso o L para avanzar de nuevo.
 | Tecla / gesto | Acción |
 |---|---|
 | Clic o arrastre en la regla | Mover el cabezal |
-| `←` / `→`, con `Shift` | Un fotograma / cinco segundos |
+| `←` / `→`, con `Shift` | Mover el cabezal un fotograma / cinco fotogramas, incluso con varios elementos seleccionados |
+| ⇧J / ⇧K | Retroceder / avanzar cinco segundos |
 | `Inicio` / `Fin` | Ir al principio / al final |
 | Espacio | Reproducir / detener la mezcla (con mute `M` y solo `S` por pista) |
 | `K` | Pausa |
@@ -879,6 +911,7 @@ Pulsa K para consultar el fotograma preciso o L para avanzar de nuevo.
 | Botón derecho en la regla (arriba) | Rango a repetir: arrastrar lo define; click = entrada; `Ctrl` + click = salida (sobrescriben la que había); `Shift` + click o `Shift` + arrastre lo quita. Los dos puntos se arrastran con el mouse; al llegar a la salida la reproducción vuelve a la entrada (reinicia la sesión, ≈1 s en un VOD HEVC). También en el menú ⋮: «Repetir: entrada / salida / quitar», sin tecla asignada por defecto |
 | Rueda, arrastre con botón central | Desplazarse |
 | `Shift` + `Z` | Ver todo |
+| `\` | Alternar vista completa y zoom anterior |
 | `M`, `I`/`O`, `X`, `Supr` en el carril de marcas | Marcas del autor (ver la guía del modo Manual) |
 | Carril «recortes» | Ver la tabla de §3 |
 
@@ -888,7 +921,8 @@ Edición sobre el item seleccionado (todo se guarda al momento y se puede deshac
 |---|---|
 | ⌘K | Dividir en el cabezal. Funciona en recortes, bloques, marcas de región, capas y clips de Montaje |
 | `[` / `]` | Recortar el inicio / el fin del tramo al playhead |
-| `Alt` + `←` / `→`, con `Shift` | Empujar ±1 / ±10 fotogramas (el playhead sigue al item) |
+| ⌘← / ⌘→, con ⇧ | Mover la selección uno / cinco fotogramas |
+| ⌥← / ⌥→, con ⇧ | Mover la selección uno / diez fotogramas |
 | `Tab` / `Shift` + `Tab` | Item siguiente / anterior del carril (el playhead va a su inicio) |
 | `E` | Aceptar: marca de «ya lo revisé» (borde verde y ✓). Se corta igual que un propuesto; la AI no vuelve a proponer sobre él |
 | `Shift` + `E` | Aceptar y pasar al siguiente: revisar una lista de silencios sin soltar el teclado |

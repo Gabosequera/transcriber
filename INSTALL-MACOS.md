@@ -15,6 +15,18 @@ para revisar la instalación. Usa Terminal nativo y deja la ventana abierta dura
   No sustituye el Python del sistema. Torch y torchaudio se fijan en 2.8 para MMS.
   No uses el archivo Linux de dependencias con CUDA en este entorno.
 
+## Trackpad y ratón
+
+El pellizco usa AppKit mediante PyObjC. En un entorno anterior puedes añadir solo
+esa dependencia desde la raíz del repositorio y volver a abrir la app.
+
+```sh
+.bootstrap/bin/uv pip install --python .venv/bin/python pyobjc-framework-Cocoa==13.1
+```
+
+Abre **Vista → Gestos y atajos del timeline**. El pellizco y ⌥ + rueda amplían
+bajo el puntero. Consulta los [gestos en Mac](docs/guia-automatico.md#gestos-en-mac).
+
 ## Micrófonos y vMix
 
 Para sincronizar grabaciones separadas, reconocer una persona por pista o dirigir cámaras
