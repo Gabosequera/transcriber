@@ -217,9 +217,21 @@ class Studio:
         self.folder_button = button(folder, "Carpeta…", self.folder)
         self.folder_text = label(folder, "")
         self.folder_text.pack(side="left", padx=8)
-        label(row(7), "Instrucción o corrección · También se incluyen las zonas del timeline").pack(
-            side="left"
+        prompt_row = row(7)
+        self.feedback_label = label(prompt_row, "")
+        self.feedback_label.pack(side="left")
+        self.guide_frame = ctk.CTkFrame(prompt_row, fg_color="transparent")
+        self.use_guide = ctk.CTkCheckBox(
+            self.guide_frame,
+            text="",
+            checkbox_width=18,
+            checkbox_height=18,
+            fg_color=ACCENT,
+            hover_color="#2d9168",
+            command=self.remember_guide,
         )
+        self.use_guide.pack(side="left", padx=(0, 6))
+        self.guide_button = button(self.guide_frame, "Ver guía", self.show_guide, 76)
         self.feedback = ctk.CTkTextbox(win, height=70, wrap="word", border_width=1, border_color="#3c5347")
         self.feedback.grid(row=8, column=0, padx=20, sticky="ew")
         self.message = ctk.CTkLabel(
@@ -300,9 +312,63 @@ class Studio:
                 text=f"{n} zonas y marcas · Recibe sugerencias sin modificar los cortes.",
                 text_color=MUTED,
             ).pack(side="left")
-        self.message.configure(text="La última versión del timeline se incluye incluso en chats nuevos.")
+        self.guide = None
+        self.guide_error = None
+        if mode in edit.GUIDES:
+            self.feedback_label.configure(text="Prompt extra (opcional)")
+            self.guide_frame.pack(side="right")
+            self.use_guide.configure(text=f"Usar {edit.GUIDES[mode]}")
+            if self.prefs.get("guides", {}).get(mode, True):
+                self.use_guide.select()
+            else:
+                self.use_guide.deselect()
+            try:
+                self.guide = edit.load_guide(mode)
+            except ValueError as error:
+                self.guide_error = str(error)
+        else:
+            self.guide_frame.pack_forget()
+            self.feedback_label.configure(
+                text="Instrucción o corrección · También se incluyen las zonas del timeline"
+            )
+        self.guide_status()
         self.list_chats()
         self.controls()
+
+    def guide_status(self):
+        text = "La última versión del timeline se incluye incluso en chats nuevos."
+        enabled = self.mode.get() in edit.GUIDES and self.use_guide.get()
+        if enabled and self.guide_error:
+            self.message.configure(text=self.guide_error, text_color="#f1b770")
+            return
+        if enabled:
+            text = "Tu prompt tiene prioridad sobre la guía dentro de los límites elegidos."
+        elif self.mode.get() in edit.GUIDES:
+            text = "Se enviarán el timeline y tus indicaciones sin la guía editorial."
+        self.message.configure(text=text, text_color="#98daba")
+
+    def remember_guide(self):
+        self.prefs.setdefault("guides", {})[self.mode.get()] = bool(self.use_guide.get())
+        self.guide_status()
+        try:
+            atomic_write_json(self.pref_path, self.prefs)
+        except OSError:
+            self.status("No se pudo guardar la preferencia de guía. Se aplicará a este envío.", True)
+
+    def show_guide(self):
+        preview = ctk.CTkToplevel(self.win, fg_color="#111814")
+        preview.title(f"Guía editorial · {self.guide.name}")
+        preview.geometry("680x540")
+        preview.transient(self.win)
+        preview.bind("<Escape>", lambda e: preview.destroy())
+        body = ctk.CTkTextbox(preview, wrap="word", fg_color=CARD, font=ctk.CTkFont(size=14))
+        body.pack(fill="both", expand=True, padx=16, pady=16)
+        body.insert("1.0", self.guide.text)
+        body.configure(state="disabled")
+        ctk.CTkButton(preview, text="Cerrar", fg_color=ACCENT, command=preview.destroy).pack(
+            anchor="e", padx=16, pady=(0, 16)
+        )
+        preview.grab_set()
 
     def list_chats(self):
         mode = self.mode.get()
@@ -347,9 +413,10 @@ class Studio:
                     raise ValueError("El chat no corresponde al proyecto.")
                 self.turns = chat["turns"]
             for t in self.turns:
+                guide_label = " · " + (t["guide"] or "Sin guía") if "guide" in t else ""
                 self.history.insert(
                     "end",
-                    f"YO   ·   {t['time']}\n{t['feedback'] or 'Interpretar timeline'}\n\n"
+                    f"YO   ·   {t['time']}{guide_label}\n{t['feedback'] or 'Interpretar timeline'}\n\n"
                     f"CODEX   ·   {t['model']} / {t['effort']}\n{t['summary']}\n\n",
                 )
             if not self.turns:
@@ -436,6 +503,7 @@ class Studio:
             self.chat,
             self.new_chat,
             self.refresh,
+            self.use_guide,
             self.feedback,
             *self.entries.values(),
         ):
@@ -443,6 +511,7 @@ class Studio:
         if self.mode.get() == "Podcast":
             self.pass_name.configure(state=state)
             self.region_only.configure(state=state)
+        self.guide_button.configure(state="normal" if self.guide else "disabled")
         self.export_btn.configure(state=state if self.mode.get() != "Zonas" else "disabled")
         self.send_btn.configure(
             text="Cancelar" if self.busy else "Enviar a Codex  ⌘↵",
@@ -515,6 +584,11 @@ class Studio:
             if effort not in self.catalog.get(model, []):
                 raise ValueError("Selecciona un modelo y razonamiento disponibles.")
             mode, options = self.mode.get(), self.options()
+            guide = None
+            if mode in edit.GUIDES and self.use_guide.get():
+                if self.guide_error:
+                    raise ValueError(self.guide_error)
+                guide = self.guide
             if mode == "Zonas" and not (w.editor.reg and w.editor.reg.marcas):
                 raise ValueError("Primero arrastra una región en el carril Zonas IA.")
             feedback = self.feedback.get("1.0", "end-1c").strip()
@@ -551,6 +625,8 @@ class Studio:
                 feedback=feedback,
                 options=options,
             )
+            if mode in edit.GUIDES:
+                turn["guide"] = guide.name if guide else None
             self.pending = dict(
                 signature=signature(w),
                 mode=mode,
@@ -584,6 +660,7 @@ class Studio:
                     effort,
                     w.cancel,
                     progress,
+                    guide=guide,
                 )
                 event = dict(doc=doc, summary=summary, count=count)
             except Exception as error:

@@ -90,6 +90,7 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 | [docs/referencia-tecnica.md](docs/referencia-tecnica.md) | Referencia técnica del estado actual: módulos, invariantes, entornos, pendientes |
 | [docs/historial.md](docs/historial.md) | Cronología de cómo se construyó el proyecto |
 | [INSTALL-WINDOWS.md](INSTALL-WINDOWS.md) | Instalación administrada, actualizaciones y publicación de releases |
+| [recortes-podcast](skills/recortes-podcast/SKILL.md) y [recortes-shorts](skills/recortes-shorts/SKILL.md) | Guías opcionales de los modos Podcast y Shorts del chat integrado |
 | [skills/transcriptor/SKILL.md](skills/transcriptor/SKILL.md) | La skill que usa la AI externa (bloques y recortes de contenido) |
 
 ## Estructura del código

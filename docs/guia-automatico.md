@@ -177,6 +177,26 @@ enviar una petición al modelo.
 El Codex integrado lee la conversación del máster y recibe las etiquetas de las voces y
 pistas del rango que analiza. No hace falta buscar los JSON ni adjuntarlos.
 
+### Usar tus guías de recorte
+
+Al elegir **Podcast** se activa **Usar recortes-podcast**. En **Shorts** se activa
+**Usar recortes-shorts**. Pulsa **Ver guía** para leer el texto antes de enviarlo.
+Puedes desmarcar la casilla en cualquier momento antes del envío. Transcriptor
+recuerda cada elección por separado en el proyecto. **Zonas** sigue funcionando
+sin guía.
+
+En **Prompt extra (opcional)** puedes añadir indicaciones para esa ronda, por ejemplo,
+«Conserva la historia de cómo empezamos y las risas del final. Acorta la introducción».
+También puedes dejarlo vacío. Tu indicación tiene prioridad sobre las preferencias
+de la guía dentro del rango, la pasada, las decisiones protegidas y los límites elegidos.
+Al desmarcar la casilla se conserva tu texto y se omite la guía en ambas lecturas.
+El historial indica qué guía usaste en cada envío.
+
+Las guías incluidas adaptan los criterios de los dos archivos de Premiere al editor.
+Transcriptor reconstruye el montaje y envía los criterios de revisión junto con
+el texto que queda. Activar una guía añade texto a las consultas existentes.
+No requiere instalar nada, ejecutar scripts ni volver a procesar las voces.
+
 ### Elegir el resultado
 
 - **Zonas** responde con sugerencias sobre tus marcas. Puedes editar, mover, aceptar

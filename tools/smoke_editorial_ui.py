@@ -104,6 +104,54 @@ def run_smoke(args, root):
             from unittest import mock
 
             import customtkinter as ctk
+            # Ejercita el chat y el envío en un proyecto sintético sin conectar con una cuenta.
+            studio = workspace.codex
+            studio.catalog = {"modelo-local": ["medio"]}
+            with (
+                mock.patch("codex_ui.settings", return_value=root / "preferencias.json"),
+                mock.patch("codex_local.ask", return_value={"summary": "Listo", "items": []}) as ask,
+                mock.patch.object(studio, "_commit_cuts"),
+            ):
+                studio.open("Podcast")
+                studio.win.geometry("570x620")
+                app.update()
+                assert studio.use_guide.get() and studio.guide.name == "recortes-podcast"
+                assert studio.guide_button.winfo_ismapped()
+                assert studio.guide_button.winfo_rootx() + studio.guide_button.winfo_width() <= (
+                    studio.win.winfo_rootx() + studio.win.winfo_width()
+                )
+                studio.guide_button.invoke()
+                app.update()
+                preview = next(c for c in studio.win.winfo_children() if isinstance(c, ctk.CTkToplevel))
+                body = next(c for c in preview.winfo_children() if isinstance(c, ctk.CTkTextbox))
+                assert body.get("1.0", "end-1c") == studio.guide.text and body.cget("state") == "disabled"
+                preview.destroy()
+                studio.feedback.insert("1.0", "Conserva la primera pregunta.")
+                studio.use_guide.toggle()
+                studio.select("Shorts")
+                assert studio.use_guide.get() and studio.guide.name == "recortes-shorts"
+                assert not studio.feedback.get("1.0", "end-1c")
+                studio.select("Zonas")
+                assert not studio.guide_frame.winfo_manager() and not studio.guide
+                studio.close()
+                studio.open("Podcast")
+                assert not studio.use_guide.get()
+                assert studio.feedback.get("1.0", "end-1c") == "Conserva la primera pregunta."
+                studio.entries["target_seconds"].insert(0, "00:06")
+                studio.send_btn.invoke()
+                spin(lambda: not studio.busy)
+                assert ask.call_count == 1 and "recortes-podcast" not in ask.call_args.args[1]
+                assert "Conserva la primera pregunta." in ask.call_args.args[1]
+                assert studio.turns[-1]["guide"] is None
+                studio.use_guide.toggle()
+                studio.send_btn.invoke()
+                spin(lambda: not studio.busy)
+                assert ask.call_count == 2 and studio.guide.text in ask.call_args.args[1]
+                assert studio.turns[-1]["guide"] == "recortes-podcast"
+                assert studio.guide.text not in studio.path.read_text(encoding="utf-8")
+                assert "recortes-podcast" in studio.history.get("1.0", "end")
+                studio.close()
+            studio.catalog = {}
             editor = workspace.editor
             editor._fit()
             app.update()
