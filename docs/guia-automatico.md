@@ -602,9 +602,15 @@ En modo Montaje valen las mismas herramientas y teclas que en los carriles:
 La reproducción puede tardar al cambiar de clip porque abre el siguiente tramo.
 **Exportar montaje** genera un video con los segmentos en orden. Elige un formato
 con recodificación. Puedes hacerlo antes de transcribir. Si procesaste las voces,
-también obtendrás un proyecto hijo con palabras y capas remapeadas. La reproducción y el video
-saltan los huecos. El XML conserva las posiciones de los clips, incluidos los espacios.
-Para obtener la misma duración, revisa los huecos antes de exportar.
+también obtendrás un proyecto hijo con palabras y capas remapeadas.
+
+En **Salida → Montaje**, **Conservar huecos** respeta la posición de los clips
+al reproducir y exportar. Los intervalos vacíos antes del primer clip activo y
+entre clips se ven en negro y se oyen en silencio. La salida termina en el último
+clip visible. Desmarca la opción para saltar esos intervalos y unir los tramos en
+el video, el XML y el proyecto hijo. Los clips siguen en su lugar en el editor.
+Puedes deshacer el cambio. La opción está activada por defecto, también al abrir
+montajes antiguos que se exportaban compactados.
 
 ## Exportar timeline
 

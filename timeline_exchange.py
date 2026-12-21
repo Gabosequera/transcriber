@@ -33,9 +33,7 @@ def frames(seconds, fps):
 def spans(info, document=None, cuts=None):
     if document:
         clips = {c["clip_id"]: c for c in document["clips"]}
-        for p in montage.flatten(document, gaps=True):
-            if p.get("gap"):
-                continue
+        for p in montage.program(document):
             clip = clips[p["clip_id"]]
             yield (
                 p["seq_ini"],

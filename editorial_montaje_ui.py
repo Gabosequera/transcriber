@@ -592,6 +592,16 @@ class MontageController:
         self.select([clip["clip_id"]])
         return clip
 
+    def set_gap_policy(self):
+        if not self.doc or not self.w.projects.ready():
+            self.w.montage_changed()
+            return
+        value = bool(self.w.keep_gaps.get())
+        if value != self.doc.get("keep_gaps", True):
+            doc = copy.deepcopy(self.doc)
+            doc["keep_gaps"] = value
+            self.transact("conservar huecos" if value else "saltar huecos", lambda: self.save(doc))
+
     def build_from_cuts(self):
         w = self.w
         if not w.projects.ready():

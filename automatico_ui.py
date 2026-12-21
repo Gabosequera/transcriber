@@ -646,8 +646,15 @@ class AutomaticWorkspace:
                                            justify="left", wraplength=max(140, self._panel_width - 48),
                                            font=ctk.CTkFont(size=10))
         self.montage_status.grid(row=1, column=0, sticky="ew", padx=10, pady=(0, 4))
+        self.keep_gaps = ctk.CTkCheckBox(
+            self.montage_box, text="Conservar huecos", height=24, checkbox_width=17,
+            checkbox_height=17, command=self.montage.set_gap_policy,
+        )
+        self.keep_gaps.grid(row=2, column=0, sticky="w", padx=10, pady=(0, 5))
+        tip(self.keep_gaps, "Conserva negro y silencio en la reproducción, el video y el XML. "
+                            "Desmarca para unir los tramos sin mover los clips.")
         minutes_row = ctk.CTkFrame(self.montage_box, fg_color="transparent")
-        minutes_row.grid(row=3, column=0, sticky="ew", padx=10, pady=(0, 6))
+        minutes_row.grid(row=4, column=0, sticky="ew", padx=10, pady=(0, 6))
         minutes_row.grid_columnconfigure(0, weight=1)
         ctk.CTkLabel(minutes_row, text="Duración objetivo para la AI (min)", text_color="#c6cec9",
                      anchor="w", font=ctk.CTkFont(size=11)).grid(row=0, column=0, sticky="ew")
@@ -660,7 +667,7 @@ class AutomaticWorkspace:
         self.montage_export_button = ctk.CTkButton(self.montage_box, text="Exportar montaje", height=28,
                                                    state="disabled", fg_color="#8a5a24", hover_color="#a06a2b",
                                                    command=self._export_montage)
-        self.montage_export_button.grid(row=2, column=0, sticky="ew", padx=10, pady=(0, 8))
+        self.montage_export_button.grid(row=3, column=0, sticky="ew", padx=10, pady=(0, 8))
         tip(self.montage_export_button, "Renderiza la secuencia del montaje (clips activos, en su orden) en "
                                         "un solo video con su proyecto hijo. El medio no se toca.")
         self.montage_box.grid_remove()
@@ -734,10 +741,12 @@ class AutomaticWorkspace:
             self.montage_box.grid()
         else:
             self.montage_box.grid_remove()
+        (self.keep_gaps.select if (doc or {}).get("keep_gaps", True) else self.keep_gaps.deselect)()
+        self.keep_gaps.configure(state="normal" if doc and not (self.worker and self.worker.is_alive()) else "disabled")
         if summary and summary["total"]:
             target = float(doc.get("target_seconds") or 0)
             text = (f"{summary['total']} clips ({summary['enabled']} activos) en {summary['tracks'] - 1 or 1} "
-                    f"pista(s) · {format_time(summary['total_seconds'])[3:]}"
+                    f"pista(s) · {format_time(summary['program_seconds'])}"
                     + (f" de {target / 60:.0f} min objetivo" if target else "")
                     + f" · AI {summary['by_origin']['ai']} · tuyos {summary['by_origin']['user']}")
         else:
@@ -1262,6 +1271,7 @@ class AutomaticWorkspace:
         self.mics.launcher.configure(state=state)
         if active:
             self.montage_export_button.configure(state="disabled")
+            self.keep_gaps.configure(state="disabled")
             self.mics.close()
         self.output_entry.configure(state="disabled" if self.projects.current else state)
         self.output_button.configure(text="Guardar como…" if self.projects.current else "Elegir…", state=state)
@@ -2174,7 +2184,7 @@ class AutomaticWorkspace:
         self.progress.set(0)
         self.pipeline_title.configure(text="Exportando el montaje…")
         summary = editorial_montaje.stats(doc)
-        self._append_log(f"Montaje: {summary['enabled']} clips, {format_time(summary['total_seconds'])}…")
+        self._append_log(f"Montaje: {summary['enabled']} clips, {format_time(summary['program_seconds'])}…")
 
         def work():
             with editorial_pipeline._RunLock(work_dir):

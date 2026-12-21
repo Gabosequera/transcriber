@@ -8,15 +8,22 @@ from pathlib import Path
 import editorial_chunks
 import editorial_master
 import medios
-from editorial_io import atomic_write_json, read_json, validate_range
+from editorial_io import atomic_write_json, finite_time, read_json, validate_range
 
 
-def time_map(segments, duration, *, chronological=True):
+def time_map(segments, duration, *, chronological=True, positions=None):
     """Mapa hijo↔fuente por segmento. Con `chronological=False` (un montaje, plan
     §7.4) los segmentos pueden ir en cualquier orden y repetirse: el mapa es por
     segmento, así que `map_range` sigue valiendo tal cual."""
     result, cursor, previous = [], 0.0, -1.0
-    for start, end in segments:
+    if positions is not None and len(positions) != len(segments):
+        raise ValueError("Faltan posiciones de montaje.")
+    for index, (start, end) in enumerate(segments):
+        if positions is not None:
+            pos = finite_time(positions[index], name="posición de montaje")
+            if pos < 0 or pos < cursor - 1e-6:
+                raise ValueError("Posiciones de montaje solapadas.")
+            cursor = pos
         start, end = validate_range(start, end, duration, label="segmento fuente")
         if chronological and start < previous:
             raise ValueError("segmentos fuente desordenados o solapados")
@@ -56,8 +63,9 @@ def _slice(events, mapping, id_key):
 
 
 def derive_master(parent, child_info, child_fp, segments, *, name, parent_path=None,
-                  chronological=True):
-    mapping = time_map(segments, parent["media"]["duration"], chronological=chronological)
+                  chronological=True, positions=None):
+    mapping = time_map(segments, parent["media"]["duration"], chronological=chronological,
+                       positions=positions)
     tracks = {}
     excluded = editorial_master.excluded_words(parent)
     for position, (track_id, original) in enumerate(parent["tracks"].items()):
@@ -192,14 +200,14 @@ def derive_layers(parent_layers, mapping, *, child_fingerprint, child_digest, pa
 
 
 def publish_child(root, parent, media_path, segments, *, parent_path=None, final_media=None,
-                  layers=None, lane_order=None, chronological=True):
+                  layers=None, lane_order=None, chronological=True, positions=None):
     """Publica el proyecto hijo: master derivado y, si se pasan, las capas del padre
     remapeadas (`layers/<id>.json`) y el orden de carriles (`views/lanes.json`).
     `trims.json` NO se propaga: los recortes ya están aplicados en el hijo."""
     info = medios.inspeccionar(media_path)
     fp = medios.fingerprint(media_path, info)
     master = derive_master(parent, info, fp, segments, name=Path(media_path).stem,
-                           parent_path=parent_path, chronological=chronological)
+                           parent_path=parent_path, chronological=chronological, positions=positions)
     # No guardar localizadores efímeros del staging.
     master["media"]["path"] = str(final_media or media_path)
     written = editorial_master.write_package(root, master)["master"]

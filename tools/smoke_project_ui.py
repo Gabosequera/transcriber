@@ -20,6 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import app_paths
 import editorial_layers
+import editorial_montaje
 import hardware
 import media_sequence
 import medios
@@ -217,6 +218,25 @@ def session(root, paths, phase):
                 if suffix == ".xml":
                     assert len(tree.findall("./sequence/media/video/track")) == 2
                     assert len(tree.findall("./sequence/media/audio/track")) == 6
+        if phase == "recover":
+            second = w.montage.doc["clips"][1]["clip_id"]
+            placed, _ = editorial_montaje.move(w.montage.doc, second, 14, mode="overwrite")
+            w.montage.transact("mover", lambda: w.montage.save(placed))
+            for i in range(6):
+                ed._toggle(i, "mute")
+            ed._play(desde=13.5)
+            ready(lambda: ed.t_play > 13.6)
+            assert ed._gap_until == 14 and ed._frame_pil is None
+            ready(lambda: ed.t_play > 14 and ed._frame_pil is not None)
+            assert ed._frame_pil.getpixel((4, 4))[2] > 200
+            ed._stop_preview()
+            w.keep_gaps.toggle()
+            assert not ed.mapa_tiempo.keep_gaps
+            ed._play(desde=12.5)
+            assert ed._gap_until is None and ed.t_play == 14
+            ed._stop_preview()
+            assert ed.ejecutar("edit.undo") and ed.mapa_tiempo.keep_gaps
+            assert ed.ejecutar("edit.redo") and not ed.mapa_tiempo.keep_gaps
         for row in w.sources.snapshot():
             start, scale = media_sequence.timing(row)
             offset = OFFSETS[paths.index(Path(row["path"]))]

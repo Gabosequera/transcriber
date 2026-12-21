@@ -321,6 +321,63 @@ class HistoryTests(unittest.TestCase):
 
 @unittest.skipUnless(__import__("shutil").which("ffmpeg"), "FFmpeg no instalado")
 class MontageExportTests(unittest.TestCase):
+    def test_gaps_match_video_audio_markers_and_child(self):
+        import subprocess
+        import xml.etree.ElementTree as ET
+
+        import numpy as np
+        from test_projects import fixture
+
+        import editorial_io
+        import editorial_master
+        import medios
+        import podcast_export
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "test.mov"
+            subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+                            "color=red:s=96x64:r=30000/1001:d=12", "-f", "lavfi", "-i",
+                            "sine=frequency=440:duration=12:sample_rate=48000", "-map", "0:v",
+                            "-map", "1:a", "-map", "1:a", "-c:v", "libx264", "-c:a", "pcm_s16le",
+                            str(source)], check=True, **medios.flags_subprocess())
+            master = fixture()
+            master["media"].update(path=str(source), fingerprint=medios.fingerprint(source))
+            master_path = editorial_master.write_package(root / "editorial", master)["master"]
+            doc = montaje.new_document(master["media"]["fingerprint"], 12)
+            doc, _ = montaje.add_clip(doc, 8, 10, at=1)
+            doc, _ = montaje.add_clip(doc, 1, 3, at=5)
+            for keep, total, positions in [(True, 7, [1, 5]), (False, 4, [0, 2])]:
+                doc["keep_gaps"] = keep
+                dest = podcast_export.export_montage(
+                    master_path, doc, source, root / "out", fmt="prores",
+                    marks=[{"t": 1.5, "prompt": "inicio"}])
+                manifest = editorial_io.read_json(dest / "exports.json")
+                self.assertEqual(manifest["total_seconds"], total)
+                entry = manifest["files"][0]
+                self.assertEqual(entry["gap_seconds"], total - 4)
+                target = dest / entry["file"]
+                self.assertAlmostEqual(medios.inspeccionar(target)["duracion"], total, delta=0.04)
+                child = editorial_io.read_json(dest / entry["project_master"])
+                self.assertEqual([w["t_ini"] for w in child["tracks"]["A"]["words"]], positions)
+                xml = ET.parse(dest / "montaje.xml")
+                self.assertEqual(int(xml.findtext(".//marker/in")), round((positions[1] + 0.5) * 30000 / 1001))
+                self.assertEqual(int(xml.findtext("./sequence/duration")), round(total * 30000 / 1001))
+                self.assertGreater(medios.frame_preview(target, positions[1] + .5).getpixel((4, 4))[0], 200)
+                if keep:
+                    for t in (.5, 4):
+                        self.assertLess(max(medios.frame_preview(target, t).getpixel((4, 4))), 8)
+                for i in range(2):
+                    raw = subprocess.check_output(["ffmpeg", "-v", "error", "-i", str(target),
+                                                   "-map", f"0:a:{i}", "-f", "f32le", "-"],
+                                                  **medios.flags_subprocess())
+                    audio = np.frombuffer(raw, dtype=np.float32)
+                    self.assertEqual(len(audio), total * 48000)
+                    if keep:
+                        self.assertEqual(np.count_nonzero(audio[:48000]), 0)
+                        self.assertEqual(np.count_nonzero(audio[3 * 48000:5 * 48000]), 0)
+                    self.assertGreater(np.max(abs(audio[positions[1] * 48000:])), .05)
+
     def test_non_chronological_montage_renders_in_sequence_order_with_child(self):
         import subprocess
         import editorial_io

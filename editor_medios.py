@@ -125,6 +125,7 @@ class EditorMedios:
         self._frames = medios.FrameWorker()    # UN worker de frames, último pedido gana
         # ---- reproductor de video real + prefetch (diseño 2026-07-20-reproductor) ----
         self._video_clock = False
+        self._gap_until = None
         self._reverse = None
         self._vses: medios.SesionVideo | None = None   # sesión de STREAMING del play
         self._warmup = None                    # (t, reloj): esperando 1er frame
@@ -889,7 +890,8 @@ class EditorMedios:
     # ---- reproductor de video real: sesión, apagado único y prefetch ----
     # (diseño three-brain-out/2026-07-20-reproductor-optimizacion/, v2 + addendum v3)
     def _playback_activo(self) -> bool:
-        return self._reverse is not None or self._vses is not None or self.repro.playing() or self._warmup is not None
+        return (self._reverse is not None or self._vses is not None or self.repro.playing()
+                or self._warmup is not None or self._gap_until is not None)
 
     def _stop_preview(self, audio=True):
         """Rutina ÚNICA de apagado del preview (r1.13/r2.13): invalida el tick y el
@@ -901,6 +903,7 @@ class EditorMedios:
             self._reverse = None
             self.lbl_t.configure(text=self._texto_reloj())
         self._video_clock = False
+        self._gap_until = None
         self._anim_tok = getattr(self, "_anim_tok", 0) + 1   # mata tick + warm-up
         self._preview_epoch += 1               # invalida callbacks tardíos (r2.3)
         self._warmup = None
@@ -960,6 +963,8 @@ class EditorMedios:
         """Mute/solo DURANTE playback (r2.22): re-arranca SOLO la mezcla desde el
         playhead actual y re-ancla; el stream de video y el tick vivos siguen. Mezcla
         vacía o ffplay caído → sesión entera abajo (nunca un stream sin dueño)."""
+        if self._gap_until is not None:
+            return
         pistas = self._activas()
         src, _ = self._src_of(self.t_play)
         if not pistas and self._vses is not None:
@@ -2154,6 +2159,17 @@ class EditorMedios:
         sesión: _stop_preview lo invalida (sin ciclos duplicados)."""
         if tok != getattr(self, "_anim_tok", None):
             return                             # ciclo viejo (hubo otro play/stop) → morir
+        if self._gap_until is not None:
+            # Black and silence have no media clock. Use sequence time exclusively.
+            t = self._ancla[0] + (time.monotonic() - self._ancla[1]) * self.rate
+            if self.loop and self.loop[1] <= self._gap_until and t >= self.loop[1]:
+                self._play(reiniciar=True, desde=self.loop[0])
+            elif t >= self._gap_until:
+                self._play(reiniciar=True, desde=self._gap_until)
+            else:
+                self._set_playhead(t, frame=False)
+                self.f.after(20, self._anim_tick, tok)
+            return
         # ---- fase warm-up: audio aún no arrancó (r1.4/r2.4) ----
         if self._warmup is not None:
             t0, ini = self._warmup
@@ -2220,8 +2236,11 @@ class EditorMedios:
             piece = self._piece
             if clock_position >= piece["source_fin"] - 0.02:
                 following = self.mapa_tiempo.siguiente(piece)
-                if following is not None:
-                    self._play(reiniciar=True, desde=following["seq_ini"])
+                if self.loop and piece["seq_ini"] < self.loop[1] <= piece["seq_fin"]:
+                    self._play(reiniciar=True, desde=self.loop[0])
+                elif following is not None:
+                    resume = piece["seq_fin"] if self.mapa_tiempo.keep_gaps else following["seq_ini"]
+                    self._play(reiniciar=True, desde=resume)
                 else:
                     self._stop_preview()
                     self.btn_play.configure(text="▶")
@@ -2342,12 +2361,23 @@ class EditorMedios:
         t = self.t_play if desde is None else max(0.0, min(desde, self._dur()))
         src, piece = self._src_of(t)
         if self.mapa_tiempo is not None and src is None:
-            # hueco o fin de la secuencia: arrancar en el tramo siguiente, si lo hay
+            # Hueco inicial o intermedio. La última salida activa cierra el programa.
             following = self.mapa_tiempo.siguiente(t)
             if following is None:
                 self._stop_preview()
                 self.btn_play.configure(text="▶")
                 self.status("fin del montaje: no hay más clips desde aquí")
+                return
+            if self.mapa_tiempo.keep_gaps and following["seq_ini"] > t:
+                self._stop_preview()
+                self._piece = None
+                self._gap_until = following["seq_ini"]
+                self._video_clock = True
+                self._ancla = (t, time.monotonic())
+                self._clear_picture()
+                self._set_playhead(t, frame=False)
+                self.btn_play.configure(text="⏹")
+                self.f.after(20, self._anim_tick, self._anim_tok)
                 return
             t, src, piece = following["seq_ini"], following["source_t"], following
         self._stop_preview()                   # sesión anterior (si reiniciar) + epoch

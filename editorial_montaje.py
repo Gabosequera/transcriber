@@ -8,8 +8,8 @@ al video (un clip lleva todas las pistas de audio de su rango). Reglas:
   · `seq_fin = seq_ini + (source_fin − source_ini)`; en una misma pista los clips no se
     solapan. Entre pistas sí: la de ARRIBA tapa a la de abajo durante su intervalo (video
     y audio).
-  · `flatten(doc)` es la secuencia lineal resultante, sin huecos (el montaje no tiene
-    negro): lo que reproduce el preview y lo que exporta ffmpeg, en ORDEN DE SECUENCIA.
+  · `program(doc)` ordena los tramos visibles y conserva su posición salvo si el
+    editor ha decidido saltar los huecos. `flatten(doc)` siempre compacta.
   · Estados: `proposed` (de la AI), `accepted` (E), `disabled` (X: no se reproduce ni
     exporta, se conserva); `edited: true` cuando el humano lo tocó (la AI no lo pisa).
   · Todas las operaciones son puras: devuelven (documento nuevo, clips tocados).
@@ -143,6 +143,8 @@ def validate_document(document: dict, *, fingerprint: dict | None = None,
     length = finite_time(document.get("duration_source", duration), name="duration_source")
     if duration is not None and abs(length - float(duration)) > 0.5:
         raise ValueError("el montaje fue creado para un medio de otra duración")
+    if document.get("keep_gaps", True) is not True and document.get("keep_gaps") is not False:
+        raise ValueError("La opción de huecos del montaje es inválida.")
     clips = document.get("clips")
     if not isinstance(clips, list):
         raise ValueError("clips debe ser una lista")
@@ -233,7 +235,7 @@ def flatten(document: dict, *, gaps: bool = False) -> list[dict]:
     """Secuencia lineal: en cada instante manda el clip ACTIVO de la pista más alta.
     Devuelve tramos `{seq_ini, seq_fin, source_ini, source_fin, clip_id, track_id}` en
     orden de secuencia. Sin `gaps`, los huecos se eliminan y los `seq_*` se recompactan
-    (es lo que exporta ffmpeg y reproduce el preview); con `gaps=True` los huecos
+    para calcular la duración del contenido. Con `gaps=True` los huecos
     aparecen como `{"gap": True, seq_ini, seq_fin}` y los `seq_*` son los colocados
     (es lo que dibuja y recorre el timeline)."""
     hidden = {t["track_id"] for t in document["tracks"] if t.get("hidden")}
@@ -288,6 +290,12 @@ def flatten(document: dict, *, gaps: bool = False) -> list[dict]:
     return compact
 
 
+def program(document: dict) -> list[dict]:
+    """Visible pieces on the delivery clock shared by video, XML and the child project."""
+    pieces = flatten(document, gaps=document.get("keep_gaps", True))
+    return [p for p in pieces if not p.get("gap")]
+
+
 def total_seconds(document: dict) -> float:
     """Duración del montaje resultante (sin huecos)."""
     return _round(sum(p["source_fin"] - p["source_ini"] for p in flatten(document)))
@@ -324,9 +332,11 @@ def stats(document: dict | None) -> dict:
     for clip in clips:
         for topic in clip.get("topic_ids") or []:
             topics[topic] = topics.get(topic, 0) + 1
+    pieces = program(document) if clips else []
+    content = _round(sum(p["source_fin"] - p["source_ini"] for p in pieces))
     return {"total": len(clips), "by_origin": by_origin, "by_state": by_state,
             "enabled": sum(1 for c in clips if c["state"] != "disabled"),
-            "total_seconds": total_seconds(document) if document else 0.0,
+            "total_seconds": content, "program_seconds": pieces[-1]["seq_fin"] if pieces else 0.0,
             "extent": extent(document) if document else 0.0, "topics": topics,
             "tracks": len((document or {}).get("tracks") or [])}
 
@@ -337,6 +347,7 @@ class SequenceMap:
     → el tramo que sigue (saltando huecos) o None; `from_source(src, tramo)` → seq."""
 
     def __init__(self, document: dict):
+        self.keep_gaps = document.get("keep_gaps", True)
         self.pieces = [p for p in flatten(document, gaps=True) if not p.get("gap")]
         self.starts = [p["seq_ini"] for p in self.pieces]
         self.extent = extent(document)
@@ -1186,7 +1197,7 @@ def _timecode(seconds: float, fps: float) -> str:
 def to_cmx3600(document: dict, fps: float, reel: str = "AX", *, title: str = "MONTAJE") -> str:
     """EDL CMX3600 (un evento por tramo aplanado, V + A, corte seco)."""
     lines = [f"TITLE: {title}", "FCM: NON-DROP FRAME", ""]
-    for index, piece in enumerate(flatten(document), 1):
+    for index, piece in enumerate(program(document), 1):
         src_in, src_out = _timecode(piece["source_ini"], fps), _timecode(piece["source_fin"], fps)
         rec_in, rec_out = _timecode(piece["seq_ini"], fps), _timecode(piece["seq_fin"], fps)
         reel_name = (reel or "AX")[:8].ljust(8)
@@ -1216,8 +1227,8 @@ def to_fcpxml(document: dict, media_path, fps: float, *, name: str = "Montaje") 
     def t(seconds: float) -> str:
         return f"{timeline_exchange.frames(seconds, exact) * exact.denominator}/{exact.numerator}s"
     path = Path(media_path).resolve().as_uri()
-    pieces = flatten(document)
-    total = sum(p["source_fin"] - p["source_ini"] for p in pieces)
+    pieces = program(document)
+    total = pieces[-1]["seq_fin"] if pieces else 0
     lines = ['<?xml version="1.0" encoding="UTF-8"?>', "<!DOCTYPE fcpxml>", '<fcpxml version="1.9">',
              "  <resources>",
              f'    <format id="r1" name="FFVideoFormatRateUndefined" frameDuration="{frame}"/>',

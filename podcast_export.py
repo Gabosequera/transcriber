@@ -93,7 +93,7 @@ def source_matches(master, source, info=None):
                ("size", "hash_muestreado", "inventario_sha256"))
 
 
-def _linked_filter(kept, n_audio, has_video, cameras, clock):
+def _linked_filter(kept, n_audio, has_video, cameras, clock, positions):
     """Cut already synchronized, padded inputs on one cumulative program clock.
 
     Joint AV concat pads short audio to the last video frame at every edit.
@@ -107,12 +107,17 @@ def _linked_filter(kept, n_audio, has_video, cameras, clock):
     fps = timeline_exchange.rate(clock)
     spans = []
     cursor = Fraction()
-    for start, end in kept:
+    if positions is not None and len(positions) != len(kept):
+        raise ValueError("Faltan posiciones de montaje.")
+    for index, (start, end) in enumerate(kept):
         a, b = Fraction(str(start)), Fraction(str(end))
         if b <= a:
             raise ValueError("El intervalo de montaje debe tener duración positiva.")
-        spans.append((a, cursor, cursor + b - a))
-        cursor += b - a
+        placed = cursor if positions is None else Fraction(str(positions[index]))
+        if placed < cursor:
+            raise ValueError("Posiciones de montaje solapadas.")
+        spans.append((a, placed, placed + b - a, cursor))
+        cursor = placed + b - a
     lines = []
     if has_video:
         angles = cameras if cameras is not None else [0] * len(spans)
@@ -123,14 +128,18 @@ def _linked_filter(kept, n_audio, has_video, cameras, clock):
             lines.append(f"[0:v:{index}]fps={fps}:start_time=0,tpad=stop=2:stop_mode=clone,"
                          f"split={len(labels)}" + "".join(labels))
         clips = []
-        for k, (source, a, b) in enumerate(spans):
+        emitted = 0
+        for k, (source, a, b, _) in enumerate(spans):
             frames = round(b * fps) - round(a * fps)
             if not frames:
                 lines.append(f"[v_{k}]nullsink")
                 continue
             start = round(source * fps)
+            gap = round(a * fps) - emitted
+            pad = f",tpad=start={gap}:color=black" if gap else ""
             lines.append(f"[v_{k}]trim=start_frame={start}:end_frame={start + frames},"
-                         f"setpts=PTS-STARTPTS[vc{k}]")
+                         f"setpts=PTS-STARTPTS{pad}[vc{k}]")
+            emitted = round(b * fps)
             clips.append(f"[vc{k}]")
         if not clips:
             raise ValueError("El montaje dura menos de un fotograma.")
@@ -140,17 +149,19 @@ def _linked_filter(kept, n_audio, has_video, cameras, clock):
         tags = [f"a{i}_{k}" for k in range(len(spans))]
         lines.append(f"[0:a:{i}]aresample=48000,apad=pad_len=2,asplit={len(tags)}"
                      + "".join(f"[{tag}]" for tag in tags))
-        for tag, (source, a, b) in zip(tags, spans):
+        for tag, (source, a, b, previous) in zip(tags, spans):
             start = round(source * 48000)
             samples = round(b * 48000) - round(a * 48000)
+            gap = round(a * 48000) - round(previous * 48000)
+            pad = f",adelay={gap}S:all=1" if gap else ""
             lines.append(f"[{tag}]atrim=start_sample={start}:end_sample={start + samples},"
-                         f"asetpts=N/SR/TB[{tag}t]")
+                         f"asetpts=N/SR/TB{pad}[{tag}t]")
         lines.append("".join(f"[{tag}t]" for tag in tags)
                      + f"concat=n={len(tags)}:v=0:a=1,asetpts=N/SR/TB[ac{i}]")
     return ";\n".join(lines) + "\n"
 
 
-def filter_script(kept, n_audio: int, has_video: bool, *, cameras=None, clock=None) -> str:
+def filter_script(kept, n_audio: int, has_video: bool, *, cameras=None, clock=None, positions=None) -> str:
     """Grafo `trim`/`atrim` + `concat` para conservar SOLO `kept` (tiempos RELATIVOS al
     inicio del bloque: el `-ss` de entrada rebasa los timestamps a 0).
 
@@ -161,7 +172,7 @@ def filter_script(kept, n_audio: int, has_video: bool, *, cameras=None, clock=No
     if count < 1:
         raise ValueError("no hay segmentos que conservar")
     if clock is not None:
-        return _linked_filter(kept, n_audio, has_video, cameras, clock)
+        return _linked_filter(kept, n_audio, has_video, cameras, clock, positions)
     streams = []
     if has_video:
         streams.append(("v", "[0:v:0]", "split", "trim", "setpts"))
@@ -447,17 +458,29 @@ def export_montage(master_path, montage, source, output_dir, *, fmt=DEFAULT_FORM
     duration = float(info["duracion"])
     fingerprint = master["media"]["fingerprint"] if master is not None else medios.fingerprint(source, info)
     document = editorial_montaje.validate_document(montage, fingerprint=fingerprint, duration=duration)
-    pieces = editorial_montaje.flatten(document)
+    pieces = editorial_montaje.program(document)
     if not pieces:
         raise ValueError("El montaje no tiene clips activos.")
     output = Path(output_dir).resolve()
     output.mkdir(parents=True, exist_ok=True)
     segments = [(p["source_ini"], p["source_fin"]) for p in pieces]
+    positions = [p["seq_ini"] for p in pieces]
+    content = sum(end - start for start, end in segments)
+    expected = pieces[-1]["seq_fin"]
+    has_gaps = expected > content + 0.000001
     key = {"montage": editorial_montaje.content_digest(document), "format": fmt, "marks": marks}
     if master is None:
         key["manual"] = True
+    if has_gaps:
+        key["positions"] = positions
+    # Normalize a legacy single file through the same synchronized input graph
+    # so every cut uses the same independent sample and frame clocks.
+    if "sequence" not in info:
+        info = media_sequence.compose(source, {
+            "schema": media_sequence.SCHEMA, "tracks": media_sequence.tracks(info), "camera": 0,
+        })
     cameras = None
-    if "sequence" in info and info["video"]:
+    if info["video"]:
         default = info["sequence"]["camera"]
         cameras = [piece.get("camera", default) for piece in pieces]
         key["camera"] = default
@@ -466,13 +489,10 @@ def export_montage(master_path, montage, source, output_dir, *, fmt=DEFAULT_FORM
     if destination.exists():
         raise FileExistsError(f"La exportación ya existe: {destination}")
     cancel = cancel or threading.Event()
-    linked = "sequence" in info
-    origin = 0.0 if linked else info["t0"] - float(_container_start(source))
     has_video = bool(info.get("video"))
     n_audio = len(info["pistas"])
     frame = 1.0 / ((info.get("video") or {}).get("fps") or 25) if has_video else 0.03
     extension = output_container(spec, source, has_video)
-    expected = sum(end - start for start, end in segments)
     if log_cb:
         log_cb(f"Formato de salida: {spec['label']} · montaje de {len(pieces)} tramos, "
                f"{expected / 60:.1f} min")
@@ -481,13 +501,11 @@ def export_montage(master_path, montage, source, output_dir, *, fmt=DEFAULT_FORM
         filename = f"montaje.{extension}"
         target = stage / filename
         script = stage / "montaje.filters.txt"
-        clock = (info.get("frame_rate") or (info.get("video") or {}).get("fps") or 25) if linked else None
-        script.write_text(filter_script(segments, n_audio, has_video, cameras=cameras, clock=clock), encoding="utf-8")
+        clock = info.get("frame_rate") or (info.get("video") or {}).get("fps") or 25
+        script.write_text(filter_script(segments, n_audio, has_video, cameras=cameras, clock=clock,
+                                        positions=positions), encoding="utf-8")
         command = ["ffmpeg", "-hide_banner", "-nostdin", "-n"]
-        if linked:
-            command += media_sequence.export_inputs(info, 0.0, duration, script, cameras=cameras)
-        else:
-            command += ["-ss", f"{origin:.6f}", "-t", f"{duration:.6f}", "-i", str(source)]
+        command += media_sequence.export_inputs(info, 0.0, duration, script, cameras=cameras)
         command += [filter_script_option(), str(script)]
         if has_video:
             command += ["-map", "[vout]"]
@@ -497,7 +515,7 @@ def export_montage(master_path, montage, source, output_dir, *, fmt=DEFAULT_FORM
             command += spec["video"]
         audio_options = spec["audio"] if has_video else FORMATS[DEFAULT_FORMAT]["audio"]
         command += audio_options
-        if linked and audio_options == _AAC:
+        if audio_options == _AAC:
             command += ["-aac_coder", "fast"]
         if extension in ("mp4", "mov", "m4a"):
             command += ["-movflags", "+faststart"]
@@ -505,7 +523,7 @@ def export_montage(master_path, montage, source, output_dir, *, fmt=DEFAULT_FORM
         _encode(command, cancel, lambda fraction: progress_cb(fraction) if progress_cb else None, expected)
         script.unlink(missing_ok=True)
         actual = medios.inspeccionar(target)
-        tolerance = max(0.15, 2 * frame) + (0 if linked else len(pieces) * frame)
+        tolerance = max(0.15, 2 * frame)
         if abs(actual["duracion"] - expected) > tolerance or len(actual["pistas"]) != n_audio:
             raise RuntimeError(f"Duración o pistas incorrectas en {filename}; no se publicó el montaje.")
         if bool(actual.get("video")) != has_video:
@@ -517,7 +535,7 @@ def export_montage(master_path, montage, source, output_dir, *, fmt=DEFAULT_FORM
             child = editorial_projects.publish_child(
                 child_root, master, target, segments, parent_path=Path(master_path).resolve(),
                 final_media=destination / filename, layers=layers, lane_order=lane_order,
-                chronological=False)
+                chronological=False, positions=positions)
         atomic_write_json(stage / "accepted-montage.json", document)
         # El render ya se validó. Un formato de intercambio incompatible no debe descartarlo.
         fps = (info.get("video") or {}).get("fps") or 25.0
@@ -535,7 +553,8 @@ def export_montage(master_path, montage, source, output_dir, *, fmt=DEFAULT_FORM
                     log_cb(message)
         atomic_write_json(stage / "exports.json", {
             "schema": "editorial-montage-export/1", "format": fmt, "warnings": warnings,
-            "files": [{"file": filename, "kept_seconds": round(expected, 3),
+            "files": [{"file": filename, "kept_seconds": round(content, 3),
+                       "gap_seconds": round(expected - content, 3),
                        "pieces": [[p["seq_ini"], p["seq_fin"], p["source_ini"], p["source_fin"], p["clip_id"]]
                                   for p in pieces],
                        "project_master": child.relative_to(stage).as_posix() if child else None,
