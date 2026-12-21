@@ -24,12 +24,22 @@ def scroll_action(dx, dy, state, *, aqua, precise, overflow, horizontal=False):
     dominant = dx if abs(dx) > abs(dy) else dy
     if not dominant:
         return None, 0
+    if option and state & keymap.STATE_SHIFT and not command:
+        return "frames", -dominant / 8 if precise else -dominant
     if option or state & keymap.STATE_CONTROL:
         # A detent changes the scale by 30%. Smooth trackpad events retain their magnitude.
         steps = dominant / 44 if precise else dominant
         if command and option:
             steps *= 0.4
         return "zoom", 1.3 ** max(-3, min(3, steps))
+    if (
+        horizontal
+        and not precise
+        and overflow
+        and state & keymap.STATE_SHIFT
+        and not command
+    ):
+        return "tracks", -dy * 36
     if (
         command
         or state & keymap.STATE_SHIFT
@@ -112,7 +122,7 @@ def install_pinch(top):
     def gesture(event):
         try:
             window = event.window()
-            if not window or not window.isKeyWindow():
+            if not window or not window.isVisible() or top.grab_current():
                 return event
             point = window.convertPointToScreen_(event.locationInWindow())
             x, y = (
@@ -150,29 +160,139 @@ class TimelineNavigation:
         container._timeline_nav = self
         self.viewport = getattr(editor, "timeline_view", None)
         self.pending = None
+        self.scrub_remainder = 0
+        self.browsing = False
+        self.full_hint = False
         self.drag = None
         self.hand = False
         self.previous = {}
+        self.help_window = None
         self.bar = None
         install_bindings(container.winfo_toplevel(), editor.aqua)
         if self.viewport is not None:
             hint = (
-                "⌥ zoom    ⌘ tiempo    H mano"
+                "⌥ Zoom    ⌘ Tiempo    Gestos  ?"
                 if editor.aqua
-                else "Alt zoom    Mayús tiempo    H mano"
+                else "Alt Zoom    Mayús Tiempo    Gestos  ?"
             )
-            tk.Label(
+            self.help_link = tk.Label(
                 container,
                 text=hint,
                 bg="#171c22",
                 fg="#a9bbcc",
                 font=("TkDefaultFont", 10),
+                cursor="hand2",
                 anchor="w",
                 padx=10,
-            ).grid(row=1, column=0, sticky="nsew")
+            )
+            self.help_link.grid(row=1, column=0, sticky="nsew")
+            self.help_link.bind("<Button-1>", self.show_help)
             self.bar = ZoomBar(container, self)
 
+    def show_help(self, event=None):
+        if self.help_window and self.help_window.winfo_exists():
+            self.help_window.lift()
+            self.help_window.focus_set()
+            return "break"
+        import toolbar_ui
+
+        ed = self.editor
+        top = ed.tl.winfo_toplevel()
+        win = self.help_window = tk.Toplevel(top, bg="#151b22")
+        win.title("Controles del timeline")
+        win.transient(top)
+        win.resizable(False, False)
+        win.columnconfigure(1, weight=1)
+        option, pan = ("⌥", "⌘ o ⇧") if ed.aqua else ("Alt", "Mayús")
+
+        def shortcut(*actions):
+            return "  /  ".join(
+                keymap.pretty_chord(chords[0])
+                if (chords := keymap.current().chords(action))
+                else "Sin atajo"
+                for action in actions
+            )
+
+        rows = [
+            ("RATÓN Y TRACKPAD", ""),
+            ("Dos dedos  ↔  /  ↕", "Recorrer el tiempo o las pistas"),
+            (f"{pan} + rueda", "Recorrer el tiempo al ampliar"),
+            (f"{option} + rueda", "Ampliar o reducir bajo el puntero"),
+            (f"{option} ⇧ + rueda", "Mover el cabezal por fotogramas"),
+            ("Botón central + arrastre", "Mover la vista en ambos ejes"),
+            ("Barra inferior", "Arrastrar el centro o ajustar los extremos"),
+            ("TECLADO", ""),
+            (shortcut("tools.hand", "tools.select"), "Mano / Selección"),
+            (
+                shortcut("view.toggle_fit", "view.zoom_sel"),
+                "Vista completa o anterior / Ver selección",
+            ),
+            (
+                shortcut("view.page_prev", "view.page_next"),
+                "Pantalla anterior / siguiente",
+            ),
+            (shortcut("view.audio_up", "view.audio_down"), "Cambiar altura del audio"),
+            (shortcut("view.video_up", "view.video_down"), "Cambiar altura del video"),
+            (shortcut("nav.frame_prev", "nav.frame_next"), "Mover el cabezal"),
+            (shortcut("edit.nudge_prev", "edit.nudge_next"), "Mover la selección"),
+            (
+                shortcut("montage.slip_left", "montage.slip_right"),
+                "Deslizar el contenido del clip en Montaje",
+            ),
+            ("", "Añade Mayús a las flechas para mover 5 fotogramas."),
+        ]
+        if ed.aqua:
+            rows[3:3] = [
+                ("Pellizco", "Ampliar o reducir bajo el puntero"),
+                ("⌥⌘ + rueda", "Ajustar el zoom con precisión"),
+            ]
+        for row, (keys, label) in enumerate(rows):
+            for col, value in enumerate((keys, label)):
+                tk.Label(
+                    win,
+                    text=value,
+                    anchor="w",
+                    bg="#151b22",
+                    fg="#76d9ad" if not label else "#f1f6fc" if not col else "#c5d3e1",
+                    font=(
+                        "TkDefaultFont",
+                        11 if not label else 12,
+                        "normal" if col else "bold",
+                    ),
+                ).grid(
+                    row=row,
+                    column=col,
+                    padx=(18, 12),
+                    pady=(10 if not label else 2, 2),
+                    sticky="w",
+                )
+        tk.Label(
+            win,
+            text="Puedes cambiar las teclas en Ajustes → Atajos del editor.",
+            bg="#151b22",
+            fg="#96adbe",
+            font=("TkDefaultFont", 11),
+        ).grid(row=len(rows), columnspan=2, sticky="w", padx=18, pady=12)
+
+        def close(event=None):
+            toolbar_ui.close_editor_dialog(win, ed.tl)
+            return "break"
+
+        win.bind("<Escape>", close)
+        win.protocol("WM_DELETE_WINDOW", close)
+        win.focus_set()
+        return "break"
+
+    def manual_view(self):
+        ed = self.editor
+        self.full_hint = False
+        start, span = ed.view
+        self.browsing = (
+            ed._playback_activo() and not start <= ed.t_play < start + 0.92 * span
+        )
+
     def redraw(self):
+        self.manual_view()
         # Change the view immediately, but blit the waveforms only once per display interval.
         if self.pending is None:
             self.pending = self.editor.tl.after(12, self._paint)
@@ -202,13 +322,30 @@ class TimelineNavigation:
             aqua=ed.aqua,
             precise=precise,
             overflow=overflow,
-            horizontal=hardware.load()["horizontal_wheel"],
+            horizontal=hardware.load().get("horizontal_wheel", False),
         )
+        if kind == "frames" and ed.info:
+            self.scrub_remainder += value
+            frames = math.trunc(self.scrub_remainder)
+            if frames:
+                self.scrub_remainder -= frames
+                ed._paso_fotograma(frames)
+            return
+        self.scrub_remainder = 0
         if kind == "tracks":
             self.viewport.yview_scroll(round(value), "units")
         elif kind == "zoom":
             self.zoom_at(screen_x, value)
         elif kind == "time" and ed._tl_geo():
+            if ed.view[1] >= ed._dur():
+                if not self.full_hint:
+                    self.full_hint = True
+                    modifier = "⌥" if ed.aqua else "Alt"
+                    ed.status(
+                        f"Ya ves toda la secuencia. Amplía con {modifier} + rueda para recorrerla "
+                        f"o mueve el cabezal con {modifier} + Mayús + rueda."
+                    )
+                return
             ed._pan(value * ed.view[1] / ed._tl_geo()[1], defer=True)
 
     def toggle_fit(self):
@@ -222,6 +359,7 @@ class TimelineNavigation:
         elif key in self.previous:
             ed.view = self.previous.pop(key)
             ed._clamp_view()
+            self.manual_view()
             ed._dibujar_timeline()
         else:
             ed._zoom(4)

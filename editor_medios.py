@@ -421,6 +421,8 @@ class EditorMedios:
 
     def cargar(self, path, *, prepared=None):
         self.nav.previous.clear()
+        self.nav.browsing = self.nav.full_hint = False
+        self.nav.scrub_remainder = 0
         self.nav.drag = None
         self._gen += 1                 # token: descarta callbacks del video anterior
         gen = self._gen
@@ -590,7 +592,9 @@ class EditorMedios:
         self.lbl_t.configure(text=self._texto_reloj())
         if self.on_playhead:
             self.on_playhead(self.t_play)
-        if self._asegurar_visible(self.t_play):
+        if frame:
+            self.nav.browsing = False
+        if (frame or (self._seguir and not self.nav.browsing)) and self._asegurar_visible(self.t_play):
             self._dibujar_timeline()
         else:
             self._mover_linea_playhead()
@@ -1083,7 +1087,14 @@ class EditorMedios:
             return
         self.view = [c - (c - t0) * (nuevo / span), nuevo]
         self._clamp_view()
-        self.nav.redraw() if defer else self._dibujar_timeline()
+        self._refresh_view(defer)
+
+    def _refresh_view(self, defer):
+        if defer:
+            self.nav.redraw()
+        else:
+            self.nav.manual_view()
+            self._dibujar_timeline()
 
     def _pan(self, dt, *, defer=False):
         if not self.info:
@@ -1092,10 +1103,11 @@ class EditorMedios:
         self.view[0] += dt
         self._clamp_view()
         if before != self.view[0]:
-            self.nav.redraw() if defer else self._dibujar_timeline()
+            self._refresh_view(defer)
 
     def _fit(self):
         if self.info:
+            self.nav.browsing = False
             self.view = [0.0, max(self._dur(), SPAN_MIN)]
             self._dibujar_timeline()
 
@@ -1113,6 +1125,7 @@ class EditorMedios:
         """Centra el playhead en el viewport (acción C) sin cambiar el zoom."""
         if not self.info:
             return
+        self.nav.browsing = False
         self.view[0] = self.t_play - self.view[1] / 2
         self._clamp_view()
         self._dibujar_timeline()
@@ -1120,6 +1133,7 @@ class EditorMedios:
     def _toggle_seguir(self):
         """Seguir al playhead (F): alterna el auto-scroll por saltos de página durante
         la reproducción; la navegación manual siempre mantiene el playhead a la vista."""
+        self.nav.browsing = False
         self._seguir = not self._seguir
         self.status("Seguir al playhead: " + ("sí" if self._seguir else "no"))
 
@@ -2285,7 +2299,7 @@ class EditorMedios:
         self.lbl_t.configure(text=self._texto_reloj())
         if self.on_playhead:
             self.on_playhead(self.t_play)
-        if self._seguir and self._asegurar_visible(self.t_play):
+        if self._seguir and not self.nav.browsing and self._asegurar_visible(self.t_play):
             self._dibujar_timeline()           # salto de página del viewport
         else:
             self._mover_linea_playhead()
@@ -2362,6 +2376,8 @@ class EditorMedios:
         el primer frame o al tope). `reiniciar` = seek durante playback (re-arma la
         sesión desde `desde`); el mute/solo NO pasa por acá (usa _restart_audio).
         `rate` fija la velocidad de la sesión (si no, sigue `self.rate`)."""
+        if not reiniciar:
+            self.nav.browsing = False
         if rate is not None:
             self.rate = min(SPEEDS, key=lambda s: abs(s - float(rate)))
         if self._playback_activo() and not reiniciar:

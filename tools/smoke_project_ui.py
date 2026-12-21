@@ -81,9 +81,6 @@ def pinch(ed):
 
     ns = AppKit.NSApplication.sharedApplication()
     window = next(w for w in ns.windows() if w.isVisible() and w.title() == ed.tl.winfo_toplevel().title())
-    window.makeKeyWindow()
-    ed.tl.update()
-    assert window.isKeyWindow(), window
     screen = AppKit.NSScreen.screens()[0].frame().size.height
     x = ed.tl.winfo_width() // 2
     location = window.convertPointFromScreen_(
@@ -127,6 +124,16 @@ def navigation(app, ed):
         app.update()
         pinch(ed)
     tl = ed.tl
+    if ed.mapa_tiempo is None:
+        ed.nav.help_link.event_generate("<Button-1>", x=12, y=9)
+        app.update()
+        help_window = ed.nav.help_window
+        assert help_window.winfo_viewable() and help_window.winfo_reqheight() < 700
+        help_window.focus_force()
+        app.update()
+        help_window.event_generate("<KeyPress>", keysym="Escape")
+        app.update()
+        assert not help_window.winfo_exists()
     x = tl.winfo_width() // 3
     total = ed._dur()
     current = ed.t_play
@@ -137,6 +144,11 @@ def navigation(app, ed):
     def wheel(delta, state, widget=tl):
         widget.event_generate("<MouseWheel>", x=x, y=5, delta=delta, state=state)
 
+    step = 1001 / 30000
+    wheel(-120, option | 1)
+    assert abs(ed.t_play - current - step) < 1e-6
+    wheel(120, option | 1)
+    assert abs(ed.t_play - current) < 1e-6
     wheel(120, option)
     assert abs(ed.view[1] - total / 1.3) < 1e-6, ed.view
     assert abs(ed._x2t(x, geo) - anchor) < 1e-6
@@ -189,7 +201,7 @@ def navigation(app, ed):
     tl.event_generate("<ButtonRelease-1>", x=x - 25, y=5)
     assert ed.view[0] > before and ed.nav.drag is None
     assert ed.ejecutar("tools.select") and not ed.nav.hand
-    assert ed.t_play == current
+    assert abs(ed.t_play - current) < 1e-6
     ed._fit()
     tl.focus_force()
     app.update()
@@ -203,7 +215,7 @@ def navigation(app, ed):
     key("Next")
     assert ed.view[0] > start
     key("Prior")
-    assert ed.view[0] == 0 and ed.t_play == current
+    assert ed.view[0] == 0 and abs(ed.t_play - current) < 1e-6
     key("backslash")
     assert ed.view == [0., total]
     if ed.aqua:
@@ -404,7 +416,12 @@ def session(root, paths, phase):
             ed._play(desde=13.5)
             ready(lambda: ed.t_play > 13.6)
             assert ed._gap_until == 14 and ed._frame_pil is None
+            ed._pan(20)
+            browsed = ed.view.copy()
+            assert ed.nav.browsing and browsed[0] > 14
             ready(lambda: ed.t_play > 14 and ed._frame_pil is not None)
+            assert ed.view == browsed
+            assert ed.ejecutar("view.center") and not ed.nav.browsing
             assert ed._frame_pil.getpixel((4, 4))[2] > 200
             ed._stop_preview()
             w.keep_gaps.toggle()

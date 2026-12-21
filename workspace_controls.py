@@ -154,6 +154,7 @@ def install_menus(app, w):
         ("Fuente", lambda: w.set_mode("source")),
         ("Montaje", lambda: w.set_mode("montage")),
         ("Buscar en la transcripción…", w._show_conversation),
+        ("Gestos y atajos del timeline…", w.editor.nav.show_help),
         ("Ajustar timeline", w.editor._fit),
         ("Acercar", lambda: w.editor._zoom(1.5)),
         ("Alejar", lambda: w.editor._zoom(1 / 1.5)),

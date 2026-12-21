@@ -34,6 +34,13 @@ class ScrollTests(unittest.TestCase):
         )
         self.assertEqual(self.scroll(0, 1, horizontal=True), ("tracks", -1))
 
+    def test_scrub_and_access_to_tracks_in_horizontal_mode(self):
+        self.assertEqual(self.scroll(0, -1, 17, precise=False), ("frames", 1))
+        self.assertEqual(self.scroll(24, 1, 17), ("frames", -3))
+        self.assertEqual(
+            self.scroll(0, -1, 1, precise=False, horizontal=True), ("tracks", 36)
+        )
+
     def test_zoom_is_reversible_and_fine_mode_is_slower(self):
         for state in (4, 16, 24):
             kind, factor = self.scroll(0, 42, state)
