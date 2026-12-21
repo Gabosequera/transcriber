@@ -192,16 +192,15 @@ class Projects:
                 project.reserve(self.current)
             if version and Path(path) not in project.versions():
                 raise ValueError("Elige una versión de este proyecto.")
-            try:
-                data = project.load(path if version else None)
-            except (ValueError, OSError):
-                if version:
-                    raise
-                data = project.load_recovery()
-                if not messagebox.askyesno(
+            if version:
+                data = project.load(path)
+            else:
+                data, warning = project.open_state(path)
+                if warning and not messagebox.askyesno(
                     "Recuperar proyecto",
-                    "No se pudo leer el proyecto. ¿Recuperar la última versión válida?",
+                    f"{warning} ¿Abrir la última copia legible?",
                 ):
+                    project.release()
                     return
             self.open_data(project, data)
         except (ValueError, OSError) as error:

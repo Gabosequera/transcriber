@@ -104,6 +104,47 @@ os._exit(0)
         self.assertEqual(read_json(restored / cut), {"cuts": [1]})
         self.assertEqual(read_json(folder / cut), {"cuts": [2]})
 
+    @unittest.skipUnless(shutil.which("ffprobe"), "ffprobe")
+    def test_latest_edit_backup_survives_lost_and_corrupt_sidecars(self):
+        audio = self.root / "Voz.wav"
+        with wave.open(str(audio), "wb") as f:
+            f.setparams((1, 2, 8000, 0, "NONE", ""))
+            f.writeframes(bytes(16000))
+        folder = self.project.new_folder()
+        doc = {"schema": seq.SCHEMA, "tracks": seq.collect([audio]), "camera": 0}
+        info = seq.compose(folder / "Secuencia.tseq", doc)
+        state = ps.snapshot(folder.name, info["sequence"], info["sequence_fp"])
+        marks = "Secuencia.marcas.json"
+        clips = "editorial/views/montaje.json"
+        atomic_write_json(folder / marks, {"marks": [1]})
+        atomic_write_json(folder / clips, {"clips": [2]})
+        self.project.save(state)
+        (folder / marks).unlink()
+        fresh = ps.Project(self.project.root)
+        _, warning = fresh.open_state(fresh.file)
+        self.assertIn("Faltan", warning)
+        _, warning = fresh.open_state(fresh.recovery)
+        self.assertIn("Elegiste", warning)
+        (folder / clips).write_text("{")
+        recovered, warning = fresh.open_state(fresh.file)
+        self.assertIn("No se pudo", warning)
+        with self.assertRaises(ValueError):
+            self.project.save(state)
+        restored = Path(fresh.prepare(recovered)["path"]).parent
+        self.assertNotEqual(restored, folder)
+        self.assertEqual(read_json(restored / marks), {"marks": [1]})
+        self.assertEqual(read_json(restored / clips), {"clips": [2]})
+        self.assertEqual((folder / clips).read_text(), "{")
+        self.assertFalse((folder / marks).exists())
+
+    def test_rotation_only_removes_generated_revisions(self):
+        foreign = self.project.history / "revision-manual.json"
+        foreign.write_text("respaldo personal")
+        self.assertNotIn(foreign, self.project.versions())
+        for i in range(ps.HISTORY + 1):
+            self.project.save(ps.snapshot(editor={"position": i}))
+        self.assertEqual(foreign.read_text(), "respaldo personal")
+
     def test_autosaving_playback_does_not_consume_edit_history(self):
         saved = ps.snapshot(editor={"empty": ["audio"]})
         self.project.save(saved)

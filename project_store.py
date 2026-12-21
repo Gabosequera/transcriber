@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import json
 import math
 import os
 import re
@@ -89,6 +90,16 @@ def _validate_view(ui):
         raise ValueError("Rango de repetición inválido.")
 
 
+def _check_edit(name, text):
+    try:
+        document = json.loads(text)
+    except ValueError as error:
+        raise ValueError(f"Edición dañada en {name}.") from error
+    if isinstance(document, (dict, list)):
+        return
+    raise ValueError(f"Edición inválida en {name}.")
+
+
 def validate(data):
     if not isinstance(data, dict) or data.get("schema") != SCHEMA:
         raise ValueError("Formato de proyecto desconocido.")
@@ -160,6 +171,8 @@ def validate(data):
             for key, value in edits.items()
         ):
             raise ValueError("Archivos de recuperación inválidos.")
+        for name, text in edits.items():
+            _check_edit(name, text)
     return data
 
 
@@ -235,6 +248,28 @@ class Project:
                 continue
         raise ValueError("No se encontró una copia válida del proyecto.")
 
+    def open_state(self, path):
+        """Return the requested session and a reason to confirm recovery, if any."""
+        explicit = Path(path).resolve() == self.recovery
+        try:
+            current = self.load()
+        except (ValueError, OSError):
+            return self.load_recovery(), "No se pudo leer el proyecto o una de sus ediciones."
+        if explicit:
+            return self.load_recovery(), "Elegiste la copia de recuperación."
+        if current["active"] and self.recovery.is_file():
+            try:
+                backup = self.load(self.recovery)
+            except (OSError, ValueError):
+                # A damaged fallback must not prevent a valid project opening.
+                return current, None
+            if (
+                backup["active"] == current["active"]
+                and backup.get("edits", {}).keys() - self._edits.keys()
+            ):
+                return backup, "Faltan archivos de edición presentes en la última copia."
+        return current, None
+
     def _read_edits(self, data):
         # Cache unmodified text, including large clip lists. Exclude models,
         # machine transcripts and renders from the rolling edit history.
@@ -244,11 +279,12 @@ class Project:
             for path in _edit_paths(folder):
                 stat = path.stat()
                 key = (path, stat.st_ino, stat.st_size, stat.st_mtime_ns)
-                cache[key] = (
-                    self._cache[key]
-                    if key in self._cache
-                    else path.read_text(encoding="utf-8-sig")
-                )
+                if key in self._cache:
+                    cache[key] = self._cache[key]
+                else:
+                    text = path.read_text(encoding="utf-8-sig")
+                    _check_edit(path.name, text)
+                    cache[key] = text
                 edits[path.relative_to(folder).as_posix()] = cache[key]
         self._cache = cache
         return edits
@@ -284,7 +320,12 @@ class Project:
         self.save(snapshot())
 
     def versions(self):
-        return sorted(self.history.glob("revision-*.json"), reverse=True)
+        return sorted(
+            (p for p in self.history.glob("revision-*.json")
+             if re.fullmatch(r"revision-[0-9]{19}\.json", p.name)
+             and not p.is_symlink() and p.is_file()),
+            reverse=True,
+        )
 
     def load(self, revision=None):
         data = validate(read_json(revision or self.file))
@@ -326,9 +367,9 @@ class Project:
                 atomic_write_json(
                     self.history / f"revision-{time.time_ns()}.json", revision
                 )
-        # Keep the last session independently readable even right after the first import.
-        # Only consult it on explicit recovery if the primary manifest cannot be read.
-        atomic_write_json(self.recovery, data)
+        # A copy of the manifest alone cannot recover a lost montage or marks.
+        # Never write a damaged sidecar over the last readable backup.
+        atomic_write_json(self.recovery, dict(data, edits=edits) if edits else data)
         atomic_write_json(self.file, data)
         self.last = copy.deepcopy(data)
         self._edits = edits

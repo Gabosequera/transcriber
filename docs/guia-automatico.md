@@ -28,9 +28,12 @@ local y no coordina la edición simultánea de copias en la nube.
 
 **Archivo → Recuperar versión** ofrece hasta doce estados anteriores en `Autosave/`.
 La reproducción, la navegación y el zoom se guardan sin gastar versiones automáticas.
-La copia adicional `Autosave/Actual.transcriptor` permite recuperar la última sesión
-si el manifiesto está dañado o se perdió. Abre esa copia con ⌘O. El editor intenta
-leer primero el manifiesto principal y, si falla, ofrece restaurar una copia legible.
+La copia adicional `Autosave/Actual.transcriptor` guarda también el texto de las
+marcas, capas, recortes y montaje. Al abrir el proyecto, si falta un archivo de
+edición de esa copia o el JSON está dañado, el editor ofrece recuperarlo.
+También puedes elegir directamente esa copia con ⌘O y confirmar la restauración.
+Las copias anteriores a esta mejora solo contienen el manifiesto. Conserva la
+carpeta completa para mantener las transcripciones y los chats.
 Al elegir una versión histórica, se abre otra secuencia y se conserva la sesión anterior.
 Incluye marcas, capas, recortes y montaje. Conserva el chat y la transcripción
 disponibles en esa sesión. El historial de deshacer es local a la sesión abierta.

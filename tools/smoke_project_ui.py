@@ -1,4 +1,4 @@
-"""Ejercicio multipista de Tk y FFmpeg con dos lanzamientos independientes, sin modelos."""
+"""Ejercicio multipista de Tk y FFmpeg con tres lanzamientos independientes, sin modelos."""
 
 from __future__ import annotations
 
@@ -74,7 +74,7 @@ def sources(root):
     return paths
 
 
-def session(root, paths, reopen):
+def session(root, paths, phase):
     app_paths.STATE_DIR = root / "state"
     hardware._CONFIG = root / "config.json"
     from app import App
@@ -105,7 +105,7 @@ def session(root, paths, reopen):
         raise AssertionError(w.log.get("end-12l", "end"))
 
     try:
-        if not reopen:
+        if phase == "new":
             assert w.projects.new(project)
             w.sources.add(paths)
             ready(lambda: len(ed._envs) == 6)
@@ -139,14 +139,27 @@ def session(root, paths, reopen):
             ed._set_playhead(13)
             assert w.projects.save()
         else:
-            w.projects.open(project / project_store.NAME)
+            if phase == "recover":
+                active = project_store.Project(project).load()["active"]
+                original = project / "Sequences" / active
+                (original / "Secuencia.marcas.json").unlink()
+                damaged = original / "editorial/views/montaje.json"
+                damaged.write_text("{")
+                with patch("project_ui.messagebox.askyesno", return_value=True) as confirm:
+                    w.projects.open(project / project_store.NAME)
+                    confirm.assert_called_once()
+            else:
+                w.projects.open(project / project_store.NAME)
             ready(lambda: w.info is not None and len(ed._envs) == 6)
+            if phase == "recover":
+                assert Path(w.info["path"]).parent != original and damaged.read_text() == "{"
+                assert w.projects.save()
             assert (
                 w.montage.mode == "montage" and ed.t_play == 13 and ed.view == [5, 15]
             )
             assert len(ed.reg.marcas) == 1 and w.montage.doc["clips"][1]["camera"] == 1
             for suffix in (".xml", ".fcpxml"):
-                target = project / "Exports/XML" / ("Entrega" + suffix)
+                target = project / "Exports/XML" / (phase + suffix)
                 with patch(
                     "project_ui.filedialog.asksaveasfilename", return_value=str(target)
                 ):
@@ -183,9 +196,9 @@ def main():
             return [hashlib.sha256(path.read_bytes()).digest() for path in paths]
 
         before = digest()
-        for reopen in (False, True):
+        for phase in ("new", "reopen", "recover"):
             child = multiprocessing.get_context("spawn").Process(
-                target=session, args=(root, paths, reopen)
+                target=session, args=(root, paths, phase)
             )
             child.start()
             child.join(120)
@@ -195,7 +208,7 @@ def main():
                 raise TimeoutError("La ventana de prueba no terminó a tiempo.")
             assert child.exitcode == 0 and digest() == before
     print(
-        "PROYECTO OK · dos cámaras, cuatro micros, sincronía, montaje, reapertura, XML y FCPXML"
+        "PROYECTO OK · dos cámaras, cuatro micros, sincronía, montaje, reapertura, recuperación, XML y FCPXML"
     )
 
 
