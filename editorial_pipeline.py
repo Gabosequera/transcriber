@@ -264,6 +264,28 @@ class _StepStore:
                 return manifest
         return None
 
+    def finish_whisper(self, identifier, aligned):
+        """Retira solo el checkpoint propio después de publicar o verificar ambos JSON finales."""
+        step = f"whisper_{identifier}"
+        checkpoint = self.manifest(step)
+        if not checkpoint or checkpoint.get("published_by"):
+            return
+        files = [f"tracks/{identifier}/{kind}.whisper.json" for kind in ("words", "utterances")]
+        recorded = checkpoint.get("outputs", {})
+        if set(recorded) != set(files):
+            return
+        for name in files:
+            path = self.root / name
+            if path.exists() and (path.is_symlink() or hash_file(path) != recorded[name]["sha256"]):
+                _emit(self.event_cb, "log", message=f"Se conserva el archivo modificado {name}.")
+                return
+        for name in files:
+            (self.root / name).unlink(missing_ok=True)
+        atomic_write_json(self._manifest_path(step), {
+            **checkpoint, "published_by": aligned["step"], "outputs": aligned["outputs"],
+            "result_digest": aligned["result_digest"],
+        })
+
     def skip(self, step_id: str, label: str) -> None:
         _emit(self.event_cb, "step", step=step_id, label=label, status="skipped")
 
@@ -569,21 +591,23 @@ def _run(spec: dict, *, event_cb=None, cancel: threading.Event | None = None) ->
                 progress(1.0)
                 return {"aligned": aligned, "n_words": len(words), "n_segments": len(segments)}
 
-            if store.peek(align_step["step_id"], params=align_step["params"],
-                          dependencies=align_step["dependencies"], outputs=align_step["outputs"],
-                          legacy_ids=align_step["legacy_ids"]) is None:
+            ready = store.peek(**align_step)
+            # Si se procesó sin MMS, la pareja final ya contiene los tiempos de Whisper.
+            if not ready and steps_enabled["align"] and store.peek(
+                    **{**align_step, "params": {**whisper_params, "align": False}}):
+                paths["whisper_words"] = paths["aligned_words"]
+                paths["whisper_utterances"] = paths["utterances"]
+            elif not ready:
                 store.run(f"whisper_{identifier}", f"Whisper · {identifier}", params=whisper_params,
                           dependencies=audio_dependencies,
                           outputs=[raw_words_rel, raw_utterances_rel], action=whisper_action,
                           validate=_validate_json)
-            else:
+            if ready or paths["whisper_words"] == paths["aligned_words"]:
                 _emit(event_cb, "step", step=f"whisper_{identifier}", label=f"Whisper · {identifier}",
                       status="reused")
             completed()
-            store.run(align_step["step_id"], align_label, params=align_step["params"],
-                      dependencies=align_step["dependencies"], outputs=align_step["outputs"],
-                      action=align_action, validate=_validate_json,
-                      legacy_ids=align_step["legacy_ids"])
+            aligned = store.run(**align_step, label=align_label, action=align_action, validate=_validate_json)
+            store.finish_whisper(identifier, aligned)
             completed()
 
         import align

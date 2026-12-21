@@ -509,8 +509,8 @@ decide la asociación; ante versiones distintas del master, el usuario elige.
     tracks/
       A/
         audio.flac
-        words.whisper.json        # checkpoint de Whisper (paso whisper_A)
-        utterances.whisper.json
+        words.whisper.json        # temporal hasta completar align_A
+        utterances.whisper.json   # temporal hasta completar align_A
         words.aligned.json        # tras MMS (paso align_A; copia si MMS está desmarcado)
         utterances.json
         words.json                # enriquecido con intensidad/arousal (paso prosody_A)

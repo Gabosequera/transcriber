@@ -352,6 +352,12 @@ class PipelineIntegrationTests(unittest.TestCase):
                         "chunking": {"mode": "codex"}}
                 # El flujo predeterminado publica metadata sin llamar a una AI.
                 external_spec = {**spec, "chunking": {"mode": "external"}}
+                with mock.patch("core.align_transcription", side_effect=RuntimeError("MMS interrumpido")), \
+                        self.assertRaisesRegex(RuntimeError, "MMS interrumpido"):
+                    editorial_pipeline.run(external_spec)
+                pending = project / "editorial/tracks/A"
+                self.assertTrue((pending / "words.whisper.json").exists())
+                self.assertTrue((pending / "utterances.whisper.json").exists())
                 metadata_only = editorial_pipeline.run(external_spec)
                 self.assertEqual(calls.chunker, 0)
                 self.assertEqual(editorial_io.read_json(metadata_only["master"])["chunks"], [])
@@ -380,10 +386,10 @@ class PipelineIntegrationTests(unittest.TestCase):
             self.assertEqual(calls.extract, 1)
             self.assertEqual(calls.transcribe, 1)
             self.assertEqual(calls.chunker, 1)
-            # Whisper corre UNA sola vez en todas las corridas: queda publicado como paso propio
-            # (words.whisper.json) y la alineación/señales se reutilizan al reanudar.
-            self.assertEqual(calls.transcribe, 1)
-            self.assertTrue((master_path.parent / "tracks/A/words.whisper.json").is_file())
+            self.assertFalse((pending / "words.whisper.json").exists())
+            self.assertFalse((pending / "utterances.whisper.json").exists())
+            self.assertTrue((pending / "words.aligned.json").is_file())
+            self.assertTrue((pending / "utterances.json").is_file())
 
     def test_optional_steps_can_be_skipped_and_legacy_transcription_is_adopted(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -450,6 +456,11 @@ class PipelineIntegrationTests(unittest.TestCase):
                 editorial_pipeline.run(spec, event_cb=events.append)
                 self.assertEqual(calls.transcribe, 0)
                 self.assertTrue((manifests / "align_A.json").is_file())
+                spec["steps"]["align"] = True
+                with mock.patch("core.align_transcription", return_value=True) as align:
+                    editorial_pipeline.run(spec)
+                align.assert_called_once()
+                self.assertEqual(calls.transcribe, 0)
 
 
 class CounterCalls:

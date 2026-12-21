@@ -854,7 +854,10 @@ app instalada (`run.bat`) y con `tests/` (41 OK):
 - **Reanudar repetía Whisper**: el paso `transcribe_X` (Whisper+MMS) era atómico; si MMS
   fallaba se descartaba todo. Ahora `whisper_X` publica `tracks/X/words.whisper.json` +
   `utterances.whisper.json` en cuanto termina y `align_X` (MMS o copia si está desmarcado)
-  produce `words.aligned.json` + `utterances.json`. `core.align_transcription()` alinea
+  produce `words.aligned.json` + `utterances.json`. Tras validar los archivos finales,
+  `finish_whisper` retira los dos temporales si coinciden con el manifest. Si se activa
+  MMS después de una pasada sin alineación, se reutiliza la pareja final anterior.
+  `core.align_transcription()` alinea
   in place (recién transcrito o cargado de JSON). Los manifests viejos `transcribe_X` se
   adoptan como `align_X` (`_StepStore.peek(legacy_ids=…)`, misma clave) sin repetir nada.
 - **Aviso al reanudar** (`automatico_ui.ResumeDialog`): si la carpeta tiene manifests
