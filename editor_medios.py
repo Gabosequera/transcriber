@@ -54,7 +54,7 @@ LANE_H = 46                                    # altura de cada carril de pista
 
 # ---- marcas / viewport (diseño consensuado: three-brain-out/2026-07-16-timeline-marcas) --
 COL_MARCA = {None: "#e8b34b", "incluir": "#4ade80", "excluir": "#ff5252"}
-SPAN_MIN = 2.0                                 # s — zoom máximo (viewport mínimo)
+SPAN_MIN = 0.25                                 # s — zoom máximo (viewport mínimo)
 TILE_B = 1024                                  # buckets por tile de envolvente
 NIVEL_MAX = 12                                 # 2^12 = 4096 buckets/s (techo del pipe 8 kHz)
 TILES_LRU = 256                                # tiles cacheados (consenso r2 q.5)
@@ -68,6 +68,8 @@ RATE_DEBOUNCE_MS = 150                         # pulsar L tres veces seguidas = 
 class EditorMedios:
     """Mini-editor autocontenido. Maneja su PROPIA cola de eventos (los threads
     nunca tocan Tk) y su propio ciclo `after`."""
+
+    min_span = SPAN_MIN
 
     def __init__(self, parent, *, ancho_ctl=330, controles_pista_extra=None,
                  overlay_preview=None, carriles_extra=None, on_video_cargado=None,
@@ -252,12 +254,11 @@ class EditorMedios:
         self.tl.bind("<B1-Motion>", self._tl_motion)
         self.tl.bind("<ButtonRelease-1>", self._tl_release)
         self.tl.bind("<Double-Button-1>", self._tl_doble)
-        # pan con arrastre del botón del medio + rueda (pan; Ctrl = zoom en el cursor)
-        self.tl.bind(f"<Button-{middle}>", self._tl_pan_ini)
-        self.tl.bind(f"<B{middle}-Motion>", self._tl_pan_mov)
-        self.tl.bind("<MouseWheel>", self._tl_rueda)            # Windows/macOS
-        self.tl.bind("<Button-4>", self._tl_rueda)              # Linux ↑
-        self.tl.bind("<Button-5>", self._tl_rueda)              # Linux ↓
+        from timeline_navigation import TimelineNavigation
+        self.nav = TimelineNavigation(self, viewport if marcas_en_capas else tlf)
+        self.tl.bind(f"<Button-{middle}>", self.nav.grab)
+        self.tl.bind(f"<B{middle}-Motion>", self.nav.move)
+        self.tl.bind(f"<ButtonRelease-{middle}>", self.nav.release)
         # resize con DEBOUNCE (no redibujar por cada pixel del drag — consenso q.6)
         self.tl.bind("<Configure>", self._tl_resize)
         # botón derecho: en la REGLA define el rango a repetir (arrastrar; click = entrada;
@@ -419,6 +420,8 @@ class EditorMedios:
             self._dibujar_timeline()
 
     def cargar(self, path, *, prepared=None):
+        self.nav.previous.clear()
+        self.nav.drag = None
         self._gen += 1                 # token: descarta callbacks del video anterior
         gen = self._gen
         self._cancel_medios.set()      # cancela DE VERDAD los ffmpeg del video viejo
@@ -699,6 +702,9 @@ class EditorMedios:
     def _tl_hover_loop(self, e):
         """Cursor de doble flecha sobre un punto del rango (solo en la regla y solo
         cuando cambia el estado)."""
+        if self.nav.hand:
+            self.tl.configure(cursor="hand2")
+            return "break"
         g = self._tl_geo()
         state = None
         if g and e.y < RULER_H and self.loop is not None and self._drag_loop is None:
@@ -1063,24 +1069,30 @@ class EditorMedios:
         self.view[1] = min(max(self.view[1], SPAN_MIN), dur) if dur > SPAN_MIN else dur
         self.view[0] = min(max(0.0, self.view[0]), dur - self.view[1])
 
-    def _zoom(self, factor, centro=None):
+    def _zoom(self, factor, centro=None, *, defer=False):
         """factor >1 acerca. `centro` (s) queda FIJO en pantalla (playhead o cursor)."""
         if not self.info:
             return
         t0, span = self.view
+        if span <= 0:
+            return
         c = self.t_play if centro is None else centro
         c = min(max(c, t0), t0 + span)
-        nuevo = span / factor
+        nuevo = max(SPAN_MIN, min(self._dur(), span / factor))
+        if nuevo == span:
+            return
         self.view = [c - (c - t0) * (nuevo / span), nuevo]
         self._clamp_view()
-        self._dibujar_timeline()
+        self.nav.redraw() if defer else self._dibujar_timeline()
 
-    def _pan(self, dt):
+    def _pan(self, dt, *, defer=False):
         if not self.info:
             return
+        before = self.view[0]
         self.view[0] += dt
         self._clamp_view()
-        self._dibujar_timeline()
+        if before != self.view[0]:
+            self.nav.redraw() if defer else self._dibujar_timeline()
 
     def _fit(self):
         if self.info:
@@ -1232,6 +1244,9 @@ class EditorMedios:
             if hit and hit[0].get("empty"):
                 hit[0]["gesto"]("press", e, g, hit[1])
             return
+        if self.nav.hand:
+            self.nav.grab(e)
+            return "break"
         self.tl.focus_set()                    # habilita el teclado del editor
         self._drag_marca = None
         if e.y < RULER_H and self.loop is not None:
@@ -1285,6 +1300,9 @@ class EditorMedios:
             self._remezclar_debounced(t)
 
     def _tl_motion(self, e):
+        if self.nav.drag:
+            self.nav.move(e)
+            return "break"
         g = self._tl_geo()
         if not g:
             return
@@ -1326,6 +1344,9 @@ class EditorMedios:
         self._dibujar_timeline()
 
     def _tl_release(self, _e):
+        if self.nav.drag:
+            self.nav.release(_e)
+            return "break"
         if self._drag_loop is not None and self._drag_loop.get("kind") == "handle":
             self._drag_loop = None
             self._status_loop()
@@ -1381,6 +1402,9 @@ class EditorMedios:
             self._dibujar_timeline()
 
     def _tl_doble(self, e):
+        if self.nav.hand:
+            self.nav.grab(e)
+            return "break"
         g = self._tl_geo()
         if self._marks_height and g and RULER_H <= e.y <= RULER_H + self._marks_height and self.reg is not None:
             hit = self._marca_hit(e.x, e.y, g)
@@ -1393,39 +1417,6 @@ class EditorMedios:
                 carril[0]["gesto"]("doble", e, g, carril[1])
             except Exception:
                 pass
-
-    def _tl_pan_ini(self, e):
-        self._pan_ancla = (e.x, self.view[0])
-
-    def _tl_pan_mov(self, e):
-        g = self._tl_geo()
-        if not g or not getattr(self, "_pan_ancla", None):
-            return
-        x0, ancho = g
-        xa, t0a = self._pan_ancla
-        self.view[0] = t0a - (e.x - xa) / ancho * self.view[1]
-        self._clamp_view()
-        self._dibujar_timeline()
-
-    def _tl_rueda(self, e):
-        """Rueda = pan · Ctrl+rueda = zoom en el cursor. Delta normalizado: Windows/mac
-        mandan <MouseWheel> (±120 o valores chicos), Linux Button-4/5 (consenso q.4)."""
-        g = self._tl_geo()
-        if not g:
-            return "break"
-        if getattr(e, "num", None) == 4:
-            d = 1
-        elif getattr(e, "num", None) == 5:
-            d = -1
-        else:
-            d = 1 if e.delta > 0 else -1
-        if e.state & (0xc if self.aqua else 0x4):  # Ctrl o Cmd
-            self._zoom(1.3 if d > 0 else 1 / 1.3, centro=self._x2t(e.x, g))
-        elif hasattr(self,"timeline_view") and self.timeline_view.yview() != (0.,1.) and not e.state & 1:
-            self.timeline_view.yview_scroll(-d*28,"units")
-        else:                                  # pan (Shift o a secas): 10% del span
-            self._pan(-d * self.view[1] * 0.1)
-        return "break"
 
     # ---- teclado: despacho por keymap (diseño §2) ----
     @staticmethod
@@ -1658,6 +1649,8 @@ class EditorMedios:
         carril de MARCAS + carriles EXTRA del dueño (metadata read-only) + un carril
         por pista (waveform BLITTEADA: una imagen por carril en vez de ~2 items de
         canvas por pixel por pista — consenso r1 E.1) + overlays de marcas + playhead."""
+        if self.nav.bar is not None:
+            self.nav.bar.draw()
         tl = self.tl
         tl.delete("all")
         g = self._tl_geo()
@@ -1674,7 +1667,7 @@ class EditorMedios:
 
         # ---- ruler adaptativo (serie 1–2–5×10ⁿ, consenso q.5) ----
         pxseg = ancho / span
-        paso = next((p for p in (0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1800, 3600)
+        paso = next((p for p in (0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1800, 3600)
                      if p * pxseg >= 70), 7200)
         t = math.floor(t0 / paso) * paso
         while t <= t0 + span:
@@ -1682,7 +1675,8 @@ class EditorMedios:
                 x = self._t2x(t, g)
                 tl.create_line(x, RULER_H - 5, x, RULER_H, fill="#666")
                 if paso < 1:
-                    txt = f"{int(t // 60)}:{t % 60:04.1f}"
+                    tick = round(t, 2)
+                    txt = f"{int(tick // 60)}:{tick % 60:05.2f}"
                 elif paso >= 60:
                     txt = f"{int(t // 3600)}:{int(t % 3600 // 60):02d}:00" if t >= 3600 \
                         else f"{int(t // 60)}:00" if paso >= 3600 else f"{int(t // 60)}:{int(t % 60):02d}"

@@ -71,7 +71,7 @@ class KeymapTests(unittest.TestCase):
                     "L": "transport.faster", "Shift+L": "transport.skim", "J": "transport.slower",
                     "K": "transport.pause", "1": "transport.rate_1", "4": "transport.rate_4",
                     "Ctrl+Z": "edit.undo", "Ctrl+R": "edit.redo", "Ctrl+Shift+Z": "edit.redo",
-                    "Ctrl+Y": "edit.redo", "B": "tools.cut", "V": "tools.select", "A": "tools.select",
+                    "Ctrl+Y": "edit.redo", "B": "tools.cut", "H": "tools.hand", "V": "tools.select", "A": "tools.select",
                     "Ctrl+A": "tools.select_all", "Ctrl+Shift+N": "layers.new_lane", "Ctrl+N": "project.new",
                     "Ctrl+I": "project.import", "Ctrl+S": "project.save", "Ctrl+O": "project.open",
                     "S": "montage.snap", "Q": "montage.ripple_start", "W": "montage.ripple_end",
@@ -93,10 +93,10 @@ class KeymapTests(unittest.TestCase):
             self.assertTrue(action.label)
 
     def test_partial_overrides_conflicts_and_unknown_ids(self):
-        km = keymap.Keymap({"edit.split": ["Ctrl+H", "h"], "nav.next_edge": [],
+        km = keymap.Keymap({"edit.split": ["Ctrl+H", "u"], "nav.next_edge": [],
                             "transport.pause": ["space"], "no.such": ["Q"], "view.fit": "Z"})
         self.assertEqual(km.resolve("Ctrl+H"), "edit.split")
-        self.assertEqual(km.resolve("H"), "edit.split")
+        self.assertEqual(km.resolve("U"), "edit.split")
         self.assertIsNone(km.resolve("Down"))
         self.assertEqual(km.chords("nav.next_edge"), ())
         # el acorde en dos acciones: gana la primera registrada, el conflicto se reporta

@@ -158,7 +158,7 @@ def validate(data):
         items = ui.get(name, [])
         if not isinstance(items, list) or not all(isinstance(s, str) for s in items):
             raise ValueError("Selección de pistas inválida.")
-    if ui.get("tool", "select") not in ("select", "cut"):
+    if ui.get("tool", "select") not in ("select", "cut", "hand"):
         raise ValueError("Herramienta inválida.")
     if "edits" in data:
         edits = data["edits"]

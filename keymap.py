@@ -193,6 +193,7 @@ _register("edit.undo", "Deshacer", "Edición", "Ctrl+Z")
 _register("edit.redo", "Rehacer", "Edición", "Ctrl+R", "Ctrl+Shift+Z", "Ctrl+Y")
 
 _register("tools.select", "Herramienta Selección", "Herramientas", "A", "V")
+_register("tools.hand", "Mano · recorrer el timeline", "Herramientas", "H")
 _register("tools.cut", "Herramienta Corte", "Herramientas", "C", "B")
 _register("tools.select_all", "Seleccionar todo el carril", "Herramientas", "Ctrl+A")
 _register("layers.new_lane", "Añadir capa…", "Herramientas", "Ctrl+Shift+N")

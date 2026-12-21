@@ -157,7 +157,7 @@ class MontageController:
             if saved:
                 editor.view, editor.t_play, editor.loop = list(saved[0]), saved[1], saved[2]
             else:
-                editor.view = [0.0, max(editor._dur(), 2.0)]
+                editor.view = [0.0, max(editor._dur(), editor.min_span)]
                 editor.t_play = 0.0
             if editor.loop and editor.loop[1] > editor._dur():
                 editor.loop = None
@@ -690,7 +690,7 @@ class MontageController:
         if action.startswith("marks."):
             editor.status("las marcas del autor se editan en modo Fuente")
             return True
-        if action in ("edit.undo", "edit.redo", "tools.cut", "tools.select", "tools.select_all",
+        if action in ("edit.undo", "edit.redo", "tools.cut", "tools.select", "tools.hand", "tools.select_all",
                       "layers.new_lane"):
             if action == "tools.select_all" and self.doc:
                 self.select([c["clip_id"] for c in self.doc["clips"]])
@@ -901,7 +901,7 @@ class MontageController:
             "edit.undo", "edit.redo", "edit.split", "edit.trim_start", "edit.trim_end", "edit.nudge_prev",
             "edit.nudge_next", "edit.nudge_prev_10", "edit.nudge_next_10", "edit.item_prev", "edit.item_next",
             "edit.accept", "edit.accept_next", "edit.toggle", "edit.activate", "edit.delete", "edit.edit",
-            "edit.deselect", "tools.cut", "tools.select", "tools.select_all", "nav.prev_edge", "nav.next_edge",
+            "edit.deselect", "tools.cut", "tools.select", "tools.hand", "tools.select_all", "nav.prev_edge", "nav.next_edge",
             "nav.sel_start", "nav.sel_end", "view.zoom_sel", "transport.play_from_item", "view.mode_montage",
             "montage.reveal_source", "montage.move_up", "montage.move_down", "montage.export",
             "montage.snap", "montage.ripple_start", "montage.ripple_end", "montage.ripple_delete",

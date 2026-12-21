@@ -435,7 +435,7 @@ class LayersController:
     EDGE_PX = 8            # zona de borde a cada lado del inicio/fin de un item
     NARROW_PX = 24         # por debajo, las zonas de borde son un tercio del ancho
     CLICK_PX = 4           # menos que esto es un click, no un arrastre
-    TOOLS = ("select", "cut")
+    TOOLS = ("select", "cut", "hand")
 
     def _redraw(self):
         """Selección, hover y herramienta cambian: redibujar el TIMELINE (el borde
@@ -448,12 +448,16 @@ class LayersController:
         if tool != self.tool:
             self.tool = tool
             self._hover_state = None
-            self._set_cursor("arrow")
+            self.w.editor.nav.hand = tool == "hand"
+            self._set_cursor("hand2" if tool == "hand" else "arrow")
             if self.on_tool_change:
                 try:
                     self.on_tool_change(tool)
                 except Exception:
                     pass
+        if tool == "hand":
+            self.w.editor.status("Mano · Arrastra para recorrer tiempo y pistas. V vuelve a Selección.")
+            return
         self.w.editor.status("Herramienta: " + ("Corte (C): arrastra una caja; Shift resta; Ctrl mueve"
                                                 if tool == "cut" else "Selección (A)"))
 
@@ -1453,6 +1457,9 @@ class LayersController:
             return self.undo()
         if action == "edit.redo":
             return self.undo(redo=True)
+        if action == "tools.hand":
+            self.set_tool("hand")
+            return True
         if action == "tools.cut":
             self.set_tool("cut")
             return True
@@ -1650,7 +1657,7 @@ class LayersController:
         "edit.undo", "edit.redo", "edit.split", "edit.trim_start", "edit.trim_end",
         "edit.nudge_prev", "edit.nudge_next", "edit.nudge_prev_10", "edit.nudge_next_10",
         "edit.item_prev", "edit.item_next", "edit.accept", "edit.accept_next", "edit.toggle", "edit.activate",
-        "edit.delete", "edit.edit", "edit.deselect", "tools.cut", "tools.select",
+        "edit.delete", "edit.edit", "edit.deselect", "tools.cut", "tools.select", "tools.hand",
         "tools.select_all", "layers.new_lane", "nav.prev_edge", "nav.next_edge",
         "nav.prev_silence", "nav.next_silence", "nav.sel_start", "nav.sel_end", "view.zoom_sel",
         "view.skip_trims", "transport.play_from_item"})

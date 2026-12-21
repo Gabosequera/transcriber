@@ -164,6 +164,12 @@ def install_menus(app, w):
     for label, pixels in (("Compacta", 36), ("Normal", 46), ("Grande", 68), ("Muy grande", 92)):
         command(heights, label, lambda n=pixels: w.editor.set_lane_height(n))
     view.add_cascade(label="Altura de pistas", menu=heights)
+    import hardware
+    horizontal = tk.BooleanVar(master=app, value=hardware.load()["horizontal_wheel"])
+    view.add_checkbutton(
+        label="Rueda del ratón en horizontal", variable=horizontal,
+        command=lambda: hardware.save({**hardware.load(), "horizontal_wheel": horizontal.get()}),
+    )
     view.add_separator()
     view.add_command(label="Ajustes…", command=app._abrir_ajustes)
     view.add_command(label="Buscar actualización…", command=app._buscar_actualizacion)
@@ -194,14 +200,6 @@ def install_scroll(w):
         while node:
             if node is w.panel._parent_frame or node is w.panel or node is pane:
                 scroll_pixels(pane, dy)
-                return True
-            if node is w.editor.timeline_view:
-                viewport = w.editor.timeline_view
-                if abs(dx) > abs(dy) or viewport.yview() == (0.0, 1.0):
-                    if w.info:
-                        w.editor._pan(-(dx or dy) * w.editor.view[1] / max(1, w.editor.tl.winfo_width()))
-                else:
-                    scroll_pixels(viewport, dy)
                 return True
             if isinstance(node, ctk.CTkScrollableFrame):
                 scroll_pixels(node._parent_canvas, dy)

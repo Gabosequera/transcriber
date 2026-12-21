@@ -364,15 +364,16 @@ class AutomaticWorkspace:
         import toolbar_ui
         import keymap
         self.tool_bar = ctk.CTkSegmentedButton(
-            self.editor.fr_tools, values=["Selección", "Corte"], height=28,
+            self.editor.fr_tools, values=["Selección", "Corte", "Mano"], height=28,
             font=ctk.CTkFont(size=11), command=self._tool_picked)
         self.tool_bar.configure(selected_color=ACCENT, selected_hover_color=ACCENT_HOVER,
                                 unselected_color=SURFACE_RAISED, unselected_hover_color=BORDER)
         self.tool_bar.set("Selección")
         self.tool_bar.grid(row=0, column=0, padx=(0, 8))
         toolbar_ui.Tooltip(self.tool_bar, lambda: "Herramientas: " + keymap.tooltip_text("tools.select")
-                           + "  ·  " + keymap.tooltip_text("tools.cut"))
-        self.layers.on_tool_change = lambda tool: self.tool_bar.set("Corte" if tool == "cut" else "Selección")
+                           + "  ·  " + keymap.tooltip_text("tools.cut") + "  ·  " + keymap.tooltip_text("tools.hand"))
+        self.layers.on_tool_change = lambda tool: self.tool_bar.set(
+            {"select": "Selección", "cut": "Corte", "hand": "Mano"}[tool])
         self.tool_buttons = {}
         for col, (glyph, action) in enumerate((("↶", "edit.undo"), ("↷", "edit.redo"),
                                                 ("✂", "edit.split"), ("⇤", "edit.trim_start"),
@@ -712,7 +713,7 @@ class AutomaticWorkspace:
         self._highlight_inspector(index)
 
     def _tool_picked(self, label):
-        self.layers.set_tool("cut" if label == "Corte" else "select")
+        self.layers.set_tool({"Selección": "select", "Corte": "cut", "Mano": "hand"}[label])
         self.editor.tl.focus_set()
 
     # ---- modo Fuente | Montaje (plan §7.2) ----

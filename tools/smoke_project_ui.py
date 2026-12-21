@@ -75,6 +75,121 @@ def sources(root):
     return paths
 
 
+def pinch(ed):
+    """Send synthetic magnification through NSApplication and its real local monitor."""
+    import AppKit
+
+    ns = AppKit.NSApplication.sharedApplication()
+    window = ns.keyWindow()
+    screen = AppKit.NSScreen.screens()[0].frame().size.height
+    x = ed.tl.winfo_width() // 2
+    location = window.convertPointFromScreen_(
+        (ed.tl.winfo_rootx() + x, screen - ed.tl.winfo_rooty() - 8)
+    )
+    amount = .22
+
+    class TranscriptorTestPinch(AppKit.NSEvent):
+        def type(self):
+            return AppKit.NSEventTypeMagnify
+
+        def window(self):
+            return window
+
+        def windowNumber(self):
+            return window.windowNumber()
+
+        def locationInWindow(self):
+            return location
+
+        def magnification(self):
+            return amount
+
+    event = TranscriptorTestPinch.alloc().init()
+    before = ed.view.copy()
+    anchor = ed._x2t(x, ed._tl_geo())
+    ns.sendEvent_(event)
+    assert ed.view[1] < before[1] and abs(ed._x2t(x, ed._tl_geo()) - anchor) < 1e-6
+    amount = -amount
+    ns.sendEvent_(event)
+    assert np.allclose(before, ed.view)
+
+
+def navigation(app, ed):
+    """Route generated Tk events through the actual bindtags, including track headers."""
+    ed._fit()
+    app.update()
+    ed.timeline_view.yview_moveto(0)
+    if ed.aqua and ed.mapa_tiempo is None:
+        ed.tl.focus_force()
+        app.update()
+        pinch(ed)
+    tl = ed.tl
+    x = tl.winfo_width() // 3
+    total = ed._dur()
+    current = ed.t_play
+    geo = ed._tl_geo()
+    anchor = ed._x2t(x, geo)
+    option, command = (16, 8) if ed.aqua else (8, 1)
+
+    def wheel(delta, state, widget=tl):
+        widget.event_generate("<MouseWheel>", x=x, y=5, delta=delta, state=state)
+
+    wheel(120, option)
+    assert abs(ed.view[1] - total / 1.3) < 1e-6, ed.view
+    assert abs(ed._x2t(x, geo) - anchor) < 1e-6
+    when = ed.view[0]
+    wheel(-120, command)
+    assert ed.view[0] > when
+    wheel(120, 1)
+    assert abs(ed.view[0] - when) < 1e-6
+    if ed.aqua:
+        wheel(120, option | command)
+        assert total / 1.3 ** 2 < ed.view[1] < total / 1.3
+    if app.tk.call("info", "commands", "::tk::PreciseScrollDeltas"):
+        def scroll(dx, dy, state=0, widget=tl):
+            widget.event_generate("<TouchpadScroll>", x=x, y=5, state=state, delta=(dx << 16) | (dy & 65535))
+
+        when, span = ed.view
+        scroll(-23, 1)
+        assert abs(ed.view[0] - when - span * 23 / geo[1]) < 1e-6, ed.view
+        scroll(23, -1)
+        assert abs(ed.view[0] - when) < 1e-6
+        anchor = ed._x2t(x, geo)
+        scroll(0, 21, option)
+        assert ed.view[1] < span and abs(ed._x2t(x, geo) - anchor) < 1e-6
+        scroll(0, -21, option)
+        assert abs(ed.view[1] - span) < 1e-6
+        scroll(0, -21, command)
+        assert ed.view[0] > when
+        if ed.timeline_view.yview()[1] < 1:
+            before = ed.view.copy()
+            scroll(0, -45, widget=ed._esp.rail)
+            assert ed.timeline_view.yview()[0] > 0 and ed.view == before
+            scroll(0, 45)
+            assert ed.timeline_view.yview()[0] == 0
+
+    bar = ed.nav.bar
+    _, b, _, _ = bar.geometry_bar()
+    start, span = ed.view
+    bar.event_generate("<Button-1>", x=round(b), y=9, time=1000 if ed.mapa_tiempo else 2000)
+    bar.event_generate("<B1-Motion>", x=round(b) - 40, y=9)
+    bar.event_generate("<ButtonRelease-1>", x=round(b) - 40, y=9)
+    assert ed.view[1] < span and ed.view[0] == start, ed.view
+    ed.nav.toggle_fit()
+    assert ed.view == [0., total]
+    ed.nav.toggle_fit()
+    assert ed.view[1] < span
+    assert ed.ejecutar("tools.hand") and ed.nav.hand
+    before = ed.view[0]
+    tl.event_generate("<Button-1>", x=x, y=5, time=3000 if ed.mapa_tiempo else 4000)
+    tl.event_generate("<B1-Motion>", x=x - 25, y=5)
+    tl.event_generate("<ButtonRelease-1>", x=x - 25, y=5)
+    assert ed.view[0] > before and ed.nav.drag is None
+    assert ed.ejecutar("tools.select") and not ed.nav.hand
+    assert ed.t_play == current
+    ed._fit()
+
+
 def session(root, paths, phase):
     app_paths.STATE_DIR = root / "state"
     hardware._CONFIG = root / "config.json"
@@ -110,6 +225,7 @@ def session(root, paths, phase):
             assert w.projects.new(project)
             w.sources.add(paths)
             ready(lambda: len(ed._envs) == 6)
+            navigation(app, ed)
             rows = w.sources.snapshot()
             generation = ed._gen
             media_sequence.retime(rows[-1], 2, 1)
@@ -134,6 +250,7 @@ def session(root, paths, phase):
             ]:
                 assert ed.ejecutar(command)
                 assert len(w.montage.doc["clips"]) == count
+            navigation(app, ed)
             w.montage.select([w.montage.doc["clips"][1]["clip_id"]])
             w.montage.assign_camera(1)
             ed.view = [5, 15]
