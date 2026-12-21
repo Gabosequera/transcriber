@@ -18,8 +18,9 @@ import editorial_layers
 import editorial_pipeline
 import editorial_trims
 import hardware
-import podcast_export
 import medios
+import podcast_export
+import timeline_ai
 from editorial_io import format_time, parse_time, read_json
 from editor_medios import EditorMedios
 
@@ -540,12 +541,20 @@ class AutomaticWorkspace:
         self.chunks_button.grid(row=0, column=1, sticky="ew", padx=(3, 0))
         tip(self.chunks_button, "Edita títulos y límites de los bloques propuestos por la AI "
                                 "(Tarea 1). Guardar vuelve a ajustar los bordes.")
-        self.agent_button = ctk.CTkButton(panel, text="Importar respuesta de IA", height=28,
+        files = ctk.CTkFrame(panel, fg_color="transparent")
+        files.grid(row=13, column=0, sticky="ew", padx=14, pady=(0, 6))
+        self.timeline_ai_button = ctk.CTkButton(files, text="Exportar timeline para IA…", height=28,
+                                               state="disabled", fg_color="#24534f",
+                                               hover_color="#306b65", command=self.codex.export_timeline)
+        self.timeline_ai_button.pack(fill="x", pady=(0, 4))
+        tip(self.timeline_ai_button, "Un Markdown de la fuente completa con voces, tiempos, zonas y "
+                                     "recortes. Guarda una copia local sin enviar nada.")
+        self.agent_button = ctk.CTkButton(files, text="Importar respuesta de IA", height=28,
                                           state="disabled", fg_color=SURFACE_RAISED,
                                           hover_color="#2a322d", command=self._import_external_json)
-        self.agent_button.grid(row=13, column=0, sticky="ew", padx=14, pady=(0, 6))
-        tip(self.agent_button, "Importa a mano un *.proposed.json de la AI. Normalmente no hace "
-                               "falta: la app detecta sola los archivos en views/ cada 2 s.")
+        self.agent_button.pack(fill="x")
+        tip(self.agent_button, "Abre la respuesta JSON al timeline para IA. Sus recortes llegan desactivados "
+                               "para revisarlos. También admite propuestas del flujo por archivos.")
         self.exchange = ctk.CTkFrame(panel, fg_color="transparent")
         self.exchange.grid(row=14, column=0, sticky="ew", padx=14, pady=(4, 8))
         self.exchange.grid_columnconfigure(0, weight=1)
@@ -1224,7 +1233,7 @@ class AutomaticWorkspace:
         self.pipeline_title.configure(text=("Selecciona las pistas de voz" if info["pistas"]
                                            else "Añade audio para transcribir"))
         self.run_button.configure(state="normal")
-        for button in (self.view_button, self.chunks_button, self.agent_button, self.accept_button,
+        for button in (self.view_button, self.chunks_button, self.timeline_ai_button, self.agent_button, self.accept_button,
                        self.silence_button, self.trim_export_button, self.ai_button, self.ai_arrow, self.zone_button, *self.direct_buttons):
             button.configure(state="disabled")
         self._last_import_error = None
@@ -1283,7 +1292,7 @@ class AutomaticWorkspace:
         self.speaker_count_menu.configure(state=state)
         for check in self.step_checks.values():
             check.configure(state=state)
-        for button in (self.view_button, self.chunks_button, self.agent_button, self.accept_button,
+        for button in (self.view_button, self.chunks_button, self.timeline_ai_button, self.agent_button, self.accept_button,
                        self.silence_button, self.trim_export_button, self.ai_button, self.ai_arrow, self.zone_button, *self.direct_buttons):
             button.configure(state="disabled")
         if not active:
@@ -1533,6 +1542,8 @@ class AutomaticWorkspace:
                                      "Pide a la AI la Tarea 2 de la skill transcriptor; su "
                                      "trims.proposed.json se importa solo al aparecer.")
                     self._refresh_cycle_label()
+                elif kind == "ai_timeline_done":
+                    self.codex.timeline_done(event)
                 elif kind == "timeline_done":
                     self._set_processing(False)
                     self.run_button.configure(text="Reanudar" if self.result else "Procesar pistas",
@@ -1693,7 +1704,7 @@ class AutomaticWorkspace:
                                                       "master": read_json(master)}))
 
     def _import_external_json(self):
-        """Un solo botón para los dos contratos: el schema del archivo decide."""
+        """El esquema de la respuesta decide el flujo de importación."""
         master = self._master_path()
         if not master:
             return
@@ -1703,11 +1714,14 @@ class AutomaticWorkspace:
         if not path:
             return
         try:
-            schema = read_json(path).get("schema")
+            proposal = read_json(path)
+            schema = proposal.get("schema")
         except Exception as error:
             messagebox.showerror("JSON inválido", str(error))
             return
-        if schema == editorial_trims.SCHEMA_PROPOSAL:
+        if schema == timeline_ai.SCHEMA:
+            self.codex.import_timeline(proposal)
+        elif schema == editorial_trims.SCHEMA_PROPOSAL:
             self._import_trims(Path(path))
         elif schema == "editorial-layers-proposal/1":
             self._import_layers(Path(path))
@@ -1731,6 +1745,8 @@ class AutomaticWorkspace:
         ai_ready = ready and self.layers.store is not None
         for button in (self.ai_button, self.ai_arrow):
             button.configure(state="normal" if ai_ready else "disabled")
+        can_export = ai_ready and has_trims and self.layers.store.master.get("conversation")
+        self.timeline_ai_button.configure(state="normal" if can_export else "disabled")
         for btn in (self.zone_button, self.ai_button, *self.direct_buttons):
             btn.configure(state="normal" if ai_ready and has_trims else "disabled")
         self._refresh_cycle_label()

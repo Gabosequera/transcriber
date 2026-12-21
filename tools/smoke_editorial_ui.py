@@ -38,6 +38,9 @@ def run_smoke(args, root):
             "-c:v", "libx264", "-c:a", "pcm_s16le", "-metadata", "comment="+root.name,
             str(source)], check=True, **medios.flags_subprocess())
     data = fixture()
+    # La primera pareja es consecutiva. Las demás hablan simultáneamente.
+    data["tracks"]["A"]["words"][0]["t_fin"] = 1.5
+    data["tracks"]["B"]["words"][0]["t_ini"] = 1.5
     data["media"].update(path=str(source), t0=0, fingerprint=medios.fingerprint(source))
     project = editorial_master.write_package(root / "padre" / "editorial", data)["master"]
     from app import App
@@ -90,6 +93,37 @@ def run_smoke(args, root):
             import editorial_layers as layers
             from types import SimpleNamespace
             store = workspace.layers.store
+            import json
+            from unittest import mock
+            markdown = root / "Timeline-IA.md"
+            reply = root / "respuesta.json"
+            assert workspace.timeline_ai_button.cget("state") == "normal"
+            with mock.patch("codex_ui.filedialog.asksaveasfilename", return_value=str(markdown)):
+                workspace.timeline_ai_button.invoke()
+            spin(lambda: markdown.exists() and workspace.agent_button.cget("state") == "normal")
+            template = json.loads(markdown.read_text().split("~~~json")[1].split("~~~")[0])
+            template["cuts"] = [{"first": "T0001", "last": "T0001", "reason": "Reinicio"}]
+            editorial_io.atomic_write_json(reply, template)
+            with mock.patch("dialogs.open_file", return_value=str(reply)):
+                workspace.agent_button.invoke()
+            spin(lambda: workspace.trims["cuts"] and not workspace.worker.is_alive())
+            suggestion, = workspace.trims["cuts"]
+            assert not suggestion["enabled"] and (suggestion["t_ini"], suggestion["t_fin"]) == (1, 1.5)
+            # Volver a importar el mismo archivo debe dejar el documento intacto.
+            original = workspace.trims_path.read_bytes()
+            workspace.codex.import_timeline(template)
+            spin(lambda: workspace.agent_button.cget("state") == "normal")
+            assert workspace.trims_path.read_bytes() == original
+            assert "no coincide" in workspace._last_import_error
+            workspace._last_import_error = None
+            workspace.layers.select([("trims:ai-timeline", suggestion["cut_id"], 0)])
+            workspace.layers.accept()
+            assert editorial_io.read_json(workspace.trims_path)["cuts"][0]["enabled"]
+            workspace.layers.undo()
+            assert not workspace.trims["cuts"][0]["enabled"]
+            workspace.layers.undo()
+            assert not editorial_io.read_json(workspace.trims_path)["cuts"]
+            assert "trims:ai-timeline" not in workspace.layers.order_ids()
             assert workspace.editor.ejecutar("view.transcript")
             app.update()
             transcript = workspace.transcript
@@ -111,7 +145,6 @@ def run_smoke(args, root):
             for phase, t in (("press", 2.5), ("motion", 3.0), ("motion", 3.5)):
                 event = SimpleNamespace(x=workspace.editor._t2x(t,g),y=0,state=0)
                 controller.gesture(layer["layer_id"],phase,event,g,0)
-            from unittest import mock
             with mock.patch.object(controller,"edit_dialog"):
                 controller.gesture(layer["layer_id"],"release",event,g,0)
             controller.set_tool("select")

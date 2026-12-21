@@ -95,6 +95,7 @@ def install_menus(app, w):
     command(file, "Guardar secuencia antigua", w.sources.save)
     file.add_separator()
     command(file, "Carpeta de salida…", w._pick_output)
+    command(file, "Exportar timeline para IA…", w.timeline_ai_button.invoke)
     command(file, "Importar respuesta de IA…", w.agent_button.invoke)
     file.add_separator()
     command(file, "Exportar timeline · Premiere / Resolve (.xml)…", w.projects.export_timeline)

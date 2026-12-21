@@ -22,6 +22,11 @@ que una persona revisa sobre un timeline antes de que se corte nada.
    El formato JSON para paneles CEP sigue disponible. Guarda con ⌘S y vuelve a abrir
    `Proyecto.transcriptor` con ⌘O.
 
+Para pedirle cortes a otra IA, elige **Archivo → Exportar timeline para IA…**.
+[Timeline-IA.md](docs/ejemplo-timeline-ia.md) reúne las voces, tiempos y decisiones
+en un solo archivo. [Importa y revisa la respuesta](docs/guia-automatico.md#un-archivo-para-otra-ia)
+sin volver a transcribir.
+
 Consulta [proyectos y recuperación](docs/guia-automatico.md#crear-guardar-y-recuperar-un-proyecto)
 y [exportación de timelines](docs/guia-automatico.md#exportar-timeline).
 

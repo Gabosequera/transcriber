@@ -174,6 +174,9 @@ modelos y razonamientos viene de la sesión de ChatGPT del CLI. **Reconectar**
 renueva la lista. La transcripción local y la exportación de JSON no requieren
 enviar una petición al modelo.
 
+El Codex integrado lee la conversación del máster y recibe las etiquetas de las voces y
+pistas del rango que analiza. No hace falta buscar los JSON ni adjuntarlos.
+
 ### Elegir el resultado
 
 - **Zonas** responde con sugerencias sobre tus marcas. Puedes editar, mover, aceptar
@@ -256,6 +259,41 @@ con sus tiempos originales. Una secuencia ya recortada, desplazada o reordenada
 puede necesitar un mapa de tiempos. El panel se encarga de la operación en Premiere.
 Transcriptor conserva el medio intacto y no ejecuta el plugin.
 
+### Un archivo para otra IA
+
+1. Con la voz ya procesada, abre **Archivo → Exportar timeline para IA…** o pulsa
+   el mismo botón en **Codex**. Guarda `Timeline-IA.md` en la carpeta sugerida
+   `Exports/IA/` del proyecto o elige otro destino. La exportación usa la **fuente
+   completa**, incluso si estás viendo Montaje o tienes un rango seleccionado.
+2. Revisa el [ejemplo con voces ficticias](ejemplo-timeline-ia.md). Las líneas
+   `T0001`, `T0002`… identifican frases en orden de inicio, con su intervalo, voz y
+   texto. El encabezado vincula las voces con sus pistas. Dos etiquetas «Hablante 1»
+   en pistas distintas pueden corresponder a personas distintas. Comprueba las
+   atribuciones antes de editar. El archivo conserva las que tiene la transcripción.
+3. Comparte solo el Markdown con la IA que elijas. Contiene el diálogo, las etiquetas
+   y las notas del autor. La app lo genera localmente sin adjuntar medios, enviar
+   mensajes ni volver a ejecutar modelos. Puedes pedirle «Quita falsos inicios y
+   repeticiones. Conserva las preguntas, los chistes y las respuestas. Devuélveme
+   un archivo respuesta.json siguiendo la plantilla del documento».
+4. Pulsa **Importar respuesta de IA** y abre `respuesta.json`. Cada sugerencia
+   identifica la primera y última frase a quitar, ambas incluidas, y explica el motivo.
+   En el ejemplo, `first` y `last` iguales a `T0002` señalan solo «Yo empecé…».
+   Transcriptor busca los tiempos originales. El recorte abarca todas las pistas.
+5. En **Fuente**, revisa el carril **Timeline IA · Revisar**. Los recortes llegan
+   desactivados. Selecciona uno y pulsa **P** para probarlo con **Saltar recortes
+   al reproducir**, **E** para aceptarlo o **X** para desactivarlo. Puedes deshacer la
+   importación completa con **⌘Z** justo después de importarla.
+
+Las marcas de risa solo aparecen si se detectaron. La app rechaza toda la propuesta si
+un corte atraviesa una zona **Incluir**, toca recortes existentes, parte una risa o
+incluye frases marcadas **SOLAPE** o **REVISAR**. Revisa esos tramos a mano. Si cambias
+la transcripción, las zonas o los recortes, vuelve a exportar antes de pedir otra ronda.
+Para afinar por palabras o trabajar por rangos, usa **Codex → Podcast**.
+
+Los JSON de `editorial/tracks/` permiten reanudar etapas y revisar cada micrófono.
+Conserva la carpeta del proyecto. Para leer la conversación sin pedir cortes puedes
+abrir directamente `editorial/views/conversation.md`.
+
 ### Alternativa por archivos
 
 La flecha **▾** junto a Codex ofrece el flujo manual existente para otros agentes.
@@ -270,7 +308,8 @@ El panel agrupa análisis de audio, revisión con IA y exportación. El registro
 | Botón | Qué hace | Cuándo |
 |---|---|---|
 | **Conversación** · **Revisar bloques** | Vistas de lectura: el transcript global; los bloques (títulos y límites) | Con la metadata lista |
-| **Importar respuesta de IA** | Importa a mano un `*.proposed.json` | Casi nunca: la app los detecta sola cada 2 s |
+| **Exportar timeline para IA…** | Guarda la conversación, zonas y cortes en un Markdown | Con la voz procesada |
+| **Importar respuesta de IA** | Carga la respuesta al Markdown o un `*.proposed.json` del flujo por archivos | Al recibir la propuesta |
 | RECORTES → **Analizar silencios** (mín, margen) | Propone recortes en los huecos sin voz; nada se corta | Antes de pedirle nada a la AI |
 | RECORTES → **Exportar con recortes** | Aplica los recortes activos y crea un video nuevo con su proyecto hijo | Cuando el carril «Recortes» está revisado |
 | RECORTES → **Saltar recortes al reproducir** | Ayuda de revisión: la reproducción salta lo recortado | Al revisar |

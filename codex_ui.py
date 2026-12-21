@@ -15,9 +15,10 @@ import customtkinter as ctk
 import app_paths
 import codex_editor as edit
 import codex_local
-from editorial_io import atomic_write_json, digest_json, format_time, parse_time, read_json
+from editorial_io import atomic_write_json, atomic_write_text, digest_json, format_time, parse_time, read_json
 import editorial_trims as trims
 import premiere_json as cep
+import timeline_ai
 
 ACCENT, MUTED, CARD = "#23835f", "#a2b2aa", "#202924"
 CONTEXT = {"Últimas 4": 4, "Últimas 12": 12, "Todo el chat": None, "Sin historial": 0}
@@ -245,7 +246,7 @@ class Studio:
         )
         self.send_btn.pack(side="right")
         label(
-            row(11), "Se envían transcripción, tiempos, zonas y decisiones a Codex. El audio permanece local."
+            row(11), "Codex recibe texto, voces, tiempos, zonas y decisiones. El audio permanece local."
         ).pack(pady=(0, 8))
         self.draft_key = None
         self.select(mode or self.prefs.get("mode", "Zonas"))
@@ -624,15 +625,7 @@ class Studio:
                 raise ValueError("Cambió el proyecto o el chat. Se descartó la respuesta antigua.")
             doc = event["doc"]
             if mode == "Podcast":
-
-                def commit():
-                    trims.save_document(w.trims_path, doc)
-                    w.trims = doc
-                    w._review_stale = True
-                    w._reindex_trims()
-                    w._refresh_trims_status()
-
-                w.layers.transact("Codex · " + pending["turn"]["options"].get("editorial_pass", "Podcast"), ["trims"], commit)
+                self._commit_cuts(doc, "Codex · " + pending["turn"]["options"].get("editorial_pass", "Podcast"))
                 total = doc["duration"] - sum(b - a for a, b in trims.enabled_intervals(doc))
                 report = "Duración final · " + format_time(total).removeprefix("00:")
             else:
@@ -667,6 +660,96 @@ class Studio:
         finally:
             self.pending = None
             w._background_done()
+
+    def _commit_cuts(self, doc, label):
+        w = self.w
+
+        def commit():
+            trims.save_document(w.trims_path, doc)
+            w.trims = doc
+            w._review_stale = True
+            w._reindex_trims()
+            w._refresh_trims_status()
+
+        w.layers.transact(label, ["trims"], commit)
+
+    def export_timeline(self):
+        w = self.w
+        if not w.projects.ready():
+            return
+        folder = w.projects.exports("IA") or Path(w.info["path"]).parent
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            folder = Path.home()
+        filename = filedialog.asksaveasfilename(
+            parent=w.f.winfo_toplevel(), title="Exportar timeline de fuente para IA",
+            initialdir=folder, initialfile="Timeline-IA.md", defaultextension=".md",
+            filetypes=[("Markdown", "*.md")],
+        )
+        if not filename:
+            return
+        if Path(filename).suffix.lower() != ".md":
+            self.status("Guarda el timeline para IA como archivo .md.", True)
+            return
+        self._timeline_file(destination=Path(filename))
+
+    def import_timeline(self, proposal):
+        self._timeline_file(proposal=proposal)
+
+    def _timeline_file(self, *, destination=None, proposal=None):
+        w = self.w
+        if not w.projects.ready():
+            return
+        try:
+            before = None if destination else signature(w)
+            store = w.layers.store
+            trims_path = w.trims_path
+            zones = next((layer["items"] for layer in w.layers.all() if layer["layer_id"] == "autor"), [])
+            zones, cuts = copy.deepcopy((zones, w.trims))
+        except (ValueError, OSError) as error:
+            self.status(str(error), True)
+            return
+
+        def work():
+            timeline = timeline_ai.Timeline(store, zones, cuts)
+            if destination:
+                if w.cancel.is_set():
+                    raise InterruptedError("Exportación cancelada.")
+                atomic_write_text(destination, timeline.markdown())
+                w.events.put({"tipo": "ai_timeline_done", "path": destination})
+            else:
+                doc = timeline.propose(proposal)
+                saved = trims.load_document(trims_path)
+                if (saved is not None and saved != timeline.cuts) or (saved is None and cuts["revision"]):
+                    raise ValueError("Otro editor cambió los recortes. Abre el proyecto de nuevo antes de importar.")
+                w.events.put({"tipo": "ai_timeline_done", "doc": doc,
+                              "signature": before, "count": len(proposal["cuts"])})
+
+        w._background(work, label="export:timeline-ai" if destination else "import:timeline-ai")
+
+    def timeline_done(self, event):
+        w = self.w
+        w._background_done()
+        if "path" in event:
+            self.status(f"Timeline para IA guardado · {event['path']}")
+            return
+        try:
+            if w.cancel.is_set():
+                self.status("Importación cancelada.")
+                return
+            if event["signature"] != signature(w):
+                raise ValueError("El proyecto cambió durante la importación. Vuelve a exportar el timeline.")
+            w._last_import_error = None
+            if not event["count"]:
+                self.status("La respuesta no propone recortes.")
+                return
+            self._commit_cuts(event["doc"], "Importar timeline para IA")
+            w.layers._after_write()
+            self.status(f"Timeline IA · Revisar · {event['count']} recortes desactivados. "
+                        "Selecciona uno y pulsa E para aceptarlo.")
+        except (OSError, ValueError) as error:
+            self.status(str(error), True)
 
     def export(self):
         try:
