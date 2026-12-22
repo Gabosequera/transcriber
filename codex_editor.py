@@ -2,20 +2,21 @@
 
 from __future__ import annotations
 
+import json
+import math
+import uuid
 from bisect import bisect_left
 from copy import deepcopy
 from dataclasses import dataclass
-import json
-import uuid
+from itertools import pairwise
 
 import app_paths
 import codex_local
-from codex_local import Update
 import editorial_layers as layers
 import editorial_trims as trims
 import premiere_json as cep
+from codex_local import Update
 from timeline_ai import laughter, voice_key, voice_legend
-
 
 MODES = ("Zonas", "Podcast", "Shorts")
 GUIDES = {"Podcast": "recortes-podcast", "Shorts": "recortes-shorts"}
@@ -268,62 +269,166 @@ def overlaps(r, t):
     return r["t_ini"] < t["t_fin"] and t["t_ini"] < r["t_fin"]
 
 
+@dataclass
+class PodcastPlan:
+    """Posiciones originales (desde 1), incluso si un recorte no tiene tiempo fiable."""
+
+    ranges: dict
+    problems: list
+    document: dict | None = None
+
+    def flag(self, code, note, numbers=()):
+        spans = [self.ranges[n] for n in numbers if n in self.ranges]
+        self.problems.append({
+            "code": code, "note": note, "numbers": list(numbers),
+            "start": min((a for a, _ in spans), default=None),
+            "end": max((b for _, b in spans), default=None),
+        })
+
+    @property
+    def affected(self):
+        return {n for p in self.problems for n in p["numbers"]}
+
+
+def _overlap_groups(report, items, raw):
+    # Un componente por grupo conectado, sin una matriz cuadrática de pares repetidos.
+    groups = []
+    group = []
+    end = 0
+    for n in sorted(raw, key=raw.get):
+        a, b = raw[n]
+        if not group or a >= end:
+            group = []
+            end = b
+        else:
+            end = max(end, b)
+        group.append(n)
+        if len(group) == 2:
+            groups.append(group)
+    for group in groups:
+        ranges = sorted((items[n - 1]["first"], items[n - 1]["last"]) for n in group)
+        note = "Los recortes se solapan en Fuente."
+        if any(right < left for (_, right), (left, _) in pairwise(ranges)):
+            note += " Los índices separados comparten tiempo al incluir palabras simultáneas completas."
+        else:
+            note += " Repiten palabras de la propuesta."
+        report.flag("overlap", note, sorted(group))
+
+
+def podcast_plan(master, cuts, options, source, zones, items):
+    """La vista previa y la aplicación comparten el mismo validador. Nunca entrega un plan parcial."""
+    report = PodcastPlan({}, [])
+    if not isinstance(items, list) or len(items) > 1000:
+        report.flag("format", "Se necesita una lista de hasta 1000 recortes.")
+        return report
+    total = master["media"]["duration"]
+    region = scope(options, total)
+    name = options.get("editorial_pass", "General")
+    index = cep.WordIndex(source)
+    laughs = laughter(master)
+    if name == "Silencios":
+        speech = trims.speech_intervals(master, word_pad_before=0, word_pad_after=0,
+                                        laughter_pad=trims.DEFAULT_SILENCE["laughter_pad"])
+    doc = deepcopy(cuts)
+    fixed_cuts = [c for c in doc["cuts"] if preserve(c, options)]
+    doc["cuts"] = fixed_cuts.copy()
+    barriers = [("fixed", "la decisión fija " + (c.get("title") or c["cut_id"]), c) for c in fixed_cuts]
+    barriers.extend(("zone", "la zona protegida " + (z.get("label") or z.get("item_id", "")), r)
+                    for z in zones if z["state"] == "accepted" for r in z["ranges"])
+    expand = not region and name in ("General", "Duración")
+    raw = {}
+    for n, item in enumerate(items, 1):
+        if not isinstance(item, dict):
+            report.flag("format", "El recorte no contiene una decisión válida.", [n])
+            continue
+        title, reason = item.get("title"), item.get("reason")
+        if not isinstance(title, str) or not title.strip() or len(title) > 300:
+            report.flag("title", "Falta un título de hasta 300 caracteres.", [n])
+        if not isinstance(reason, str) or not reason.strip() or len(reason.strip()) > 6000:
+            report.flag("reason", "Falta un motivo de hasta 6000 caracteres.", [n])
+        try:
+            r = span(source, item, index)
+        except (KeyError, ValueError):
+            report.flag("indices", f"Índices de palabras inválidos. Se admite de 1 a {len(source)}.", [n])
+            continue
+        first, last = item["first"], item["last"]
+        outside = not contains(region, r)
+        a, b = r["t_ini"], r["t_fin"]
+        if name == "Silencios":
+            if last != first + 1:
+                report.flag("pause", "Indica dos palabras consecutivas alrededor de la pausa.", [n])
+                continue
+            a, b = source[first - 1]["t_fin"] + 0.16, source[last - 1]["t_ini"] - 0.12
+            if round(b, 3) - round(a, 3) < trims.PROPOSAL_MIN_SECONDS - 1e-9:
+                report.flag("pause", "La pausa es demasiado corta tras dejar los márgenes de voz.", [n])
+                continue
+        elif expand:
+            if first == 1 and not any(x["t_ini"] < a for _, _, x in barriers):
+                a = 0.0
+            if last == len(source) and not any(x["t_fin"] > b for _, _, x in barriers):
+                b = total
+        start, end = round(a, 3), round(b, 3)
+        if not 0 <= a < b <= total or not 0 <= start < end <= total:
+            report.flag("bounds", "El intervalo no cabe dentro de Fuente.", [n])
+            continue
+        raw[n] = (a, b)
+        report.ranges[n] = (start, end)
+        if outside or region and not region[0] <= start < end <= region[1]:
+            report.flag("region", f"Sale del rango de Fuente {region[0]}–{region[1]} s al incluir "
+                        "palabras completas o redondear los límites.", [n])
+        if index.crosses(start) or index.crosses(end):
+            report.flag("speech", "El redondeo a milisegundos cortaría una palabra.", [n])
+        if name == "Silencios" and intersects(speech, start, end):
+            report.flag("speech", "La pausa contiene voz o está cerca de una risa.", [n])
+        if any(intersects(laughs, t, t) for t in (a, b, start, end)):
+            report.flag("laughter", "Un borde del recorte interrumpe una risa.", [n])
+        for code, label, x in barriers:
+            left, right = x["t_ini"], x["t_fin"]
+            if min(a, start) < right and left < max(b, end):
+                cause = "Coincide con" if a < right and left < b else "El redondeo invade"
+                report.flag(code, f"{cause} {label} ({left}–{right} s de Fuente).", [n])
+        if min(b - a, end - start) < trims.MIN_CUT_SECONDS:
+            report.flag("short", f"El recorte debe durar al menos {trims.MIN_CUT_SECONDS:.2f} s.", [n])
+            continue
+        cut = trims.add_cut(doc, start, end, origin="ai", reason=reason)
+        cut.update(title=title, codex=True, editorial_pass=name)
+
+    _overlap_groups(report, items, raw)
+    target = options.get("target_seconds")
+    doc["target_seconds"] = target
+    remaining = total - math.fsum(b - a for a, b in trims.enabled_intervals(doc))
+    if type(target) not in (int, float) or not 0 < target <= total:
+        report.flag("target", "La duración mínima debe ser positiva y caber en Fuente.")
+    elif remaining < target - 1e-7:
+        report.flag("duration", f"Faltan {target - remaining:.3f} s para el mínimo de {target:g} s "
+                    "con los intervalos calculados. Recupera tiempo acortando o retirando recortes.")
+    if sum(c["enabled"] for c in doc["cuts"]) > 1000:
+        report.flag("limit", "Premiere admite hasta 1000 recortes activos, incluidos los fijos.")
+    if not report.problems:
+        try:
+            doc = trims.validate_document(doc)
+            cep.podcast(master, doc, target, allow_empty=True)
+        except (ValueError, TypeError, KeyError, IndexError) as error:
+            report.flag("document", str(error))
+        else:
+            report.document = doc
+    return report
+
+
 def plan(store, cuts, mode, options, source, zones, prior, result):
     master = store.master
     items = result["items"]
+    if mode == "Podcast":
+        report = podcast_plan(master, cuts, options, source, zones, items)
+        if report.problems:
+            raise ValueError("\n".join(p["note"] for p in report.problems))
+        return report.document
     index = cep.WordIndex(source)
     if len(items) > 1000:
         raise ValueError("Demasiados elementos.")
     for item in items:
         if not item["title"].strip() or len(item["title"]) > 300 or not item["reason"].strip():
             raise ValueError("Falta un título breve o su motivo.")
-    if mode == "Podcast":
-        doc = deepcopy(cuts)
-        region = scope(options, master["media"]["duration"])
-        name = options.get("editorial_pass", "General")
-        laughs = laughter(master)
-        if name == "Silencios":
-            # Includes secondary observations intentionally omitted from the model transcript.
-            speech = trims.speech_intervals(master, word_pad_before=0, word_pad_after=0,
-                                            laughter_pad=trims.DEFAULT_SILENCE["laughter_pad"])
-        doc["cuts"] = [c for c in doc["cuts"] if preserve(c, options)]
-        protected = [r for z in zones if z["state"] == "accepted" for r in z["ranges"]]
-        for item in items:
-            r = span(source, item, index)
-            if not contains(region, r):
-                raise ValueError("La propuesta sale de la selección o interrumpe una voz en el límite.")
-            if name == "Silencios":
-                first, last = item["first"], item["last"]
-                if last != first + 1:
-                    raise ValueError("Indica dos palabras consecutivas alrededor de la pausa.")
-                a, b = source[first - 1]["t_fin"] + 0.16, source[last - 1]["t_ini"] - 0.12
-                r = {"t_ini": round(a, 3), "t_fin": round(b, 3)}
-                if r["t_fin"] - r["t_ini"] < trims.PROPOSAL_MIN_SECONDS - 1e-9:
-                    raise ValueError("La pausa es demasiado corta.")
-                if intersects(speech, r["t_ini"], r["t_fin"]):
-                    raise ValueError(f"La pausa entre {first} y {last} contiene voz o está cerca de una risa.")
-            expand = not region and name in ("General", "Duración")
-            if expand and item["first"] == 1 and not any(x["t_ini"] < r["t_ini"] for x in protected + doc["cuts"]):
-                r["t_ini"] = 0.0
-            if expand and item["last"] == len(source) and not any(
-                x["t_fin"] > r["t_fin"] for x in protected + doc["cuts"]
-            ):
-                r["t_fin"] = master["media"]["duration"]
-            if any(overlaps(r, x) for x in protected + doc["cuts"]):
-                raise ValueError(
-                    f"«{item['title']}» coincide con un recorte fijo, repetido o una zona protegida."
-                )
-            cut = trims.add_cut(doc, **r, origin="ai", reason=item["reason"])
-            if not contains(region, cut) or any(overlaps(cut, x) for x in protected):
-                raise ValueError("El redondeo del recorte invade un límite protegido.")
-            if any(intersects(laughs, t, t) for t in (cut["t_ini"], cut["t_fin"])):
-                raise ValueError(f"El borde de «{item['title']}» interrumpe una risa.")
-            cut.update(title=item["title"], codex=True, editorial_pass=name)
-        doc["target_seconds"] = options["target_seconds"]
-        doc = trims.validate_document(doc)
-        cep.podcast(master, doc, options["target_seconds"], allow_empty=True)
-        return doc
-
     lid = LANES[mode]
     doc = (
         deepcopy(prior)
