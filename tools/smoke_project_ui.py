@@ -256,6 +256,7 @@ def session(root, paths, phase):
             if (
                 not w.sources.loading
                 and not w.projects.pending
+                and not w.processing
                 and not (w.worker and w.worker.is_alive())
                 and condition()
             ):
@@ -268,6 +269,13 @@ def session(root, paths, phase):
             assert w.projects.new(project)
             w.sources.add(paths)
             ready(lambda: len(ed._envs) == 6)
+            assert w.run_button.cget("state") == "normal" and not w.result
+            assert w.ai_button.cget("state") == "disabled"
+            assert w.trim_export_button.cget("state") == "disabled"
+            w.inspector.select("Salida")
+            ready()
+            assert all(b.winfo_ismapped() and b.cget("state") == "normal" for b in w.exchange_buttons.values())
+            w.inspector.select("Audio")
             navigation(app, ed)
             rows = w.sources.snapshot()
             generation = ed._gen
@@ -310,7 +318,13 @@ def session(root, paths, phase):
             ed.view = [5, 15]
             ed._set_playhead(13)
             assert w.projects.save()
+            w.inspector.toggle()
+            assert not w.inspector.visible
         else:
+            if phase == "reopen":
+                assert not w.inspector.visible
+                w.inspector.toggle()
+                assert w.inspector.visible
             if phase == "recover":
                 active = project_store.Project(project).load()["active"]
                 original = project / "Sequences" / active
@@ -357,6 +371,9 @@ def session(root, paths, phase):
                 assert (
                     not w.result and w.montage_export_button.cget("state") == "normal"
                 )
+                w.inspector.select("Salida")
+                ready()
+                assert w.montage_export_button.winfo_ismapped()
                 w.montage_export_button.invoke()
                 ready(lambda: w._export_child is not None)
                 assert w.run_button.cget("text") == "Procesar pistas"

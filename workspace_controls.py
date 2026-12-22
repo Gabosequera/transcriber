@@ -45,6 +45,19 @@ def popup_project_menu(w):
         menu.grab_release()
 
 
+def install_inspector_shortcut(w):
+    """The inspector must work before media loads, outside the timeline dispatcher."""
+    top = w.f.winfo_toplevel()
+
+    def handle(event):
+        if (w.f.winfo_ismapped() and w.editor._foco_permite_teclas(event.widget, top)
+                and keymap.resolve_event(event.keysym, event.state) == "view.inspector"):
+            w.inspector.toggle()
+            return "break"
+
+    top.bind("<KeyPress>", handle, add=True)
+
+
 def install_menus(app, w):
     bar = tk.Menu(app, tearoff=False)
 
@@ -54,8 +67,9 @@ def install_menus(app, w):
         return sub
 
     shortcuts = {}
+    mirrors = {}
 
-    def command(menu, title, action, key=None):
+    def command(menu, title, action=None, key=None, *, control=None):
         def run(*_):
             if app._vista_actual != "automatico":
                 app.mode_switch.set("Automático")
@@ -63,18 +77,25 @@ def install_menus(app, w):
             action()
             return "break"
 
+        if control is not None:
+            action = control.invoke
         menu.add_command(label=title, command=run)
+        if control is not None:
+            mirrors[menu, menu.index("end")] = control
         if key:
-            shortcuts[key] = run
-            accelerators[menu.index("end")] = key
+            if key != "view.inspector":
+                shortcuts[key] = run
+            accelerators[menu, menu.index("end")] = key
 
     accelerators = {}
 
     def refresh_shortcuts():
-        for index, action in accelerators.items():
+        for (menu, index), control in mirrors.items():
+            menu.entryconfigure(index, state=control.cget("state"))
+        for (menu, index), action in accelerators.items():
             chords = keymap.current().chords(action)
             first = chords[0] if chords else ""
-            file.entryconfigure(index, accelerator=first.replace("Ctrl+", "Command+").replace("Alt+", "Option+"))
+            menu.entryconfigure(index, accelerator=first.replace("Ctrl+", "Command+").replace("Alt+", "Option+"))
 
     def project_command(event):
         if not w.editor._foco_permite_teclas(event.widget, app):
@@ -88,23 +109,21 @@ def install_menus(app, w):
     file = submenu("Archivo")
     project_commands(file, w.projects, command)
     file.add_separator()
-    command(file, "Importar y añadir…", w._pick_media, "project.import")
+    command(file, "Importar y añadir…", key="project.import", control=w.import_button)
     command(file, "Abrir otra secuencia…", lambda: w.sources.pick(replace=True))
     command(file, "Abrir medio antiguo…", w.sources.open_legacy)
-    command(file, "Abrir proyecto editorial…", w.open_project_button.invoke)
+    command(file, "Abrir proyecto editorial…", control=w.open_project_button)
     command(file, "Guardar secuencia antigua", w.sources.save)
     file.add_separator()
-    command(file, "Carpeta de salida…", w._pick_output)
-    command(file, "Exportar timeline para IA…", w.timeline_ai_button.invoke)
-    command(file, "Importar respuesta de IA…", w.agent_button.invoke)
+    command(file, "Carpeta del proyecto…", control=w.output_button)
+    command(file, "Exportar timeline para IA…", control=w.timeline_ai_button)
+    command(file, "Importar respuesta de IA…", control=w.agent_button)
     file.add_separator()
-    command(file, "Exportar timeline · Premiere / Resolve (.xml)…", w.projects.export_timeline)
-    command(file, "Exportar timeline · Final Cut (.fcpxml)…", lambda: w.projects.export_timeline(".fcpxml"))
-    command(file, "Exportar con recortes…", w.trim_export_button.invoke)
-    command(file, "Exportar bloques…", w.accept_button.invoke)
-    command(file, "Exportar montaje…", w.montage_export_button.invoke)
-    file.configure(postcommand=refresh_shortcuts)
-    refresh_shortcuts()
+    command(file, "Exportar timeline · Premiere / Resolve (.xml)…", control=w.exchange_buttons[".xml"])
+    command(file, "Exportar timeline · Final Cut (.fcpxml)…", control=w.exchange_buttons[".fcpxml"])
+    command(file, "Exportar con recortes…", control=w.trim_export_button)
+    command(file, "Exportar bloques…", control=w.accept_button)
+    command(file, "Exportar montaje…", control=w.montage_export_button)
     edit = submenu("Edición")
     for title, action in [
         ("Deshacer", "edit.undo"),
@@ -136,7 +155,7 @@ def install_menus(app, w):
     command(tracks, "Añadir pistas de video…", lambda: w.sources.pick("video"))
     command(tracks, "Crear pista de audio vacía", lambda: w.sources.reserve("audio"))
     command(tracks, "Crear pista de video vacía", lambda: w.sources.reserve("video"))
-    command(tracks, "Gestionar pistas…", w.tracks_button.invoke)
+    command(tracks, "Gestionar pistas…", control=w.tracks_button)
     tracks.add_separator()
 
     def sync():
@@ -144,22 +163,24 @@ def install_menus(app, w):
         if w.mics.win:
             w.mics.sync()
 
-    command(tracks, "Sincronizar pistas por audio", w.sync_button.invoke)
+    command(tracks, "Sincronizar pistas por audio", control=w.sync_button)
     command(tracks, "Crear copia sincronizada…", sync)
-    command(tracks, "Micrófonos…", w.mics.launcher.invoke)
-    command(tracks, "Organizar carriles…", w.layers.manage)
+    command(tracks, "Micrófonos…", control=w.mics.launcher)
+    command(tracks, "Organizar carriles…", control=w.layers_button)
     command(tracks, "Crear montaje con recortes activos…", w.montage.build_from_cuts)
     command(tracks, "vMix en vivo…", w.mics.open_live)
     view = submenu("Vista")
+    command(view, "Mostrar u ocultar inspector", w.inspector.toggle, "view.inspector")
+    command(view, "Registro de actividad…", w.activity.show)
+    command(view, "Buscar en la transcripción…", control=w.view_button)
     for label, action in [
         ("Fuente", lambda: w.set_mode("source")),
         ("Montaje", lambda: w.set_mode("montage")),
-        ("Buscar en la transcripción…", w._show_conversation),
         ("Gestos y atajos del timeline…", w.editor.nav.show_help),
         ("Ajustar timeline", w.editor._fit),
         ("Acercar", lambda: w.editor._zoom(1.5)),
         ("Alejar", lambda: w.editor._zoom(1 / 1.5)),
-        ("Restaurar ancho del inspector", w._sash_reset),
+        ("Restaurar ancho del inspector", w.inspector.reset),
     ]:
         command(view, label, action)
     heights = tk.Menu(view, tearoff=False)
@@ -176,10 +197,13 @@ def install_menus(app, w):
     view.add_command(label="Ajustes…", command=app._abrir_ajustes)
     view.add_command(label="Buscar actualización…", command=app._buscar_actualizacion)
     ai = submenu("Codex")
-    command(ai, "Enviar zonas…", w.zone_button.invoke)
-    command(ai, "Edición y Premiere…", w.ai_button.invoke)
+    command(ai, "Enviar zonas…", control=w.zone_button)
+    command(ai, "Edición y Premiere…", control=w.ai_button)
     for btn in w.direct_buttons:
-        command(ai, btn.cget("text") + "…", btn.invoke)
+        command(ai, btn.cget("text") + "…", control=btn)
+    for target in (file, view, ai, tracks):
+        target.configure(postcommand=refresh_shortcuts)
+    refresh_shortcuts()
     tk.Tk.configure(app, menu=bar)
     app.editor_menu = bar
 
@@ -194,39 +218,39 @@ def scroll_pixels(canvas, dy):
 def install_scroll(w):
     """Tk 9 Aqua sends TouchpadScroll separately from MouseWheel. Keep it local to the hovered pane."""
     top = w.f.winfo_toplevel()
-    pane = w.panel._parent_canvas
-    pane.configure(yscrollincrement=1)
+    inspector = w.inspector
 
-    def route(widget, dx, dy):
+    def canvas_at(widget):
         node = widget
         while node:
-            if node is w.panel._parent_frame or node is w.panel or node is pane:
-                scroll_pixels(pane, dy)
-                return True
+            if node is inspector.frame:
+                if inspector.visible and w.f.winfo_ismapped():
+                    return inspector.page.canvas
+                return None
             if isinstance(node, ctk.CTkScrollableFrame):
-                scroll_pixels(node._parent_canvas, dy)
-                return True
+                # Other CTk dialogs have no public API for precise scrolling.
+                return node._parent_canvas
             node = getattr(node, "master", None)
-        return False
+        return None
 
     def wheel(event):
-        if not w.f.winfo_ismapped() or not event.delta:
+        if not w.f.winfo_ismapped():
             return
-        if (
-            str(event.widget).startswith(str(w.panel._parent_frame) + ".")
-            or event.widget is w.panel._parent_frame
-        ):
-            if isinstance(event.widget, tk.Text) and event.widget.yview() != (0.0, 1.0):
-                return "break"
-            delta = event.delta
-            if abs(delta) >= 120:
-                delta = delta / 120 * 42
-            elif w.editor.aqua:
-                delta *= 6
-            route(event.widget, 0, delta)
-            return "break"
+        pane = canvas_at(event.widget)
+        if pane is not inspector.page.canvas:
+            return
+        delta = {4: 42, 5: -42}.get(event.num, event.delta)
+        if abs(delta) >= 120:
+            delta = delta / 120 * 42
+        elif w.editor.aqua:
+            delta *= 6
+        scroll_pixels(pane, delta)
+        return "break"
 
     top.bind("<MouseWheel>", wheel, add=True)
+    if top.tk.call("tk", "windowingsystem") == "x11":
+        for sequence in ("<Button-4>", "<Button-5>"):
+            top.bind(sequence, wheel, add=True)
     if not w.editor.aqua or not top.tk.call("info", "commands", "::tk::PreciseScrollDeltas"):
         return
 
@@ -235,8 +259,12 @@ def install_scroll(w):
             widget = top.nametowidget(path)
             if isinstance(widget, tk.Text) and widget.yview() != (0.0, 1.0):
                 return 0
-            dx, dy = top.tk.call("::tk::PreciseScrollDeltas", packed)
-            return int(route(widget, int(dx), int(dy)))
+            canvas = canvas_at(widget)
+            if canvas is None:
+                return 0
+            _, dy = top.tk.call("::tk::PreciseScrollDeltas", packed)
+            scroll_pixels(canvas, int(dy))
+            return 1
         except (tk.TclError, KeyError, ValueError):
             return 0
 

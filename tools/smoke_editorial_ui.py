@@ -86,15 +86,27 @@ def run_smoke(args, root):
                 "tracks": list(data["tracks"].values()),
                 "result": {"master": str(project), "source": str(source), "chunk_planner": "external"}})
         spin(lambda: workspace.trims is not None)
-        for index in (1, 2, 0):
-            workspace.jumps[index].invoke()
+        inspector = workspace.inspector
+
+        def select(name):
+            inspector.tabs[name].invoke()
             app.update()
-            assert workspace._active_section == index
-            if index == 2:
-                canvas = workspace.panel._parent_canvas
-                for button in workspace.exchange_buttons.values():
-                    top = button.winfo_rooty() - canvas.winfo_rooty()
-                    assert 0 <= top <= canvas.winfo_height() - button.winfo_height()
+            assert inspector.active == name
+            assert [n for n, page in inspector.pages.items() if page.winfo_ismapped()] == [name]
+
+        def visible_on_page(control):
+            canvas = inspector.page.canvas
+            top = control.winfo_rooty() - canvas.winfo_rooty()
+            assert control.winfo_ismapped() and 0 <= top <= canvas.winfo_height() - control.winfo_height()
+
+        options = workspace._run_options()
+        for view in ("Edición", "IA", "Salida", "Audio"):
+            select(view)
+            if view == "Salida":
+                for action in workspace.exchange_buttons.values():
+                    visible_on_page(action)
+        assert workspace._run_options() == options
+        assert workspace.run_button.winfo_ismapped() and workspace.run_button.cget("text") == "Reanudar"
         if hasattr(workspace, "layers"):
             spin(lambda: workspace.layers.store is not None)
             import editorial_layers as layers
@@ -112,7 +124,10 @@ def run_smoke(args, root):
                 mock.patch("codex_local.ask", return_value={"summary": "Listo", "items": []}) as ask,
                 mock.patch.object(studio, "_commit_cuts"),
             ):
-                studio.open("Podcast")
+                select("IA")
+                next(btn for btn in workspace.direct_buttons if btn.cget("text") == "Podcast").invoke()
+                assert not ask.called
+                select("Audio")
                 studio.win.geometry("570x620")
                 app.update()
                 assert studio.use_guide.get() and studio.guide.name == "recortes-podcast"
@@ -165,6 +180,11 @@ def run_smoke(args, root):
             editor._tl_press(voice_event)
             editor._tl_release(voice_event)
             assert editor.t_play == 1 and voices.hover(voice_event)
+            assert inspector.active == "Audio"
+            select("Edición")
+            assert "Mic A" in inspector.editing.selection.cget("text")
+            assert inspector.editing.edit_button.winfo_ismapped()
+            select("Audio")
             voices.gesture(tid, "doble", voice_event, g)
             app.update()
             combo = next(child for child in voices.window.winfo_children() if isinstance(child, ctk.CTkComboBox))
@@ -217,7 +237,10 @@ def run_smoke(args, root):
             assert "no coincide" in workspace._last_import_error
             workspace._last_import_error = None
             workspace.layers.select([("trims:ai-timeline", suggestion["cut_id"], 0)])
+            assert inspector.editing.edit_button.cget("text") == "Editar recorte…"
+            assert "Reinicio" in inspector.editing.selection.cget("text")
             workspace.layers.accept()
+            assert workspace.trim_export_button.cget("state") == "normal"
             assert editorial_io.read_json(workspace.trims_path)["cuts"][0]["enabled"]
             workspace.layers.undo()
             assert not workspace.trims["cuts"][0]["enabled"]
@@ -270,7 +293,10 @@ def run_smoke(args, root):
                 controller.selected=None
                 # ---- Fase A: un solo botón «Preparar para la AI» y la etiqueta del ciclo ----
                 assert workspace.ai_button.cget("state") == "normal"
-                assert workspace.run_button.winfo_ismapped() and workspace.accept_button.winfo_ismapped()
+                assert workspace.run_button.winfo_ismapped()
+                select("Salida")
+                assert workspace.accept_button.winfo_ismapped()
+                select("IA")
                 workspace._ai_option("topics")                  # = «Solo temas» del desplegable
                 app.update()
                 assert workspace.cycle_label.cget("text").startswith("Pedido de temas listo"), workspace.cycle_label.cget("text")
@@ -288,7 +314,7 @@ def run_smoke(args, root):
                     complete=True,items=[layers.new_item(0,.8,'Tema'),layers.new_item(9.2,12,'Retorno')],**{'pass':1})
                 path=editorial_io.atomic_write_json(store.root/'views/topics.proposed.json',first)
                 workspace._import_topics(path)
-                spin(lambda: not workspace.worker.is_alive())
+                spin(lambda: not workspace.processing and not workspace.worker.is_alive())
                 app.update()
                 previous=editorial_io.read_json(store.root/'views/topics-pass1.json')
                 unified=layers.new_item(0,1,'Tema recurrente smoke')
@@ -300,7 +326,7 @@ def run_smoke(args, root):
                 spin(lambda:any(l['kind']=='topics' for l in store.visible()))
                 topic=next(l for l in store.visible() if l['kind']=='topics')
                 assert len(topic['items'][0]['ranges'])==2
-                spin(lambda: not workspace.worker.is_alive())
+                spin(lambda: not workspace.processing and not workspace.worker.is_alive())
                 spin(lambda: workspace.cycle_label.cget("text").startswith("Capa de temas creada"))
                 topic['items'][0]['comment']='Recurrencia revisada a mano'
                 controller.persist(topic['layer_id'],topic['items'][0])
@@ -317,8 +343,9 @@ def run_smoke(args, root):
             entry=editorial_io.read_json(exported/'exports.json')['files'][0]
             child=exported/entry['file']
             workspace.events.put({"tipo": "export_done", "path": str(exported), "trimmed": True})
+            select("Salida")
             spin(lambda: workspace.open_export_button.winfo_ismapped())
-            assert child.name in workspace.open_export_button.cget("text")
+            assert child == workspace._export_child[0]
             workspace._open_exported_child()
             spin(lambda:workspace.result and Path(workspace.result['master'])==exported/entry['project_master'])
             spin(lambda:workspace.layers.store is not None and workspace.layers.store.master.get('derivation'))
@@ -338,13 +365,23 @@ def run_smoke(args, root):
                 assert not workspace.open_export_button.winfo_ismapped()
             app.update()
             # Fase A: en un hijo no se ven «Procesar pistas» ni «Exportar bloques»
-            assert not workspace.run_button.winfo_ismapped() and not workspace.accept_button.winfo_ismapped()
+            assert not workspace.accept_button.winfo_ismapped()
+            assert workspace.accept_button.cget("state") == "disabled"
+            select("Audio")
+            assert not workspace.run_button.winfo_ismapped()
+            select("Edición")
             workspace._analyze_silences()
             spin(lambda: workspace.worker.is_alive())
             app.update()
-            assert workspace.run_button.winfo_ismapped() and workspace.run_button.cget("text") == "Cancelar"
+            assert workspace.activity.cancel.winfo_ismapped()
+            inspector.toggle()
+            app.update()
+            assert workspace.activity.cancel.winfo_ismapped() and not inspector.frame.winfo_ismapped()
+            inspector.toggle()
             spin(lambda: not workspace.worker.is_alive() and workspace.view_button.cget('state')=='normal')
             app.update()
+            select('Audio')
+            assert not workspace.activity.cancel.winfo_ismapped()
             assert not workspace.run_button.winfo_ismapped()
             assert (Path(workspace.result['master']).parent/'tracks/A/audio.flac').is_file()
         nav=min(8,workspace.info['duracion']-1)
@@ -762,7 +799,7 @@ def run_smoke(args, root):
             assert not by_id[ai_ids[1]]["enabled"]
         # ---- Fase B: recortes profundos → carril propio «Cortes profundos (AI)», la primera pasada queda ----
         workspace._prepare_review(mode="deep")
-        spin(lambda: not workspace.worker.is_alive())
+        spin(lambda: not workspace.processing and not workspace.worker.is_alive())
         spin(lambda: workspace.cycle_label.cget("text").startswith("Pedido de recortes profundos"))
         request_text = (views / "trim-agent-request.md").read_text(encoding="utf-8")
         assert "mode: deep" in request_text and "lane: ai-deep" in request_text
@@ -972,11 +1009,16 @@ def run_smoke(args, root):
         montage.add_range(6.5, 8.0, label="tres")
         assert (views / "montaje.json").is_file() and len(montage.doc["clips"]) == 3
         app.update()
+        select("Edición")
         assert workspace.montage_box.winfo_ismapped() and workspace.montage_export_button.cget("state") == "normal"
         assert "3 clips" in workspace.montage_status.cget("text")
         assert ed.ejecutar("view.mode_montage") and montage.mode == "montage"
         app.update()
         assert workspace.mode_bar.get() == "Montaje" and abs(ed._dur() - 5.5) < 1e-6, ed._dur()
+        montage.select([montage.doc["clips"][1]["clip_id"]])
+        assert "dos" in inspector.editing.selection.cget("text")
+        assert inspector.editing.edit_button.cget("text") == "Editar clip…"
+        montage.clear_selection()
         names = [c["nombre"] for c in ed._carriles()]
         assert names == ["montage:V2", "montage:V1", "montage:topics"], names
         ed._fit(); app.update(); g = ed._tl_geo()
@@ -1068,7 +1110,7 @@ def run_smoke(args, root):
         assert next(c for c in montage.doc["clips"] if c["clip_id"] == "clip-000003")["state"] == "accepted"
         workspace.set_mode("source")
         workspace._ai_option("montage")
-        spin(lambda: not workspace.worker.is_alive())
+        spin(lambda: not workspace.processing and not workspace.worker.is_alive())
         spin(lambda: workspace.cycle_label.cget("text").startswith("Pedido de montaje listo"))
         request = editorial_io.read_json(views / "montaje-request.json")
         assert request["pass_required"] == 1 and request["montage_digest"] and request["target_seconds"] == 6.0
@@ -1146,10 +1188,18 @@ def run_smoke(args, root):
         spin(lambda: not workspace.sources.loading)
         assert workspace.info["pistas"][0]["offset"] == 0
         if ed.aqua and app.tk.call("info", "commands", "::tk::PreciseScrollDeltas"):
-            pane = workspace.panel._parent_canvas
+            select("Audio")
+            inspector.audio.settings.set_open(True)
+            inspector.audio.advanced.set_open(True)
+            inspector.audio.stages.set_open(True)
+            inspector.audio.project.set_open(True)
+            app.update()
+            pane = inspector.page.canvas
+            before_scroll = ed.view.copy()
             pane.yview_moveto(0)
             workspace.model_menu.event_generate("<TouchpadScroll>", delta=(-100 & 0xffff))
             spin(lambda: pane.yview()[0] > 0,timeout=2)
+            assert ed.view == before_scroll
         # Proyecto nuevo, guardado y recuperación sin tocar el medio original.
         path = workspace.projects.current.file
         assert Path(workspace.output_entry.get()) == path.parent
@@ -1157,18 +1207,15 @@ def run_smoke(args, root):
         with mock.patch("workspace_controls.tk.Menu.tk_popup"):
             workspace.project_title.invoke()
             assert workspace._project_menu.entrycget(0, "label") == "Nuevo proyecto…"
-        workspace.jumps[2].invoke()
-        app.update()
-        assert workspace._active_section == 2
+        select("Salida")
         for suffix, button in workspace.exchange_buttons.items():
-            y = button.winfo_rooty() - workspace.panel._parent_canvas.winfo_rooty()
-            assert 0 <= y <= workspace.panel._parent_canvas.winfo_height() - button.winfo_height()
+            visible_on_page(button)
             target = path.parent / "Exports" / "XML" / ("Fuente" + suffix)
             with mock.patch("project_ui.filedialog.asksaveasfilename", return_value=str(target)):
                 button.invoke()
             spin(lambda path=target, btn=button: path.is_file() and btn.cget("state") == "normal")
             assert ".tseq" not in target.read_text()
-        workspace.jumps[0].invoke()
+        select("Audio")
         if ed.aqua:
             # El atajo nativo guarda desde el timeline y se ignora en entradas de texto.
             with mock.patch.object(workspace.projects, "flush", wraps=workspace.projects.flush) as flush:

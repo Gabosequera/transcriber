@@ -81,8 +81,7 @@ class Projects:
         w.project_status.configure(text="Proyecto vacío")
         w.pipeline_title.configure(text="Importa cámaras y micrófonos")
         w._set_processing(False)
-        w.run_button.configure(state="disabled")
-        w.open_export_button.grid_remove()
+        w.inspector.export.show_result(False)
         w.progress.set(0)
         w.editor.status(f"Proyecto · {project.root}")
 

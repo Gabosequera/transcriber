@@ -47,6 +47,7 @@ class Microphones:
         if hasattr(self, "launcher"):
             n = sum(bool(t["selected"].get()) and t["idx"] in self.enabled for t in self.w.track_widgets)
             self.launcher.configure(text=f"Micrófonos · {n}" if n else "Micrófonos")
+            self.w.inspector.audio.refresh()
 
     def restore(self, store):
         if store.master.get("derivation"):

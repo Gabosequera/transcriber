@@ -15,8 +15,15 @@ class LinkedTracks(unittest.TestCase):
         sources = Mock(loading=False)
         sources.snapshot.return_value = self.rows
         self.sync = TimelineSync(
-            SimpleNamespace(sources=sources, worker=None, editor=Mock(), info=True)
+            SimpleNamespace(sources=sources, worker=None, processing=False, editor=Mock(), info=True)
         )
+
+    def test_dispatch_waits_until_tk_has_applied_the_result(self):
+        self.sync.w.processing = True
+        self.sync.auto()
+        self.sync.precise(0)
+        self.sync.w.sources.add.assert_not_called()
+
 
     def test_lock_option_and_unlink(self):
         self.assertEqual(group_indices(self.rows, 0), {0, 1})

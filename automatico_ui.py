@@ -1,4 +1,4 @@
-"""Workspace Automático funcional para la Fase 1 editorial."""
+"""Coordinación del editor multipista, proyectos y trabajos de Automático."""
 from __future__ import annotations
 
 import copy
@@ -12,7 +12,6 @@ from tkinter import messagebox
 import customtkinter as ctk
 
 import dialogs
-import diarization
 import editorial_chunks
 import editorial_layers
 import editorial_pipeline
@@ -23,29 +22,11 @@ import podcast_export
 import timeline_ai
 from editorial_io import format_time, parse_time, read_json
 from editor_medios import EditorMedios
-
-
-BG = "#121418"
-SURFACE = "#1c2026"
-SURFACE_RAISED = "#292f38"
-BORDER = "#353c47"
-MUTED = "#a0acbe"
-TEXT = "#eef3ef"
-ACCENT = "#3876ce"
-ACCENT_HOVER = "#478ae6"
-
-# ---- carril «recortes»: colores por origen (silencio / AI / usuario) ----
-TRIMS_H = 26
-COL_TRIM = {"silence": "#3b8fb3", "ai": "#a06cd5", "user": "#e8a33d"}
-COL_TRIM_LOD = {True: "#3b8fb3", False: "#2b3d46"}
-TRIM_ORIGIN_LABEL = {"silence": "silencio", "ai": "AI", "user": "tuyo"}
-TRIM_LOD_MAX = 400                     # hasta acá se dibuja cada recorte por separado
-
-# ---- panel derecho: ancho inicial, límites y divisor arrastrable ----
-PANEL_WIDTH = 304                      # ancho por defecto (doble click en el divisor lo restaura)
-PANEL_MIN = 304                        # por debajo se recortan los pasos del pipeline y recortes
-EDITOR_MIN = 644                       # incluye controles y transporte
-SASH_W = 10
+from inspector.activity import Activity
+from inspector.components import enabled
+from inspector.panel import Inspector
+from inspector.state import Availability
+from inspector.theme import ACCENT, ACCENT_HOVER, BG, BORDER, MUTED, SUCCESS, SURFACE, SURFACE_RAISED, TEXT, WARNING
 
 
 class ChunkReviewDialog(ctk.CTkToplevel):
@@ -274,6 +255,11 @@ class AutomaticWorkspace:
         self._last_skip: tuple[int, float] | None = None
         self._review_stale = False
         self._tt_items: list = []
+        self.processing = False
+        self._last_import_error = None
+        self._cycle_text = None
+        self._export_child = None
+        self._pending_child_master = None
         self._worker_label = None
         self._cycle_state = None
 
@@ -290,12 +276,15 @@ class AutomaticWorkspace:
         self._build_workspace()
         from project_ui import Projects
         self.projects = Projects(self)
+        self.activity = Activity(self, self.f.winfo_toplevel().activity_slot)
+        self._set_processing(False)
         self.editor.clip_timing = self.timing
         self.editor.on_tracks_ready = self.sources.finish
         self.editor.on_track_layout = self.sources.rail
-        from workspace_controls import install_scroll
+        from workspace_controls import install_inspector_shortcut, install_scroll
+        install_inspector_shortcut(self)
         install_scroll(self)
-        self.f.after(100, self._pump)
+        self._pump_timer = self.f.after(100, self._pump)
 
     def _build_project_bar(self):
         bar = ctk.CTkFrame(self.f, fg_color="transparent")
@@ -320,25 +309,28 @@ class AutomaticWorkspace:
             fg_color=SURFACE_RAISED, hover_color=BORDER, command=self.sources.manage)
         self.tracks_button.grid(row=0, column=5, rowspan=2, padx=(0, 6))
         self.sync_button = ctk.CTkButton(bar, text="Sincronizar", height=28, width=104,
-            fg_color="#24534f", hover_color="#306b65", text_color="#baf4e5",
+            fg_color=SURFACE_RAISED, hover_color=BORDER,
             command=self.timing.auto, state="disabled")
         self.sync_button.grid(row=0, column=4, rowspan=2, padx=(0,6))
-        self.zone_button = ctk.CTkButton(bar, text="Zonas → Codex", height=28, width=120,
-            fg_color="#453760", hover_color="#604c85", state="disabled", command=self.codex.quick)
-        self.zone_button.grid(row=0, column=3, rowspan=2, padx=(8, 10))
+        self.inspector_button = ctk.CTkButton(
+            bar, text="Inspector", height=28, width=92, hover_color=BORDER,
+            command=lambda: self.inspector.toggle())
+        self.inspector_button.grid(row=0, column=7, rowspan=2, padx=(12, 0))
         self.mics.launcher = ctk.CTkButton(bar, text="Micrófonos", height=28, width=112,
             fg_color=SURFACE_RAISED, hover_color=BORDER, command=self.mics.open)
         self.mics.launcher.grid(row=0, column=1, rowspan=2, padx=(8, 0))
         self.live_button = ctk.CTkButton(bar, text="vMix", height=28, width=62,
             fg_color=SURFACE_RAISED, hover_color=BORDER, command=self.mics.open_live)
-        self.live_button.grid(row=0, column=2, rowspan=2, padx=(8, 0))
+        self.live_button.grid(row=0, column=2, rowspan=2, padx=(8, 8))
+        import keymap
         import toolbar_ui
         toolbar_ui.Tooltip(self.project_title, "Crear, abrir, guardar o recuperar un proyecto.")
         toolbar_ui.Tooltip(self.sync_button, "Alinea las pistas por sonido usando la cámara en monitor o el primer audio.")
         toolbar_ui.Tooltip(self.tracks_button, "Añade, ordena y quita pistas. Pulsa el inicio para ajustar la sincronía.")
         toolbar_ui.Tooltip(self.import_button, "Añade archivos al timeline. Usa ⌘ o Mayús para seleccionar varios.")
         toolbar_ui.Tooltip(self.mics.launcher, "Sincroniza archivos y elige qué voces aislar por pista.")
-        toolbar_ui.Tooltip(self.zone_button, "Envía las zonas y la transcripción con la configuración del proyecto. La primera vez podrás revisar el modelo.")
+        toolbar_ui.Tooltip(self.inspector_button, lambda: keymap.tooltip_text("view.inspector"))
+        toolbar_ui.Tooltip(self.live_button, "Dirige las cámaras en vivo con vMix.")
 
     def _build_workspace(self):
         from editorial_layers_ui import LayerDetailBar
@@ -382,7 +374,7 @@ class AutomaticWorkspace:
                                                 ("✂", "edit.split"), ("⇤", "edit.trim_start"),
                                                 ("⇥", "edit.trim_end"), ("✓", "edit.accept"),
                                                 ("◉", "edit.activate"), ("⊘", "edit.toggle"),
-                                                ("🗑", "edit.delete"),
+                                                ("⌫", "edit.delete"),
                                                 ("＋", "layers.new_lane")), start=1):
             button = toolbar_ui.tool_button(self.editor.fr_tools, glyph, action, self.editor.ejecutar, width=30)
             button.grid(row=0, column=col, padx=1)
@@ -391,8 +383,8 @@ class AutomaticWorkspace:
         self.add_track_buttons = []
         for i,(label,kind) in enumerate((("＋ Audio","audio"),("＋ Video","video"))):
             btn=ctk.CTkButton(self.editor.fr_tools,text=label,width=74,height=28,corner_radius=4,
-                fg_color="#273952" if i else "#203d36", text_color="#a6caff" if i else "#91e2c0",
-                hover_color="#334e6e" if i else "#305749", command=lambda k=kind:self.sources.pick(k))
+                fg_color=SURFACE_RAISED, text_color=TEXT,
+                hover_color=BORDER, command=lambda k=kind:self.sources.pick(k))
             self.add_track_buttons.append(btn)
             btn.grid(row=0,column=11+i,padx=(8 if not i else 3,0))
             toolbar_ui.Tooltip(btn,"Añadir una o más pistas de "+kind+" desde archivos.")
@@ -425,303 +417,7 @@ class AutomaticWorkspace:
         self.editor.tl.bind("<Motion>", self._hover, add=True)
         self.editor.tl.bind("<Leave>", self._leave, add=True)
 
-        self._build_sash(body)
-        self._panel_width = self._clamp_panel(hardware.load().get("automatico_panel_width"))
-        inspector = ctk.CTkFrame(body, fg_color=SURFACE, corner_radius=4)
-        inspector.grid(row=0, column=2, sticky="nsew")
-        inspector.grid_columnconfigure(0,weight=1)
-        inspector.grid_rowconfigure(1,weight=1)
-        head = ctk.CTkFrame(inspector, fg_color=SURFACE_RAISED, corner_radius=3)
-        head.grid(row=0,column=0,sticky="ew")
-        head.grid_columnconfigure((0,1,2),weight=1,uniform="nav")
-        self.jumps=[]
-        for i,title in enumerate(("Audio","Codex","Salida")):
-            btn=ctk.CTkButton(head,text=title,corner_radius=3,height=27,width=70,hover_color=BORDER,
-                fg_color="transparent",font=ctk.CTkFont(size=12,weight="bold"),command=lambda i=i:self._jump_inspector(i))
-            btn.grid(row=0,column=i,sticky="ew",padx=2,pady=3)
-            self.jumps.append(btn)
-        panel = ctk.CTkScrollableFrame(inspector, width=self._panel_width, fg_color=SURFACE,
-                                       corner_radius=0, border_width=0, border_color=BORDER)
-        panel.grid(row=1, column=0, sticky="nsew")
-        self.panel = panel
-        body.bind("<Configure>", self._fit_panel, add=True)
-        panel.grid_columnconfigure(0, weight=1)
-        panel.grid_rowconfigure(22, weight=1)
-        ctk.CTkLabel(panel, text="TRANSCRIPCIÓN", text_color=MUTED, height=18,
-                     font=ctk.CTkFont(size=10, weight="bold")).grid(
-                         row=0, column=0, sticky="w", padx=14, pady=(9, 1))
-        self.pipeline_title = ctk.CTkLabel(panel, text="Configura el análisis", text_color=TEXT,
-                                           font=ctk.CTkFont(size=14, weight="bold"))
-        self.pipeline_title.grid(row=1, column=0, sticky="w", padx=14, pady=(0, 8))
-
-        # Ajustes de la corrida: modelo de Whisper y pasos marcables (todos activos por defecto).
-        options = ctk.CTkFrame(panel, fg_color="transparent")
-        options.grid(row=2, column=0, sticky="ew", padx=14, pady=(0, 4))
-        options.grid_columnconfigure(0, weight=1)
-        model_row = ctk.CTkFrame(options, fg_color="transparent")
-        model_row.grid(row=0, column=0, sticky="ew", pady=(0, 6))
-        model_row.grid_columnconfigure(0, weight=1)
-        ctk.CTkLabel(model_row, text="Modelo Whisper", text_color="#c6cec9", anchor="w").grid(
-            row=0, column=0, sticky="ew")
-        self.model_menu = ctk.CTkOptionMenu(model_row, values=hardware.WHISPER_MODELS, width=132,
-                                            height=26, font=ctk.CTkFont(size=11),
-                                            dynamic_resizing=False)
-        self.model_menu.set(hardware.whisper_model())
-        self.model_menu.grid(row=0, column=1, sticky="e")
-
-        self.stage_labels = {}
-        self.step_checks = {}
-        stages = (("extract", "Preparar pistas", False), ("whisper", "Whisper", False),
-                  ("align", "Alinear palabras · MMS", True),
-                  ("diarization", "Separar hablantes", True),
-                  ("prosody", "Intensidad + emoción", True), ("laughter", "Risa", True),
-                  ("master", "Proyecto editorial", False))
-        for row, (key, label, optional) in enumerate(stages, 1):
-            line = ctk.CTkFrame(options, fg_color="transparent")
-            line.grid(row=row, column=0, sticky="ew", pady=1)
-            line.grid_columnconfigure(0, weight=1)
-            if optional:
-                check = ctk.CTkCheckBox(line, text=label, text_color="#c6cec9", height=22,
-                                        checkbox_width=16, checkbox_height=16,
-                                        font=ctk.CTkFont(size=12))
-                if key != "diarization" or diarization.preferred_model() == diarization.SHERPA:
-                    check.select()
-                check.grid(row=0, column=0, sticky="ew")
-                self.step_checks[key] = check
-            else:
-                ctk.CTkLabel(line, text=label, text_color="#c6cec9", anchor="w", height=22,
-                             font=ctk.CTkFont(size=12)).grid(row=0, column=0, sticky="ew",
-                                                             padx=(24, 0))
-            state = ctk.CTkLabel(line, text="—", text_color=MUTED, height=22,
-                                 font=ctk.CTkFont(size=9, weight="bold"))
-            state.grid(row=0, column=1)
-            self.stage_labels[key] = state
-        speaker_row = ctk.CTkFrame(options, fg_color="transparent")
-        speaker_row.grid(row=len(stages) + 1, column=0, sticky="ew", pady=3)
-        ctk.CTkLabel(speaker_row, text="Hablantes por pista", text_color=MUTED,
-                     font=ctk.CTkFont(size=11)).pack(side="left")
-        self.speaker_count_menu = ctk.CTkOptionMenu(speaker_row, values=["Auto"] + [str(n) for n in range(1, 9)],
-                                                   width=75, height=24)
-        self.speaker_count_menu.set("Auto")
-        self.speaker_count_menu.pack(side="right")
-        ctk.CTkLabel(options, text="Motor de voces en Ajustes → Diarización local", height=18,
-                     text_color=MUTED, anchor="w", font=ctk.CTkFont(size=10)).grid(
-                         row=len(stages) + 2, column=0, sticky="w", pady=(2, 0))
-
-        self.progress = ctk.CTkProgressBar(panel, progress_color=ACCENT)
-        self.progress.set(0)
-        self.progress.grid(row=3, column=0, sticky="ew", padx=14, pady=(8, 7))
-        location = ctk.CTkFrame(panel,fg_color="transparent")
-        location.grid(row=4,column=0,sticky="ew",padx=14,pady=(2,6))
-        location.grid_columnconfigure(0,weight=1)
-        self.output_entry = ctk.CTkEntry(location, placeholder_text="Carpeta del proyecto")
-        self.output_entry.grid(row=0, column=0, sticky="ew")
-        self.output_button = ctk.CTkButton(location, text="Elegir…", width=64, height=28,
-                                           fg_color=SURFACE_RAISED, hover_color=BORDER,
-                                           command=self._pick_output)
-        self.output_button.grid(row=0, column=1, padx=(5, 0))
-        toolbar_ui.Tooltip(self.output_entry, self.output_entry.get)
-        self.log = ctk.CTkTextbox(panel, height=96, wrap="word", font=ctk.CTkFont(size=11))
-        self.log.grid(row=22, column=0, sticky="nsew", padx=14, pady=7)
-        self.log.configure(state="disabled")
-
-        # ---- panel de acciones (plan-montaje-ai.md §4): de arriba abajo, en el orden
-        # real del flujo; UN botón principal para la AI con sus variantes en un
-        # desplegable y, debajo, la etiqueta con el estado del ciclo ----
-        tip = toolbar_ui.Tooltip
-        actions = ctk.CTkFrame(panel, fg_color="transparent")
-        actions.grid(row=11, column=0, sticky="ew", padx=14, pady=(4, 6))
-        actions.grid_columnconfigure((0, 1), weight=1)
-        self.view_button = ctk.CTkButton(actions, text="Conversación", width=110, height=28,
-                                         state="disabled", fg_color=SURFACE_RAISED,
-                                         hover_color="#2a322d", command=self._show_conversation)
-        self.view_button.grid(row=0, column=0, sticky="ew", padx=(0, 3))
-        tip(self.view_button, lambda: __import__("keymap").tooltip_text("view.transcript"))
-        self.chunks_button = ctk.CTkButton(actions, text="Revisar bloques", width=110, height=28,
-                                           state="disabled", fg_color=SURFACE_RAISED,
-                                           hover_color="#2a322d", command=self._review_chunks)
-        self.chunks_button.grid(row=0, column=1, sticky="ew", padx=(3, 0))
-        tip(self.chunks_button, "Edita títulos y límites de los bloques propuestos por la AI "
-                                "(Tarea 1). Guardar vuelve a ajustar los bordes.")
-        files = ctk.CTkFrame(panel, fg_color="transparent")
-        files.grid(row=13, column=0, sticky="ew", padx=14, pady=(0, 6))
-        self.timeline_ai_button = ctk.CTkButton(files, text="Exportar timeline para IA…", height=28,
-                                               state="disabled", fg_color="#24534f",
-                                               hover_color="#306b65", command=self.codex.export_timeline)
-        self.timeline_ai_button.pack(fill="x", pady=(0, 4))
-        tip(self.timeline_ai_button, "Un Markdown de la fuente completa con voces, tiempos, zonas y "
-                                     "recortes. Guarda una copia local sin enviar nada.")
-        self.agent_button = ctk.CTkButton(files, text="Importar respuesta de IA", height=28,
-                                          state="disabled", fg_color=SURFACE_RAISED,
-                                          hover_color="#2a322d", command=self._import_external_json)
-        self.agent_button.pack(fill="x")
-        tip(self.agent_button, "Abre la respuesta JSON al timeline para IA. Sus recortes llegan desactivados "
-                               "para revisarlos. También admite propuestas del flujo por archivos.")
-        self.exchange = ctk.CTkFrame(panel, fg_color="transparent")
-        self.exchange.grid(row=14, column=0, sticky="ew", padx=14, pady=(4, 8))
-        self.exchange.grid_columnconfigure(0, weight=1)
-        ctk.CTkLabel(self.exchange, text="EXPORTAR TIMELINE", text_color=MUTED,
-                     font=ctk.CTkFont(size=10, weight="bold")).grid(row=0, columnspan=2, sticky="w")
-        self.exchange_buttons = {}
-        for col, (label, suffix) in enumerate((("Premiere / Resolve", ".xml"), ("Final Cut", ".fcpxml"))):
-            button = ctk.CTkButton(self.exchange, text=label, width=82, height=29,
-                                   fg_color="#24534f", hover_color="#306b65", state="disabled",
-                                   command=lambda ext=suffix: self.projects.export_timeline(ext))
-            button.grid(row=1, column=col, sticky="ew", padx=(6 if col else 0, 0))
-            tip(button, f"Exporta la vista activa con los medios originales en {suffix}, sin renderizar.")
-            self.exchange_buttons[suffix] = button
-        self._build_trims_panel(panel, row=15)
-        # Formato de salida: vale para los dos botones de exportación; se recuerda.
-        export_row = ctk.CTkFrame(panel, fg_color="transparent")
-        export_row.grid(row=16, column=0, sticky="ew", padx=14, pady=(0, 2))
-        export_row.grid_columnconfigure(0, weight=1)
-        ctk.CTkLabel(export_row, text="Salida", text_color="#c6cec9", anchor="w",
-                     font=ctk.CTkFont(size=12)).grid(row=0, column=0, sticky="ew")
-        self.format_menu = ctk.CTkOptionMenu(
-            export_row, values=[spec["label"] for spec in podcast_export.FORMATS.values()],
-            width=196, height=26, font=ctk.CTkFont(size=11), dynamic_resizing=False,
-            command=self._format_changed)
-        saved = hardware.load().get("export_format")
-        if saved not in podcast_export.FORMATS:
-            saved = podcast_export.DEFAULT_FORMAT
-        self.format_menu.set(podcast_export.FORMATS[saved]["label"])
-        self.format_menu.grid(row=0, column=1, sticky="e")
-        self.format_help = ctk.CTkLabel(panel, text=podcast_export.FORMATS[saved]["help"],
-                                        text_color=MUTED, anchor="w", justify="left",
-                                        wraplength=max(140, self._panel_width - 48),
-                                        font=ctk.CTkFont(size=10))
-        self.format_help.grid(row=17, column=0, sticky="ew", padx=14, pady=(0, 6))
-        self.accept_button = ctk.CTkButton(panel, text="Exportar bloques", height=32,
-                                           state="disabled", fg_color=ACCENT,
-                                           command=self._accept_cuts)
-        self.accept_button.grid(row=19, column=0, sticky="ew", padx=14, pady=(0, 6))
-        tip(self.accept_button, "Exporta un video por bloque del plan (Tarea 1), SIN aplicar "
-                                "recortes. Solo en el proyecto padre y con plan.")
-        self.open_project_button = ctk.CTkButton(panel, text="Abrir proyecto existente", height=28,
-                                                fg_color=SURFACE_RAISED,
-                                                command=self._open_project)
-        self.open_project_button.grid(row=21, column=0, sticky="ew", padx=14, pady=(0, 6))
-        tip(self.open_project_button, "Carga un master editorial por ruta. Al importar un video la "
-                                      "app ya busca sola su proyecto por huella del contenido.")
-        self.run_button = ctk.CTkButton(panel, text="Procesar pistas", height=31,
-                                        state="disabled", fg_color=ACCENT,
-                                        hover_color=ACCENT_HOVER, command=self._run_or_cancel,
-                                        font=ctk.CTkFont(size=13, weight="bold"))
-        self.run_button.grid(row=6, column=0, sticky="ew", padx=14, pady=(0, 6))
-        tip(self.run_button, "Transcribe y analiza las pistas marcadas como VOZ (Whisper, MMS, "
-                             "risa, intensidad). Reanudar retoma lo ya hecho. En un video "
-                             "recortado no hace falta: la metadata viene heredada.")
-        ctk.CTkLabel(panel, text="EDICIÓN CON CODEX", text_color=MUTED,
-                     font=ctk.CTkFont(size=10, weight="bold")).grid(
-                         row=7, column=0, sticky="w", padx=14, pady=(4, 2))
-        self.layers_button = ctk.CTkButton(panel, text="Organizar carriles", fg_color=SURFACE_RAISED, command=self.layers.manage)
-        self.layers_button.grid(row=12, column=0, sticky="ew", padx=14, pady=5)
-        tip(self.layers_button, "Añade, renombra, reordena o borra carriles del timeline "
-                                "(recortes tuyos, pedidos para la AI, capas de la AI).")
-        ai_row = ctk.CTkFrame(panel, fg_color="transparent")
-        ai_row.grid(row=9, column=0, sticky="ew", padx=14, pady=(5, 2))
-        ai_row.grid_columnconfigure(0, weight=1)
-        self.ai_button = ctk.CTkButton(ai_row, text="Codex · Edición y Premiere", height=34,
-                                       fg_color="#4a3a5e", hover_color="#5a4772",
-                                       font=ctk.CTkFont(size=13, weight="bold"),
-                                       command=self.codex.open)
-        self.ai_button.grid(row=0, column=0, sticky="ew")
-        tip(self.ai_button, "Modelo, razonamiento, chats y propuestas de zonas, podcast y shorts. Exporta el JSON para Premiere.")
-        self.ai_arrow = ctk.CTkButton(ai_row, text="▾", width=34, height=34, fg_color="#4a3a5e",
-                                      hover_color="#5a4772", font=ctk.CTkFont(size=14, weight="bold"),
-                                      command=self._ai_menu)
-        self.ai_arrow.grid(row=0, column=1, padx=(3, 0))
-        self.direct_row = ctk.CTkFrame(panel, fg_color="transparent")
-        self.direct_row.grid(row=8, column=0, sticky="ew", padx=14, pady=(4, 0))
-        self.direct_row.grid_columnconfigure((0, 1), weight=1, uniform="codex")
-        self.direct_buttons = []
-        for i, mode in enumerate(("Podcast", "Shorts")):
-            btn = ctk.CTkButton(self.direct_row, text=mode, fg_color=SURFACE_RAISED, width=90,
-                                state="disabled", command=lambda m=mode: self.codex.open(m))
-            btn.grid(row=0, column=i, sticky="ew", padx=(0, 3) if not i else (3, 0))
-            self.direct_buttons.append(btn)
-        tip(self.ai_arrow, "Alternativas manuales por archivo para otros agentes.")
-        self.cycle_label = ctk.CTkLabel(panel, text="Sin pedido preparado.", text_color=MUTED,
-                                        anchor="w", justify="left",
-                                        wraplength=max(140, self._panel_width - 48),
-                                        font=ctk.CTkFont(size=10))
-        self.cycle_label.grid(row=10, column=0, sticky="ew", padx=14, pady=(0, 12))
-        self._last_import_error = None
-        self._cycle_text = None
-        # ---- MONTAJE (plan §7): estado de la secuencia y su exportación ----
-        self.montage_box = ctk.CTkFrame(panel, fg_color=SURFACE_RAISED, corner_radius=8)
-        self.montage_box.grid(row=20, column=0, sticky="ew", padx=14, pady=(0, 12))
-        self.montage_box.grid_columnconfigure(0, weight=1)
-        ctk.CTkLabel(self.montage_box, text="MONTAJE", text_color=MUTED,
-                     font=ctk.CTkFont(size=10, weight="bold")).grid(row=0, column=0, sticky="w", padx=10, pady=(6, 2))
-        self.montage_status = ctk.CTkLabel(self.montage_box, text="Sin clips.", text_color=MUTED, anchor="w",
-                                           justify="left", wraplength=max(140, self._panel_width - 48),
-                                           font=ctk.CTkFont(size=10))
-        self.montage_status.grid(row=1, column=0, sticky="ew", padx=10, pady=(0, 4))
-        self.keep_gaps = ctk.CTkCheckBox(
-            self.montage_box, text="Conservar huecos", height=24, checkbox_width=17,
-            checkbox_height=17, command=self.montage.set_gap_policy,
-        )
-        self.keep_gaps.grid(row=2, column=0, sticky="w", padx=10, pady=(0, 5))
-        tip(self.keep_gaps, "Conserva negro y silencio en la reproducción, el video y el XML. "
-                            "Desmarca para unir los tramos sin mover los clips.")
-        minutes_row = ctk.CTkFrame(self.montage_box, fg_color="transparent")
-        minutes_row.grid(row=4, column=0, sticky="ew", padx=10, pady=(0, 6))
-        minutes_row.grid_columnconfigure(0, weight=1)
-        ctk.CTkLabel(minutes_row, text="Duración objetivo para la AI (min)", text_color="#c6cec9",
-                     anchor="w", font=ctk.CTkFont(size=11)).grid(row=0, column=0, sticky="ew")
-        self.montage_minutes = ctk.CTkEntry(minutes_row, width=52, height=24, font=ctk.CTkFont(size=11))
-        saved_minutes = hardware.load().get("montage_target_minutes") or 15
-        self.montage_minutes.insert(0, f"{float(saved_minutes):g}")
-        self.montage_minutes.grid(row=0, column=1, sticky="e")
-        tip(self.montage_minutes, "Minutos que debe durar el montaje que proponga la AI (±15 %). Por "
-                                  "defecto 15; se recuerda.")
-        self.montage_export_button = ctk.CTkButton(self.montage_box, text="Exportar montaje", height=28,
-                                                   state="disabled", fg_color="#8a5a24", hover_color="#a06a2b",
-                                                   command=self._export_montage)
-        self.montage_export_button.grid(row=3, column=0, sticky="ew", padx=10, pady=(0, 8))
-        tip(self.montage_export_button, "Renderiza la secuencia del montaje (clips activos, en su orden) en "
-                                        "un solo video con su proyecto hijo. El medio no se toca.")
-        self.montage_box.grid_remove()
-        for menu in (self.model_menu,self.speaker_count_menu,self.format_menu):
-            menu.configure(fg_color="#2b333f",button_color="#38495f",button_hover_color="#486387",corner_radius=4)
-        for check in self.step_checks.values():
-            check.configure(fg_color=ACCENT,hover_color=ACCENT_HOVER,corner_radius=4)
-        self._active_section = None
-        panel._parent_canvas.configure(yscrollcommand=self._inspector_scrolled)
-
-    def _inspector_stops(self):
-        # A tall inspector can show several sections. Keep Codex and Salida
-        # distinct even when scrolling directly to either heading hits bottom.
-        limit = self.panel.winfo_height() - self.panel._parent_canvas.winfo_height()
-        end = max(0, min(limit, self.exchange.winfo_y() - 6))
-        middle = max(0, min(self.direct_row.winfo_y() - 36, end - min(96, end // 2)))
-        return 0, middle, end
-
-    def _inspector_scrolled(self, start, end):
-        self.panel._scrollbar.set(start, end)
-        offset = float(start) * self.panel.winfo_height()
-        _, middle, last = self._inspector_stops()
-        if last < 4:
-            self._highlight_inspector(self._active_section or 0)
-            return
-        tolerance = min(12, last / 5)
-        section = 2 if offset >= last - tolerance else 1 if offset >= middle - tolerance else 0
-        self._highlight_inspector(section)
-
-    def _highlight_inspector(self, section):
-        if section != self._active_section:
-            self._active_section = section
-            for i, btn in enumerate(self.jumps):
-                btn.configure(fg_color="#3b4e68" if section == i else "transparent",
-                              text_color="#dbebff" if section == i else MUTED)
-
-    def _jump_inspector(self, index):
-        canvas = self.panel._parent_canvas
-        self.panel.update_idletasks()
-        target = self._inspector_stops()[index]
-        canvas.yview_moveto(target / max(1, self.panel.winfo_height()))
-        self._highlight_inspector(index)
+        self.inspector = Inspector(self)
 
     def _tool_picked(self, label):
         self.layers.set_tool({"Selección": "select", "Corte": "cut", "Mano": "hand"}[label])
@@ -740,40 +436,34 @@ class AutomaticWorkspace:
         self.montage.set_mode(mode)
         self.mode_bar.set("Montaje" if self.montage.mode == "montage" else "Fuente")
         self.layers.leave()
-        self.montage_changed()
 
     def montage_changed(self):
-        """Tras cada escritura del montaje o cambio de modo: caja MONTAJE y botón."""
+        """Propaga el estado de la secuencia y los controles que dependen de ella."""
         import editorial_montaje
         doc = self.montage.doc
         summary = editorial_montaje.stats(doc) if doc else None
-        show = bool(self.info) and (self.montage.mode == "montage" or bool(summary and summary["total"])
-                                      or self.result is not None)
-        if show:
-            self.montage_box.grid()
-        else:
-            self.montage_box.grid_remove()
-        (self.keep_gaps.select if (doc or {}).get("keep_gaps", True) else self.keep_gaps.deselect)()
-        self.keep_gaps.configure(state="normal" if doc and not (self.worker and self.worker.is_alive()) else "disabled")
-        if summary and summary["total"]:
-            target = float(doc.get("target_seconds") or 0)
-            text = (f"{summary['total']} clips ({summary['enabled']} activos) en {summary['tracks'] - 1 or 1} "
-                    f"pista(s) · {format_time(summary['program_seconds'])}"
-                    + (f" de {target / 60:.0f} min objetivo" if target else "")
-                    + f" · AI {summary['by_origin']['ai']} · tuyos {summary['by_origin']['user']}")
-        else:
-            import keymap
-            text = (f"En Fuente, añade una selección {keymap.pretty_chords('montage.add_selection')} "
-                    "o usa Secuencia → Crear montaje con recortes activos.")
-        self.montage_status.configure(text=text)
-        ready = bool(summary and summary["total_seconds"]) and not (
-            self.worker and self.worker.is_alive())
-        self.montage_export_button.configure(state="normal" if ready else "disabled")
+        self.inspector.editing.show_montage(doc, summary)
+        self.inspector.refresh(self._availability(summary))
+
+    def _availability(self, summary):
+        import media_sequence
+
+        tracks = (self.info or {}).get("sequence", {}).get("tracks", [])
+        store = self.layers.store
+        return Availability(
+            busy=self.processing, media=bool(self.info), processed=bool(self.result),
+            child=self._is_child(), plan=bool(self.plan), layers=store is not None,
+            conversation=bool(store and store.master.get("conversation")),
+            trims_loaded=self.trims is not None, active_cuts=bool(self._skip_intervals),
+            montage=bool(summary and summary["total_seconds"]),
+            montage_view=self.montage.mode == "montage", copy=self._export_format() == "copy",
+            synchronized=any(media_sequence.timing(t) != (0, 1) for t in tracks),
+        )
 
     def _action(self, action, e=None):
         """`acciones_extra` del editor: el modo decide quién atiende primero."""
         if action == "view.transcript":
-            self._show_conversation()
+            self.view_button.invoke()
             return True
         if action == "view.mode_montage":
             self.set_mode("source" if self.montage.mode == "montage" else "montage")
@@ -822,149 +512,9 @@ class AutomaticWorkspace:
 
     def _format_changed(self, _label=None):
         fmt = self._export_format()
-        self.format_help.configure(text=podcast_export.FORMATS[fmt]["help"])
+        self.montage_changed()
         hardware.set_(export_format=fmt)
 
-    # ---- divisor arrastrable entre el editor y el panel derecho ----
-    def _build_sash(self, body):
-        """El ancho del panel se cambia arrastrando el divisor (cursor ↔, agarradera
-        que se enciende al pasar); doble click restaura el ancho inicial. El valor
-        se recuerda en config.json al soltar. Mover el divisor pasa por el mismo
-        camino que redimensionar la ventana (el editor ya lo debounce-a)."""
-        sash = ctk.CTkFrame(body, width=SASH_W, fg_color="transparent",
-                            cursor="sb_h_double_arrow")
-        sash.grid(row=0, column=1, sticky="ns")
-        self._sash_grip = ctk.CTkFrame(sash, width=3, height=40, corner_radius=2,
-                                       fg_color=BORDER, cursor="sb_h_double_arrow")
-        self._sash_grip.place(relx=.5, rely=.5, anchor="center")
-        self._sash_drag = None
-        for widget in (sash, self._sash_grip):
-            widget.bind("<Enter>", lambda e: self._sash_grip.configure(fg_color=ACCENT))
-            widget.bind("<Leave>", self._sash_leave)
-            widget.bind("<Button-1>", self._sash_press)
-            widget.bind("<B1-Motion>", self._sash_move)
-            widget.bind("<ButtonRelease-1>", self._sash_release)
-            widget.bind("<Double-Button-1>", self._sash_reset)
-
-    def _clamp_panel(self, width) -> int:
-        try:
-            width = int(width)
-        except (TypeError, ValueError):
-            width = PANEL_WIDTH
-        body_width = self.body.winfo_width()
-        limit = max(PANEL_MIN, body_width - EDITOR_MIN - SASH_W - 30) if body_width > 1 else 460
-        return int(max(PANEL_MIN, min(limit, width)))
-
-    def _fit_panel(self, event):
-        if event.width > 1 and self._panel_width > self._clamp_panel(self._panel_width):
-            self._apply_panel_width(self._clamp_panel(self._panel_width))
-
-    def _apply_panel_width(self, width: int):
-        self._panel_width = width
-        self.panel.configure(width=width)
-        for label in (self.trims_status, self.format_help, self.cycle_label, self.montage_status):
-            label.configure(wraplength=max(140, width - 48))
-
-    def _sash_leave(self, _e=None):
-        if self._sash_drag is None:
-            self._sash_grip.configure(fg_color=BORDER)
-
-    def _sash_press(self, e):
-        # e.x_root está en píxeles reales; el ancho del panel en unidades de CTk
-        self._sash_drag = (e.x_root, self._panel_width,
-                           ctk.ScalingTracker.get_widget_scaling(self.panel) or 1.0)
-
-    def _sash_move(self, e):
-        if self._sash_drag is None:
-            return
-        x0, width0, scale = self._sash_drag
-        width = self._clamp_panel(width0 - (e.x_root - x0) / scale)
-        if width != self._panel_width:
-            self._apply_panel_width(width)
-
-    def _sash_release(self, _e=None):
-        if self._sash_drag is None:
-            return
-        self._sash_drag = None
-        self._sash_grip.configure(fg_color=BORDER)
-        hardware.set_(automatico_panel_width=self._panel_width)
-
-    def _sash_reset(self, _e=None):
-        self._sash_drag = None
-        self._apply_panel_width(self._clamp_panel(PANEL_WIDTH))
-        hardware.set_(automatico_panel_width=self._panel_width)
-
-    def _build_trims_panel(self, panel, *, row: int):
-        """Sección RECORTES: heurística de silencios, revisión para la AI y corte final.
-        Nada de esto toca el video hasta «Cortar y exportar»."""
-        box = ctk.CTkFrame(panel, fg_color=SURFACE_RAISED, corner_radius=8)
-        box.grid(row=row, column=0, sticky="ew", padx=14, pady=(0, 6))
-        box.grid_columnconfigure(0, weight=1)
-        head = ctk.CTkFrame(box, fg_color="transparent")
-        head.grid(row=0, column=0, sticky="ew", padx=10, pady=(6, 2))
-        head.grid_columnconfigure(0, weight=1)
-        ctk.CTkLabel(head, text="RECORTES", text_color=MUTED,
-                     font=ctk.CTkFont(size=10, weight="bold")).grid(row=0, column=0, sticky="w")
-        for column, (origin, label) in enumerate((("silence", "silencio"), ("ai", "AI"),
-                                                  ("user", "tuyos")), 1):
-            ctk.CTkLabel(head, text=f"■ {label}", text_color=COL_TRIM[origin],
-                         font=ctk.CTkFont(size=9, weight="bold")).grid(row=0, column=column,
-                                                                        padx=(6, 0))
-        line = ctk.CTkFrame(box, fg_color="transparent")
-        line.grid(row=1, column=0, sticky="ew", padx=10, pady=(0, 4))
-        line.grid_columnconfigure(0, weight=1)
-        self.silence_button = ctk.CTkButton(line, text="Analizar silencios", height=26, width=104,
-                                            font=ctk.CTkFont(size=11),
-                                            state="disabled", fg_color="#24566a",
-                                            hover_color="#2b6a82", command=self._analyze_silences)
-        self.silence_button.grid(row=0, column=0, sticky="ew", padx=(0, 4))
-        ctk.CTkLabel(line, text="mín", text_color=MUTED, font=ctk.CTkFont(size=10)).grid(
-            row=0, column=1, padx=(2, 2))
-        self.min_gap_entry = ctk.CTkEntry(line, width=40, height=24, font=ctk.CTkFont(size=11))
-        self.min_gap_entry.insert(0, "1.0")
-        self.min_gap_entry.grid(row=0, column=2)
-        ctk.CTkLabel(line, text="margen", text_color=MUTED, font=ctk.CTkFont(size=10)).grid(
-            row=0, column=3, padx=(4, 2))
-        self.margin_entry = ctk.CTkEntry(line, width=40, height=24, font=ctk.CTkFont(size=11))
-        self.margin_entry.insert(0, "0.3")
-        self.margin_entry.grid(row=0, column=4)
-        self.trims_status = ctk.CTkLabel(box, text="Sin recortes. Analiza silencios o arrastra "
-                                                   "en el carril «recortes» del timeline.",
-                                         text_color=MUTED, anchor="w", justify="left",
-                                         wraplength=max(140, self._panel_width - 48),
-                                         font=ctk.CTkFont(size=10))
-        self.trims_status.grid(row=2, column=0, sticky="ew", padx=10, pady=(0, 4))
-        import toolbar_ui
-        toolbar_ui.Tooltip(self.silence_button, "Propone recortes en los huecos sin palabras ni risas "
-                           "de ninguna pista (mín = hueco mínimo, margen = silencio que se "
-                           "conserva). Nada se corta: los revisas en el carril «Recortes».")
-        self.trim_export_button = ctk.CTkButton(box, text="Exportar con recortes", height=28,
-                                                state="disabled", fg_color="#8a5a24",
-                                                hover_color="#a06a2b", command=self._export_trims)
-        self.trim_export_button.grid(row=3, column=0, sticky="ew", padx=10, pady=(0, 4))
-        toolbar_ui.Tooltip(self.trim_export_button, "Aplica los recortes activos y crea un video "
-                           "nuevo con su proyecto hijo (temas y capas heredados). El original "
-                           "no se toca.")
-        self.open_export_button = ctk.CTkButton(box, text="Abrir el video recortado", height=26,
-                                                fg_color="#2f6b4f", hover_color="#37805e",
-                                                command=self._open_exported_child)
-        self.open_export_button.grid(row=4, column=0, sticky="ew", padx=10, pady=(0, 4))
-        self.open_export_button.grid_remove()           # aparece al terminar una exportación
-        toolbar_ui.Tooltip(self.open_export_button, "Importa el video recién exportado y carga su "
-                           "proyecto hijo: la transcripción, los temas y las capas ya vienen "
-                           "en el reloj del video corto.")
-        self._export_child = None
-        self._pending_child_master = None
-        self.skip_check = ctk.CTkCheckBox(box, text="Saltar recortes al reproducir", height=20,
-                                          checkbox_width=14, checkbox_height=14,
-                                          text_color="#c6cec9", font=ctk.CTkFont(size=10))
-        self.skip_check.grid(row=5, column=0, sticky="w", padx=10, pady=(0, 6))
-        toolbar_ui.Tooltip(self.skip_check, "Al reproducir, salta los tramos recortados activos "
-                           "(re-arranca la sesión al final de cada uno). Ayuda de revisión, "
-                           "no el render.")
-
-    # ---- botón principal de la AI y estado del ciclo (plan §4) ----
-    AI_DEFAULT = "full"
     AI_OPTIONS = {
         "full": ("Revisión completa (temas + recortes)", "_prepare_editorial"),
         "topics": ("Solo temas", "_prepare_topics"),
@@ -1038,24 +588,8 @@ class AutomaticWorkspace:
                              "master": str(master)})
         self._background(work, label="import:montage")
 
-    def _ai_menu(self):
-        """La flecha del botón principal: las variantes de «Preparar para la AI»."""
-        import tkinter as tk
-        menu = tk.Menu(self.f, tearoff=False)
-        menu.add_command(label="Copiar zonas para otro agente", command=self._prepare_zones)
-        menu.add_separator()
-        for key, (label, _) in self.AI_OPTIONS.items():
-            menu.add_command(label=label + ("   (por defecto)" if key == self.AI_DEFAULT else ""),
-                             command=lambda k=key: self._ai_option(k))
-        x = self.ai_button.winfo_rootx()
-        y = self.ai_button.winfo_rooty() + self.ai_button.winfo_height()
-        try:
-            menu.tk_popup(x, y)
-        finally:
-            menu.grab_release()
-
     def _ai_option(self, key):
-        if self.worker and self.worker.is_alive():
+        if self.processing or (self.worker and self.worker.is_alive()):
             self._append_log("Espera a que termine la operación en curso.")
             return
         label, handler = self.AI_OPTIONS[key]
@@ -1066,23 +600,11 @@ class AutomaticWorkspace:
         store = self.layers.store
         return bool(store and store.master.get("derivation"))
 
-    def _refresh_child_mode(self):
-        """En un proyecto hijo (video ya recortado) «Procesar pistas» y «Exportar
-        bloques» no hacen nada: se OCULTAN. El botón de procesar vuelve a verse solo
-        mientras hay un trabajo en curso, porque ahí es el botón «Cancelar»."""
-        child = self._is_child()
-        busy = bool(self.worker and self.worker.is_alive())
-        for button in (self.run_button, self.accept_button):
-            if child and not (busy and button is self.run_button):
-                button.grid_remove()
-            else:
-                button.grid()
-
     def _refresh_cycle_label(self):
         """Etiqueta bajo el botón principal: en qué punto del ciclo con la AI estamos
         (`editorial_cycle.status`, puro). Barata: se llama en cada sondeo."""
-        master = self._master_path()
-        if not master or not self.result:
+        master = self._master_path() if self.result else None
+        if not master:
             text = "Sin pedido preparado."
         else:
             import editorial_cycle
@@ -1099,10 +621,10 @@ class AutomaticWorkspace:
             text = state["text"]
             self._cycle_state = state
         if master and self.result and self._cycle_state.get("stage") in ("none", "zones_done"):
-            text = "Elige Podcast o Shorts para proponer cortes y exportarlos a Premiere. ▾ abre el flujo por archivos."
+            text = "Podcast y Shorts permiten exportar propuestas a Premiere desde la conversación."
         if text != self._cycle_text:
             self._cycle_text = text
-            self.cycle_label.configure(text=text, text_color="#e6b85c" if "viejo" in text else MUTED)
+            self.cycle_label.configure(text=text, text_color=WARNING if "viejo" in text else MUTED)
 
     def set_default_model(self, value: str):
         """Sigue al modelo por defecto de Ajustes (sin tocar una corrida en curso)."""
@@ -1152,7 +674,6 @@ class AutomaticWorkspace:
         self.output_entry.configure(state="normal")
         self.output_entry.delete(0, "end")
         self.output_entry.insert(0, str(folder))
-        self.output_entry._entry.xview_moveto(1)
         if self.projects.current:
             self.output_entry.configure(state="disabled")
 
@@ -1235,16 +756,10 @@ class AutomaticWorkspace:
         self.editor.refrescar_layout()
         self.pipeline_title.configure(text=("Selecciona las pistas de voz" if info["pistas"]
                                            else "Añade audio para transcribir"))
-        self.run_button.configure(state="normal")
-        for button in (self.view_button, self.chunks_button, self.timeline_ai_button, self.agent_button, self.accept_button,
-                       self.silence_button, self.trim_export_button, self.ai_button, self.ai_arrow, self.zone_button, *self.direct_buttons):
-            button.configure(state="disabled")
         self._last_import_error = None
         self._export_child = None
-        self.open_export_button.grid_remove()
-        self._refresh_child_mode()
-        self._refresh_cycle_label()
-        self.montage_changed()
+        self.inspector.export.show_result(False)
+        self._refresh_plan_buttons()
         generation = self.editor._gen
         if self.projects.current:
             # One session per composition. Never scan the parent of the original.
@@ -1274,48 +789,32 @@ class AutomaticWorkspace:
         return selected
 
     def _set_processing(self, active: bool):
-        state = "disabled" if active else "normal"
-        self.import_button.configure(state=state)
-        self.tracks_button.configure(state=state)
-        count = len((self.info or {}).get("pistas",[]))+len(self.sources.videos())
-        self.sync_button.configure(state=state if count>1 else "disabled")
-        for button in self.add_track_buttons:
-            button.configure(state=state)
-        self.mics.launcher.configure(state=state)
+        if self.processing != active:
+            self.processing = active
+            self.activity.set_busy(active)
+        self.inspector.editing.set_busy(active)
+        count = len((self.info or {}).get("pistas", [])) + len(self.sources.videos())
+        enabled(self.sync_button, count > 1 and not active)
         if active:
-            self.montage_export_button.configure(state="disabled")
-            self.keep_gaps.configure(state="disabled")
             self.mics.close()
-        self.output_entry.configure(state="disabled" if self.projects.current else state)
-        self.output_button.configure(text="Guardar como…" if self.projects.current else "Elegir…", state=state)
-        for button in self.exchange_buttons.values():
-            button.configure(state=state if self.info else "disabled")
-        self.open_project_button.configure(state=state)
-        self.model_menu.configure(state=state)
-        self.speaker_count_menu.configure(state=state)
-        for check in self.step_checks.values():
-            check.configure(state=state)
-        for button in (self.view_button, self.chunks_button, self.timeline_ai_button, self.agent_button, self.accept_button,
-                       self.silence_button, self.trim_export_button, self.ai_button, self.ai_arrow, self.zone_button, *self.direct_buttons):
-            button.configure(state="disabled")
+        enabled(self.output_entry, not (active or self.projects.current))
+        self.output_button.configure(text="Guardar como…" if self.projects.current else "Elegir carpeta…")
+        for control in (self.import_button, self.tracks_button, *self.add_track_buttons,
+                        self.mics.launcher, self.output_button, self.open_project_button,
+                        self.model_menu, self.speaker_count_menu, *self.step_checks.values()):
+            enabled(control, not active)
+        for track in self.track_widgets:
+            enabled(track["selected"], not active)
+            enabled(track["label"], not active)
+        self.montage_changed()
         if not active:
-            self._refresh_plan_buttons()
-        for widget in self.track_widgets:
-            widget["selected"].configure(state=state)
-            widget["label"].configure(state=state)
-        self._refresh_child_mode()
+            self._refresh_cycle_label()
 
     def _background_done(self):
         self._set_processing(False)
-        self.run_button.configure(
-            text="Reanudar" if self.result else "Procesar pistas",
-            state="normal" if self.info and self.info["pistas"] else "disabled",
-        )
 
-    def _run_or_cancel(self):
-        if self.worker and self.worker.is_alive():
-            self.cancel.set()
-            self.run_button.configure(text="Cancelando…", state="disabled")
+    def _process_tracks(self):
+        if self.processing:
             return
         if not self.info:
             messagebox.showwarning("Falta el video", "Importa un video o audio primero.")
@@ -1361,9 +860,8 @@ class AutomaticWorkspace:
         self.result = None
         self.plan = None
         self.editor.refrescar_layout()
+        self._worker_label = "pipeline"
         self._set_processing(True)
-        self.run_button.configure(text="Cancelar", state="normal")
-        self.pipeline_title.configure(text="Procesando…")
         for label in self.stage_labels.values():
             label.configure(text="—", text_color=MUTED)
         self._append_log("\n══════════ Nueva corrida editorial ══════════")
@@ -1413,25 +911,23 @@ class AutomaticWorkspace:
                 elif kind == "log":
                     self._append_log(event.get("message", ""))
                 elif kind == "overall":
-                    self.progress.set(event.get("fraction", 0.0))
+                    self.activity.update_progress(event.get("fraction", 0.0))
                 elif kind == "step":
                     step = event.get("step", "")
                     group = self._stage_group(step)
                     if event.get("status") == "running":
                         self.pipeline_title.configure(text={"focus": "Comparando micrófonos…",
-                            "verify": "Verificando palabras…"}.get(step, "Procesando…"))
+                            "verify": "Verificando palabras…"}.get(step, event.get("label") or "Procesando pistas…"))
                     status = event.get("status")
-                    text, color = ({"running": ("PROCESANDO", "#e6b85c"),
-                                    "ok": ("LISTO", ACCENT),
-                                    "reused": ("REUTILIZADO", ACCENT),
-                                    "skipped": ("OMITIDO", MUTED)}.get(
+                    text, color = ({"running": ("En curso", WARNING),
+                                    "ok": ("Listo", SUCCESS),
+                                    "reused": ("Reutilizado", SUCCESS),
+                                    "skipped": ("Omitido", MUTED)}.get(
                                         status, (str(status).upper(), MUTED)))
                     self.stage_labels[group].configure(text=text, text_color=color)
                 elif kind == "already_synced":
                     self.sources.loading=False
                     self._set_processing(False)
-                    self.run_button.configure(text="Reanudar" if self.result else "Procesar pistas",
-                        state="normal" if self.info["pistas"] else "disabled")
                     label="Revisar · "+", ".join(event["skipped"]) if event["skipped"] else "Pistas ya sincronizadas"
                     self.pipeline_title.configure(text=label[:37])
                     self.editor.status(label)
@@ -1450,7 +946,6 @@ class AutomaticWorkspace:
                                       else "FALLBACK LOCAL" if planner == "local-fallback/1"
                                       else planner.upper())
                     self._append_log(f"Plan editorial · {planner_status}")
-                    self.run_button.configure(text="Reanudar", state="normal")
                     self._load_saved_plan()
                     self._refresh_plan_buttons()
                     self._load_trims_async()
@@ -1496,9 +991,7 @@ class AutomaticWorkspace:
                         except (ValueError, OSError) as error:
                             self._append_log(f"Montaje: {error}")
                         self.editor.refrescar_layout()
-                        self._refresh_child_mode()
-                        self._refresh_cycle_label()
-                        self.montage_changed()
+                        self._refresh_plan_buttons()
                 elif kind in ("layers_imported", "topics_imported"):
                     # Publish validated layer changes on Tk, never mutate a live lane
                     # while the pointer is hit-testing the previous layout.
@@ -1545,15 +1038,16 @@ class AutomaticWorkspace:
                     self.codex.timeline_done(event)
                 elif kind == "timeline_done":
                     self._set_processing(False)
-                    self.run_button.configure(text="Reanudar" if self.result else "Procesar pistas",
-                                              state="normal" if self.info["pistas"] else "disabled")
+                    self.pipeline_title.configure(text="Secuencia editable exportada")
                     self._append_log(f"Timeline editable · {event['path']}")
                     self.editor.status(f"Timeline exportado · {event['path'].name}")
                 elif kind == "export_done":
                     self._background_done()
+                    self.inspector.export.show_result(False)
+                    self._export_child = None
                     self.progress.set(1)
                     self._append_log(f"Videos exportados: {event['path']}")
-                    self.pipeline_title.configure(text="Cortes exportados")
+                    self.pipeline_title.configure(text="Montaje exportado" if event.get("montage") else "Archivos exportados")
                     if event.get("trimmed"):
                         self._offer_open_export(Path(event["path"]))
                 elif kind == "project_loaded":
@@ -1573,13 +1067,12 @@ class AutomaticWorkspace:
                         self.output_entry.delete(0, "end")
                         self.output_entry.insert(0, str(Path(self.result["master"]).parent.parent))
                     self.editor.refrescar_layout()
-                    self.run_button.configure(text="Reanudar", state="normal")
                     self._load_trims_async(event.get("data"))
                     self._refresh_plan_buttons()
                     self.pipeline_title.configure(text="Proyecto recuperado")
                     self.progress.set(1)
                     for stage in ("extract", "whisper", "master"):
-                        self.stage_labels[stage].configure(text="CARGADO", text_color=ACCENT)
+                        self.stage_labels[stage].configure(text="Cargado", text_color=SUCCESS)
                     self._append_log("Metadata recuperada sin inferencia: " + str(self.result['master']))
                     if event.get("derived"):
                         self._append_log("Video recortado (proyecto hijo): la metadata y las capas "
@@ -1607,10 +1100,7 @@ class AutomaticWorkspace:
                         self.sources.queue.clear()
                     cancelled = self.cancel.is_set()
                     self._set_processing(False)
-                    self.pipeline_title.configure(text=self.sources.previous_title if import_failed else
-                                                       "Cancelado" if cancelled else "Error")
-                    self.run_button.configure(text="Procesar pistas" if not self.result else "Reanudar",
-                        state="normal" if self.info and self.info["pistas"] else "disabled")
+                    self.activity.error(cancelled)
                     self._append_log(("Cancelado: " if cancelled else "ERROR: ") + event["error"])
                     self.editor.status("Operación cancelada." if cancelled else event["error"])
                     if not cancelled and str(self._worker_label or "").startswith("import"):
@@ -1631,11 +1121,11 @@ class AutomaticWorkspace:
             self._poll_proposal(views / "topics.proposed.json", "_last_topics_stamp", self._import_topics)
             self._poll_proposal(views / "montaje.proposed.json", "_last_montage_stamp", self._import_montage)
             self._refresh_cycle_label()
-        self.f.after(100, self._pump)
+        self._pump_timer = self.f.after(100, self._pump)
 
     def _poll_proposal(self, path: Path, attribute: str, action):
         """La AI escribe su JSON fuera de la app: se importa solo cuando aparece o cambia."""
-        if self.worker and self.worker.is_alive():
+        if self.processing or (self.worker and self.worker.is_alive()):
             return
         stamp = self._stamp_of(path)
         if stamp is not None and stamp != getattr(self, attribute):
@@ -1702,7 +1192,7 @@ class AutomaticWorkspace:
         master = self._master_path()
         if master:
             self._background(lambda: self.events.put({"tipo": "review_ready", "path": master,
-                                                      "master": read_json(master)}))
+                                                      "master": read_json(master)}), label="review")
 
     def _import_external_json(self):
         """El esquema de la respuesta decide el flujo de importación."""
@@ -1734,32 +1224,15 @@ class AutomaticWorkspace:
             self._import_plan(Path(path))
 
     def _refresh_plan_buttons(self):
-        ready = bool(self.result)
-        self.view_button.configure(state="normal" if ready else "disabled")
-        self.agent_button.configure(state="normal" if ready else "disabled")
-        for button in (self.chunks_button, self.accept_button):
-            button.configure(state="normal" if ready and self.plan else "disabled")
-        self.silence_button.configure(state="normal" if ready else "disabled")
-        has_trims = ready and self.trims is not None
-        enabled = editorial_trims.stats(self.trims)["enabled"] if has_trims else 0
-        self.trim_export_button.configure(state="normal" if enabled else "disabled")
-        ai_ready = ready and self.layers.store is not None
-        for button in (self.ai_button, self.ai_arrow):
-            button.configure(state="normal" if ai_ready else "disabled")
-        can_export = ai_ready and has_trims and self.layers.store.master.get("conversation")
-        self.timeline_ai_button.configure(state="normal" if can_export else "disabled")
-        for btn in (self.zone_button, self.ai_button, *self.direct_buttons):
-            btn.configure(state="normal" if ai_ready and has_trims else "disabled")
-        self._refresh_cycle_label()
         self.montage_changed()
+        self._refresh_cycle_label()
 
-    def _background(self, work, *, label=None):
-        if self.worker and self.worker.is_alive():
+    def _background(self, work, *, label):
+        if self.processing or (self.worker and self.worker.is_alive()):
             return
         self.cancel = threading.Event()
         self._worker_label = label
         self._set_processing(True)
-        self.run_button.configure(text="Cancelar", state="normal")
         def guarded():
             try:
                 work()
@@ -1767,7 +1240,6 @@ class AutomaticWorkspace:
                 self.events.put({"tipo": "ui_error", "error": str(error)})
         self.worker = threading.Thread(target=guarded, daemon=True)
         self.worker.start()
-        self._refresh_child_mode()             # en un hijo, «Cancelar» se ve mientras trabaja
 
     def _import_plan(self, path, *, reuse_proposal=False):
         master = self._master_path()
@@ -1846,7 +1318,7 @@ class AutomaticWorkspace:
         self._background(work, label="load:project")
 
     def _accept_cuts(self):
-        if not self.plan or not self.info:
+        if self.processing or self._is_child() or not self.plan or not self.info or not self.result:
             return
         master, plan, source = self._master_path(), self.plan, self.info["path"]
         fmt = self._export_format()
@@ -1854,7 +1326,6 @@ class AutomaticWorkspace:
         if not output:
             return
         self.progress.set(0)
-        self.pipeline_title.configure(text="Exportando cortes…")
         def work():
             with editorial_pipeline._RunLock(master.parent / ".work"):
                 destination = podcast_export.export_plan(master, plan, source, output, fmt=fmt,
@@ -1862,7 +1333,7 @@ class AutomaticWorkspace:
                         {"tipo": "overall", "fraction": fraction}),
                     log_cb=lambda message: self.events.put({"tipo": "log", "message": message}))
             self.events.put({"tipo": "export_done", "path": str(destination)})
-        self._background(work)
+        self._background(work, label="export:blocks")
 
     # ================================================================ recortes ----
     def _trims_file(self) -> Path | None:
@@ -1957,18 +1428,7 @@ class AutomaticWorkspace:
         self._last_skip = None
 
     def _refresh_trims_status(self):
-        if self.trims is None:
-            self.trims_status.configure(text="Sin recortes. Analiza silencios o arrastra en el "
-                                             "carril «recortes» del timeline.")
-            return
-        summary = editorial_trims.stats(self.trims)
-        origins = summary["by_origin"]
-        text = (f"{summary['total']} recortes · {summary['enabled']} activos · "
-                f"{format_time(summary['removed_seconds'])[3:]} a quitar "
-                f"(silencio {origins['silence']} · AI {origins['ai']} · tuyos {origins['user']})")
-        if self._review_stale:
-            text += " · revisión AI desactualizada"
-        self.trims_status.configure(text=text)
+        self.inspector.editing.show_trims(editorial_trims.stats(self.trims), self._review_stale)
 
     def _commit_trims(self, *, message: str | None = None):
         """Persiste tras cada mutación del usuario (JSON chico, escritura atómica)."""
@@ -2006,7 +1466,6 @@ class AutomaticWorkspace:
         path = master.parent / "views" / "trims.json"
         plan = self.plan
         self.progress.set(0)
-        self.pipeline_title.configure(text="Analizando silencios…")
         self._append_log(f"Analizando huecos sin voz (mín {params['min_gap']:.1f}s, "
                          f"margen {params['keep_before']:.1f}s)…")
 
@@ -2038,7 +1497,7 @@ class AutomaticWorkspace:
                              "message": (f"Silencios: {summary['cuts']} recortes propuestos, "
                                          f"{summary['enabled']} activos. Nada se cortó: revisa el "
                                          "carril «recortes» y ajusta con el mouse.")})
-        self._background(work)
+        self._background(work, label="silence")
 
     def _import_trims(self, path):
         master = self._master_path()
@@ -2098,7 +1557,7 @@ class AutomaticWorkspace:
         self._prepare_review(mode="deep")
 
     def _export_trims(self):
-        if not self.info or self.trims is None:
+        if self.processing or not self.info or not self.result or self.trims is None:
             return
         if not editorial_trims.stats(self.trims)["enabled"]:
             messagebox.showinfo("Sin recortes activos", "Activa o crea al menos un recorte.")
@@ -2118,7 +1577,6 @@ class AutomaticWorkspace:
         layers = self.layers.store.visible() if self.layers.store else None
         lane_order = list(self.layers.lane_order)
         self.progress.set(0)
-        self.pipeline_title.configure(text="Cortando y exportando…")
         summary = editorial_trims.stats(trims)
         self._append_log(f"Cortando {summary['enabled']} recortes "
                          f"({format_time(summary['removed_seconds'])}) "
@@ -2139,6 +1597,8 @@ class AutomaticWorkspace:
         """Tras «Exportar con recortes»: si salió UN archivo, el botón «Abrir el video
         recortado» lo importa como medio y carga su proyecto hijo (por huella; si el
         descubrimiento no lo encuentra, por la ruta del master que escribió la exportación)."""
+        self._export_child = None
+        self.inspector.export.show_result(False)
         try:
             manifest = read_json(Path(destination) / "exports.json")
         except (OSError, ValueError):
@@ -2152,9 +1612,8 @@ class AutomaticWorkspace:
         video = Path(destination) / files[0]["file"]
         child_master = Path(destination) / files[0]["project_master"] if files[0].get("project_master") else None
         self._export_child = (video, child_master)
-        self.open_export_button.configure(text=f"Abrir el video recortado ({video.name})")
-        self.open_export_button.grid()
-        self._append_log("Pulsa «Abrir el video recortado» para seguir sobre el video corto."
+        self.inspector.export.show_result(True)
+        self._append_log("Pulsa «Abrir archivo exportado» en Salida para seguir sobre el video corto."
                          + (" Se heredaron los temas y las capas." if child_master else ""))
 
     def _open_exported_child(self):
@@ -2168,7 +1627,7 @@ class AutomaticWorkspace:
         if not self.projects.flush():
             return
         self._pending_child_master = child_master
-        self.open_export_button.grid_remove()
+        self.inspector.export.show_result(False)
         self.editor.cargar(str(video))
 
     # ---- carriles: bloques (read-only) + recortes (interactivo); en modo Montaje, las
@@ -2182,6 +1641,8 @@ class AutomaticWorkspace:
         """«Exportar montaje»: un solo video con los clips activos en su orden."""
         import editorial_montaje
         doc = self.montage.doc
+        if self.processing:
+            return
         if not self.info or not doc or not editorial_montaje.stats(doc)["enabled"]:
             messagebox.showinfo("Sin clips", "El montaje no tiene clips activos.")
             return
@@ -2202,7 +1663,6 @@ class AutomaticWorkspace:
         frozen = copy.deepcopy(doc)
         marks = copy.deepcopy(self.editor.reg.marcas) if self.editor.reg else []
         self.progress.set(0)
-        self.pipeline_title.configure(text="Exportando el montaje…")
         summary = editorial_montaje.stats(doc)
         self._append_log(f"Montaje: {summary['enabled']} clips, {format_time(summary['program_seconds'])}…")
 
@@ -2421,6 +1881,7 @@ class AutomaticWorkspace:
         self.editor.desactivar()
 
     def cerrar(self):
+        self.f.after_cancel(self._pump_timer)
         self.f.after_cancel(self.projects.timer)
         self.projects.flush(automatic=True)
         self.cancel.set()

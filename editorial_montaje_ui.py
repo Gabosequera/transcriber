@@ -380,9 +380,11 @@ class MontageController:
         if primary is None or primary not in self.selection:
             primary = self.selection[-1] if self.selection else None
         self.selected = primary
+        self.w.inspector.editing.refresh_selection()
 
     def clear_selection(self):
         self.selection, self.selected = [], None
+        self.w.inspector.editing.refresh_selection()
 
     def _selected_clip(self):
         if not self.doc or not self.selected:
@@ -720,7 +722,7 @@ class MontageController:
         if action == "montage.reveal_source":
             return self.reveal_source()
         if action == "montage.export":
-            self.w._export_montage()
+            self.w.montage_export_button.invoke()
             return True
         if action in ("edit.item_prev", "edit.item_next"):
             clips = montaje.ordered_clips(self.doc) if self.doc else []

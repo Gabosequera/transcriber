@@ -537,10 +537,16 @@ class LayersController:
         if primary is None or tuple(primary) not in self.selection:
             primary = self.selection[-1] if self.selection else None
         self.selected = tuple(primary) if primary else (self.selected[0], None, 0) if self.selected else None
+        self._selection_changed()
 
     def clear_selection(self, lid=None):
         self.selection = []
         self.selected = (lid, None, 0) if lid else None
+        self._selection_changed()
+
+    def _selection_changed(self):
+        self.w.voices.selection = None
+        self.w.inspector.editing.refresh_selection()
 
     def is_selected(self, lid, item_id):
         return any(k[0] == lid and k[1] == item_id for k in self.selection) or (
@@ -1390,6 +1396,7 @@ class LayersController:
             self.w.editor.status("no hay más items en el carril")
             return True
         self.selected = (lid, item["item_id"], 0)
+        self._selection_changed()
         self.w.editor._mover_playhead(min(r["t_ini"] for r in item["ranges"]))
         self._redraw()
         self.sync_detail()

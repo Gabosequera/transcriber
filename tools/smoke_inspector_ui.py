@@ -1,0 +1,169 @@
+"""Real Tk navigation, layout, cancellation and teardown without user data or models."""
+
+import os
+import sys
+import tempfile
+import time
+import traceback
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+
+def smoke():
+    import customtkinter as ctk
+
+    import hardware
+    from app import App
+    from inspector.state import EDITOR_MIN, MIN_WIDTH
+
+    hardware._CONFIG.parent.mkdir(exist_ok=True, parents=True)
+    hardware.set_(automatico_panel_visible=False, automatico_panel_width=398)
+    app = App()
+    failures = []
+    app.report_callback_exception = lambda *args: failures.append(
+        "".join(traceback.format_exception(*args))
+    )
+    w = app.automatico
+    ed, panel = w.editor, w.inspector
+
+    def update(until=lambda: True):
+        deadline = time.monotonic() + 5
+        while True:
+            app.update()
+            assert not failures, failures
+            if until():
+                return
+            assert time.monotonic() < deadline, "Tiempo agotado"
+            time.sleep(0.02)
+
+    def command():
+        ed.tl.focus_force()
+        update()
+        ed.tl.event_generate("<KeyPress>", keysym="4", state=8 if ed.aqua else 4)
+        update()
+
+    def wait_cancel():
+        if not w.cancel.wait(10):
+            raise TimeoutError("Falta la cancelación")
+        raise InterruptedError("Prueba cancelada")
+
+    try:
+        update()
+        assert not panel.visible and not panel.frame.winfo_ismapped()
+        empty_width = ed.f.winfo_width()
+        command()
+        assert panel.visible and panel.width == 398
+        assert ed.f.winfo_width() < empty_width
+        assert w.run_button.cget("state") == "disabled"
+        assert all(ctrl.cget("state") == "disabled" for ctrl in w.exchange_buttons.values())
+        app.maxsize(2400, 1400)
+        for width, height in [(1020, 670), (1180, 780), (1280, 800), (1440, 900), (1920, 1080)]:
+            if height > app.winfo_screenheight():
+                app.overrideredirect(True)
+            app.geometry(f"{width}x{height}")
+            update()
+            assert ed.f.winfo_width() >= EDITOR_MIN - 1
+            for name in panel.tabs:
+                panel.tabs[name].invoke()
+                update()
+                assert panel.active == name and panel.page.winfo_ismapped()
+                assert panel.page.content.winfo_viewable()
+                assert [p for p in panel.pages.values() if p.winfo_ismapped()] == [panel.page]
+                assert panel.page.canvas.xview() == (0.0, 1.0)
+                if name == "Audio":
+                    assert w.run_button.winfo_ismapped()
+                    bottom = w.run_button.winfo_rooty() + w.run_button.winfo_height()
+                    assert bottom <= panel.frame.winfo_rooty() + panel.frame.winfo_height()
+            print(
+                f"Ventana {app.winfo_width()} × {app.winfo_height()} · inspector {panel.width}", flush=True
+            )
+        assert panel.width == 398
+        app.overrideredirect(False)
+        app.geometry("1020x670")
+        panel.select("Audio")
+        panel.audio.project.set_open(True)
+        panel.audio.advanced.set_open(True)
+        panel.audio.stages.set_open(True)
+        update()
+        grip = app.winfo_containing(panel.grip.winfo_rootx() + 1, panel.grip.winfo_rooty() + 10)
+        for event, x in [("<Button-1>", 1), ("<B1-Motion>", 150), ("<ButtonRelease-1>", 1)]:
+            grip.event_generate(event, x=x, y=12)
+            update()
+        assert panel.width == MIN_WIDTH and hardware.load()["automatico_panel_width"] == MIN_WIDTH
+        canvas = panel.page.canvas
+        canvas.yview_moveto(0)
+        w.model_menu.set("medium")
+        w.model_menu.event_generate("<MouseWheel>", delta=-120)
+        update()
+        position = canvas.yview()
+        assert position[0] > 0
+        panel.select("Edición")
+        panel.editing.silence_settings.set_open(True)
+        update()
+        assert panel.page.canvas.yview()[0] == 0
+        entry = w.margin_entry
+        entry.focus_force()
+        update()
+        field = app.focus_get()
+        field.event_generate("<KeyPress>", keysym="4", state=8 if ed.aqua else 4)
+        entry.delete(0, "end")
+        field.event_generate("<KeyPress>", keysym="9")
+        update()
+        assert entry.get() == "9" and panel.visible
+        panel.select("Audio")
+        update()
+        assert app.focus_get() is ed.tl and canvas.yview() == position
+        assert w.model_menu.get() == "medium"
+        panel.select("Edición")
+        update()
+        assert entry.get() == "9" and panel.editing.silence_settings.expanded
+        command()
+        assert not panel.visible and not hardware.load()["automatico_panel_visible"]
+        command()
+        assert panel.visible and panel.width == MIN_WIDTH
+        panel.reset()
+        update()
+        w._background(wait_cancel, label="pipeline")
+        w.events.put({"tipo": "overall", "fraction": 0.68})
+        panel.select("Salida")
+        panel.toggle()
+        update(lambda: w.activity.percent.cget("text") == "68%")
+        assert w.activity.cancel.winfo_ismapped() and not panel.frame.winfo_ismapped()
+        w.activity.cancel.invoke()
+        assert w.cancel.is_set()
+        update(lambda: not w.processing)
+        assert "Cancelado" in w.pipeline_title.cget("text")
+        w.activity.details.invoke()
+        update()
+        assert w.log.winfo_ismapped() and "Prueba cancelada" in w.log.get("1.0", "end")
+        w.activity.window.withdraw()
+        panel.toggle()
+        app.geometry("1440x900")
+        ctk.set_widget_scaling(1.15)
+        update()
+        assert panel.frame.winfo_width() >= panel.width
+        assert not w.activity.cancel.winfo_ismapped()
+        for name in panel.tabs:
+            panel.select(name)
+            update()
+            assert panel.page.content.winfo_viewable() and panel.page.canvas.winfo_ismapped()
+        assert not ed.btn_reasociar.winfo_ismapped() and not ed.btn_adoptar.winfo_ismapped()
+        assert [p for p in panel.pages.values() if p.winfo_ismapped()] == [panel.page]
+        ctk.set_widget_scaling(1.0)
+        update()
+        w._background(wait_cancel, label="codex")
+        update()
+    finally:
+        app._cerrar()
+    w.worker.join(timeout=2)
+    assert w.cancel.is_set() and not w.worker.is_alive()
+    assert not failures, failures
+    print("INSPECTOR OK · navegación, foco, desplazamiento, preferencias, cancelación y cierre")
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory(prefix="transcriptor-inspector-") as scratch:
+        os.environ["TRANSCRIPTOR_ROOT"] = scratch
+        os.environ.pop("TRANSCRIPTOR_SHARED_DIR", None)
+        smoke()

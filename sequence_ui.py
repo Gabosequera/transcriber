@@ -259,7 +259,6 @@ class Sources:
         ed._set_playhead(state["position"])
         self.loading = False
         w._set_processing(False)
-        w.run_button.configure(text="Procesar pistas", state="normal" if info["pistas"] else "disabled")
         self.update_bar()
         ed.refrescar_layout()
         w.timing.loaded(state)
@@ -274,7 +273,6 @@ class Sources:
         if project:
             event["info"]["_waveforms"] = str(project.root / "Cache/waveforms")
         self.w.projects.pending = event.get("restore_ui")
-        self.w.run_button.configure(state="disabled")
         self.w.editor.cargar(event["info"]["path"], prepared=event["info"])
 
     def finish(self):
@@ -284,7 +282,6 @@ class Sources:
         self.pending = None
         self.loading = False
         w._set_processing(False)
-        w.run_button.configure(text="Procesar pistas", state="normal" if info["pistas"] else "disabled")
         doc = info.get("sequence")
         self.empty = list((doc or {}).get("empty", []))
         if doc:
@@ -345,6 +342,7 @@ class Sources:
                 w.trims = doc
                 w._reindex_trims()
                 w._refresh_trims_status()
+                w.montage_changed()
         except (OSError, ValueError, KeyError) as exc:
             errors.append(str(exc))
         if state["view"][1] < state["duration"] - 0.05:
@@ -413,7 +411,7 @@ class Sources:
         info = w.info or {}
         v = len(info.get("videos", [])) or int(bool(info.get("video")))
         a = len(info.get("pistas", []))
-        w.sync_button.configure(state="normal" if a + v > 1 else "disabled")
+        w.sync_button.configure(state="normal" if a + v > 1 and not w.processing else "disabled")
         w.import_button.configure(text="＋ Añadir" if info else "＋ Importar")
         total_v = v + self.empty.count("video")
         total_a = a + self.empty.count("audio")

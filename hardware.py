@@ -65,7 +65,8 @@ _DEFAULTS = {
     "diarization_model": "",  # vacío = predeterminado de la plataforma
     "huggingface_token": "",  # local only; never included in masters or run manifests
     # ancho del panel derecho de Automático (se cambia arrastrando el divisor)
-    "automatico_panel_width": 292,
+    "automatico_panel_width": 320,
+    "automatico_panel_visible": True,
     # formato de salida al exportar cortes (clave de podcast_export.FORMATS)
     "export_format": "h264",
     # duración objetivo (minutos) del montaje que pide la AI (Tarea 5, plan §8)

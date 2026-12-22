@@ -214,6 +214,7 @@ _register("view.video_up", "Aumentar altura de video", "Vista", "Ctrl+equal", "C
 _register("view.video_down", "Reducir altura de video", "Vista", "Ctrl+minus")
 _register("view.fit", "Ver todo", "Vista", "Shift+Z")
 _register("view.zoom_sel", "Zoom a la selección", "Vista", "Z")
+_register("view.inspector", "Mostrar u ocultar el inspector", "Vista", "Ctrl+4")
 _register("view.transcript", "Buscar en la transcripción y marcar un rango", "Vista", "Ctrl+F")
 _register("view.follow", "Seguir al playhead", "Vista", "F")
 _register("view.center", "Centrar el playhead", "Vista", "Shift+C")

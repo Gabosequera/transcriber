@@ -119,7 +119,7 @@ class Studio:
             w.editor.status("Primero procesa las pistas de voz.")
             return
         if self.busy and not self.win:
-            w.editor.status("Codex sigue trabajando. Puedes cancelar desde el panel de la derecha.")
+            w.editor.status("Codex sigue trabajando. Puedes cancelar desde la barra superior.")
             return
         if self.win and self.store is not w.layers.store:
             self.reset()
@@ -573,12 +573,12 @@ class Studio:
 
     def send(self):
         if self.busy:
-            self.w.cancel.set()
+            self.w.activity.request_cancel()
             self.status("Cancelando la revisión…")
             return
         w = self.w
         try:
-            if w.worker and w.worker.is_alive() or self.store is not w.layers.store:
+            if w.processing or (w.worker and w.worker.is_alive()) or self.store is not w.layers.store:
                 raise ValueError("Espera a que termine el trabajo o vuelve a abrir Codex.")
             model, effort = self.model.get(), self.effort.get()
             if effort not in self.catalog.get(model, []):

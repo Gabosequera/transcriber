@@ -39,7 +39,7 @@ class TimelineSync:
         self.redo = []
 
     def busy(self):
-        return self.w.sources.loading or bool(
+        return self.w.processing or self.w.sources.loading or bool(
             self.w.worker and self.w.worker.is_alive()
         )
 

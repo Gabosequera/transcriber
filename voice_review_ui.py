@@ -19,6 +19,7 @@ class VoiceLanes:
         self.w = workspace
         self.review = None
         self.selection = None
+        self.selected_track = None
         self.window = None
         self.preview = None
 
@@ -39,6 +40,7 @@ class VoiceLanes:
     def refresh(self):
         w = self.w
         self.selection = None
+        w.inspector.editing.refresh_selection()
         self.colors = {
             key: COLORS[i % len(COLORS)]
             for i, key in enumerate(k for k in self.review.labels if k not in (UNKNOWN, REJECT))
@@ -161,14 +163,20 @@ class VoiceLanes:
         self.w.editor.tl.configure(cursor="hand2")
         return True
 
+    def _select(self, tid, row):
+        if self.w.layers.selected:
+            self.w.layers.clear_selection()
+        self.selection = row
+        self.selected_track = tid
+        self.w.inspector.editing.refresh_selection()
+
     def gesture(self, tid, phase, event, g):
         if phase not in ("press", "doble"):
             return True
         editor = self.w.editor
         t = editor._x2t(event.x, g)
         row = self.review.lanes[tid].at(t)
-        self.w.layers.clear_selection()
-        self.selection = row
+        self._select(tid, row)
         if phase == "doble" and row:
             self.dialog(tid, row)
         else:
@@ -186,8 +194,7 @@ class VoiceLanes:
         if not found:
             return False
         tid, row = found
-        self.selection = row
-        self.w.layers.clear_selection()
+        self._select(tid, row)
         self.w.editor._dibujar_timeline()
         menu.add_command(label="Corregir voz…", command=lambda: self.dialog(tid, row))
         menu.add_command(label="Escuchar en bucle", command=lambda: self.listen(row))

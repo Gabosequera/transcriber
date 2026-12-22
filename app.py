@@ -198,12 +198,13 @@ class App(ctk.CTk):
                      font=ctk.CTkFont(size=14, weight="bold")).place(relx=.5, rely=.5, anchor="center")
 
         identity = ctk.CTkFrame(header, fg_color="transparent")
-        identity.grid(row=0, column=1, sticky="w")
+        identity.grid(row=0, column=1, sticky="ew")
+        identity.grid_columnconfigure(1, weight=1)
         ctk.CTkLabel(identity, text="Transcriptor", text_color="#eef3ef",
                      font=ctk.CTkFont(size=14, weight="bold")).grid(row=0, column=0, sticky="w")
-        self.mode_label = ctk.CTkLabel(identity, text="MODO AUTOMÁTICO", text_color="#7e8a83",
-                                       font=ctk.CTkFont(size=9, weight="bold"))
-        self.mode_label.grid(row=0, column=1, padx=(14,0), sticky="w")
+        self.activity_slot = ctk.CTkFrame(identity, height=34, fg_color="transparent")
+        self.activity_slot.grid(row=0, column=1, sticky="ew", padx=12)
+        self.activity_slot.grid_propagate(False)
 
         self.menu_btn = ctk.CTkButton(
             header, text="⋮", width=38, height=34, corner_radius=8,
@@ -337,7 +338,6 @@ class App(ctk.CTk):
 
     def _cambiar_modo(self, modo):
         self._modo = modo
-        self.mode_label.configure(text=f"MODO {modo.upper()}")
         self._mostrar_vista("automatico" if modo == "Automático" else "manual")
         self._cerrar_menu()
 
