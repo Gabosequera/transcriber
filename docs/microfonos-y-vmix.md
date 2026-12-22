@@ -44,26 +44,36 @@ haber actividad sin palabras transcritas.
 
 Los archivos de auditoría están en `editorial/voice-focus.json` y `editorial/voice-audit.json`. El primero incluye tiempos de muestras y posibles filtraciones. El segundo registra descartes tras la alineación. Las copias de análisis están en `editorial/tracks/<id>/`. Los vectores de voz permanecen en memoria. Las pistas, los tiempos y las palabras elegidas se integran en el master que usan el timeline, Codex y Premiere.
 
-## Tres cámaras y cuatro micros en vivo
+## Micrófonos y planos compartidos en vivo
 
 Transcriptor funciona como controlador externo mediante la [API HTTP de vMix](https://www.vmix.com/help29/DeveloperAPI.html). No hace falta transcribir para dirigir cámaras.
 
-1. En el PC de vMix activa Web Controller en una red local de confianza. En **Automático → vMix en vivo**, escribe la IP del PC y el puerto configurado, por ejemplo `192.168.1.20:8088`. El panel admite HTTP sin credenciales. No expongas el puerto a internet.
+1. Abre **Secuencia → vMix en vivo…** o el botón **vMix**. Para comunicarte con vMix, activa Web Controller en el PC en una red local de confianza y escribe la IP y puerto, por ejemplo `192.168.1.20:8088`. El panel admite HTTP sin credenciales. No expongas el puerto a internet.
 2. Elige **Origen del audio**. Para usar el detector completo, el Mac debe recibir los micros por separado en una sola interfaz multicanal con reloj común. Selecciona los canales físicos desde 1. Si macOS pide permiso de micrófono, corresponde a esta captura. No se guarda la señal en directo.
-3. Si solo tienes conexión de red al PC, usa **Medidores de vMix · XML** y escribe los números de entrada de los micros en vMix. Este modo compara niveles, requiere medidores por entrada y no dispone de voz, correlación ni huellas. Prueba el umbral con los cuatro micros abiertos.
-4. Configura los números de entrada de las cámaras y el plano general. Desmarca los canales que no se usen. El ejemplo agrupa dos personas por plano.
+3. Si solo tienes conexión de red al PC, usa **Medidores de vMix · XML** y escribe los números de entrada de audio de vMix. Se compara el nivel más alto de los dos canales de cada entrada. Necesitas una entrada por persona. Este modo no dispone de señal de voz, correlación ni huellas. Revisa siempre el origen y los números al cambiar entre XML y canales físicos.
+4. En **Micrófonos**, usa **+ Micrófono** o **Quitar**. Cada persona necesita su canal de audio y una entrada de **Vídeo principal**. Se pueden repetir las cámaras principales. El panel empieza con cuatro filas y admite añadir más según los canales disponibles y el rendimiento del equipo. Los mapas antiguos mantienen sus asignaciones.
+5. En **Planos compartidos**, pulsa **+ Plano compartido**, indica el número de entrada de vídeo y marca a todas las personas encuadradas. Una persona puede aparecer en varios planos. Las asignaciones siguen a la fila al cambiar nombre o canal. Desmarcar **Usar** conserva la asignación y excluye temporalmente ese micro. Los planos con menos de dos micros habilitados quedan fuera del control. Si quitas una fila, revisa los planos que la incluían y completa o elimina los que queden con menos de dos integrantes.
+6. En **General opcional** indica una entrada que cubra toda la mesa o deja el campo vacío para mantener el último plano cuando no haya cobertura o haya silencio. El valor inicial es 3. Si V3 cubre solo una pareja, borra o cambia ese valor antes de asignarla como compartida. Escribe los números sin la letra V.
+7. **Guardar mapa** valida y guarda las filas, los planos, los tiempos y la dirección localmente sin conectarse al PC. No comprueba las entradas reales. La selección del dispositivo se revisa al abrir el panel. Con audio multicanal puedes activar las huellas automáticas. Si hay muestras manuales en el proyecto procesado, abre el panel con ese proyecto cargado y marca la opción de muestras. Usa los mismos nombres. Las personas sin coincidencia siguen en automático.
 
-| Persona | Canal físico | Entrada de cámara |
-| --- | ---: | ---: |
-| 1 | 1 | 1 |
-| 2 | 2 | 1 |
-| 3 | 3 | 2 |
-| 4 | 4 | 2 |
+### Ejemplo con cinco micrófonos
 
-El plano general predeterminado es la entrada **3**. Con audio multicanal puedes activar las huellas automáticas. Si hay muestras manuales en el proyecto procesado, abre el panel de vMix con ese proyecto cargado y marca la opción de muestras. Usa los mismos nombres. Las personas sin coincidencia siguen en automático.
+| Entrada de vídeo | Personas encuadradas | Asignación |
+| --- | --- | --- |
+| V1, V2, V4, V5 y V6 | Una por cámara | Principales de Mic 1, 2, 3, 4 y 5 respectivamente |
+| V3 | Mic 1 y Mic 2 | Compartido |
+| V7 | Mic 2 y Mic 5 | Compartido |
+| V8, si existe | Toda la mesa | General opcional |
 
-5. Pulsa **Solo monitor**. Comprueba intervenciones individuales, interrupciones, solapes y pausas. La confirmación inicial es 0,48 s, el plano mínimo 2,4 s y el silencio 2,5 s. Si hablan personas de planos distintos durante al menos 0,72 s, se propone el general. El detector espera a que haya voz antes de actuar. Los tiempos de entrada y red se suman a estas esperas.
-6. Pulsa **Detener**. Para intervenir en programa, elige **Enviar cortes a vMix…** y confirma el mapa. Se usa [CutDirect](https://www.vmix.com/help29/ShortcutFunctionReference.html). Antes de cada orden se comprueban el plano activo y las entradas. Si detecta un cambio manual, un fallo de conexión o una pérdida de audio, se interrumpe el control. **Detener** o cerrar el panel cancela los siguientes cortes. Al reabrir, el envío siempre está desactivado.
+Si habla Mic 1 se propone V1. Si se suma Mic 2 y se mantiene el solape, se propone V3. Si queda Mic 2 solo se propone V2. Si hablan Mic 2 y Mic 5 se propone V7. Con Mic 1 y Mic 5 se usa V8 o se mantiene el plano si no hay general.
+
+Si todos los hablantes tienen la misma cámara principal, se usa esa cámara. Cuando tienen principales distintas se elige el plano compartido más pequeño que los incluya a todos. En empate se conserva el plano actual si es candidato y después se respeta el orden de la lista. Cada compartido necesita un número diferente del general, las principales y los demás compartidos.
+
+### Ensayo y control
+
+Pulsa **Solo monitor**. Comprueba intervenciones individuales, interrupciones, solapes y pausas. La confirmación inicial es 0,48 s, el plano mínimo 2,4 s y el silencio 2,5 s. Para un cruce entre principales distintas se espera el mayor entre la confirmación configurada y 0,72 s. Se mantienen hasta 0,16 s de actividad reciente para unir pequeños huecos. Al proponer un plano de voz se comprueba de nuevo la actividad del bloque actual para evitar cortar a una intervención que ya terminó. La captura y la red añaden latencia. El panel muestra la propuesta, sin confirmar el fotograma en programa.
+
+Pulsa **Detener**. Verifica el mapa de vídeo, los números de entrada y el ajuste de audio que sigue a los cambios de cámara. Para intervenir en programa, elige **Enviar cortes a vMix…** y confirma el mapa. Se usa [CutDirect](https://www.vmix.com/help29/ShortcutFunctionReference.html). Se comprueban las entradas de vídeo necesarias al armar y el plano activo y las entradas antes de cada orden. Si se detecta un cambio manual, un fallo de conexión o una pérdida de audio, se interrumpe el control. **Detener** o cerrar el panel cancela los siguientes cortes. Al reabrir, el envío siempre está desactivado.
 
 ## Reutilizar el detector sin la interfaz
 

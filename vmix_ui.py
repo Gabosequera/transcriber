@@ -10,11 +10,14 @@ from tkinter import messagebox
 import customtkinter as ctk
 
 import app_paths
+import vmix_mapping as mapping
 from editorial_io import atomic_write_json
 from voice_ui import button, GREEN, PANEL, DIM
-from vmix_director import Director, Route, VMix, run
+from vmix_director import VMix, run
 
 METERS = "Medidores de vMix · XML"
+MICS = "Micrófonos"
+SHARED = "Planos compartidos"
 
 
 def load_examples(mapped):
@@ -33,6 +36,133 @@ def load_examples(mapped):
     return examples
 
 
+class CameraMap:
+    """Editable mapping with one scroll area. Only the visible page owns widgets."""
+
+    def __init__(self, parent, cfg, names):
+        self.mics = mapping.microphones(cfg, names)
+        self.shared = cfg.get("shared", [])
+        bar = ctk.CTkFrame(parent, fg_color="transparent")
+        bar.pack(fill="x", padx=18, pady=(7, 3))
+        self.tabs = ctk.CTkSegmentedButton(bar, values=[MICS, SHARED], command=self.show,
+                                           selected_color=GREEN, selected_hover_color=GREEN)
+        self.tabs.pack(side="left")
+        self.add = button(bar, "+ Micrófono", self.append, width=156)
+        self.add.pack(side="right")
+        self.table = ctk.CTkScrollableFrame(parent, fg_color=PANEL, height=160)
+        self.table.pack(fill="both", expand=True, padx=16, pady=4)
+        self.page = None
+        self.show(MICS)
+
+    def snapshot(self):
+        if self.page == MICS:
+            for key, (on, name, ch, cam) in self.rows.items():
+                self.mics[key] = dict(
+                    enabled=bool(on.get()),
+                    label=name.get().strip() or f"Mic {int(key[3:]) + 1}",
+                    channel=ch.get().strip(),
+                    camera=cam.get().strip(),
+                )
+        elif self.page == SHARED:
+            self.shared = [
+                dict(camera=cam.get().strip(), members=[k for k, check in boxes.items() if check.get()])
+                for cam, boxes in self.shots
+            ]
+
+    def show(self, page):
+        self.snapshot()
+        self.page = page
+        self.tabs.set(page)
+        self.draw()
+
+    def append(self):
+        self.snapshot()
+        if self.page == MICS:
+            mapping.add_mic(self.mics)
+        else:
+            self.shared.append(dict(camera="", members=[]))
+        self.draw(bottom=True)
+
+    def remove(self, key):
+        self.snapshot()
+        if self.page == MICS:
+            if len(self.mics) == 1:
+                return
+            mapping.remove_mic(self.mics, self.shared, key)
+        else:
+            self.shared.pop(key)
+        self.draw()
+
+    def draw(self, bottom=False):
+        for child in self.table.winfo_children():
+            child.destroy()
+        self.controls = [self.tabs, self.add]
+        self.rows, self.shots, self.indicators = {}, [], {}
+        self.body = ctk.CTkFrame(self.table, fg_color="transparent")
+        self.body.pack(fill="x")
+        if self.page == MICS:
+            self.add.configure(text="+ Micrófono")
+            self.draw_mics()
+        else:
+            self.add.configure(text="+ Plano compartido")
+            self.draw_shots()
+        self.table.update_idletasks()
+        self.table.master.yview_moveto(1 if bottom else 0)
+
+    def field(self, parent, value, width):
+        entry = ctk.CTkEntry(parent, width=width)
+        entry.insert(0, str(value))
+        self.controls.append(entry)
+        return entry
+
+    def draw_mics(self):
+        table = self.body
+        table.grid_columnconfigure(1, weight=1)
+        for col, label in enumerate(("Usar", "Persona", "Canal / entrada", "Vídeo principal", "Actividad")):
+            ctk.CTkLabel(table, text=label, text_color=DIM).grid(row=0, column=col, padx=6, sticky="w")
+        for i, (key, item) in enumerate(self.mics.items(), 1):
+            on = ctk.CTkCheckBox(table, text="", width=24, checkbox_width=20, checkbox_height=20)
+            if item["enabled"]:
+                on.select()
+            name = self.field(table, item["label"], 140)
+            channel = self.field(table, item["channel"], 92)
+            camera = self.field(table, item["camera"], 92)
+            self.rows[key] = (on, name, channel, camera)
+            meter = self.indicators[key] = ctk.CTkLabel(table, text="—", width=124, text_color=DIM)
+            remove = button(table, "Quitar", lambda k=key: self.remove(k), width=58)
+            self.controls.extend([on, remove])
+            for col, widget in enumerate((on, name, channel, camera, meter, remove)):
+                widget.grid(row=i, column=col, padx=6, pady=3, sticky="ew" if col == 1 else "")
+
+    def draw_shots(self):
+        ctk.CTkLabel(self.body, text="Marca a quienes aparecen en cada plano. Se usa al hablar a la vez.",
+                     text_color=DIM).pack(anchor="w", padx=10)
+        for i, item in enumerate(self.shared):
+            card = ctk.CTkFrame(self.body, fg_color="#141b17")
+            card.pack(fill="x", padx=5, pady=4)
+            for col in range(3):
+                card.grid_columnconfigure(col, weight=1, uniform="people")
+            header = ctk.CTkFrame(card, fg_color="transparent")
+            header.grid(row=0, column=0, columnspan=3, sticky="ew", padx=10, pady=6)
+            ctk.CTkLabel(header, text="Entrada de vídeo").pack(side="left")
+            camera = self.field(header, item["camera"], 78)
+            camera.pack(side="left", padx=8)
+            remove = button(header, "Quitar plano", lambda index=i: self.remove(index), width=105)
+            remove.pack(side="right")
+            self.controls.append(remove)
+            boxes = {}
+            for j, (key, mic) in enumerate(self.mics.items()):
+                label = f"{mic['channel']} · {mic['label']}"
+                check = ctk.CTkCheckBox(card, text=label[:22], checkbox_width=18, checkbox_height=18)
+                if key in item["members"]:
+                    check.select()
+                if not mic["enabled"]:
+                    check.configure(state="disabled")
+                check.grid(row=1 + j // 3, column=j % 3, sticky="w", padx=10, pady=(0, 6))
+                boxes[key] = check
+            self.shots.append((camera, boxes))
+
+
 class LiveWindow:
     def __init__(self, w):
         self.w = w
@@ -47,8 +177,8 @@ class LiveWindow:
             cfg = {}
         win = self.win = ctk.CTkToplevel(w.f, fg_color="#111713")
         win.title("vMix en vivo · Transcriptor")
-        win.geometry("716x602")
-        win.minsize(692, 586)
+        win.geometry("780x690")
+        win.minsize(728, 624)
         win.protocol("WM_DELETE_WINDOW", self.close)
         self.devices = {METERS: None}
         try:
@@ -83,10 +213,7 @@ class LiveWindow:
         self.source.grid(row=1, column=1, padx=8)
         self.description = ctk.CTkLabel(top, text="", text_color=DIM, anchor="w")
         self.description.grid(row=2, column=0, columnspan=2, padx=10, pady=(2, 6), sticky="ew")
-        table = ctk.CTkFrame(win, fg_color=PANEL)
-        table.pack(fill="x", padx=16, pady=5)
-        for col, label in enumerate(("Usar", "Persona", "Canal / entrada", "Cámara", "Actividad")):
-            ctk.CTkLabel(table, text=label, text_color=DIM).grid(row=0, column=col, padx=10, pady=(5, 0))
+        self.camera_map = CameraMap(win, cfg, [row["label"].get().strip() for row in w.track_widgets])
         self.project_samples = {}
         if w.layers.store and w.result:
             for key, track in w.layers.store.master["tracks"].items():
@@ -96,29 +223,12 @@ class LiveWindow:
                         w.layers.store.root / "tracks" / key / "audio.flac",
                         sample,
                     )
-        self.rows = []
-        self.indicators = []
-        for i in range(4):
-            item = cfg.get(f"mic{i}", {})
-            on = ctk.CTkCheckBox(table, text="", width=26, checkbox_width=20, checkbox_height=20)
-            if item.get("enabled", True):
-                on.select()
-            self.controls.append(on)
-            on.grid(row=i + 1, column=0)
-            default = w.track_widgets[i]["label"].get().strip() if i < len(w.track_widgets) else ""
-            name = self.entry(table, item.get("label", default or f"Mic {i + 1}"), i + 1, 1, 182)
-            channel = self.entry(table, item.get("channel", i + 1), i + 1, 2, 93)
-            camera = self.entry(table, item.get("camera", 1 + i // 2), i + 1, 3, 78)
-            self.rows.append((on, name, channel, camera))
-            meter = ctk.CTkLabel(table, text="—", width=138, text_color=DIM)
-            meter.grid(row=i + 1, column=4)
-            self.indicators.append(meter)
         timing = ctk.CTkFrame(win, fg_color="transparent")
         timing.pack(fill="x", padx=16, pady=3)
         self.settings = {}
         for i, (key, title, default) in enumerate(
             [
-                ("wide", "Plano general", 3),
+                ("wide", "General opcional", 3),
                 ("confirm", "Confirmar · s", 0.48),
                 ("hold", "Plano mín. · s", 2.4),
                 ("quiet", "Silencio · s", 2.5),
@@ -128,6 +238,7 @@ class LiveWindow:
             timing.grid_columnconfigure(i, weight=1)
             ctk.CTkLabel(timing, text=title, text_color=DIM).grid(row=0, column=i)
             self.settings[key] = self.entry(timing, cfg.get(key, default), 1, i, 104)
+        self.settings["wide"].configure(placeholder_text="Mantener")
         self.embedding = ctk.CTkCheckBox(
             win,
             text="Reconocer voces automáticamente con audio multicanal",
@@ -152,13 +263,15 @@ class LiveWindow:
         self.message.pack(fill="x", padx=20)
         actions = ctk.CTkFrame(win, fg_color="transparent")
         actions.pack(fill="x", padx=18, pady=8)
+        self.save = button(actions, "Guardar mapa", self.save_map, width=124)
+        self.save.pack(side="left", padx=(0, 8))
         self.monitor = button(actions, "Solo monitor", lambda: self.start(False), color=GREEN, width=162)
         self.monitor.pack(side="left")
         self.arm = button(
             actions, "Enviar cortes a vMix…", lambda: self.start(True), color="#963f3c", width=192
         )
         self.arm.pack(side="left", padx=8)
-        self.controls.extend([self.monitor, self.arm, self.embedding, self.manual])
+        self.controls.extend([self.save, self.monitor, self.arm, self.embedding, self.manual])
         self.halt = button(actions, "Detener", self.halt_now, width=126)
         self.halt.pack(side="right")
         self.halt.configure(state="disabled")
@@ -187,37 +300,38 @@ class LiveWindow:
     def config(self):
         result = {k: v.get().strip().replace(",", ".") for k, v in self.settings.items()}
         result["address"] = self.address.get().strip()
-        for i, (on, name, ch, cam) in enumerate(self.rows):
-            result[f"mic{i}"] = dict(
-                enabled=bool(on.get()),
-                label=name.get().strip() or f"Mic {i + 1}",
-                channel=ch.get().strip(),
-                camera=cam.get().strip(),
-            )
+        self.camera_map.snapshot()
+        result.update(mics=self.camera_map.mics, shared=self.camera_map.shared)
         return result
+
+    def validated_config(self):
+        cfg = self.config()
+        VMix(cfg["address"])  # Parse only. Saving a map never contacts the studio.
+        director, selected = mapping.make_director(cfg)
+        threshold = float(cfg["threshold"]) if self.devices[self.source.get()] is None else -38
+        if not -100 <= threshold <= 0:
+            raise ValueError("Usa un umbral entre −100 y 0 dB.")
+        return cfg, director, selected, threshold
+
+    def save_map(self):
+        try:
+            cfg, director, _, _ = self.validated_config()
+            atomic_write_json(self.preferences, cfg)
+        except (ValueError, OSError) as error:
+            self.message.configure(text=str(error))
+            return
+        self.message.configure(
+            text=f"Mapa guardado · {len(director.routes)} micros activos · "
+                 f"{len(director.shared)} planos compartidos disponibles. Control detenido."
+        )
 
     def start(self, armed):
         if self.worker:
             return
-        cfg = self.config()
         try:
-            VMix(cfg["address"])  # Validate the endpoint before saving any preferences.
-            routes = []
-            self.selected = []
-            for i in range(4):
-                row = cfg[f"mic{i}"]
-                if row["enabled"]:
-                    routes.append(Route(int(row["channel"]), int(row["camera"]), row["label"]))
-                    self.selected.append(i)
-            if not routes:
-                raise ValueError("Activa algún micrófono.")
-            d = Director(
-                routes, int(cfg["wide"]), float(cfg["confirm"]), float(cfg["hold"]), float(cfg["quiet"])
-            )
+            cfg, d, self.selected, threshold = self.validated_config()
+            routes = d.routes
             device = self.devices[self.source.get()]
-            threshold = float(cfg["threshold"]) if device is None else -38
-            if not -100 <= threshold <= 0:
-                raise ValueError("Usa un umbral entre −100 y 0 dB.")
             model = None
             mapped = {}
             if device is not None and self.embedding.get():
@@ -235,10 +349,10 @@ class LiveWindow:
                     if len({r.label.casefold() for r in routes}) != len(routes):
                         raise ValueError("Usa un nombre diferente para cada persona.")
             if armed:
-                summary = "\n".join(f"{r.label} → entrada {r.camera}" for r in routes)
                 if not messagebox.askyesno(
                     "Control en vivo",
-                    f"¿Cambiar la salida de programa de {cfg['address']}?\n\n{summary}\nPlano general → entrada {d.wide}\n\nSe enviarán cortes en directo hasta que pulses Detener.",
+                    f"¿Cambiar la salida de programa de {cfg['address']}?\n\n{mapping.summary(d)}"
+                    "\n\nSe enviarán cortes en directo hasta que pulses Detener.",
                     parent=self.win,
                     default="no",
                 ):
@@ -248,7 +362,13 @@ class LiveWindow:
             self.message.configure(text=str(error))
             return
         self.stop = threading.Event()
-        for c in self.controls:
+        self.shared_labels = {
+            s.camera: " + ".join(r.label for r in routes if r.channel in s.channels)
+            for s in d.shared
+        }
+        if self.camera_map.page != MICS:
+            self.camera_map.show(MICS)
+        for c in self.controls + self.camera_map.controls:
             c.configure(state="disabled")
         self.halt.configure(state="normal")
         self.state.configure(
@@ -286,21 +406,22 @@ class LiveWindow:
             event = self.events.get_nowait()
             if event[0] == "done":
                 self.worker = None
-                for c in self.controls:
+                for c in self.controls + self.camera_map.controls:
                     c.configure(state="normal")
                 self.halt.configure(state="disabled")
                 self.mode(self.source.get())
                 self.state.configure(text="DETENIDO", text_color=DIM)
                 self.message.configure(text=event[1])
-                for label in self.indicators:
+                for label in self.camera_map.indicators.values():
                     label.configure(text="—", text_color=DIM)
             elif not self.stop.is_set():
                 _, cam, active, levels = event
-                self.message.configure(
-                    text=f"Plano propuesto · entrada {cam}" if cam else "Esperando voz sostenida…"
-                )
+                text = f"Plano propuesto · V{cam}" if cam else "Esperando voz sostenida…"
+                if cam in self.shared_labels:
+                    text += " · " + self.shared_labels[cam][:60]
+                self.message.configure(text=text)
                 for i, on, db in zip(self.selected, active, levels):
-                    self.indicators[i].configure(
+                    self.camera_map.indicators[i].configure(
                         text=f"{db:5.1f} dB   {'VOZ' if on else '·'}", text_color="#68daa2" if on else DIM
                     )
         self.win.after(100, self.poll)

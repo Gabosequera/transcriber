@@ -19,14 +19,41 @@ class Route:
     label: str
 
 
+@dataclass(frozen=True)
+class SharedShot:
+    """Additional view of two or more microphones, identified by source channel."""
+
+    camera: int
+    channels: frozenset[int]
+
+
 class Director:
-    def __init__(self, routes, wide, confirm=0.48, hold=2.4, quiet=2.5):
-        if not routes or any(min(r.channel, r.camera) < 1 for r in routes) or wide < 1:
+    def __init__(self, routes, wide, confirm=0.48, hold=2.4, quiet=2.5, *, shared=()):
+        if (
+            not routes
+            or any(min(r.channel, r.camera) < 1 for r in routes)
+            or (wide is not None and wide < 1)
+        ):
             raise ValueError("Usa números de entrada desde 1.")
-        if len(set(r.channel for r in routes)) != len(routes):
+        self.primary = {r.channel: r.camera for r in routes}
+        if len(self.primary) != len(routes):
             raise ValueError("No repitas canales de micrófono.")
         if not (0.15 <= confirm <= 5 and 0.4 <= hold <= 30 and 0.5 <= quiet <= 30):
             raise ValueError("Comprueba los tiempos de confirmación, plano mínimo y silencio.")
+        self.cameras = set(self.primary.values())
+        if wide is not None:
+            self.cameras.add(wide)
+        self.shared = tuple(shared)
+        for shot in self.shared:
+            if shot.camera == wide:
+                raise ValueError(
+                    f"V{wide} también figura como general. Usa otra entrada para el general o déjalo vacío."
+                )
+            if shot.camera < 1 or shot.camera in self.cameras:
+                raise ValueError(f"Revisa V{shot.camera}. Cada plano compartido necesita una entrada propia.")
+            if len(shot.channels) < 2 or not shot.channels <= self.primary.keys():
+                raise ValueError(f"Selecciona al menos dos micros válidos para V{shot.camera}.")
+            self.cameras.add(shot.camera)
         self.routes, self.wide = routes, wide
         self.confirm, self.hold, self.quiet = confirm, hold, quiet
         self.live = self.pending = None
@@ -35,26 +62,48 @@ class Director:
         self.spoke = [-math.inf] * len(routes)
         self.started = False
 
+    def _target(self, channels):
+        """Prefer the tightest view covering everyone. Break ties by continuity, then list order."""
+        if not channels:
+            return self.wide, False
+        cameras = {self.primary[ch] for ch in channels}
+        if len(cameras) == 1:
+            return next(iter(cameras)), False
+        best = min(
+            (s for s in self.shared if channels <= s.channels),
+            key=lambda s: (len(s.channels), s.camera != self.live),
+            default=None,
+        )
+        return (best.camera if best else self.wide), True
+
     def step(self, now, active):
         if len(active) != len(self.routes):
             raise ValueError("Faltan canales.")
         for i, on in enumerate(active):
             if on:
                 self.spoke[i] = now
-        cameras = {r.camera for i, r in enumerate(self.routes) if now - self.spoke[i] < 0.16}
-        if cameras:
+        recent = {r.channel for i, r in enumerate(self.routes) if now - self.spoke[i] < 0.16}
+        if recent:
             self.started = True
-        target = next(iter(cameras)) if len(cameras) == 1 else self.wide
-        delay = self.confirm if len(cameras) == 1 else max(0.72, self.confirm) if cameras else self.quiet
-        state = (target, len(cameras) > 1, bool(cameras))
+        target, overlap = self._target(recent)
+        delay = self.confirm if recent else self.quiet
+        if overlap:
+            delay = max(0.72, self.confirm)
+        state = (target, overlap, bool(recent))
         if state != self.pending:
             self.pending, self.since = state, now
         if (
             self.started
+            and target is not None
             and target != self.live
             and now - self.since >= delay
             and now - self.last >= self.hold
         ):
+            # Persistence bridges word gaps, but a finished reply must not trigger a new shot.
+            if recent:
+                current = {r.channel for r, on in zip(self.routes, active) if on}
+                if not current or self._target(current) != (target, overlap):
+                    return None
             self.live, self.last = target, now
             return target
         return None
@@ -214,7 +263,7 @@ def run(
     if stop.is_set():
         return
     if armed:
-        api.arm({director.wide, *(r.camera for r in director.routes)})
+        api.arm(director.cameras)
         director.live = api.expected
     commands = queue.Queue(maxsize=1)
     errors = []
