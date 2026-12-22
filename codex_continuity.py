@@ -80,7 +80,7 @@ def _legacy_join(note, rows):
 
 
 def parse_issues(audit, kept, duration):
-    if audit.get("approved") is True:
+    if audit.get("approved") is True and not audit.get("issues"):
         return []
     duration = finite_time(duration, name="Duración")
     joins = _joins(kept)
@@ -169,7 +169,7 @@ def _locate(source, items, issue):
     return matches[0]
 
 
-def repair_request(source, result, issue, feedback):
+def repair_request(source, result, issue, feedback, *, region=None):
     items = result["items"]
     slot, pause, start, end = _locate(source, items, issue)
     item = items[slot]
@@ -189,6 +189,8 @@ def repair_request(source, result, issue, feedback):
                 rows.append("Interior omitido")
             continue
         word = source[i - 1]
+        if region and not region[0] <= word["t_ini"] <= word["t_fin"] <= region[1]:
+            continue
         rows.append([i, voice_key(word), word["text"]])
     context = {"issue": issue["note"], "feedback": feedback, "cut": item, "words": rows}
     actions = ["restore", "unchanged"]

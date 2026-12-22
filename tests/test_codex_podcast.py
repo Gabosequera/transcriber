@@ -92,7 +92,7 @@ class PodcastTests(unittest.TestCase):
             },
         }
 
-    def request(self, responses, *, parent=None, index=0, focus=None, progress=None):
+    def request(self, responses, *, parent=None, index=0, focus=None, progress=None, recheck=False):
         self.ask.reset_mock()
         self.ask.side_effect = responses
         request = podcast.Request(
@@ -102,6 +102,7 @@ class PodcastTests(unittest.TestCase):
             issue_index=index,
             focus=focus,
             feedback="Recupera la pregunta.",
+            recheck=recheck,
         )
         draft = request.run(
             self.store,
@@ -226,6 +227,40 @@ class PodcastTests(unittest.TestCase):
         self.assertEqual(child["intervals"], [[34, 37.5]])
         self.assertEqual(self.archive.load(parent["id"]), parent)
         self.assertEqual(self.ask.call_count, 2)
+        checked = self.request([approved()], parent=child, recheck=True)
+        self.ask.assert_called_once()
+        self.assertNotIn("voz030", self.ask.call_args.args[1])
+        self.assertEqual(checked["document"], child["document"])
+        self.assertEqual(checked["issues"], [parent["issues"][0]])
+
+    def test_repeat_only_interrupted_audit_without_regenerating(self):
+        original = self.request([proposal(), TimeoutError("Sin respuesta")])
+        checked = self.request([warnings()], parent=original, recheck=True)
+        self.ask.assert_called_once()
+        self.assertEqual(checked["document"], original["document"])
+        self.assertEqual(checked["status"], "warning")
+        self.assertEqual(self.archive.load(original["id"]), original)
+        self.assertIn("issues", self.ask.call_args.args[2]["required"])
+
+    def test_manual_loop_cannot_redirect_a_located_warning(self):
+        parent = self.request([proposal(), warnings()])
+        with self.assertRaisesRegex(ValueError, "fuera de este aviso"):
+            self.request([], parent=parent, index=0, focus=parent["issues"][1])
+        self.ask.assert_not_called()
+
+    def test_local_fix_respects_original_source_selection_in_both_calls(self):
+        self.metadata["turn"]["options"]["region"] = [140, 152]
+        result = proposal()
+        result["items"].pop(0)
+        audit = warnings()
+        audit["issues"].pop()
+        parent = self.request([result, audit])
+        child = self.request([restore(), approved()], parent=parent)
+        self.assertEqual(child["status"], "approved")
+        for call in self.ask.call_args_list:
+            self.assertIn("voz141", call.args[1])
+            self.assertNotIn("voz140", call.args[1])
+            self.assertNotIn("voz153", call.args[1])
 
     def test_invalid_plan_is_saved_without_retry_or_review(self):
         invalid = proposal()
