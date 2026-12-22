@@ -1,9 +1,14 @@
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import Event
 from types import SimpleNamespace
 from unittest.mock import patch
 
 import codex_editor as edit
 import editorial_trims as trims
+from codex_drafts import DraftStore
+from codex_podcast import Request
 
 
 class RegionTests(unittest.TestCase):
@@ -44,29 +49,28 @@ class RegionTests(unittest.TestCase):
             },
         )
 
+    def podcast(self):
+        folder = Path(self.enterContext(TemporaryDirectory()))
+        archive = DraftStore(folder / "podcast")
+        turn = {"options": self.opts, "model": "mock", "effort": "medium", "feedback": ""}
+        saved = Request(archive, {"turn": turn}).run(
+            self.store, [], self.doc, [], folder, Event(), lambda _: None,
+        )
+        self.assertEqual(archive.active(), saved)
+        return saved
+
     def test_scope_in_both_model_calls_and_original_indices(self):
         draft = {
             "summary": "test",
             "items": [{"first": 4, "last": 4, "title": "Quitar", "reason": "Ritmo"}],
         }
         with patch(
-            "codex_editor.codex_local.ask",
-            side_effect=[draft, {"approved": True, "note": ""}],
+            "codex_local.ask",
+            side_effect=[draft, {"approved": True, "note": "", "issues": []}],
         ) as ask:
-            doc, _, _ = edit.interpret(
-                self.store,
-                [],
-                self.doc,
-                "Podcast",
-                self.opts,
-                [],
-                "",
-                None,
-                None,
-                None,
-                None,
-                lambda _: None,
-            )
+            saved = self.podcast()
+        self.assertEqual(saved["status"], "approved")
+        self.assertEqual(saved["turn"]["options"]["region"], [3, 8])
         prompt, audit = [call.args[1] for call in ask.call_args_list]
         self.assertIn("4:palabra4", prompt)
         self.assertNotIn("palabra4", audit)
@@ -74,7 +78,21 @@ class RegionTests(unittest.TestCase):
             self.assertIn("palabra5", text)
             self.assertNotIn("palabra2", text)
             self.assertNotIn("palabra9", text)
-        self.assertEqual(doc["cuts"][0]["t_ini"], 4)
+        self.assertEqual(saved["document"]["cuts"][0]["t_ini"], 4)
+        self.assertEqual(saved["intervals"], [[4, 4.4]])
+        self.assertEqual(self.doc["cuts"], [])
+
+    def test_out_of_scope_proposal_is_saved_without_retry_or_review(self):
+        draft = {
+            "summary": "Fuera de alcance",
+            "items": [{"first": 2, "last": 4, "title": "Quitar", "reason": "Ritmo"}],
+        }
+        with patch("codex_local.ask", return_value=draft) as ask:
+            saved = self.podcast()
+        ask.assert_called_once()
+        self.assertEqual(saved["status"], "invalid")
+        self.assertEqual(saved["result"], draft)
+        self.assertNotIn("document", saved)
         self.assertEqual(self.doc["cuts"], [])
 
     def test_outside_crossing_rejected_and_different_pass_remain(self):

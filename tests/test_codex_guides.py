@@ -1,6 +1,7 @@
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Event
 from unittest.mock import patch
 
 from test_timeline_ai import conversation, make_store
@@ -9,56 +10,74 @@ import app_paths
 import codex_editor as edit
 import codex_local
 import editorial_trims as trims
+from codex_drafts import DraftStore
+from codex_podcast import Request
 
 
 class GuideTests(unittest.TestCase):
     def setUp(self):
         self.store = make_store(conversation())
         self.cuts = trims.new_document(self.store.master["media"]["fingerprint"], 8)
+        self.folder = Path(self.enterContext(TemporaryDirectory()))
+        self.archive = DraftStore(self.folder / "podcast")
+        self.events = []
 
-    def test_progress_distinguishes_proposal_validation_and_continuity_retry(self):
-        events = []
+    def podcast(self, options, feedback="", guide=None):
+        turn = {"options": options, "model": "mock", "effort": "medium", "feedback": feedback}
+        return Request(self.archive, {"turn": turn}).run(
+            self.store, [], self.cuts, [], self.folder, Event(), self.events.append, guide=guide,
+        )
+
+    def test_progress_distinguishes_proposal_validation_and_waits_for_editor(self):
         draft = {
             "summary": "Una repetición",
             "items": [{"title": "Muletilla", "reason": "Ritmo", "first": 3, "last": 3}],
         }
-        replies = iter([
-            draft, {"approved": False, "note": "Se pierde la pregunta."},
-            draft, {"approved": True, "note": ""},
-        ])
+        issue = {"join": 1, "note": "Se pierde la pregunta."}
+        replies = iter([draft, {"approved": False, "note": "Revisar", "issues": [issue]}])
 
         def reply(*_, progress):
             progress(codex_local.Update("started", "Turno iniciado"))
             return next(replies)
 
-        with patch("codex_local.ask", side_effect=reply):
-            edit.interpret(
-                self.store, [], self.cuts, "Podcast", {"target_seconds": 3}, [], "",
-                None, None, None, None, events.append,
-            )
+        with patch("codex_local.ask", side_effect=reply) as ask:
+            saved = self.podcast({"target_seconds": 3})
+        self.assertEqual(ask.call_count, 2)
+        self.assertEqual(saved["status"], "warning")
+        self.assertEqual(saved["issues"], [{"start": 2, "end": 2.4, "note": issue["note"]}])
+        self.assertEqual(self.archive.active(), saved)
+        self.assertEqual(self.cuts["cuts"], [])
         self.assertEqual(
-            [e.kind for e in events],
-            ["context", "proposal", "started", "validation", "draft", "review", "started",
-             "revision", "correction", "started", "validation", "draft", "review", "started", "approved"],
+            [e.kind for e in self.events],
+            ["context", "proposal", "started", "validation", "draft", "review", "started", "revision"],
         )
-        self.assertIn("Se pierde la pregunta", events[7].text)
-        self.assertIn("Borrador · 1 propuesta", events[4].text)
-        self.assertIn("Muletilla · Ritmo", events[4].text)
+        self.assertIn("Borrador · 1 propuesta", self.events[4].text)
+        self.assertIn("Muletilla · Ritmo", self.events[4].text)
 
     def test_failed_review_connection_does_not_trigger_a_new_proposal(self):
         draft = {
             "summary": "Prueba",
             "items": [{"title": "Muletilla", "reason": "Ritmo", "first": 3, "last": 3}],
         }
-        with (
-            patch("codex_local.ask", side_effect=[draft, ValueError("Sin conexión")]) as ask,
-            self.assertRaisesRegex(ValueError, "Sin conexión"),
-        ):
-            edit.interpret(
-                self.store, [], self.cuts, "Podcast", {"target_seconds": 3}, [], "",
-                None, None, None, None, lambda _: None,
-            )
+
+        def reply(*_, progress):
+            pending = self.archive.active()
+            if not pending:
+                return draft
+            self.assertEqual(pending["status"], "checking")
+            self.assertEqual(pending["result"], draft)
+            self.assertTrue(pending["document"]["cuts"])
+            raise ValueError("Sin conexión")
+
+        with patch("codex_local.ask", side_effect=reply) as ask:
+            saved = self.podcast({"target_seconds": 3})
         self.assertEqual(ask.call_count, 2)
+        self.assertEqual(saved["status"], "failed")
+        self.assertIn("Sin conexión", saved["note"])
+        self.assertEqual(saved["result"], draft)
+        self.assertTrue(saved["document"]["cuts"])
+        self.assertEqual(DraftStore(self.folder / "podcast").active(), saved)
+        self.assertEqual(self.cuts["cuts"], [])
 
     def test_guide_and_personal_request_reach_proposal_only_audit_gets_review(self):
         for mode, options, item, omitted in (
@@ -80,25 +99,20 @@ class GuideTests(unittest.TestCase):
                     "summary": "Prueba",
                     "items": [dict(item, title="Inicio", reason="Ritmo")],
                 }
-                with patch(
-                    "codex_local.ask",
-                    side_effect=[draft, {"approved": True, "note": ""}],
-                ) as ask:
-                    edit.interpret(
-                        self.store,
-                        [],
-                        self.cuts,
-                        mode,
-                        options,
-                        [],
-                        feedback,
-                        None,
-                        None,
-                        None,
-                        None,
-                        lambda _: None,
-                        guide=guide,
-                    )
+                review = {"approved": True, "note": ""}
+                if mode == "Podcast":
+                    review["issues"] = []
+                with patch("codex_local.ask", side_effect=[draft, review]) as ask:
+                    if mode == "Podcast":
+                        saved = self.podcast(options, feedback, guide)
+                        self.assertEqual(saved["status"], "approved")
+                        self.assertEqual(self.archive.active(), saved)
+                        self.assertEqual(self.events[-1].kind, "approved")
+                    else:
+                        edit.interpret(
+                            self.store, [], self.cuts, mode, options, [], feedback,
+                            None, None, None, None, lambda _: None, guide=guide,
+                        )
                 proposal, audit = [call.args[1] for call in ask.call_args_list]
                 self.assertEqual(proposal.count(guide.text), 1)
                 self.assertEqual(proposal.count(feedback), 1)
@@ -133,22 +147,10 @@ class GuideTests(unittest.TestCase):
             "items": [{"title": "Muletilla", "reason": "Ritmo", "first": 3, "last": 3}],
         }
         with patch(
-            "codex_local.ask", side_effect=[draft, {"approved": True, "note": ""}]
+            "codex_local.ask", side_effect=[draft, {"approved": True, "note": "", "issues": []}]
         ) as ask:
-            edit.interpret(
-                self.store,
-                [],
-                self.cuts,
-                "Podcast",
-                {"target_seconds": 3},
-                [],
-                "",
-                None,
-                None,
-                None,
-                None,
-                lambda _: None,
-            )
+            saved = self.podcast({"target_seconds": 3})
+        self.assertEqual(saved["status"], "approved")
         self.assertEqual(ask.call_count, 2)
         guide = edit.load_guide("Podcast")
         for call in ask.call_args_list:
