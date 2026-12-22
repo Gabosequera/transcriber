@@ -69,7 +69,10 @@ def run_smoke(args, root):
                 raise AssertionError(failures)
             if predicate():
                 return
-            time.sleep(.02)
+            # As in the app, service Tk requests from workers (including font
+            # finalizers). update() alone never marks the Tk dispatcher as running.
+            app.after(20, app.quit)
+            app.tk.mainloop()
         try:
             tail = workspace.log.get("end-8l", "end").strip()
         except Exception:
@@ -122,7 +125,7 @@ def run_smoke(args, root):
             with (
                 mock.patch("codex_ui.settings", return_value=root / "preferencias.json"),
                 mock.patch("codex_local.ask", return_value={"summary": "Listo", "items": []}) as ask,
-                mock.patch.object(studio, "_commit_cuts"),
+                mock.patch.object(studio, "_commit_cuts") as commit,
             ):
                 select("IA")
                 next(btn for btn in workspace.direct_buttons if btn.cget("text") == "Podcast").invoke()
@@ -157,11 +160,16 @@ def run_smoke(args, root):
                 spin(lambda: not studio.busy)
                 assert ask.call_count == 1 and "recortes-podcast" not in ask.call_args.args[1]
                 assert "Conserva la primera pregunta." in ask.call_args.args[1]
+                assert not commit.called and not studio.turns
+                assert studio.review.current["status"] == "approved"
+                studio.review.accept_btn.invoke()
+                assert commit.call_count == 1
                 assert studio.turns[-1]["guide"] is None
                 studio.use_guide.toggle()
                 studio.send_btn.invoke()
                 spin(lambda: not studio.busy)
                 assert ask.call_count == 2 and studio.guide.text in ask.call_args.args[1]
+                studio.review.accept_btn.invoke()
                 assert studio.turns[-1]["guide"] == "recortes-podcast"
                 assert studio.guide.text not in studio.path.read_text(encoding="utf-8")
                 assert "recortes-podcast" in studio.history.get("1.0", "end")
@@ -204,6 +212,7 @@ def run_smoke(args, root):
                 assert "01:" in studio.live.clock.cget("text")
                 release.set()
                 spin(lambda: not studio.busy)
+                studio.review.accept_btn.invoke()
                 assert "Propuesta terminada" in studio.history.get("1.0", "end")
                 assert "Revisando la apertura" not in studio.path.read_text(encoding="utf-8")
                 studio.live_button.invoke()
@@ -239,6 +248,101 @@ def run_smoke(args, root):
                 assert "cancelada" in workspace.pipeline_title.cget("text")
                 studio.close()
                 select("Audio")
+            # Rechazo de continuidad, reapertura, corrección acotada y aplicación real con deshacer.
+            proposal = {"summary": "Ritmo", "items": [
+                {"first": 1, "last": 1, "title": "Saludo", "reason": "Apertura repetida."}
+            ]}
+            note = "Falta la pregunta. " * 30 + "Fin del aviso."
+            responses = [
+                proposal, {"approved": False, "note": "Apertura", "issues": [{"join": 0, "note": note}]},
+                {"action": "restore", "first": 1, "last": 1, "reason": "Se recupera la pregunta."},
+                {"approved": True, "note": "Resuelto", "issues": []},
+                proposal, TimeoutError("Revisión interrumpida"),
+                {"approved": True, "note": "Revisión completada", "issues": []},
+            ]
+            with (
+                mock.patch("codex_ui.settings", return_value=root / "preferencias.json"),
+                mock.patch("codex_local.ask", side_effect=responses) as ask,
+                mock.patch("codex_review_ui.messagebox.askyesno", return_value=False) as confirm,
+            ):
+                review = studio.review
+                studio.open("Podcast")
+                studio.win.geometry("570x620")
+                studio.send_btn.invoke()
+                spin(lambda: not studio.busy)
+                parent = review.current
+                assert ask.call_count == 2 and parent["status"] == "warning" and not workspace.trims["cuts"]
+                assert note in review.body.get("1.0", "end")
+                assert review.repair_btn.winfo_ismapped() and review.accept_btn.winfo_ismapped()
+                assert review.accept_btn.winfo_rooty() + review.accept_btn.winfo_height() <= (
+                    studio.win.winfo_rooty() + studio.win.winfo_height()
+                )
+                studio.close()
+                workspace._load_trims_async()
+                spin(lambda: workspace.layers.store is not store and review.current is not None)
+                store = workspace.layers.store
+                assert review.current == parent
+                editor = workspace.editor
+                editor._fit()
+                app.update()
+                assert editor.tl.find_withtag("codex-draft-cut")
+                marker, = editor.tl.find_withtag("codex-draft-issue")
+                a, y, b, z = editor.tl.coords(marker)
+                click = SimpleNamespace(x=(a+b)/2, y=(y+z)/2, state=0)
+                editor._tl_press(click)
+                editor._tl_release(click)
+                spin(lambda: studio.win and review.frame and review.frame.winfo_ismapped())
+                review.jump()
+                assert editor.t_play == 1.5
+                review.accept_btn.invoke()
+                confirm.assert_called_once()
+                assert review.current == parent and not workspace.trims["cuts"]
+                review.feedback.insert(0, "Recupera la introducción.")
+                review.hide()
+                studio.feedback.insert("1.0", "Otra petición sin enviar.")
+                studio.versions.invoke()
+                assert review.feedback.get() == "Recupera la introducción."
+                review.repair_btn.invoke()
+                spin(lambda: not studio.busy)
+                assert ask.call_count == 4 and "Recupera la introducción." in ask.call_args_list[2].args[1]
+                assert review.current["status"] == "approved" and review.current["parent"] == parent["id"]
+                assert not review.current["issues"] and not workspace.trims["cuts"]
+                assert studio.archive().load(parent["id"]) == parent
+                review.show(version=parent["id"])
+                confirm.return_value = True
+                review.accept_btn.invoke()
+                assert confirm.call_count == 2 and not review.pending and len(workspace.trims["cuts"]) == 1
+                assert studio.archive().load(parent["id"])["status"] == "accepted"
+                assert studio.feedback.get("1.0", "end-1c") == "Otra petición sin enviar."
+                assert not editor.tl.find_withtag("codex-draft-issue")
+                premiere = root / "aceptada.cuts.json"
+                with mock.patch("codex_ui.filedialog.asksaveasfilename", return_value=str(premiere)):
+                    studio.export_btn.invoke()
+                plan = editorial_io.read_json(premiere)
+                assert plan["schema"] == "podcast-cuts/1" and plan["cuts"][0]["end"] == 1.5
+                workspace.layers.undo()
+                assert not workspace.trims["cuts"]
+                workspace.layers.undo(redo=True)
+                assert workspace.trims["cuts"][0]["title"] == "Saludo"
+                workspace.layers.undo()
+                studio.versions.invoke()
+                assert "ha cambiado" in review.hint.cget("text")
+                review.dismiss()
+                studio.send_btn.invoke()
+                spin(lambda: not studio.busy)
+                assert review.current["status"] == "failed" and ask.call_count == 6
+                review.recheck_btn.invoke()
+                spin(lambda: not studio.busy)
+                assert review.current["status"] == "approved" and ask.call_count == 7
+                assert "issues" in ask.call_args.args[2]["required"]
+                latest = review.current
+                review.show(version=parent["id"])
+                review.hide()
+                assert review.current == latest and review.pending
+                studio.versions.invoke()
+                review.dismiss()
+                studio.close()
+                assert not workspace.trims["cuts"] and not review.pending
             studio.catalog = {}
             editor = workspace.editor
             editor._fit()
@@ -280,7 +384,8 @@ def run_smoke(args, root):
             reviewed = root / "Reviewed.md"
             with mock.patch("codex_ui.filedialog.asksaveasfilename", return_value=str(reviewed)):
                 workspace.timeline_ai_button.invoke()
-            spin(lambda: reviewed.exists() and workspace.agent_button.cget("state") == "normal")
+            spin(lambda: reviewed.exists() and not workspace.worker.is_alive()
+                 and workspace.agent_button.cget("state") == "normal")
             first_turn = next(line for line in reviewed.read_text().splitlines() if line.startswith("T0001 "))
             assert '"Mic B" "inicio"' in first_turn
             workspace.layers.undo()
@@ -293,13 +398,16 @@ def run_smoke(args, root):
             assert workspace.timeline_ai_button.cget("state") == "normal"
             with mock.patch("codex_ui.filedialog.asksaveasfilename", return_value=str(markdown)):
                 workspace.timeline_ai_button.invoke()
-            spin(lambda: markdown.exists() and workspace.agent_button.cget("state") == "normal")
+            spin(lambda: markdown.exists() and not workspace.worker.is_alive()
+                 and workspace.agent_button.cget("state") == "normal")
             template = json.loads(markdown.read_text().split("~~~json")[1].split("~~~")[0])
             template["cuts"] = [{"first": "T0001", "last": "T0001", "reason": "Reinicio"}]
             editorial_io.atomic_write_json(reply, template)
-            with mock.patch("dialogs.open_file", return_value=str(reply)):
+            with mock.patch("dialogs.open_file", return_value=str(reply)) as open_reply:
                 workspace.agent_button.invoke()
-            spin(lambda: workspace.trims["cuts"] and not workspace.worker.is_alive())
+                open_reply.assert_called_once()
+            spin(lambda: not workspace.processing and not workspace.worker.is_alive())
+            assert workspace.trims["cuts"], workspace._last_import_error or workspace.log.get("end-4l", "end")
             suggestion, = workspace.trims["cuts"]
             assert not suggestion["enabled"] and (suggestion["t_ini"], suggestion["t_fin"]) == (1, 1.5)
             # Volver a importar el mismo archivo debe dejar el documento intacto.

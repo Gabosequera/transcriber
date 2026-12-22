@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 from datetime import datetime
+import gc
 import math
 from pathlib import Path
 import threading
@@ -16,7 +17,10 @@ import customtkinter as ctk
 import app_paths
 import codex_editor as edit
 import codex_local
+import codex_podcast as podcast
 from codex_activity import ActivityFeed
+from codex_drafts import DraftStore
+from codex_review_ui import DraftReview
 from editorial_io import atomic_write_json, atomic_write_text, digest_json, format_time, parse_time, read_json
 import editorial_trims as trims
 import premiere_json as cep
@@ -34,7 +38,7 @@ def stamp(path):
         return None
 
 
-def signature(w):
+def source_files(w):
     store = w.layers.store
     master = w._master_path()
     if not store or not master or not w.trims_path:
@@ -46,9 +50,11 @@ def signature(w):
         stamp(w.trims_path),
         stamp(store.root / "views/voice-review.json"),
         stamp(Path(w.info["path"]).with_suffix(".marcas.json")),
-        digest_json(w.layers.all()),
-        digest_json(w.trims),
     )
+
+
+def signature(w):
+    return (*source_files(w), digest_json(w.layers.all()), digest_json(w.trims))
 
 
 def chat_origin(store):
@@ -70,6 +76,10 @@ def load(path, default):
     return read_json(path) if path.is_file() else default
 
 
+def new_chat_path(root):
+    return root / (datetime.now().strftime("chat-%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:8] + ".json")
+
+
 class Studio:
     def __init__(self, w):
         self.w = w
@@ -82,12 +92,35 @@ class Studio:
         self.store = None
         self.drafts = {}
         self.live = None
+        self.review = DraftReview(self)
+
+    def archive(self):
+        w = self.w
+        store = w.layers.store
+        root = w.projects.current.root / "AI" if w.projects.current else store.root / ".transcriptor" / "codex"
+        return DraftStore(root / "drafts" / chat_origin(store) / "podcast")
+
+    def ready(self):
+        w = self.w
+        return bool(w.layers.store and w.trims is not None and not w.projects.pending
+                    and w.layers.store.master.get("schema") != "editorial-layer-context/1")
+
+    def basis(self):
+        w = self.w
+        voices = w.voices.review.edits if w.voices.review else {}
+        return podcast.basis(w.layers.store.source_digest, w.layers.all(), w.trims, voices, source_files(w)[2:])
+
+    def review_issue(self, index=None):
+        self.open("Podcast")
+        if self.win and not self.busy:
+            self.review.show(index)
 
     def reset(self):
         if self.win:
             self.close(reset=True)
         self.store = None
         self.drafts.clear()
+        self.review.clear()
 
     def close(self, *, reset=False):
         self.auto = False
@@ -97,12 +130,16 @@ class Studio:
             return
         if not self.busy:
             self.remember_draft()
+        self.review.hide(resume=not reset)
         self.win.destroy()
         self.live = None
         self.win = None
         self.w.editor.tl.focus_set()
+        # Tk font destructors must run here, not in a later media or JSON worker.
+        gc.collect()
 
     def show_activity(self, visible):
+        self.review.hide()
         if visible:
             self.discussion.grid_forget()
             self.live.grid(row=5, column=0, sticky="nsew", padx=20, pady=5)
@@ -143,7 +180,7 @@ class Studio:
 
     def open(self, mode=None):
         w = self.w
-        if not w.layers.store or not w._master_path() or w.trims is None:
+        if not self.ready() or not w._master_path():
             w.editor.status("Primero procesa las pistas de voz.")
             return
         if self.busy and not self.win:
@@ -156,6 +193,8 @@ class Studio:
             self.win.lift()
             if self.busy and self.live:
                 self.show_activity(True)
+            if mode and not self.busy:
+                self.review.hide()
             if mode and mode != self.mode.get() and not self.busy:
                 self.select(mode)
             return
@@ -181,9 +220,10 @@ class Studio:
         win.transient(w.f.winfo_toplevel())
         win.protocol("WM_DELETE_WINDOW", self.close)
         win.bind("<Escape>", lambda e: self.close())
-        win.bind("<Command-Return>", lambda e: self.send_btn.invoke() if not self.busy else "break")
+        win.bind("<Command-Return>", lambda e: self.send_btn.invoke()
+                 if not self.busy and not self.review.frame else "break")
         win.grid_columnconfigure(0, weight=1)
-        win.grid_rowconfigure(5, weight=1)
+        win.grid_rowconfigure(3, weight=1)
 
         def row(i, parent=win):
             r = ctk.CTkFrame(parent, fg_color="transparent")
@@ -237,8 +277,12 @@ class Studio:
         self.model = menu(models, ["Cargando…"], self.set_model, 192)
         label(models, "Razonamiento").pack(side="left", padx=(6, 0))
         self.effort = menu(models, ["Auto"], None, 137)
-        self.fields = row(3)
-        self.discussion = ctk.CTkFrame(win, fg_color="transparent")
+        composer = self.composer = ctk.CTkFrame(win, fg_color="transparent")
+        composer.grid(row=3, column=0, sticky="nsew")
+        composer.grid_columnconfigure(0, weight=1)
+        composer.grid_rowconfigure(5, weight=1)
+        self.fields = row(3, composer)
+        self.discussion = ctk.CTkFrame(composer, fg_color="transparent")
         self.discussion.grid_columnconfigure(0, weight=1)
         self.discussion.grid_rowconfigure(5, weight=1)
         self.show_activity(False)
@@ -273,7 +317,7 @@ class Studio:
         self.feedback = ctk.CTkTextbox(self.discussion, height=70, wrap="word", border_width=1, border_color="#3c5347")
         self.feedback.grid(row=8, column=0, padx=20, sticky="ew")
         self.message = ctk.CTkLabel(
-            win,
+            composer,
             text="",
             text_color="#98daba",
             anchor="w",
@@ -283,13 +327,14 @@ class Studio:
             font=ctk.CTkFont(size=12),
         )
         self.message.grid(row=9, column=0, padx=20, pady=2, sticky="ew")
-        actions = row(10)
-        self.export_btn = button(actions, "Premiere · JSON…", self.export, 148)
-        self.refresh = button(actions, "Reconectar", self.connect, 100)
+        actions = row(10, composer)
+        self.export_btn = button(actions, "Premiere · JSON…", self.export, 130)
+        self.refresh = button(actions, "Reconectar", self.connect, 90)
+        self.versions = button(actions, "Borradores", self.review.show, 98)
         self.send_btn = ctk.CTkButton(
             actions,
             text="Enviar a Codex  ⌘↵",
-            width=205,
+            width=175,
             height=36,
             fg_color=ACCENT,
             hover_color="#2d9168",
@@ -297,7 +342,7 @@ class Studio:
         )
         self.send_btn.pack(side="right")
         label(
-            row(11), "Codex recibe texto, voces, tiempos, zonas y decisiones. El audio permanece local."
+            row(11, composer), "Codex recibe texto, voces, tiempos, zonas y decisiones. El audio permanece local."
         ).pack(pady=(0, 8))
         self.draft_key = None
         self.select(mode or self.prefs.get("mode", "Zonas"))
@@ -309,7 +354,11 @@ class Studio:
         win.after(120, lambda: win.lift() if self.win is win else None)
 
     def select(self, mode):
+        self.review.hide()
         self.mode.set(mode)
+        self.versions.pack_forget()
+        if mode == "Podcast":
+            self.versions.pack(side="left", padx=(5, 0))
         for child in self.fields.winfo_children():
             child.destroy()
         self.entries = {}
@@ -557,6 +606,7 @@ class Studio:
             self.region_only.configure(state=state)
         self.guide_button.configure(state="normal" if self.guide else "disabled")
         self.export_btn.configure(state=state if self.mode.get() != "Zonas" else "disabled")
+        self.versions.configure(state=state)
         self.send_btn.configure(
             text="Cancelar" if self.busy else "Enviar a Codex  ⌘↵",
             state="normal" if self.busy or self.catalog else "disabled",
@@ -614,7 +664,7 @@ class Studio:
             return {**master, "media": {**master["media"], "path": self.w.info["path"]}}
         return master
 
-    def send(self):
+    def send(self, *, repair=None):
         if self.busy:
             self.w.activity.request_cancel()
             return
@@ -625,25 +675,31 @@ class Studio:
             model, effort = self.model.get(), self.effort.get()
             if effort not in self.catalog.get(model, []):
                 raise ValueError("Selecciona un modelo y razonamiento disponibles.")
-            mode, options = self.mode.get(), self.options()
+            mode = self.mode.get()
+            parent = repair["parent"] if repair else None
+            options = parent["turn"]["options"] if parent else self.options()
             guide = None
-            if mode in edit.GUIDES and self.use_guide.get():
+            if mode in edit.GUIDES and (parent["turn"].get("guide") if parent else self.use_guide.get()):
                 if self.guide_error:
                     raise ValueError(self.guide_error)
                 guide = self.guide
             if mode == "Zonas" and not (w.editor.reg and w.editor.reg.marcas):
                 raise ValueError("Primero arrastra una región en el carril Zonas IA.")
             feedback = self.feedback.get("1.0", "end-1c").strip()
+            if repair:
+                feedback = "Revisar de nuevo la continuidad de la propuesta"
+                if not repair.get("recheck"):
+                    feedback = f"Corregir aviso {repair['issue_index'] + 1}"
+                    if repair["feedback"]:
+                        feedback += " · " + repair["feedback"]
             memory = self.memory.get()
             n = CONTEXT[memory]
             history = self.turns if n is None else self.turns[-n:] if n else []
-            path = self.path or self.root / (
-                datetime.now().strftime("chat-%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:8] + ".json"
-            )
+            path = self.path or new_chat_path(self.root)
             if any(p.is_symlink() for p in (path.parent, path.parent.parent, self.base, self.base.parent)):
                 raise ValueError("Selecciona una carpeta local sin enlaces simbólicos para los chats.")
             path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-            if stamp(path) != self.chat_stamp:
+            if not repair and stamp(path) != self.chat_stamp:
                 raise ValueError("Otra ventana cambió el chat. Vuelve a seleccionarlo.")
             if w.projects.current:
                 self.prefs.pop("folder", None)
@@ -660,27 +716,40 @@ class Studio:
             store = self.store.detached()
             store.master = self.current_master()
             timeline, cuts = copy.deepcopy(w.layers.all()), copy.deepcopy(w.trims)
-            turn = dict(
-                time=datetime.now().strftime("%d/%m %H:%M"),
-                model=model,
-                effort=effort,
-                feedback=feedback,
-                options=options,
-            )
+            turn = {
+                "time": datetime.now().strftime("%d/%m %H:%M"),
+                "model": model,
+                "effort": effort,
+                "feedback": feedback,
+                "options": options,
+            }
             if mode in edit.GUIDES:
                 turn["guide"] = guide.name if guide else None
-            self.pending = dict(
-                signature=signature(w),
-                mode=mode,
-                path=path,
-                stamp=self.chat_stamp,
-                turns=self.turns[:],
-                turn=turn,
-            )
+            request = None
+            if mode == "Podcast":
+                metadata = {
+                    "turn": turn, "basis": self.basis(),
+                    "chat": parent["chat"] if parent else path.name,
+                    "chat_stamp": parent["chat_stamp"] if parent else self.chat_stamp,
+                }
+                request = podcast.Request(self.archive(), metadata, **(repair or {}))
+            self.pending = {
+                "signature": None if request else signature(w),
+                "mode": mode,
+                "path": path,
+                "stamp": self.chat_stamp,
+                "turns": self.turns[:],
+                "turn": turn,
+                "repair": repair,
+            }
         except Exception as error:
-            self.status(str(error), True)
+            if repair:
+                self.review.notify(str(error))
+            else:
+                self.status(str(error), True)
             return
         self.busy = True
+        self.review.hide()
         self.drafts.pop(self.draft_key, None)
         self.clear_activity()
         self.live = ActivityFeed(self, mode, options)
@@ -693,26 +762,21 @@ class Studio:
 
         def work():
             try:
-                doc, summary, count = edit.interpret(
-                    store,
-                    timeline,
-                    cuts,
-                    mode,
-                    options,
-                    history,
-                    feedback,
-                    path.parent,
-                    model,
-                    effort,
-                    w.cancel,
-                    progress,
-                    guide=guide,
-                )
-                event = dict(doc=doc, summary=summary, count=count)
+                if request:
+                    draft = request.run(store, timeline, cuts, history, path.parent, w.cancel, progress, guide)
+                    event = {"proposal": draft}
+                else:
+                    doc, summary, count = edit.interpret(
+                        store, timeline, cuts, mode, options, history, feedback,
+                        path.parent, model, effort, w.cancel, progress, guide=guide,
+                    )
+                    event = {"doc": doc, "summary": summary, "count": count}
             except Exception as error:
-                event = dict(error=str(error))
+                event = {"error": str(error)}
             w.events.put(dict(tipo="codex_done", **event))
 
+        # Changing versions and replacing ActivityFeed can leave cyclic Tk references.
+        gc.collect()
         w._background(work, label="codex")
         self.tick()
 
@@ -740,6 +804,13 @@ class Studio:
         self.busy = False
         self.controls()
         try:
+            if "proposal" in event:
+                if self.store is w.layers.store and self.win:
+                    draft = event["proposal"]
+                    if not draft.get("parent") and draft["status"] in ("warning", "approved"):
+                        self.feedback.delete("1.0", "end")
+                    self.review.receive(draft)
+                return
             if w.cancel.is_set():
                 raise InterruptedError("Revisión cancelada.")
             if "error" in event:
@@ -753,39 +824,18 @@ class Studio:
             ):
                 raise ValueError("Cambió el proyecto o el chat. Se descartó la respuesta antigua.")
             doc = event["doc"]
-            if mode == "Podcast":
-                self._commit_cuts(doc, "Codex · " + pending["turn"]["options"].get("editorial_pass", "Podcast"))
-                total = doc["duration"] - sum(b - a for a, b in trims.enabled_intervals(doc))
-                report = "Duración final · " + format_time(total).removeprefix("00:")
-            else:
-                w.layers.transact(
-                    "propuesta de Codex", ["layer:" + doc["layer_id"]], lambda: self.store.save(doc)
+            w.layers.transact(
+                "propuesta de Codex", ["layer:" + doc["layer_id"]], lambda: self.store.save(doc)
+            )
+            report = f"{len([i for i in doc['items'] if i['state'] != 'disabled'])} propuestas activas"
+            if mode == "Shorts":
+                active = [i for i in doc["items"] if i["state"] != "disabled"]
+                lengths = [sum(r["t_fin"] - r["t_ini"] for r in item["ranges"]) for item in active]
+                report = f"{len(active)} de {doc['limits']['minimum_clips']} shorts · " + ", ".join(
+                    f"{x:.2f} s" for x in lengths[:6]
                 )
-                report = f"{len([i for i in doc['items'] if i['state'] != 'disabled'])} propuestas activas"
-                if mode == "Shorts":
-                    active = [i for i in doc["items"] if i["state"] != "disabled"]
-                    lengths = [sum(r["t_fin"] - r["t_ini"] for r in item["ranges"]) for item in active]
-                    report = f"{len(active)} de {doc['limits']['minimum_clips']} shorts · " + ", ".join(
-                        f"{x:.2f} s" for x in lengths[:6]
-                    )
             w.layers._after_write()
-            w.pipeline_title.configure(text=f"Codex · {report}", text_color="#98daba")
-            if self.live:
-                self.live.append(codex_local.Update("success", "Timeline actualizado · " + report), time.monotonic())
-                self.show_activity(False)
-            turn = dict(pending["turn"], summary=event["summary"] + "\n" + report)
-            try:
-                atomic_write_json(
-                    path, dict(source=chat_origin(self.store), mode=mode, turns=pending["turns"] + [turn])
-                )
-                self.prefs.setdefault("active", {})[mode] = path.name
-                atomic_write_json(self.pref_path, self.prefs)
-                if self.win:
-                    self.feedback.delete("1.0", "end")
-                    self.list_chats()
-                self.status(f"Codex · {report}. Revisa el timeline. ⌘Z deshace esta ronda.")
-            except OSError:
-                self.status("Timeline actualizado. No se pudo guardar el historial del chat.", True)
+            self._record(pending, event["summary"], report)
         except Exception as error:
             if self.live:
                 self.live.append(codex_local.Update("error", str(error)), time.monotonic())
@@ -793,9 +843,51 @@ class Studio:
             label = "Revisión cancelada" if w.cancel.is_set() else "Error · Ver registro"
             w.pipeline_title.configure(text=f"Codex · {label}", text_color="#f1b770")
             self.status(str(error), True)
+            if self.win and self.pending and self.pending.get("repair"):
+                self.review.show()
+                self.review.notify(str(error))
         finally:
             self.pending = None
             w._background_done()
+
+    def _record(self, pending, summary, report):
+        mode, path = pending["mode"], pending["path"]
+        self.w.pipeline_title.configure(text=f"Codex · {report}", text_color="#98daba")
+        if self.live:
+            self.live.append(codex_local.Update("success", "Timeline actualizado · " + report), time.monotonic())
+            self.show_activity(False)
+        turn = dict(pending["turn"], summary=summary + "\n" + report)
+        try:
+            if stamp(path) != pending["stamp"] or path.is_symlink():
+                raise ValueError("Cambió la conversación.")
+            atomic_write_json(path, {"source": chat_origin(self.store), "mode": mode, "turns": pending["turns"] + [turn]})
+            self.prefs.setdefault("active", {})[mode] = path.name
+            atomic_write_json(self.pref_path, self.prefs)
+            if self.win:
+                if mode != "Podcast":
+                    self.feedback.delete("1.0", "end")
+                self.list_chats()
+            hint = "Para exportar, pulsa Premiere · JSON…" if mode == "Podcast" else "Revisa el timeline."
+            self.status(f"Codex · {report}. {hint} ⌘Z deshace esta ronda.")
+        except (OSError, ValueError):
+            self.status("Timeline actualizado. No se pudo guardar el historial del chat.", True)
+
+    def record_podcast(self, draft):
+        # Only append to the original chat when it is still the selected revision.
+        saved = tuple(draft["chat_stamp"]) if draft["chat_stamp"] else None
+        same = self.path and self.path.name == draft["chat"] and self.chat_stamp == saved
+        self.pending = {
+            "turn": draft["turn"], "mode": "Podcast", "turns": self.turns if same else [],
+            "path": self.path if same else new_chat_path(self.root), "stamp": saved if same else None,
+        }
+        try:
+            report = "Duración final · " + format_time(podcast.duration(draft["document"])).removeprefix("00:")
+            target = self.entries["target_seconds"]
+            target.delete(0, "end")
+            target.insert(0, format_time(draft["document"]["target_seconds"]).removeprefix("00:").removesuffix(".000"))
+            self._record(self.pending, draft["result"]["summary"], report)
+        finally:
+            self.pending = None
 
     def _commit_cuts(self, doc, label):
         w = self.w

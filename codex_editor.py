@@ -430,6 +430,8 @@ def interpret(
     store, timeline, cuts, mode, options, history, feedback, folder, model, effort, cancel, progress,
     *, guide=None,
 ):
+    if mode == "Podcast":
+        raise ValueError("Las propuestas de Podcast requieren un archivo de borradores.")
     prompt, source, zones, prior = prepare(store, timeline, cuts, mode, options, history, feedback, guide=guide)
     # La revisión recibe exclusivamente el montaje conservado y los criterios de escucha.
     review = f"Guía de revisión · {guide.name}\n{guide.review}\n" if guide else ""
@@ -446,7 +448,6 @@ def interpret(
             progress(Update("correction", "Solicitando una corrección de la propuesta"))
         else:
             progress(Update("proposal", {
-                "Podcast": "Solicitando una propuesta de recortes",
                 "Shorts": "Solicitando una selección de shorts",
                 "Zonas": "Solicitando respuestas para las zonas",
             }[mode]))

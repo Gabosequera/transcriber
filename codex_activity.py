@@ -15,7 +15,7 @@ PHASES = {
     "validation": "Validación",
     "review": "Continuidad",
     "correction": "Corrección",
-    "approved": "Aplicando",
+    "approved": "Revisión lista",
     "cancel": "Cancelando",
 }
 CALLS = {"proposal", "review", "correction"}
@@ -30,7 +30,7 @@ def elapsed(seconds):
 
 class ActivityFeed(ctk.CTkFrame):
     def __init__(self, studio, mode, options):
-        super().__init__(studio.win, fg_color="transparent")
+        super().__init__(studio.composer, fg_color="transparent")
         self.studio = studio
         self.start = time.monotonic()
         self.last_signal = None

@@ -51,9 +51,13 @@ class AIView:
             tip="Puede enviar de inmediato con el modelo guardado y consumir uso de Codex.",
         )
         w.cycle_label = note(page, "Sin pedido preparado.")
+        self.draft = button(
+            page, "Revisar borrador de Podcast", w.codex.review_issue,
+            tip="Ver los cortes, corregir un aviso o aplicar la propuesta guardada.",
+        )
 
         self.files = Disclosure(page, "Trabajar con otro agente")
-        self.files.grid(row=6, column=0, sticky="ew", padx=INSET, pady=(4, 12))
+        self.files.grid(row=7, column=0, sticky="ew", padx=INSET, pady=(4, 12))
         body = self.files.body
         w.timeline_ai_button = button(
             body,
@@ -118,6 +122,11 @@ class AIView:
         )
         if watching:
             text = "Consulta la fase, la última señal y los resúmenes disponibles sin interrumpir el pedido."
+        elif w.codex.review.pending:
+            text = "Hay una propuesta guardada. Revisa el borrador antes de aplicar los recortes."
+        grid_when(self.draft, w.codex.review.pending and state.processed, row=6, column=0,
+                  sticky="ew", padx=INSET, pady=(0, GAP))
+        enabled(self.draft, state.codex)
         if self.hint.cget("text") != text:
             self.hint.configure(text=text)
         grid_when(w.zone_button, state.processed, row=4, column=0, sticky="ew", padx=INSET)

@@ -454,7 +454,7 @@ class AutomaticWorkspace:
             busy=self.processing, media=bool(self.info), processed=bool(self.result),
             child=self._is_child(), plan=bool(self.plan), layers=store is not None,
             conversation=bool(store and store.master.get("conversation")),
-            trims_loaded=self.trims is not None, active_cuts=bool(self._skip_intervals),
+            trims_loaded=self.codex.ready(), active_cuts=bool(self._skip_intervals),
             montage=bool(summary and summary["total_seconds"]),
             montage_view=self.montage.mode == "montage", copy=self._export_format() == "copy",
             synchronized=any(media_sequence.timing(t) != (0, 1) for t in tracks),
@@ -975,6 +975,8 @@ class AutomaticWorkspace:
                     self._on_trims_loaded(event)
                     if event.get("quiet") and event.get("master") == str(self._master_path()):
                         self.projects.restore()
+                        self.codex.review.restore()
+                        self._refresh_plan_buttons()
                 elif kind == "layers_loaded":
                     if str(self._master_path()) == event["master"]:
                         if self.transcript:
@@ -1637,7 +1639,7 @@ class AutomaticWorkspace:
     def _cut_lanes(self):
         if self.montage.mode == "montage":
             return self.montage.lanes()
-        return self.voices.lanes() + self.layers.lanes() + self.sources.lanes()
+        return self.codex.review.lane.lanes() + self.voices.lanes() + self.layers.lanes() + self.sources.lanes()
 
     def _export_montage(self):
         """«Exportar montaje»: un solo video con los clips activos en su orden."""
