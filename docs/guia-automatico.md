@@ -231,6 +231,34 @@ aceptadas y desactivadas. Para descartar una sugerencia de forma persistente,
 desactívala. Borrarla deja libre el tramo para futuras propuestas. **⌘ + Z**
 deshace una ronda en el timeline. Los mensajes del chat permanecen disponibles.
 
+### Seguir un pedido de Codex
+
+Al enviar, se abre **Actividad** en la ventana de Codex. Arriba verás el modo, la
+pasada de Podcast y el tiempo total. Cada línea indica cuándo ocurrió ese evento
+desde el inicio del pedido.
+
+- **Preparación** indica el número de palabras y zonas del episodio o del rango elegido.
+- **Propuesta** identifica cada llamada a Codex. Cuando el modelo publica un resumen
+  de actividad, aparece en cuanto lo recibe la app. La frecuencia depende del modelo.
+- **Validación** comprueba la propuesta con los tiempos y las decisiones del proyecto.
+  En Podcast, el borrador muestra el resumen y los motivos de hasta tres recortes.
+- **Continuidad** revisa cómo quedaría la conversación. Si hace falta una corrección,
+  aparecerá otra llamada. Espera a **Timeline actualizado** para dar por aplicada la ronda.
+
+El tiempo junto a **Última señal** se cuenta desde el evento más reciente de Codex.
+Si pasa un minuto sin novedades, el aviso cambia a amarillo. Puede haber periodos
+largos sin mensajes. El reloj por sí solo no permite saber si el modelo está avanzando.
+
+**Ver chat** y **Actividad** alternan entre la conversación y el seguimiento.
+Puedes cerrar la ventana durante el trabajo y recuperarla desde **Ver Codex** en
+la cabecera o **IA → Ver actividad de Codex**. Esto conserva el pedido en curso.
+Para detenerlo, pulsa **Cancelar**. Si cancelas, el texto que escribiste queda disponible.
+
+Al terminar, se muestra de nuevo la conversación. **Actividad** permite consultar
+la última ronda hasta que cierres la ventana, cambies de chat o hagas otro envío.
+Los resúmenes intermedios se mantienen en memoria y quedan fuera del historial
+que se envía en peticiones posteriores. **Registro** conserva los cambios de fase.
+
 ### Carpeta, contexto y cuenta
 
 La app envía a Codex el texto de la grabación con índices de palabras, tiempos,
@@ -254,9 +282,10 @@ El historial contiene texto sensible. Evita carpetas públicas o compartidas.
 La app usa turnos efímeros de `codex exec` con el sandbox de solo lectura,
 entrada por stdin y salida JSON. No reanuda otros chats del CLI. Las reglas de
 edición están integradas en Transcriptor y no dependen de skills instaladas.
-Cada envío consume uso de Codex. Podcast y Shorts hacen una segunda lectura
-del montaje textual reconstruido y pueden repetir la propuesta y la revisión una
-vez si falla la validación. El máximo es de cuatro llamadas por envío. Si se supera
+Cada envío consume uso de Codex. Si hay propuestas, Podcast y Shorts hacen una segunda
+lectura del montaje textual reconstruido. La app puede pedir una corrección si el
+borrador falla la validación o la revisión de continuidad. Un error de conexión en la
+revisión detiene la ronda. El máximo es de cuatro llamadas por envío. Si se supera
 el límite de contexto, acorta el historial y trabaja por rangos en Podcast.
 
 ### Llevar el resultado a Premiere
