@@ -67,6 +67,7 @@ class BundleTests(unittest.TestCase):
             names = set(bundle.namelist())
         self.assertIn("app.py", names)
         self.assertIn("app_paths.py", names)
+        self.assertIn("inspector/state.py", names)
         self.assertNotIn("config.json", names)
         self.assertFalse(any(name.startswith("models/") for name in names))
         self.assertFalse(any(name.startswith(".venv/") for name in names))

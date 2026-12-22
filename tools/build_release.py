@@ -39,6 +39,7 @@ def digest_bytes(data: bytes) -> str:
 def source_files() -> list[Path]:
     files = [path for path in PROJECT.glob("*.py") if path.is_file()]
     files.extend(PROJECT / name for name in sorted(ROOT_FILES) if (PROJECT / name).is_file())
+    files.extend((PROJECT / "inspector").glob("*.py"))
     files.extend((PROJECT / "skills").glob("*/SKILL.md"))
     files.extend((PROJECT / "docs").glob("*.md"))      # la documentación viaja con la release
     return sorted(set(files), key=lambda path: path.name.casefold())
