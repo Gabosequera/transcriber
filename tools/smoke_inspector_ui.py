@@ -6,6 +6,7 @@ import tempfile
 import time
 import traceback
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -37,6 +38,15 @@ def smoke():
             assert time.monotonic() < deadline, "Tiempo agotado"
             time.sleep(0.02)
 
+    def check_menus(state):
+        if sys.platform != "darwin":
+            return
+        bar = app.editor_menu
+        for title, label in (("Archivo", "Importar y añadir…"), ("Secuencia", "Añadir pistas de audio…")):
+            menu = bar.nametowidget(bar.entrycget(title, "menu"))
+            menu.tk.call(menu.cget("postcommand"))
+            assert menu.entrycget(label, "state") == state == w.import_button.cget("state")
+
     def command():
         ed.tl.focus_force()
         update()
@@ -57,6 +67,18 @@ def smoke():
         assert ed.f.winfo_width() < empty_width
         assert w.run_button.cget("state") == "disabled"
         assert all(ctrl.cget("state") == "disabled" for ctrl in w.exchange_buttons.values())
+        # The thread has exited but Tk has not consumed its final event yet.
+        w._background(lambda: None, label="media")
+        w.worker.join(timeout=2)
+        assert w.processing and not w.worker.is_alive()
+        check_menus("disabled")
+        with patch.object(w.projects, "flush", return_value=False) as flush:
+            w.sources.add(["pendiente.wav"])
+            flush.assert_not_called()
+        w.sources.reserve("audio")
+        assert not w.sources.empty and not w.sources.loading
+        w._background_done()
+        check_menus("normal")
         app.maxsize(2400, 1400)
         for width, height in [(1020, 670), (1180, 780), (1280, 800), (1440, 900), (1920, 1080)]:
             if height > app.winfo_screenheight():
@@ -130,6 +152,15 @@ def smoke():
         panel.toggle()
         update(lambda: w.activity.percent.cget("text") == "68%")
         assert w.activity.cancel.winfo_ismapped() and not panel.frame.winfo_ismapped()
+        app.mode_switch.set("Manual")
+        app._cambiar_modo("Manual")
+        update()
+        assert app.tabs.winfo_ismapped() and not w.f.winfo_ismapped()
+        assert w.activity.cancel.winfo_ismapped() and not w.cancel.is_set()
+        app.mode_switch.set("Automático")
+        app._cambiar_modo("Automático")
+        update()
+        assert w.f.winfo_ismapped() and panel.active == "Salida" and not panel.visible
         w.activity.cancel.invoke()
         assert w.cancel.is_set()
         update(lambda: not w.processing)

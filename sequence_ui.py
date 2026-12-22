@@ -29,8 +29,7 @@ class Sources:
         self.empty = []
 
     def pick(self, kind=None, *, replace=False):
-        if self.w.worker and self.w.worker.is_alive():
-            self.w.editor.status("Espera a que termine la operación actual.")
+        if not self.w.projects.ready():
             return
         title = {
             None: "Importar medios",
@@ -79,13 +78,9 @@ class Sources:
             self.queue.append((files, kind, replace))
             return
         w = self.w
-        if w.worker and w.worker.is_alive():
-            w.editor.status("Hay una operación en curso.")
-            return
         if not files and not rows:
             return
-        if w.codex.busy or w.projects.pending or not w.projects.flush():
-            w.editor.status("Espera a que termine la operación actual.")
+        if not w.projects.ready() or not w.projects.flush():
             return
         self.close()
         if operation and w.editor._playback_activo():
@@ -386,7 +381,7 @@ class Sources:
 
     def reserve(self, kind, remove=False):
         w = self.w
-        if self.loading or w.worker and w.worker.is_alive():
+        if w.timing.busy():
             w.editor.status("Espera a que termine la operación actual.")
             return
         if w.montage.mode == "montage":
@@ -424,7 +419,7 @@ class Sources:
     def switch(self, index):
         w = self.w
         info = w.info
-        if self.loading or not info or "sequence" not in info or w.worker and w.worker.is_alive():
+        if w.timing.busy() or not info or "sequence" not in info:
             return
         if index == info["sequence"]["camera"]:
             return

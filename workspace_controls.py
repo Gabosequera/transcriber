@@ -77,7 +77,7 @@ def install_menus(app, w):
             action()
             return "break"
 
-        if control is not None:
+        if control is not None and action is None:
             action = control.invoke
         menu.add_command(label=title, command=run)
         if control is not None:
@@ -110,8 +110,8 @@ def install_menus(app, w):
     project_commands(file, w.projects, command)
     file.add_separator()
     command(file, "Importar y añadir…", key="project.import", control=w.import_button)
-    command(file, "Abrir otra secuencia…", lambda: w.sources.pick(replace=True))
-    command(file, "Abrir medio antiguo…", w.sources.open_legacy)
+    command(file, "Abrir otra secuencia…", lambda: w.sources.pick(replace=True), control=w.import_button)
+    command(file, "Abrir medio antiguo…", w.sources.open_legacy, control=w.import_button)
     command(file, "Abrir proyecto editorial…", control=w.open_project_button)
     command(file, "Guardar secuencia antigua", w.sources.save)
     file.add_separator()
@@ -151,10 +151,10 @@ def install_menus(app, w):
 
         edit.add_command(label=label, command=send)
     tracks = submenu("Secuencia")
-    command(tracks, "Añadir pistas de audio…", lambda: w.sources.pick("audio"))
-    command(tracks, "Añadir pistas de video…", lambda: w.sources.pick("video"))
-    command(tracks, "Crear pista de audio vacía", lambda: w.sources.reserve("audio"))
-    command(tracks, "Crear pista de video vacía", lambda: w.sources.reserve("video"))
+    command(tracks, "Añadir pistas de audio…", lambda: w.sources.pick("audio"), control=w.import_button)
+    command(tracks, "Añadir pistas de video…", lambda: w.sources.pick("video"), control=w.import_button)
+    command(tracks, "Crear pista de audio vacía", lambda: w.sources.reserve("audio"), control=w.import_button)
+    command(tracks, "Crear pista de video vacía", lambda: w.sources.reserve("video"), control=w.import_button)
     command(tracks, "Gestionar pistas…", control=w.tracks_button)
     tracks.add_separator()
 
@@ -164,7 +164,7 @@ def install_menus(app, w):
             w.mics.sync()
 
     command(tracks, "Sincronizar pistas por audio", control=w.sync_button)
-    command(tracks, "Crear copia sincronizada…", sync)
+    command(tracks, "Crear copia sincronizada…", sync, control=w.mics.launcher)
     command(tracks, "Micrófonos…", control=w.mics.launcher)
     command(tracks, "Organizar carriles…", control=w.layers_button)
     command(tracks, "Crear montaje con recortes activos…", w.montage.build_from_cuts)
