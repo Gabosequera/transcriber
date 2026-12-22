@@ -132,7 +132,7 @@ la sincronización, mueve la pista sin volver a transcribir.
 ## Buscar y seleccionar texto
 
 Después de procesar las voces, pulsa **⌘F** en el timeline o elige **Vista → Buscar en la
-transcripción**. También puedes pulsar **Conversación**. Busca una frase o el nombre
+transcripción**. También puedes usar **Edición → Buscar en la transcripción**. Busca una frase o el nombre
 de un hablante, con o sin tildes. **Intro** y **⇧ Intro** recorren las intervenciones
 que coinciden y llevan el cabezal a Fuente. Pulsa un tiempo para saltar a otra
 intervención. **Ir al cabezal** vuelve a la página de la posición actual.
@@ -160,16 +160,16 @@ con los identificadores de las intervenciones.
 3. Haz doble clic para editar. Arrastra el cuerpo para mover la zona o los extremos
    para ajustar sus límites. **Shift + arrastre** en espacio vacío conserva la selección
    múltiple. En Mac usa **⌘ + Z** para deshacer y **⌘ + Shift + Z** para rehacer.
-4. Procesa las pistas de voz. Pulsa **Enviar zonas a Codex**. Revisa el modelo y
+4. Procesa las pistas de voz. Abre **IA** y pulsa **Enviar zonas a Codex**. Revisa el modelo y
    el razonamiento la primera vez y confirma con **Enviar a Codex**. En las siguientes
-   rondas, el botón superior puede enviar directamente con los ajustes guardados.
+   rondas, **Enviar zonas a Codex** puede enviar directamente con los ajustes guardados.
 5. Mira el carril **Respuestas · Codex**. Cambia el comentario de origen y vuelve a
    pedir otra ronda. Para recibir cortes que afecten a la exportación usa **Podcast**
    o **Shorts**. Las respuestas de zonas que aceptes se incluyen como indicaciones.
 
 ## Codex y Premiere
 
-Tras procesar la voz, entra en **Codex · Edición y Premiere**. El catálogo de
+Tras procesar la voz, entra en **IA → Abrir conversación**. El catálogo de
 modelos y razonamientos viene de la sesión de ChatGPT del CLI. **Reconectar**
 renueva la lista. La transcripción local y la exportación de JSON no requieren
 enviar una petición al modelo.
@@ -282,7 +282,7 @@ Transcriptor conserva el medio intacto y no ejecuta el plugin.
 ### Un archivo para otra IA
 
 1. Con la voz ya procesada, abre **Archivo → Exportar timeline para IA…** o pulsa
-   el mismo botón en **Codex**. Guarda `Timeline-IA.md` en la carpeta sugerida
+   el mismo botón en **IA → Trabajar con otro agente**. Guarda `Timeline-IA.md` en la carpeta sugerida
    `Exports/IA/` del proyecto o elige otro destino. La exportación usa la **fuente
    completa**, incluso si estás viendo Montaje o tienes un rango seleccionado.
 2. Revisa el [ejemplo con voces ficticias](ejemplo-timeline-ia.md). Las líneas
@@ -295,7 +295,7 @@ Transcriptor conserva el medio intacto y no ejecuta el plugin.
    mensajes ni volver a ejecutar modelos. Puedes pedirle «Quita falsos inicios y
    repeticiones. Conserva las preguntas, los chistes y las respuestas. Devuélveme
    un archivo respuesta.json siguiendo la plantilla del documento».
-4. Pulsa **Importar respuesta de IA** y abre `respuesta.json`. Cada sugerencia
+4. Pulsa **Importar respuesta JSON…** y abre `respuesta.json`. Cada sugerencia
    identifica la primera y última frase a quitar, ambas incluidas, y explica el motivo.
    En el ejemplo, `first` y `last` iguales a `T0002` señalan solo «Yo empecé…».
    Transcriptor busca los tiempos originales. El recorte abarca todas las pistas.
@@ -316,60 +316,65 @@ abrir directamente `editorial/views/conversation.md`.
 
 ### Alternativa por archivos
 
-La flecha **▾** junto a Codex ofrece el flujo manual existente para otros agentes.
-**Copiar zonas para otro agente** prepara `views/zonas-pedido.md`,
+Abre **IA → Trabajar con otro agente** para intercambiar archivos.
+**Copiar zonas** prepara `views/zonas-pedido.md`,
 `zonas-pedido.json` y `layers.json`. Se vigila `layers.proposed.json` para importar
 la respuesta. Las secciones siguientes sobre agentes externos describen este flujo.
 
 ## El panel derecho
 
-El panel agrupa análisis de audio, revisión con IA y exportación. El registro está al final.
+En **Automático**, pulsa **Inspector** o **⌘4** para ocultar el panel y ampliar
+el monitor y el timeline. Vuelve a pulsarlo para recuperar la vista anterior.
+En Mac también tienes **Vista → Mostrar u ocultar inspector**. Puedes cambiar
+el atajo en Ajustes. Arrastra el divisor para ajustar el ancho o haz doble
+clic para volver al inicial. El ancho y la visibilidad se guardan en el equipo.
 
-| Botón | Qué hace | Cuándo |
+Cada pestaña conserva sus valores, las secciones desplegadas y el desplazamiento.
+La rueda y los gestos se aplican al área bajo el puntero. Seleccionar un elemento
+en el timeline mantiene la pestaña actual.
+
+| Pestaña | Para qué sirve | Dónde empezar |
 |---|---|---|
-| **Conversación** · **Revisar bloques** | Vistas de lectura: el transcript global; los bloques (títulos y límites) | Con la metadata lista |
-| **Exportar timeline para IA…** | Guarda la conversación, zonas y cortes en un Markdown | Con la voz procesada |
-| **Importar respuesta de IA** | Carga la respuesta al Markdown o un `*.proposed.json` del flujo por archivos | Al recibir la propuesta |
-| RECORTES → **Analizar silencios** (mín, margen) | Propone recortes en los huecos sin voz; nada se corta | Antes de pedirle nada a la AI |
-| RECORTES → **Exportar con recortes** | Aplica los recortes activos y crea un video nuevo con su proyecto hijo | Cuando el carril «Recortes» está revisado |
-| RECORTES → **Saltar recortes al reproducir** | Ayuda de revisión: la reproducción salta lo recortado | Al revisar |
-| **Salida** | Formato de los dos botones de exportación | — |
-| **Exportar bloques** | Un video por bloque, sin recortes | Solo en el padre y con plan de bloques |
-| **Abrir proyecto existente** | Carga un master por ruta | Si la app no encontró sola el proyecto |
-| **Procesar pistas de voz** / **Reanudar** | Transcripción y señales por pista | Una vez por video original |
-| **Organizar carriles** | Añadir, renombrar, reordenar o borrar carriles | Cuando haga falta |
-| **▾ → Revisión completa** | Prepara temas y recortes. La flecha muestra las variantes: *Solo temas*, *Solo recortes*, *Recortes profundos*, *Montaje por temas* | Cada vez que quieras una pasada de la AI |
+| **Audio** | Preparar pistas y revisar análisis | Marca VOZ en el timeline. Revisa Whisper y las casillas de **Opciones de análisis**. Pulsa **Procesar pistas** o **Reanudar** al pie del panel. |
+| **Edición** | Revisar y corregir el contenido | Selecciona un recorte, una intervención o un clip para ver sus tiempos y editarlo. Aquí también puedes buscar en la transcripción, revisar bloques, organizar carriles y ajustar silencios y huecos. |
+| **IA** | Trabajar con Codex o por archivos | **Abrir conversación** retoma el chat. **Zonas**, **Podcast** y **Shorts** abren el modo elegido. **Enviar zonas a Codex** puede iniciar una solicitud de inmediato con la configuración guardada. |
+| **Salida** | Crear una secuencia editable o renderizar | Arriba, comprueba si exportarás Fuente o Montaje y elige XML o FCPXML. Abajo, elige el formato y la acción de render. |
 
-En un **video recortado** (proyecto hijo, el que crea «Exportar con recortes») no se ven
-**Procesar pistas de voz** ni **Exportar bloques**: la metadata viene heredada del padre
-y ahí no hacen nada. Mientras hay un trabajo en curso, el botón de procesar aparece como
-**Cancelar**.
+**Actividad.** La cabecera muestra la tarea actual y el porcentaje cuando está
+disponible. **Cancelar** aparece durante los trabajos que lo admiten, también
+en proyectos derivados y con el inspector oculto. Abre **Registro** para
+consultar los detalles de un error o seguir el trabajo desde otra pestaña.
 
-**El estado del ciclo con la AI** se lee en la línea que hay justo debajo de «Preparar
-para la AI»: «Sin pedido preparado», «Pedido de temas listo (pasada 1). Esperando
-topics.proposed.json», «Pasada 1 validada (28 temas, 39 subtemas). Esperando la pasada 2»,
-«Capa de temas creada. Esperando trims.proposed.json», «Recortes de la AI importados: 12
-en “Cortes sugeridos (AI)”». Si editas capas o recortes después de preparar un pedido, la
-línea avisa en amarillo **«El pedido quedó viejo: editaste capas o recortes después de
-prepararlo. Pulsa Preparar de nuevo»**: cualquier respuesta de la AI a ese pedido se
-rechazaría (la app comprueba que la foto de capas con la que se preparó sea la vigente).
-Si una respuesta no se pudo importar, la segunda línea muestra «Último error: …» hasta que
-llegue una válida.
+**Audio.** Despliega **Identificación de voces** para indicar los hablantes
+por pista. En **Etapas del proceso** verás las fases completadas, reutilizadas
+u omitidas. **Proyecto y ubicación** permite consultar la carpeta o abrir un
+máster editorial. Si ya tienes una transcripción, las opciones iniciales se
+pliegan. Un proyecto derivado hereda los análisis del original y oculta
+**Procesar pistas** y **Exportar bloques**.
 
-El flujo completo, en orden: importar el video → marcar VOZ → **Procesar pistas de voz** →
-(bloques con la AI, opcional) → **Analizar silencios** → revisar el carril → **Preparar
-para la AI** → esperar y revisar lo que propuso → **Exportar con recortes** → abrir el
-video recortado → sobre ese hijo, otra vez **Revisión completa** (temas, recortes
-profundos o el montaje por temas).
+**IA.** En **Trabajar con otro agente**, puedes guardar el timeline en Markdown,
+importar una respuesta JSON, copiar zonas o usar **Preparar pedido** para elegir
+revisión completa, temas, recortes, recortes profundos o montaje por temas.
+El campo de minutos solo afecta al montaje por temas. La línea de estado indica la
+pasada actual y avisa si un cambio de capas invalida un pedido. En ese caso,
+vuelve a prepararlo antes de importar la respuesta.
+
+**Salida.** La secuencia editable mantiene los vínculos a los originales.
+Los renders de un proyecto se guardan en `Exports/Render`. Con medios antiguos
+eliges la carpeta al exportar. **Exportar con recortes** aplica los recortes
+activos de Fuente, aunque esté desmarcada la opción de saltarlos al reproducir.
+Con un plan genera un archivo por bloque que conserve contenido. **Exportar
+bloques** usa el plan sin aplicar recortes. **Exportar montaje** usa los clips
+activos y la política de huecos, incluso antes de transcribir.
 
 ## 1. Importar y procesar las pistas de voz
 
 1. Crea o abre el proyecto y pulsa **Importar**. Aparece una forma de onda por pista de audio.
 2. Marca **VOZ** en cada pista que quieras transcribir y ponle nombre. Si tienes archivos
    separados de cada micrófono, desmarca las pistas que repiten el sonido de las cámaras.
-3. En **Audio** elige el **modelo Whisper** (por defecto el de Ajustes,
+3. En **Audio → Opciones de análisis** elige el **modelo Whisper** (por defecto el de Ajustes,
    `large-v3-turbo`) y desmarca los pasos que no quieras en esta corrida: alineación MMS,
-   intensidad + emoción, risa. Un paso desmarcado se omite y el master lo tolera.
+   separación de hablantes, intensidad y emoción, detección de risas. Un paso desmarcado se omite y el master lo tolera.
 4. Pulsa **Procesar pistas**. La salida se organiza dentro de la sesión activa.
    Con medios antiguos sin proyecto, confirma la carpeta antes de procesar.
 
@@ -395,7 +400,7 @@ la voz y la fila identifica el micrófono de origen. Las filas pueden coincidir 
   si quieres oír esa pista por separado. **Shift + clic derecho** en la regla quita el bucle.
 - Haz doble clic para corregir la intervención. Selecciona parte del texto para limitar
   el cambio a esas palabras. Elige otra voz, escribe un nombre o marca **Sin identificar**.
-  **Guardar** actualiza el texto de **Conversación**. El micrófono original conserva su sitio.
+  **Guardar** actualiza el texto de la transcripción. El micrófono original conserva su sitio.
 - El borde amarillo señala una atribución dudosa o riesgo de filtración. Un borde
   verde indica una corrección. **Marcar falso positivo** tacha el bloque y omite esas
   palabras en la transcripción revisada. El audio se conserva en todas las pistas.
@@ -452,7 +457,7 @@ La app no ejecuta ninguna AI: prepara el paquete y espera su respuesta.
    cobertura continua de 0 al final. Puede añadir `topics` y `subtopics` por bloque; la
    segunda pasada de recortes los usa.
 3. Con el proyecto abierto la app detecta ese archivo cada dos segundos (también con
-   **Importar respuesta de IA**). Valida identidad y cobertura, rechaza huecos, solapes y
+   **Importar respuesta JSON…**). Valida identidad y cobertura, rechaza huecos, solapes y
    bloques de más de 3000 s, y ajusta cada límite hasta 15 s para no partir palabras ni
    risas de ninguna pista. El timeline pinta cada bloque de un color con su título.
 4. **Revisar bloques** permite editar títulos y límites y ver confianza y advertencias.
@@ -466,7 +471,7 @@ por defecto de la app es `external` (la AI que tú elijas).
 
 ## 3. Recortes: silencios propuestos, revisados en el timeline
 
-Sección **RECORTES** del panel derecho y carril «recortes» del timeline (debajo del carril
+Sección **Edición → Recortes** y carril «recortes» del timeline (debajo del carril
 de bloques). Está disponible con o sin bloques.
 
 **Analizar silencios** busca huecos sin palabras ni risas en ninguna pista, con colchones
@@ -480,8 +485,8 @@ alrededor de cada palabra (0,10 s antes, 0,20 s después) y de cada risa (0,25 s
   el piso —golpes, ruido, una risa que el detector no vio— se propone **desactivado**
   (contorno punteado) para que decidas.
 
-Nada se corta. Los recortes aparecen en el carril y en la lista del panel («12 recortes ·
-9 activos · 3:12 a quitar»). Volver a analizar con otros parámetros conserva lo que
+Nada se corta. Los recortes aparecen en el carril y en el resumen del panel («9 de 12 en uso ·
+03:12.000 a quitar»). Volver a analizar con otros parámetros conserva lo que
 editaste, lo que creaste y los que desactivaste.
 
 ### Trabajar en el carril
@@ -535,28 +540,26 @@ Todo se guarda solo en `views/trims.json` tras cada cambio. Los recortes se atan
 La heurística solo ve dónde hay y dónde no hay palabras. La pasada editorial es de la AI,
 sobre el bloque ya acortado:
 
-1. **▾ → Solo recortes** escribe `views/trim-agent-request.md`
+1. **Preparar pedido → Solo recortes** escribe `views/trim-agent-request.md`
    (contrato y lista de bloques) y, por bloque, `chunks/<id>/trim-review.md` (o
    `views/trim-review.md` si no hay bloques): la conversación con los recortes activos
    marcados como `⟂ RECORTE`, más el tema, resumen, temas y subtemas del bloque. Si editas
    recortes después, la línea de estado avisa «el pedido quedó viejo»; vuelve a prepararlo.
-   (La opción por defecto del botón, *Revisión completa*, hace esto mismo después de pedir
+   (La opción *Revisión completa* hace esto mismo después de pedir
    los temas; ver «Carriles de recortes, temas y capas de la AI».)
 2. Pídele a la AI la **Tarea 2** de la skill. Su criterio: quitar lo que no aporta a la
    conversación del bloque (tangentes que no llevan a nada, balbuceo, arranques en falso,
    charla técnica) y conservar diversión, continuidad y setups de un payoff posterior.
    **Nunca propone recortes por humor subido de tono, lisuras ni comentarios ofensivos**:
    eso lo quita el editor humano en post. Ante la duda, no recorta.
-3. La AI escribe `views/trims.proposed.json`. La app lo importa sola (o con **Importar JSON
-   de la AI**), exige el `source_master_digest` vigente, valida IDs y bloques, ajusta cada
+3. La AI escribe `views/trims.proposed.json`. La app lo importa sola (o con **Importar respuesta JSON…**), exige el `source_master_digest` vigente, valida IDs y bloques, ajusta cada
    borde hasta 1,5 s para no partir palabras ni risas y pinta los recortes en violeta con
    su motivo. Una nueva propuesta reemplaza los recortes de la AI que no hayas tocado;
    los que moviste o desactivaste se conservan.
 
 ### Recortes profundos (segunda pasada, más agresiva)
 
-Si la primera pasada de la AI fue tímida (tres recortes en 40 minutos), **Preparar para
-la AI ▾ → Recortes profundos** escribe el mismo paquete con `mode: deep` y `lane: ai-deep`
+Si la primera pasada de la AI fue tímida (tres recortes en 40 minutos), **Preparar pedido → Recortes profundos** escribe el mismo paquete con `mode: deep` y `lane: ai-deep`
 en `views/trim-agent-request.md`, y le pide a la AI la sección «Tarea 2 · modo profundo»
 de la skill: leer las dos pistas como una sola conversación y proponer quitar tangentes
 sin retorno, lecturas en voz alta que nadie comenta, explicaciones que se alargan, tramos
@@ -587,10 +590,10 @@ El original nunca se modifica; una exportación terminada no se sobrescribe (cad
 combinación de plan y recortes va a una carpeta distinta) y se puede cancelar sin dejar
 carpetas a medias. La velocidad depende de la resolución, la duración y la CPU.
 
-**Exportar bloques** (botón inferior, solo en el padre) hace lo mismo sin aplicar recortes.
+**Salida → Exportar bloques** (solo en el padre) hace lo mismo sin aplicar recortes.
 
-El selector **Salida** (encima del botón, se recuerda entre sesiones) elige el formato de
-los dos botones:
+El selector de **Salida → Renderizar archivos** se recuerda entre sesiones y se aplica a los tres renders.
+La copia exacta solo está disponible para bloques sin ajustes de sincronía.
 
 | Salida | Qué hace | Cuándo usarla |
 |---|---|---|
@@ -630,8 +633,8 @@ recorte queda en dos tramos contiguos; los `item_id` se conservan y cada item gu
 se conservan; el orden de carriles también. Los recortes (`trims.json`) no viajan: ya
 están aplicados. Las marcas del autor tampoco, por ahora.
 
-**Abrir el video recortado.** Al terminar «Exportar con recortes» con un solo archivo,
-aparece ese botón en la caja RECORTES: importa el video exportado y carga su proyecto
+Al terminar «Exportar con recortes» con un solo archivo, pulsa **Salida → Abrir archivo
+exportado** para importar el video y cargar su proyecto
 hijo (por huella del contenido; si el catálogo aún no lo conoce, por la ruta que escribió
 la exportación). Es el paso natural antes de pedir a la AI temas, recortes profundos o el
 montaje por temas sobre el video corto.
@@ -639,7 +642,7 @@ montaje por temas sobre el video corto.
 En **Abrir medio antiguo**, la app busca el master por huella
 en la carpeta del medio y el conjunto vecino, y carga el plan y los recortes sin repetir
 análisis. Si hay metadata distinta para el mismo contenido, ofrece las versiones.
-**Abrir proyecto existente** sigue disponible para metadata guardada fuera del conjunto.
+**Audio → Proyecto y ubicación → Abrir proyecto editorial** sigue disponible para metadata guardada fuera del conjunto.
 Las rutas guardadas no se usan para exportar: se usa el video cargado.
 El índice `.transcriptor/catalog.json` es una caché reconstruible con rutas relativas;
 mover o copiar el conjunto conserva el descubrimiento. Copiar solo el video a otro
@@ -666,7 +669,7 @@ modifican automáticamente los clips. También puedes añadir rangos sueltos.
 |---|---|
 | Añadir la selección | Selecciona un elemento de Fuente o define un rango de repetición y pulsa ⇧⌘A. Los tramos entran al final de la pista de destino |
 | Añadir un tema | Con un tema o subtema seleccionado, `Ctrl` + `Shift` + `T` |
-| Pedirle el montaje a la AI | **▾ → Montaje por temas** (§8) |
+| Pedirle el montaje a la AI | **Preparar pedido → Montaje por temas** (§8) |
 
 En modo Montaje valen las mismas herramientas y teclas que en los carriles:
 
@@ -695,7 +698,7 @@ La reproducción puede tardar al cambiar de clip porque abre el siguiente tramo.
 con recodificación. Puedes hacerlo antes de transcribir. Si procesaste las voces,
 también obtendrás un proyecto hijo con palabras y capas remapeadas.
 
-En **Salida → Montaje**, **Conservar huecos** respeta la posición de los clips
+En **Edición → Montaje**, **Conservar huecos** respeta la posición de los clips
 al reproducir y exportar. Los intervalos vacíos antes del primer clip activo y
 entre clips se ven en negro y se oyen en silencio. La salida termina en el último
 clip visible. Desmarca la opción para saltar esos intervalos y unir los tramos en
@@ -705,7 +708,7 @@ montajes antiguos que se exportaban compactados.
 
 ## Exportar timeline
 
-Abre **Salida** y elige **Premiere / Resolve** o **Final Cut** en **Exportar timeline**.
+Abre **Salida** y elige **Premiere / Resolve · XML** o **Final Cut Pro · FCPXML** en **Secuencia editable**.
 También puedes usar **Archivo → Exportar timeline** antes o después de transcribir. Desde **Fuente**
 se aplican los recortes activos. En **Montaje** se toma el tramo superior visible
 en cada intervalo. Las cámaras y los canales físicos se exportan por separado,
@@ -732,11 +735,11 @@ En el render revisa `exports.json` si falta un formato de intercambio.
 
 ## 8. Montaje por temas con la AI (Tarea 5)
 
-Sobre el video recortado con su capa de temas, **▾ → Montaje por
+Sobre el video recortado con su capa de temas, **Preparar pedido → Montaje por
 temas** le pide a la AI que edite de verdad: elegir los mejores tramos, agruparlos por
 tema aunque en la grabación estén separados, ordenarlos (cold open incluido) y unirlos
-con una nota por junta, hasta la **duración objetivo** que pones en la caja MONTAJE
-(minutos; por defecto 15, ±15 %; se recuerda). La AI **no censura**: conserva las
+con una nota por junta, hasta la **duración objetivo** de **IA → Trabajar con otro agente → Montaje por temas (min)**
+(el valor inicial es 15, con una tolerancia del 15 %). La AI **no censura**: conserva las
 uniones graciosas, lo funable, lo desubicado y el humor negro; el criterio para dejar
 fuera un tramo es aporte, no contenido. La censura la haces tú después en Resolve.
 
@@ -762,7 +765,7 @@ fuera un tramo es aporte, no contenido. La censura la haces tú después en Reso
 
 ## Archivos del proyecto
 
-**▾ → Solo temas** prepara la Tarea 3 de la skill. Con un bloque
+**Preparar pedido → Solo temas** prepara la Tarea 3 de la skill. Con un bloque
 seleccionado analiza ese bloque; sin selección analiza todo el medio. Entrega a tu
 AI `views/topics-agent-request.md`: su primera respuesta produce `topics-pass1.json`
 y una solicitud actualizada; su segunda respuesta unifica recurrencias en una capa
@@ -1003,7 +1006,8 @@ Pulsa K para consultar el fotograma preciso o L para avanzar de nuevo.
 | `Z` | Zoom al item seleccionado (10 % de margen) |
 | `Shift` + `C` | Centrar el cabezal |
 | `F` | Seguir al playhead durante la reproducción (sí/no) |
-| `Shift` + `T` | Saltar recortes al reproducir (el checkbox de RECORTES) |
+| ⌘4 | Mostrar u ocultar el inspector |
+| `Shift` + `T` | Saltar recortes al reproducir en Fuente |
 | Botón derecho en la regla (arriba) | Rango a repetir: arrastrar lo define; click = entrada; `Ctrl` + click = salida (sobrescriben la que había); `Shift` + click o `Shift` + arrastre lo quita. Los dos puntos se arrastran con el mouse; al llegar a la salida la reproducción vuelve a la entrada (reinicia la sesión, ≈1 s en un VOD HEVC). También en el menú ⋮: «Repetir: entrada / salida / quitar», sin tecla asignada por defecto |
 | Rueda, arrastre con botón central | Desplazarse |
 | `Shift` + `Z` | Ver todo |

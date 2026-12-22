@@ -14,13 +14,16 @@ que una persona revisa sobre un timeline antes de que se corte nada.
 1. Abre **Transcriptor.app** o **Transcriptor.command**. En **Automático**, crea
    un proyecto con ⌘N y elige una carpeta vacía. Con ⌘I añade cámaras y micrófonos.
 2. Sincroniza, selecciona las pistas **VOZ** y procesa el episodio. Puedes editar
-   manualmente o trabajar por rangos con **Codex · Edición y Premiere**.
+   manualmente o trabajar por rangos con **IA → Abrir conversación**.
 3. Revisa las sugerencias y desactiva los recortes que quieras descartar.
    **Secuencia → Crear montaje con recortes activos** convierte lo conservado en clips.
    Elige la cámara de cada clip con el menú contextual.
 4. **Archivo → Exportar timeline** genera XML para continuar editando sin render.
    El formato JSON para paneles CEP sigue disponible. Guarda con ⌘S y vuelve a abrir
    `Proyecto.transcriptor` con ⌘O.
+
+El [inspector](docs/guia-automatico.md#el-panel-derecho) reúne **Audio**, **Edición**, **IA** y **Salida**.
+Usa ⌘4 para ocultarlo o recuperarlo. El progreso y la cancelación siguen en la cabecera.
 
 Para pedirle cortes a otra IA, elige **Archivo → Exportar timeline para IA…**.
 [Timeline-IA.md](docs/ejemplo-timeline-ia.md) reúne las voces, tiempos y decisiones
@@ -98,6 +101,7 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 | Módulo | Qué hace |
 |---|---|
 | `app.py` | Interfaz: cabecera, menú ⋮, modo Automático y pestañas del modo Manual |
+| `inspector/` | Vistas del inspector, geometría, disponibilidad y registro de actividad |
 | `codex_ui.py`, `codex_local.py` | Ventana de edición, contexto del proyecto y conexión con la sesión de Codex |
 | `codex_editor.py`, `premiere_json.py` | Selección de palabras, revisión de continuidad y JSON de podcast y shorts |
 | `project_store.py` · `project_ui.py` | Manifiesto, versiones, recuperación, duplicación y relocalización |
