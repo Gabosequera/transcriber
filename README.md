@@ -25,6 +25,10 @@ que una persona revisa sobre un timeline antes de que se corte nada.
 El [inspector](docs/guia-automatico.md#el-panel-derecho) reúne **Audio**, **Edición**, **IA** y **Salida**.
 Usa ⌘4 para ocultarlo o recuperarlo. El progreso y la cancelación siguen en la cabecera.
 
+En **IA → Podcast**, cada propuesta de Codex queda como [borrador guardado](docs/guia-automatico.md#revisar-un-borrador-de-podcast).
+Haz clic en un aviso ámbar del timeline para corregir solo ese empalme. Tú decides
+qué versión aplicar antes de exportar los recortes.
+
 Para pedirle cortes a otra IA, elige **Archivo → Exportar timeline para IA…**.
 [Timeline-IA.md](docs/ejemplo-timeline-ia.md) reúne las voces, tiempos y decisiones
 en un solo archivo. [Importa y revisa la respuesta](docs/guia-automatico.md#un-archivo-para-otra-ia)
@@ -104,6 +108,8 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 | `inspector/` | Vistas del inspector, geometría, disponibilidad y registro de actividad |
 | `codex_ui.py`, `codex_local.py` | Ventana de edición, contexto del proyecto y conexión con la sesión de Codex |
 | `codex_editor.py`, `premiere_json.py` | Selección de palabras, revisión de continuidad y JSON de podcast y shorts |
+| `codex_drafts.py`, `codex_podcast.py`, `codex_continuity.py` | Versiones locales de Podcast, avisos y corrección de un solo recorte |
+| `codex_review_ui.py`, `codex_lane.py` | Revisión del borrador y marcadores de continuidad en Fuente |
 | `project_store.py` · `project_ui.py` | Manifiesto, versiones, recuperación, duplicación y relocalización |
 | `media_sequence.py` · `sequence_retime.py` | Referencias multipista, relojes y proyección de la transcripción |
 | `timeline_exchange.py` | Intercambio multipista en XML clásico y FCPXML |

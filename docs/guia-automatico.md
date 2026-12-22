@@ -224,12 +224,46 @@ No requiere instalar nada, ejecutar scripts ni volver a procesar las voces.
   horizontal siempre representa tiempo de fuente. Una zona **Excluir** impide
   proponer fragmentos que la atraviesen.
 
-Escribe una corrección y pulsa **Enviar a Codex** o **⌘ + Intro**. Por ejemplo,
-«Devuelve la pregunta anterior al chiste, se pierde el remate». Cada vuelta
-reemplaza las propuestas pendientes de su modo y mantiene las decisiones editadas,
-aceptadas y desactivadas. Para descartar una sugerencia de forma persistente,
+Para pedir una ronda nueva, escribe tus indicaciones y pulsa **Enviar a Codex** o
+**⌘ + Intro**. Al aplicar una ronda, se reemplazan las propuestas pendientes dentro
+de su alcance y se mantienen las decisiones editadas, aceptadas y desactivadas.
+Para descartar una sugerencia de forma persistente,
 desactívala. Borrarla deja libre el tramo para futuras propuestas. **⌘ + Z**
 deshace una ronda en el timeline. Los mensajes del chat permanecen disponibles.
+
+### Revisar un borrador de Podcast
+
+Transcriptor guarda la propuesta en cuanto la recibe, antes de revisar la continuidad.
+Se abre **Borrador** con la duración prevista, los tiempos y los motivos de los recortes.
+También puedes abrirlo desde **IA → Revisar borrador de Podcast** o **Podcast → Borradores**.
+No necesitas importar un JSON. La reproducción y las exportaciones siguen usando la
+edición actual hasta que apliques una versión.
+
+1. En **Fuente**, los recortes del borrador aparecen en violeta y los avisos en ámbar.
+   Pulsa un número para leer la explicación completa. **Ir al aviso** acerca la vista
+   al empalme. Las flechas cambian de aviso.
+2. Para resolverlo, puedes escribir «Recupera la pregunta que prepara esta respuesta».
+   Pulsa **Corregir solo este aviso con Codex**. Codex puede acortar ese recorte o
+   recuperar todo el tramo. La app comprueba el cambio y revisa la continuidad local.
+   Conserva los demás recortes y avisos. Usa el selector de versiones para comparar.
+3. Si falta una ubicación exacta o coinciden varios recortes, delimita uno completo
+   con el botón derecho en la regla de **Fuente** y marca **Usar rango de Fuente**.
+   Si no hay una solución local segura, vuelve a la versión anterior.
+4. Elige **Aplicar al timeline** para pasar los recortes al editor. **Aplicar con avisos**
+   pide confirmación. **Descartar versión** la archiva y deja intacta la edición.
+   **Volver al chat** mantiene disponible la propuesta sin aplicarla.
+
+Si se interrumpe la revisión después del guardado, **Reintentar solo la revisión con Codex**
+vuelve a comprobar los mismos cortes. También puedes confirmar **Aplicar sin revisión**.
+Si Codex no llegó a devolver una propuesta, no hay un borrador nuevo que recuperar.
+Una respuesta que no supera los controles de tiempos, duración o zonas protegidas
+se conserva para consulta. La app impide aplicarla, igual que una versión que ya
+no corresponde a la edición abierta.
+
+Los borradores se guardan en `AI/drafts/<huella>/podcast/` dentro del proyecto.
+En proyectos antiguos se guardan en `.transcriptor/codex/drafts/<huella>/podcast/`
+dentro de la carpeta editorial. Pueden contener texto sensible. Para llevar los
+cortes a Premiere, aplica la versión elegida y pulsa **Premiere · JSON…**.
 
 ### Seguir un pedido de Codex
 
@@ -242,8 +276,8 @@ desde el inicio del pedido.
   de actividad, aparece en cuanto lo recibe la app. La frecuencia depende del modelo.
 - **Validación** comprueba la propuesta con los tiempos y las decisiones del proyecto.
   En Podcast, el borrador muestra el resumen y los motivos de hasta tres recortes.
-- **Continuidad** revisa cómo quedaría la conversación. Si hace falta una corrección,
-  aparecerá otra llamada. Espera a **Timeline actualizado** para dar por aplicada la ronda.
+- **Continuidad** revisa cómo quedaría la conversación. En Podcast, los avisos se
+  guardan en el borrador y tú eliges si quieres pedir una corrección.
 
 El tiempo junto a **Última señal** se cuenta desde el evento más reciente de Codex.
 Si pasa un minuto sin novedades, el aviso cambia a amarillo. Puede haber periodos
@@ -254,7 +288,8 @@ Puedes cerrar la ventana durante el trabajo y recuperarla desde **Ver Codex** en
 la cabecera o **IA → Ver actividad de Codex**. Esto conserva el pedido en curso.
 Para detenerlo, pulsa **Cancelar**. Si cancelas, el texto que escribiste queda disponible.
 
-Al terminar, se muestra de nuevo la conversación. **Actividad** permite consultar
+Al terminar, se muestra el borrador de Podcast o la conversación de Zonas o Shorts.
+**Actividad** permite consultar
 la última ronda hasta que cierres la ventana, cambies de chat o hagas otro envío.
 Los resúmenes intermedios se mantienen en memoria y quedan fuera del historial
 que se envía en peticiones posteriores. **Registro** conserva los cambios de fase.
@@ -274,7 +309,8 @@ enviar incluso sin historial. Cambiar de chat no restaura una versión del timel
 
 Los chats del proyecto se guardan en `AI/chats/<huella>/<modo>/`. **Carpeta**
 permite elegir otro directorio dentro de `AI/`. Los proyectos antiguos mantienen
-su ruta propia. El chat se guarda al completar la ronda. Los ajustes generales y
+su ruta propia. En Podcast, el turno se añade al chat cuando aplicas la versión.
+Los ajustes generales y
 la cuenta del CLI permanecen fuera del proyecto.
 Si cambias la ubicación, tus chats anteriores permanecen en la carpeta original.
 El historial contiene texto sensible. Evita carpetas públicas o compartidas.
@@ -282,11 +318,13 @@ El historial contiene texto sensible. Evita carpetas públicas o compartidas.
 La app usa turnos efímeros de `codex exec` con el sandbox de solo lectura,
 entrada por stdin y salida JSON. No reanuda otros chats del CLI. Las reglas de
 edición están integradas en Transcriptor y no dependen de skills instaladas.
-Cada envío consume uso de Codex. Si hay propuestas, Podcast y Shorts hacen una segunda
-lectura del montaje textual reconstruido. La app puede pedir una corrección si el
-borrador falla la validación o la revisión de continuidad. Un error de conexión en la
-revisión detiene la ronda. El máximo es de cuatro llamadas por envío. Si se supera
-el límite de contexto, acorta el historial y trabaja por rangos en Podcast.
+Cada envío consume uso de Codex. Podcast hace una llamada para la propuesta y otra
+para revisar el montaje textual si hay recortes válidos. Una corrección puntual
+puede hacer dos llamadas, una para el recorte y otra para verificar el resultado.
+Reintentar solo la revisión hace una llamada. Consultar versiones, aplicar o descartar
+son operaciones locales. Shorts puede pedir una corrección automática y utilizar hasta
+cuatro llamadas por envío. Si se supera el límite de contexto, acorta el historial y
+trabaja por rangos en Podcast.
 
 ### Llevar el resultado a Premiere
 
