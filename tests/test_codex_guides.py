@@ -7,6 +7,7 @@ from test_timeline_ai import conversation, make_store
 
 import app_paths
 import codex_editor as edit
+import codex_local
 import editorial_trims as trims
 
 
@@ -14,6 +15,50 @@ class GuideTests(unittest.TestCase):
     def setUp(self):
         self.store = make_store(conversation())
         self.cuts = trims.new_document(self.store.master["media"]["fingerprint"], 8)
+
+    def test_progress_distinguishes_proposal_validation_and_continuity_retry(self):
+        events = []
+        draft = {
+            "summary": "Una repetición",
+            "items": [{"title": "Muletilla", "reason": "Ritmo", "first": 3, "last": 3}],
+        }
+        replies = iter([
+            draft, {"approved": False, "note": "Se pierde la pregunta."},
+            draft, {"approved": True, "note": ""},
+        ])
+
+        def reply(*_, progress):
+            progress(codex_local.Update("started", "Turno iniciado"))
+            return next(replies)
+
+        with patch("codex_local.ask", side_effect=reply):
+            edit.interpret(
+                self.store, [], self.cuts, "Podcast", {"target_seconds": 3}, [], "",
+                None, None, None, None, events.append,
+            )
+        self.assertEqual(
+            [e.kind for e in events],
+            ["context", "proposal", "started", "validation", "draft", "review", "started",
+             "revision", "correction", "started", "validation", "draft", "review", "started", "approved"],
+        )
+        self.assertIn("Se pierde la pregunta", events[7].text)
+        self.assertIn("Borrador · 1 propuesta", events[4].text)
+        self.assertIn("Muletilla · Ritmo", events[4].text)
+
+    def test_failed_review_connection_does_not_trigger_a_new_proposal(self):
+        draft = {
+            "summary": "Prueba",
+            "items": [{"title": "Muletilla", "reason": "Ritmo", "first": 3, "last": 3}],
+        }
+        with (
+            patch("codex_local.ask", side_effect=[draft, ValueError("Sin conexión")]) as ask,
+            self.assertRaisesRegex(ValueError, "Sin conexión"),
+        ):
+            edit.interpret(
+                self.store, [], self.cuts, "Podcast", {"target_seconds": 3}, [], "",
+                None, None, None, None, lambda _: None,
+            )
+        self.assertEqual(ask.call_count, 2)
 
     def test_guide_and_personal_request_reach_proposal_only_audit_gets_review(self):
         for mode, options, item, omitted in (

@@ -58,6 +58,9 @@ class Activity:
         self.percent = ctk.CTkLabel(parent, text="", width=44, text_color=TEXT)
         self.cancel = button(parent, "Cancelar", self.request_cancel, width=88)
         self.cancel.configure(text_color=WARNING)
+        self.codex = button(
+            parent, "Ver Codex", w.codex.open, width=86, tip="Ver la actividad del pedido en curso."
+        )
         self.details = button(parent, "Registro", self.show, width=78, tip="Ver el registro de actividad.")
         self.details.grid(row=0, column=4, padx=4)
         self.window = tk.Toplevel(parent)
@@ -87,6 +90,7 @@ class Activity:
         label = w._worker_label
         self.percent.grid_forget()
         w.progress.grid_forget()
+        grid_when(self.codex, busy and label == "codex" and w.codex.busy, row=0, column=1, padx=4)
         grid_when(self.cancel, busy and label in CANCELLABLE, row=0, column=3, padx=4)
         if busy:
             w.progress.set(0)
@@ -104,7 +108,7 @@ class Activity:
             w.pipeline_title.configure(text="Operación terminada", text_color=MUTED)
 
     def update_progress(self, fraction):
-        if self.w.processing:
+        if self.w.processing and self.w._worker_label != "codex":
             self.w.progress.set(fraction)
             self.percent.configure(text=f"{fraction:.0%}")
             grid_when(self.percent, True, row=0, column=2)

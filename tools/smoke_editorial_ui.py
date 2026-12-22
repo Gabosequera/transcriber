@@ -165,7 +165,80 @@ def run_smoke(args, root):
                 assert studio.turns[-1]["guide"] == "recortes-podcast"
                 assert studio.guide.text not in studio.path.read_text(encoding="utf-8")
                 assert "recortes-podcast" in studio.history.get("1.0", "end")
+                # Hold a simulated turn open until the UI has actually displayed its event.
+                import threading
+
+                from codex_local import Update
+
+                release = threading.Event()
+
+                def streaming(*args, progress):
+                    progress(Update("started", "Turno iniciado en Codex"))
+                    progress(Update("summary", "Revisando la apertura y las intervenciones repetidas."))
+                    assert release.wait(15)
+                    progress(Update("completed", "Respuesta recibida"))
+                    return {"summary": "Propuesta terminada", "items": []}
+
+                ask.side_effect = streaming
+                studio.send_btn.invoke()
+                spin(lambda: "Revisando la apertura" in studio.live.feed.get("1.0", "end"))
+                assert studio.busy and studio.live.winfo_ismapped()
+                assert "Propuesta" in workspace.pipeline_title.cget("text")
+                assert workspace.activity.cancel.winfo_ismapped()
+                assert workspace.activity.codex.winfo_ismapped()
+                assert "Revisando la apertura" not in workspace.log.get("1.0", "end")
+                studio.live_button.invoke()
+                app.update()
+                assert studio.history.winfo_ismapped() and not studio.live.winfo_ismapped()
                 studio.close()
+                select("IA")
+                assert not studio.win.winfo_ismapped() and not workspace.cancel.is_set()
+                assert workspace.ai_button.cget("state") == "normal"
+                workspace.ai_button.invoke()
+                spin(lambda: studio.live.winfo_ismapped())
+                assert ask.call_count == 3
+                studio.live.start -= 75
+                studio.live.last_signal -= 70
+                studio.tick()
+                assert "Sin nuevas actualizaciones" in studio.message.cget("text")
+                assert "01:" in studio.live.clock.cget("text")
+                release.set()
+                spin(lambda: not studio.busy)
+                assert "Propuesta terminada" in studio.history.get("1.0", "end")
+                assert "Revisando la apertura" not in studio.path.read_text(encoding="utf-8")
+                studio.live_button.invoke()
+                app.update()
+                assert "Timeline actualizado" in studio.live.feed.get("1.0", "end")
+                assert studio.send_btn.cget("state") == "disabled"
+                assert not workspace.activity.codex.winfo_ismapped()
+                studio.live_button.invoke()
+                # Cancellation from the header while hidden must preserve the draft.
+                def silent(*args, progress):
+                    progress(Update("started", "Turno iniciado en Codex"))
+                    assert args[5].wait(10)
+                    raise InterruptedError("Cancelado")
+
+                ask.side_effect = silent
+                before = studio.path.read_bytes()
+                studio.feedback.insert("1.0", "Revisar la pregunta inicial")
+                studio.send_btn.invoke()
+                spin(lambda: studio.live.last_signal is not None)
+                studio.close()
+                inspector.toggle()
+                workspace.activity.codex.invoke()
+                spin(lambda: studio.live.winfo_ismapped())
+                assert not inspector.visible and ask.call_count == 4
+                studio.close()
+                workspace.activity.cancel.invoke()
+                spin(lambda: not studio.busy)
+                inspector.toggle()
+                studio.open()
+                spin(lambda: studio.history.winfo_ismapped())
+                assert studio.feedback.get("1.0", "end-1c") == "Revisar la pregunta inicial"
+                assert studio.path.read_bytes() == before and ask.call_count == 4
+                assert "cancelada" in workspace.pipeline_title.cget("text")
+                studio.close()
+                select("Audio")
             studio.catalog = {}
             editor = workspace.editor
             editor._fit()

@@ -1108,6 +1108,8 @@ class AutomaticWorkspace:
                     self._refresh_cycle_label()
         except queue.Empty:
             pass
+        if self.codex.busy:
+            self.codex.tick()
         self._poll_counter += 1
         if (self._poll_counter % 20 == 0 and self.result and self.trims is not None
                 and not (self.worker and self.worker.is_alive())

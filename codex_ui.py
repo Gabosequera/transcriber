@@ -7,6 +7,7 @@ from datetime import datetime
 import math
 from pathlib import Path
 import threading
+import time
 import uuid
 from tkinter import filedialog
 
@@ -15,6 +16,7 @@ import customtkinter as ctk
 import app_paths
 import codex_editor as edit
 import codex_local
+from codex_activity import ActivityFeed
 from editorial_io import atomic_write_json, atomic_write_text, digest_json, format_time, parse_time, read_json
 import editorial_trims as trims
 import premiere_json as cep
@@ -79,20 +81,46 @@ class Studio:
         self.auto = False
         self.store = None
         self.drafts = {}
+        self.live = None
 
     def reset(self):
         if self.win:
-            self.close()
+            self.close(reset=True)
         self.store = None
         self.drafts.clear()
 
-    def close(self):
+    def close(self, *, reset=False):
         self.auto = False
+        if self.busy and not reset:
+            self.win.withdraw()
+            self.w.editor.tl.focus_set()
+            return
         if not self.busy:
             self.remember_draft()
         self.win.destroy()
+        self.live = None
         self.win = None
         self.w.editor.tl.focus_set()
+
+    def show_activity(self, visible):
+        if visible:
+            self.discussion.grid_forget()
+            self.live.grid(row=5, column=0, sticky="nsew", padx=20, pady=5)
+        else:
+            if self.live:
+                self.live.grid_forget()
+            self.discussion.grid(row=5, column=0, sticky="nsew")
+        self.live_button.configure(text="Ver chat" if visible else "Actividad")
+        if self.live and not self.busy:
+            # A previous report can be read without accidentally resending a hidden prompt.
+            self.send_btn.configure(state="disabled" if visible or not self.catalog else "normal")
+
+    def clear_activity(self):
+        if self.live:
+            self.show_activity(False)
+            self.live.destroy()
+            self.live = None
+            self.live_button.pack_forget()
 
     def status(self, text, error=False):
         if self.win:
@@ -126,6 +154,8 @@ class Studio:
         if self.win:
             self.win.deiconify()
             self.win.lift()
+            if self.busy and self.live:
+                self.show_activity(True)
             if mode and mode != self.mode.get() and not self.busy:
                 self.select(mode)
             return
@@ -151,12 +181,12 @@ class Studio:
         win.transient(w.f.winfo_toplevel())
         win.protocol("WM_DELETE_WINDOW", self.close)
         win.bind("<Escape>", lambda e: self.close())
-        win.bind("<Command-Return>", lambda e: self.send())
+        win.bind("<Command-Return>", lambda e: self.send_btn.invoke() if not self.busy else "break")
         win.grid_columnconfigure(0, weight=1)
         win.grid_rowconfigure(5, weight=1)
 
-        def row(i):
-            r = ctk.CTkFrame(win, fg_color="transparent")
+        def row(i, parent=win):
+            r = ctk.CTkFrame(parent, fg_color="transparent")
             r.grid(row=i, column=0, padx=20, pady=4, sticky="ew")
             return r
 
@@ -189,6 +219,10 @@ class Studio:
         )
         self.connection = label(top, "Conectando…")
         self.connection.pack(side="right", pady=(8, 3))
+        self.live_button = ctk.CTkButton(
+            top, text="Actividad", width=90, fg_color=CARD, hover_color="#35473c",
+            command=lambda: self.show_activity(not self.live.winfo_manager()),
+        )
         self.mode = ctk.CTkSegmentedButton(
             win,
             values=list(edit.MODES),
@@ -204,20 +238,24 @@ class Studio:
         label(models, "Razonamiento").pack(side="left", padx=(6, 0))
         self.effort = menu(models, ["Auto"], None, 137)
         self.fields = row(3)
-        chats = row(4)
+        self.discussion = ctk.CTkFrame(win, fg_color="transparent")
+        self.discussion.grid_columnconfigure(0, weight=1)
+        self.discussion.grid_rowconfigure(5, weight=1)
+        self.show_activity(False)
+        chats = row(4, self.discussion)
         label(chats, "Chat").pack(side="left")
         self.chat = menu(chats, ["Nuevo"], self.read_chat, 166)
         self.new_chat = button(chats, "+ Nuevo", self.fresh, 72)
         label(chats, "Contexto").pack(side="left", padx=(12, 0))
         self.memory = menu(chats, list(CONTEXT), None, 123)
         self.memory.set(self.prefs.get("memory", "Últimas 4"))
-        self.history = ctk.CTkTextbox(win, height=104, fg_color=CARD, wrap="word", font=ctk.CTkFont(size=13))
+        self.history = ctk.CTkTextbox(self.discussion, height=104, fg_color=CARD, wrap="word", font=ctk.CTkFont(size=13))
         self.history.grid(row=5, column=0, padx=20, pady=5, sticky="nsew")
-        folder = row(6)
+        folder = row(6, self.discussion)
         self.folder_button = button(folder, "Carpeta…", self.folder)
         self.folder_text = label(folder, "")
         self.folder_text.pack(side="left", padx=8)
-        prompt_row = row(7)
+        prompt_row = row(7, self.discussion)
         self.feedback_label = label(prompt_row, "")
         self.feedback_label.pack(side="left")
         self.guide_frame = ctk.CTkFrame(prompt_row, fg_color="transparent")
@@ -232,7 +270,7 @@ class Studio:
         )
         self.use_guide.pack(side="left", padx=(0, 6))
         self.guide_button = button(self.guide_frame, "Ver guía", self.show_guide, 76)
-        self.feedback = ctk.CTkTextbox(win, height=70, wrap="word", border_width=1, border_color="#3c5347")
+        self.feedback = ctk.CTkTextbox(self.discussion, height=70, wrap="word", border_width=1, border_color="#3c5347")
         self.feedback.grid(row=8, column=0, padx=20, sticky="ew")
         self.message = ctk.CTkLabel(
             win,
@@ -400,6 +438,8 @@ class Studio:
             self.drafts[self.draft_key] = self.feedback.get("1.0", "end-1c")
 
     def read_chat(self, key):
+        if self.pending is None:
+            self.clear_activity()
         self.remember_draft()
         self.chat.set(key)
         self.path = self.paths[key]
@@ -494,6 +534,10 @@ class Studio:
         if not self.win:
             return
         state = "disabled" if self.busy else "normal"
+        if self.busy:
+            self.connection.configure(text="●  En curso", text_color="#72d7ac")
+        elif self.catalog:
+            self.connection.configure(text="●  ChatGPT conectado", text_color="#72d7ac")
         for widget in (
             self.mode,
             self.model,
@@ -536,7 +580,6 @@ class Studio:
         threading.Thread(target=work, daemon=True).start()
 
     def connected(self):
-        self.connection.configure(text="●  ChatGPT conectado", text_color="#72d7ac")
         self.model.configure(values=list(self.catalog))
         model = self.prefs.get("model")
         if model and model not in self.catalog:
@@ -574,7 +617,6 @@ class Studio:
     def send(self):
         if self.busy:
             self.w.activity.request_cancel()
-            self.status("Cancelando la revisión…")
             return
         w = self.w
         try:
@@ -640,10 +682,14 @@ class Studio:
             return
         self.busy = True
         self.drafts.pop(self.draft_key, None)
+        self.clear_activity()
+        self.live = ActivityFeed(self, mode, options)
+        self.live_button.pack(side="right", padx=12, pady=(8, 3))
+        self.show_activity(True)
         self.controls()
 
-        def progress(text):
-            w.events.put(dict(tipo="codex_progress", text=text))
+        def progress(update):
+            w.events.put({"tipo": "codex_progress", "update": update, "when": time.monotonic()})
 
         def work():
             try:
@@ -668,6 +714,11 @@ class Studio:
             w.events.put(dict(tipo="codex_done", **event))
 
         w._background(work, label="codex")
+        self.tick()
+
+    def tick(self):
+        if self.busy and self.live:
+            self.live.tick()
 
     def event(self, event):
         if event["tipo"] == "codex_models":
@@ -682,8 +733,8 @@ class Studio:
                     self.status(event["error"], True)
             return
         if event["tipo"] == "codex_progress":
-            self.status(event["text"])
-            self.w.pipeline_title.configure(text=event["text"])
+            if self.busy and self.live and not self.w.cancel.is_set():
+                self.live.append(event["update"], event["when"])
             return
         w = self.w
         self.busy = False
@@ -718,7 +769,10 @@ class Studio:
                         f"{x:.2f} s" for x in lengths[:6]
                     )
             w.layers._after_write()
-            w.pipeline_title.configure(text=f"Codex · {report}")
+            w.pipeline_title.configure(text=f"Codex · {report}", text_color="#98daba")
+            if self.live:
+                self.live.append(codex_local.Update("success", "Timeline actualizado · " + report), time.monotonic())
+                self.show_activity(False)
             turn = dict(pending["turn"], summary=event["summary"] + "\n" + report)
             try:
                 atomic_write_json(
@@ -733,7 +787,11 @@ class Studio:
             except OSError:
                 self.status("Timeline actualizado. No se pudo guardar el historial del chat.", True)
         except Exception as error:
-            w.pipeline_title.configure(text="Codex · Revisión detenida")
+            if self.live:
+                self.live.append(codex_local.Update("error", str(error)), time.monotonic())
+                self.show_activity(False)
+            label = "Revisión cancelada" if w.cancel.is_set() else "Error · Ver registro"
+            w.pipeline_title.configure(text=f"Codex · {label}", text_color="#f1b770")
             self.status(str(error), True)
         finally:
             self.pending = None

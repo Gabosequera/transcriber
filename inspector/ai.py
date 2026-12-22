@@ -100,7 +100,11 @@ class AIView:
 
     def refresh(self, state):
         w = self.w
-        primary_enabled(w.ai_button, state.codex)
+        watching = w.codex.busy and w.codex.win is not None
+        label = "Ver actividad de Codex" if watching else "Abrir conversación"
+        if w.ai_button.cget("text") != label:
+            w.ai_button.configure(text=label)
+        primary_enabled(w.ai_button, state.codex or watching)
         for btn in (*w.direct_buttons, w.zone_button):
             enabled(btn, state.codex)
         enabled(w.agent_button, state.review)
@@ -112,6 +116,8 @@ class AIView:
             if state.processed
             else "Procesa las voces en Audio o abre un proyecto editorial para trabajar con Codex."
         )
+        if watching:
+            text = "Consulta la fase, la última señal y los resúmenes disponibles sin interrumpir el pedido."
         if self.hint.cget("text") != text:
             self.hint.configure(text=text)
         grid_when(w.zone_button, state.processed, row=4, column=0, sticky="ew", padx=INSET)
