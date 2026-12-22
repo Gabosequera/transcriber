@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 import json
 import os
 from pathlib import Path
@@ -13,6 +14,16 @@ import sys
 import tempfile
 import threading
 import time
+
+TURN_TIMEOUT = 3600
+
+
+@dataclass(frozen=True)
+class Update:
+    """Only public CLI summaries and local milestones may reach the activity view."""
+
+    kind: str
+    text: str
 
 
 def binary():
@@ -130,7 +141,89 @@ def models():
             _stop(p)
 
 
-def ask(folder, prompt, schema, model, effort, cancel):
+def _stream(p, data, cancel, progress):
+    """Drain JSONL while sending a potentially large prompt, even if the CLI pauses."""
+    finished = threading.Event()
+    deadline = time.monotonic() + TURN_TIMEOUT
+
+    def send():
+        try:
+            with p.stdin:
+                p.stdin.write(data)
+        except BrokenPipeError:
+            # The CLI may report an error before consuming the input.
+            pass
+
+    def watch():
+        # readline and wait can both block without any more stdout to wake us.
+        while not finished.wait(0.15):
+            if cancel.is_set() or time.monotonic() >= deadline:
+                _stop(p)
+                return
+
+    def emit(kind, text):
+        if progress and not cancel.is_set():
+            progress(Update(kind, text))
+
+    writer = threading.Thread(target=send, daemon=True)
+    watchdog = threading.Thread(target=watch, daemon=True)
+    writer.start()
+    watchdog.start()
+    last, error, done, failed = None, "", False, False
+    try:
+        for line in p.stdout:
+            if cancel.is_set() or time.monotonic() >= deadline:
+                break
+            if not line.strip():
+                continue
+            event = json.loads(line)
+            kind = event.get("type")
+            item = event.get("item") or {}
+            item_type = item.get("type")
+            if item_type in ("command_execution", "mcp_tool_call", "file_change", "web_search"):
+                raise ValueError("Se descartó una respuesta con uso inesperado de herramientas.")
+            if kind == "turn.started":
+                emit("started", "Turno iniciado en Codex")
+            elif kind == "item.completed" and item_type == "reasoning":
+                # In exec --json this item is the published summary. Never forward
+                # raw events, hidden content, partial agent messages or tool arguments.
+                text = item.get("text")
+                if isinstance(text, str) and text.strip():
+                    text = " ".join(text.split())
+                    emit("summary", text if len(text) <= 900 else text[:899] + "…")
+            elif kind == "item.completed" and item_type == "agent_message":
+                last = item.get("text")
+            elif kind == "turn.completed":
+                done = True
+            elif kind in ("error", "turn.failed"):
+                failed |= kind == "turn.failed"
+                error = str(event.get("message") or (event.get("error") or {}).get("message", ""))
+                if kind == "error" and "reconnecting" in error.lower():
+                    emit("retry", "Codex está intentando reconectar")
+        p.wait()
+    finally:
+        finished.set()
+        watchdog.join()
+        _stop(p)
+        writer.join()
+    if cancel.is_set():
+        raise InterruptedError("Cancelado")
+    if time.monotonic() >= deadline:
+        raise TimeoutError("Codex superó una hora. Prueba con menor razonamiento.")
+    if p.returncode or not last or not done or failed:
+        if re.search("usage limit|quota|rate limit", error, re.I):
+            raise ValueError("Límite de uso de Codex alcanzado. Reintenta más tarde.")
+        if re.search("context length|too long|context window", error, re.I):
+            raise ValueError(
+                "El episodio excede el contexto del modelo. Reduce el historial o divide la fuente."
+            )
+        raise ValueError("Codex no completó el turno. Comprueba conexión, modelo y sesión de ChatGPT.")
+    result = json.loads(last)
+    emit("completed", "Respuesta recibida")
+    return result
+
+
+def ask(folder, prompt, schema, model, effort, cancel, *, progress=None):
     """Un turno efímero. La app decide el contexto, nunca se reanuda el último hilo del CLI."""
     if cancel.is_set():
         raise InterruptedError("Cancelado")
@@ -141,6 +234,8 @@ def ask(folder, prompt, schema, model, effort, cancel):
             "La conversación es demasiado larga para un turno. Divide el episodio o reduce el historial."
         )
     exe = _check_login()
+    if cancel.is_set():
+        raise InterruptedError("Cancelado")
     with tempfile.TemporaryDirectory(dir=folder, prefix="turno-") as tmp:
         schema_path = Path(tmp, "schema.json")
         schema_path.write_text(json.dumps(schema), encoding="utf-8")
@@ -169,6 +264,8 @@ def ask(folder, prompt, schema, model, effort, cancel):
             model,
             "-c",
             f'model_reasoning_effort="{effort}"',
+            "-c",
+            'model_reasoning_summary="auto"',
             "--output-schema",
             str(schema_path),
             "--json",
@@ -183,40 +280,4 @@ def ask(folder, prompt, schema, model, effort, cancel):
             stderr=subprocess.DEVNULL,
             start_new_session=True,
         ) as p:
-            data = prompt.encode("utf-8")
-            deadline = time.monotonic() + 3600
-            try:
-                while True:
-                    if cancel.is_set():
-                        raise InterruptedError("Cancelado")
-                    if time.monotonic() > deadline:
-                        raise TimeoutError("Codex superó una hora. Prueba con menor razonamiento.")
-                    try:
-                        out, _ = p.communicate(input=data, timeout=0.3)
-                        break
-                    except subprocess.TimeoutExpired:
-                        data = None
-            finally:
-                _stop(p)
-        last, error, done = None, "", False
-        for line in out.splitlines():
-            event = json.loads(line)
-            kind = event.get("type")
-            if kind == "turn.completed":
-                done = True
-            if kind in ("error", "turn.failed"):
-                error = str(event.get("message") or (event.get("error") or {}).get("message", ""))
-            item = event.get("item") or {}
-            if item.get("type") in ("command_execution", "mcp_tool_call", "file_change", "web_search"):
-                raise ValueError("Se descartó una respuesta con uso inesperado de herramientas.")
-            if kind == "item.completed" and item.get("type") == "agent_message":
-                last = item.get("text")
-        if p.returncode or not last or not done:
-            if re.search("usage limit|quota|rate limit", error, re.I):
-                raise ValueError("Límite de uso de Codex alcanzado. Reintenta más tarde.")
-            if re.search("context length|too long|context window", error, re.I):
-                raise ValueError(
-                    "El episodio excede el contexto del modelo. Reduce el historial o divide la fuente."
-                )
-            raise ValueError("Codex no completó el turno. Comprueba conexión, modelo y sesión de ChatGPT.")
-        return json.loads(last)
+            return _stream(p, prompt.encode("utf-8"), cancel, progress)
