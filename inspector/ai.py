@@ -1,0 +1,118 @@
+"""Launch Studio without duplicating its chat, mode-specific drafts or preferences."""
+
+import customtkinter as ctk
+
+import hardware
+from toolbar_ui import Tooltip
+
+from .components import (
+    Disclosure,
+    button,
+    enabled,
+    grid_when,
+    heading,
+    note,
+    primary_enabled,
+)
+from .theme import GAP, INSET
+
+
+class AIView:
+    def __init__(self, w, page):
+        self.w = w
+        heading(page, "Codex").grid(row=0, column=0, sticky="ew", padx=INSET, pady=(12, 4))
+        self.hint = note(page, "")
+        self.hint.grid(row=1, column=0, sticky="ew", padx=INSET, pady=(0, 12))
+        w.ai_button = button(
+            page,
+            "Abrir conversación",
+            w.codex.open,
+            primary=True,
+            tip="Retoma el último modo y su historial. Abrir la ventana no envía solicitudes.",
+        )
+        w.ai_button.grid(row=2, column=0, sticky="ew", padx=INSET)
+        modes = ctk.CTkFrame(page, fg_color="transparent")
+        modes.grid(row=3, column=0, sticky="ew", padx=INSET, pady=GAP)
+        modes.grid_columnconfigure((0, 1, 2), weight=1, uniform="mode")
+        w.direct_buttons = []
+        for i, mode in enumerate(("Zonas", "Podcast", "Shorts")):
+            btn = button(
+                modes,
+                mode,
+                lambda m=mode: w.codex.open(m),
+                tip=f"Abre {mode} para revisar las instrucciones antes de enviar.",
+            )
+            btn.grid(row=0, column=i, sticky="ew", padx=2)
+            w.direct_buttons.append(btn)
+        w.zone_button = button(
+            page,
+            "Enviar zonas a Codex",
+            w.codex.quick,
+            tip="Puede enviar de inmediato con el modelo guardado y consumir uso de Codex.",
+        )
+        w.cycle_label = note(page, "Sin pedido preparado.")
+
+        self.files = Disclosure(page, "Trabajar con otro agente")
+        self.files.grid(row=6, column=0, sticky="ew", padx=INSET, pady=(4, 12))
+        body = self.files.body
+        w.timeline_ai_button = button(
+            body,
+            "Exportar timeline para IA…",
+            w.codex.export_timeline,
+            tip="Guarda la fuente completa en Markdown con voces, tiempos, zonas y recortes.",
+        )
+        w.agent_button = button(
+            body,
+            "Importar respuesta JSON…",
+            w._import_external_json,
+            tip="Los recortes de respuesta al Markdown se importan desactivados para revisión.",
+        )
+        self.copy = button(body, "Copiar zonas", w._prepare_zones)
+        self.options = button(
+            body,
+            "Preparar pedido…",
+            self._menu,
+            tip="Revisión completa, temas, recortes, recortes profundos o montaje por temas.",
+        )
+        for i, btn in enumerate((w.timeline_ai_button, w.agent_button, self.copy, self.options)):
+            btn.grid(row=i, column=0, sticky="ew", pady=(0, 4))
+        minutes = ctk.CTkFrame(body, fg_color="transparent")
+        minutes.grid(row=4, column=0, sticky="ew", pady=4)
+        minutes.grid_columnconfigure(0, weight=1)
+        note(minutes, "Montaje por temas (min)").grid(row=0, column=0, sticky="ew")
+        w.montage_minutes = ctk.CTkEntry(minutes, width=60)
+        w.montage_minutes.insert(0, f"{float(hardware.load().get('montage_target_minutes') or 15):g}")
+        w.montage_minutes.grid(row=0, column=1)
+        Tooltip(w.montage_minutes, "Duración objetivo solo para el pedido de montaje por temas (±15 %).")
+
+    def _menu(self):
+        import tkinter as tk
+
+        menu = tk.Menu(self.options, tearoff=False)
+        for key, (label, _) in self.w.AI_OPTIONS.items():
+            menu.add_command(label=label, command=lambda k=key: self.w._ai_option(k))
+        anchor = self.options
+        try:
+            menu.tk_popup(anchor.winfo_rootx(), anchor.winfo_rooty() + anchor.winfo_height())
+        finally:
+            menu.grab_release()
+            menu.destroy()
+
+    def refresh(self, state):
+        w = self.w
+        primary_enabled(w.ai_button, state.codex)
+        for btn in (*w.direct_buttons, w.zone_button):
+            enabled(btn, state.codex)
+        enabled(w.agent_button, state.review)
+        enabled(w.timeline_ai_button, state.markdown)
+        for control in (self.options, self.copy, w.montage_minutes):
+            enabled(control, state.review and state.layers)
+        text = (
+            "Elige un modo para revisar la guía, el modelo y las instrucciones o retoma el último chat."
+            if state.processed
+            else "Procesa las voces en Audio o abre un proyecto editorial para trabajar con Codex."
+        )
+        if self.hint.cget("text") != text:
+            self.hint.configure(text=text)
+        grid_when(w.zone_button, state.processed, row=4, column=0, sticky="ew", padx=INSET)
+        grid_when(w.cycle_label, state.processed, row=5, column=0, sticky="ew", padx=INSET, pady=(GAP, 12))
