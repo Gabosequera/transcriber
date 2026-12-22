@@ -283,7 +283,6 @@ class EditorMedios:
 
         # ---- panel NO MODAL de la marca seleccionada (consenso r2 h.8) ----
         self.f_marca = ctk.CTkFrame(self.f)
-        self.f_marca.grid(row=3, column=0, sticky="ew", padx=4, pady=(0, 2))
         self.f_marca.grid_columnconfigure(2, weight=1)
         self.lbl_marca = ctk.CTkLabel(self.f_marca, text="", width=170, anchor="w",
                                       font=ctk.CTkFont(size=12, weight="bold"))
@@ -302,7 +301,6 @@ class EditorMedios:
         ctk.CTkButton(self.f_marca, text="🗑 Borrar", width=80, fg_color="#7a2e2e",
                       hover_color="#8f3838", command=self._marca_borrar).grid(
             row=0, column=3, padx=(0, 12))
-        self.f_marca.grid_remove()             # aparece con la selección
 
         # (la fila 4 de self.f queda LIBRE para un widget del dueño — la barra de
         #  detalle de capas de Automático va ahí, entre el timeline y el status)
@@ -332,16 +330,12 @@ class EditorMedios:
                                            width=210, fg_color="#7a5a1e",
                                            hover_color="#8f6a24",
                                            command=self._reasociar_click)
-        self.btn_reasociar.grid(row=0, column=1, padx=(8, 0))
-        self.btn_reasociar.grid_remove()
         # conflicto de sidecar SECUNDARIO (misma revisión, bytes distintos — r1.9):
         # la adopción es SIEMPRE explícita, nunca silenciosa (consenso r3)
         self.btn_adoptar = ctk.CTkButton(pie, text="Adoptar el de esta copia",
                                          width=190, fg_color="#8f3838",
                                          hover_color="#a34242",
                                          command=self._adoptar_click)
-        self.btn_adoptar.grid(row=0, column=2, padx=(8, 0))
-        self.btn_adoptar.grid_remove()
 
         self.f.after(80, self._pump)
 
@@ -458,8 +452,8 @@ class EditorMedios:
         self._info_line = ""
         self._preview_s = self._wave_s = None
         self._carga_t0 = time.monotonic()
-        self.btn_reasociar.grid_remove()
-        self.btn_adoptar.grid_remove()
+        self.btn_reasociar.grid_forget()
+        self.btn_adoptar.grid_forget()
         if path is None:
             self._redibujar()
             return
@@ -2041,7 +2035,7 @@ class EditorMedios:
         salvo pedido explícito (doble click / Enter) — consenso r2 h.8."""
         self.sel_marca = m
         if m is None:
-            self.f_marca.grid_remove()
+            self.f_marca.grid_forget()
             return
         rango = (f"[{m['t']:.1f}s]" if m["tipo"] == "punto"
                  else f"[{m['t_ini']:.1f}–{m['t_fin']:.1f}s]")
@@ -2050,7 +2044,7 @@ class EditorMedios:
         self.e_prompt.delete(0, "end")
         if m.get("prompt"):
             self.e_prompt.insert(0, m["prompt"])
-        self.f_marca.grid()
+        self.f_marca.grid(row=3, column=0, sticky="ew", padx=4, pady=(0, 2))
         if foco_prompt:
             self.e_prompt.focus_set()
 
@@ -2143,14 +2137,14 @@ class EditorMedios:
         """Resuelve el conflicto de sidecar secundario adoptando SU documento (r1.9):
         mutación transaccional persistida de marcas.adoptar — errores visibles."""
         if self.reg is None or self.reg.conflicto_pendiente is None:
-            self.btn_adoptar.grid_remove()
+            self.btn_adoptar.grid_forget()
             return
         try:
             n = self.reg.adoptar(self.reg.conflicto_pendiente)
         except Exception as e:
             self.status(f"✗ no pude adoptar las marcas de la copia: {e}")
             return
-        self.btn_adoptar.grid_remove()
+        self.btn_adoptar.grid_forget()
         self.status(f"✓ adoptadas las marcas de la copia divergente: {n} marca(s) "
                     f"(revisión promovida a {self.reg.revision}).")
         self._dibujar_timeline()
@@ -2162,7 +2156,7 @@ class EditorMedios:
             return
         prev = self.reg.reasociar_previa()
         if prev is None:
-            self.btn_reasociar.grid_remove()
+            self.btn_reasociar.grid_forget()
             return
         entran, cuar = prev
         if not self._reasoc_armado:
@@ -2173,7 +2167,7 @@ class EditorMedios:
             return
         n = self.reg.reasociar()
         self._reasoc_armado = False
-        self.btn_reasociar.grid_remove()
+        self.btn_reasociar.grid_forget()
         self.status(f"✓ Marcas reasociadas a este video: {n} adoptada(s)"
                     + (f", {cuar} en cuarentena (motivo por marca en el sidecar)."
                        if cuar else "."))
@@ -2521,12 +2515,12 @@ class EditorMedios:
                     if self.reg and self.reg.reasociar_previa() is not None:
                         self.btn_reasociar.configure(
                             text="Reasociar marcas a este video", fg_color="#7a5a1e")
-                        self.btn_reasociar.grid()
+                        self.btn_reasociar.grid(row=0, column=1, padx=(8, 0))
                     # copia divergente (misma revisión, bytes distintos) → botón (r1.9)
                     if self.reg and self.reg.conflicto_pendiente is not None:
-                        self.btn_adoptar.grid()
+                        self.btn_adoptar.grid(row=0, column=2, padx=(8, 0))
                     else:
-                        self.btn_adoptar.grid_remove()
+                        self.btn_adoptar.grid_forget()
                     self._info_line = (f"✓ {Path(info['path']).name}: "
                                + (f"{v['width']}×{v['height']} @{v['fps']:.0f}fps · " if v else "")
                                + f"{info['duracion']:.0f}s · {pistas} pista(s) de audio"
