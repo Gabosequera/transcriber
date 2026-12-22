@@ -8,6 +8,7 @@ import os
 import re
 import stat
 import sys
+import tempfile
 import time
 import uuid
 from contextlib import contextmanager
@@ -105,6 +106,12 @@ class DraftStore:
             (p.stem for p in self.directory.glob("*.json") if _ID.fullmatch(p.stem)),
             reverse=True,
         )
+
+    def prepare(self):
+        """Check the actual project volume before consuming a model call."""
+        self._check_directory(create=True)
+        with _writer(self.directory), tempfile.TemporaryFile(dir=self.directory):
+            pass
 
     def _path(self, draft_id):
         if not isinstance(draft_id, str) or not _ID.fullmatch(draft_id):

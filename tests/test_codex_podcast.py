@@ -117,6 +117,12 @@ class PodcastTests(unittest.TestCase):
         self.assertEqual(DraftStore(self.archive.directory).active(), draft)
         return draft
 
+    def test_unwritable_archive_stops_before_spending_a_call(self):
+        with patch.object(self.archive, "prepare", side_effect=PermissionError("Sin permiso")):
+            with self.assertRaisesRegex(ValueError, "guardar el borrador"):
+                self.request([])
+        self.ask.assert_not_called()
+
     def test_checkpoint_is_recoverable_before_review(self):
         def reply(folder, prompt, shape, *args, **kwargs):
             if self.ask.call_count == 1:

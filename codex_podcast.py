@@ -56,6 +56,10 @@ class Request:
                 folder, text, shape, turn["model"], turn["effort"], cancel, progress=progress
             )
 
+        try:
+            self.archive.prepare()
+        except OSError as error:
+            raise ValueError(f"No se puede guardar el borrador. Comprueba la carpeta del proyecto · {error}") from error
         region = options.get("region")
         if self.parent is None:
             prompt, source, zones, prior = edit.prepare(
