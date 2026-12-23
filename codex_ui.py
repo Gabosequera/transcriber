@@ -689,7 +689,11 @@ class Studio:
             if repair:
                 feedback = "Revisar de nuevo la continuidad de la propuesta"
                 if not repair.get("recheck"):
-                    feedback = f"Corregir aviso {repair['issue_index'] + 1}"
+                    if "all_conflicts" in repair:
+                        feedback = ("Corregir todos los conflictos locales" if repair["all_conflicts"]
+                                    else f"Corregir conflicto {repair['issue_index'] + 1}")
+                    else:
+                        feedback = f"Corregir aviso {repair['issue_index'] + 1}"
                     if repair["feedback"]:
                         feedback += " · " + repair["feedback"]
             memory = self.memory.get()

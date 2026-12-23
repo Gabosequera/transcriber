@@ -42,10 +42,18 @@ def diagnose(master, cuts, options, source, zones, result):
 
 def inspect_draft(master, timeline, cuts, draft):
     """Vista derivada. No anotar el JSON verificado ni cambiar su revisión al abrir."""
-    report = diagnose(master, cuts, draft["turn"]["options"], cep.words(master),
-                      author_zones(timeline), saved_result(draft))
+    source = cep.words(master)
+    options = draft["turn"]["options"]
+    report = diagnose(master, cuts, options, source, author_zones(timeline), saved_result(draft))
     if draft.get("document"):
         verify_document(draft, report)
+    if report.problems:
+        index = cep.WordIndex(source)
+        for p in report.problems:
+            if p["start"] is not None:
+                left, right = index.borders(p["start"], p["end"])
+                for key, words in (("left", left[-6:]), ("right", right[:6])):
+                    p[key] = " ".join(w["text"].strip() for w in words if edit.contains(options.get("region"), w))
     return report
 
 

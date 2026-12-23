@@ -32,6 +32,7 @@ class DraftLane:
             self._cuts.append((start, end))
         self._ends = [b for _, b in self._cuts]
         self._selected = selected
+        self._technical = any("code" in issue for issue in issues)
         self._timed, self._untimed = [], []
         self._hits = []
         for index, issue in enumerate(issues):
@@ -53,7 +54,10 @@ class DraftLane:
             return []
         title = "Codex · Borrador de recortes"
         if count:
-            title = "Codex · Borrador · 1 aviso" if count == 1 else f"Codex · Borrador · {count} avisos"
+            if self._technical:
+                title = f"Borrador · {count} conflicto{'s' if count != 1 else ''}"
+            else:
+                title = "Codex · Borrador · 1 aviso" if count == 1 else f"Codex · Borrador · {count} avisos"
         return [{
             "nombre": "codex:draft",
             "title": title,
@@ -87,7 +91,8 @@ class DraftLane:
         if self._untimed:
             # Un aviso global es texto fuera de la escala temporal, nunca una marca en cero.
             index, note = next((p for p in self._untimed if p[0] == self._selected), self._untimed[0])
-            text = f"Aviso {index + 1} sin tiempo · {note}"
+            kind = "Conflicto" if self._technical else "Aviso"
+            text = f"{kind} {index + 1} sin tiempo · {note}"
             self._caption(canvas, left, y, right, text, WARNING)
             self._hits.append((left, right, y, y + NOTICE, index))
             y += NOTICE
@@ -101,7 +106,8 @@ class DraftLane:
             if b >= start:
                 visible.append((max(left, editor._t2x(a, g)), min(right, editor._t2x(b, g)), index))
         if not visible:
-            self._caption(canvas, left, y, right, "Avisos fuera de vista · Clic para revisar", MUTED)
+            kind = "Conflictos" if self._technical else "Avisos"
+            self._caption(canvas, left, y, right, f"{kind} fuera de vista · Clic para revisar", MUTED)
             return
         self._markers(canvas, visible, left, right, y)
 
