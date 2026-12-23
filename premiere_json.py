@@ -10,13 +10,19 @@ from editorial_io import digest_json, finite_time
 import editorial_trims as trims
 
 
+# MMS puede estirar una palabra sobre el silencio de su micro, por ejemplo un «sí» de 17 s
+# mientras habla la otra voz. Su inicio ordena la conversación, pero su final no es fiable.
+MAX_WORD_SECONDS = 1.5
+
+
 def words(master):
+    """Palabras en orden temporal. Los índices no dependen del final corregido."""
     from editorial_master import excluded_words
     excluded = excluded_words(master)
     refs = {
         wid: u["utterance_id"] for u in master["conversation"]["utterances"] for wid in u.get("word_ids", [])
     }
-    return sorted(
+    rows = sorted(
         (
             {**w, "ref": refs.get(w["word_id"])}
             for t in master["tracks"].values()
@@ -25,6 +31,10 @@ def words(master):
         ),
         key=lambda w: (w["t_ini"], w["t_fin"]),
     )
+    for w in rows:
+        if w["t_fin"] - w["t_ini"] > MAX_WORD_SECONDS:
+            w.update(t_fin=round(w["t_ini"] + MAX_WORD_SECONDS, 3), aligned_end=w["t_fin"])
+    return rows
 
 
 def _base(master, mode):
