@@ -206,9 +206,9 @@ No requiere instalar nada, ejecutar scripts ni volver a procesar las voces.
   de autor con **Incluir** protege ese tramo. Escucha el resultado con **Saltar recortes
   al reproducir**. Elige **General**, **Silencios**, **Muletillas**, **Ritmo**,
   **Desvíos**, **Duración**, **Continuidad** o **Empalmes**.
-  Codex recibe los intervalos de risa detectados. El editor rechaza recortes de
-  Podcast que partan una risa y, en **Silencios**, comprueba todas las pistas
-  transcritas y deja 250 ms de margen alrededor de cada risa detectada.
+  Codex recibe los intervalos de risa detectados. Un recorte de Podcast que parta
+  una risa queda apartado hasta que decidas. En **Silencios** se comprueban todas las
+  pistas transcritas y se dejan 250 ms de margen alrededor de cada risa detectada.
   Para trabajar en un fragmento, en Fuente arrastra con el botón derecho sobre
   la regla y marca **Solo rango de Fuente**. La transcripción de la propuesta y
   de su revisión se limita a las palabras completas del rango. Los comentarios
@@ -239,42 +239,64 @@ usar **IA → Revisar borrador de Podcast**. Abrirla reconstruye los diagnóstic
 localmente y conserva el archivo original, incluso si antes decía «No aplicable».
 La reproducción y la exportación siguen usando los recortes activos.
 
-#### Corregir conflictos técnicos
+#### Qué resuelve la app y qué necesita una decisión
 
-1. **Con conflictos** indica que la propuesta está guardada y requiere corrección.
-   Comprueba cuántos recortes están implicados y qué ocurre en cada uno. Dos rangos
-   con índices distintos pueden solaparse al incluir las palabras simultáneas
-   completas. La duración mínima tiene en cuenta el tiempo compartido una sola vez.
-2. En **Fuente**, los recortes propuestos aparecen en violeta y los problemas en
-   ámbar. Pulsa una marca numerada, elige una entrada de la lista o usa las flechas.
-   **Ir a Fuente** acerca la vista al tramo. Los problemas sin un tiempo fiable
-   aparecen como texto. Si falta duración, elige qué recorte se puede modificar.
-3. Escribe, por ejemplo, «Arregla lo que sale mal y conserva la pregunta». Pulsa
-   **Corregir solo los conflictos con Codex**. Por defecto se envían únicamente las
-   decisiones del conflicto elegido y su contexto. Marca **Todos los conflictos locales**
-   para incluir los demás recortes señalados, si los hay.
-4. Codex puede acortar un recorte, retirarlo o combinar un grupo solapado si se
-   mantiene exactamente la unión de sus intervalos. Transcriptor comprueba los
-   cambios y guarda una nueva versión. Usa **Ver V1** o el selector para comparar.
-   Si quedan conflictos, puedes seguir desde esa versión. Si cancelas o la respuesta
-   sale del alcance elegido, la propuesta de partida sigue disponible.
-5. Tras la validación técnica, pulsa **Revisar la continuidad con Codex**. Esta
-   consulta revisa el texto que quedaría en el montaje dentro del alcance original.
-   La propuesta de recortes ya está hecha.
+Transcriptor resuelve por su cuenta lo que tiene una sola respuesta y lo cuenta en
+**Ajustes automáticos sin consultar a Codex**. Por ejemplo, une dos recortes que se
+superponen, descuenta lo que ya quita una decisión anterior y descarta las pausas que
+no dejan margen de voz.
+
+Un recorte queda **apartado** si choca con algo que solo tú o Codex podéis decidir,
+como una zona protegida, un recorte que desactivaste o una risa partida. El resto del
+montaje sigue siendo válido y se puede revisar y aplicar. Solo unos pocos problemas
+afectan al conjunto e impiden calcularlo. El más habitual es quedarse por debajo de la
+duración mínima.
+
+En **Fuente**, los recortes propuestos aparecen en violeta y los problemas en ámbar.
+Pulsa una marca, elige una entrada de la lista o usa las flechas. **Ir a Fuente** acerca
+la vista al tramo.
+
+#### Hablar con Codex sobre el montaje
+
+Escribe con tus palabras en cualquier versión y pulsa **Enviar a Codex** o **⌘ + Intro**:
+
+- «Arregla lo que está mal». Es también lo que se envía si dejas el texto vacío y hay problemas.
+- «¿Por qué quitaste ese fragmento?». Codex responde y los recortes siguen igual.
+- «Eso era importante para entender la respuesta posterior, recupéralo».
+
+Codex puede recuperar un recorte, mover sus límites, unirlo, dividirlo, sustituirlo o
+añadir otro. **Codex puede cambiar** marca hasta dónde llega. Lo que queda fuera se
+conserva idéntico.
+
+| Alcance | Recortes que puede cambiar |
+|---|---|
+| **Todos los problemas** | Los señalados y los que están pegados a ellos. Si falta duración, todos |
+| **Este problema** | Los del problema que tienes en pantalla |
+| **Rango de Fuente** | Los que toca el rango que arrastras con el botón derecho en la regla |
+| **Todo el montaje** | Cualquiera |
+
+Con cada petición viajan la lista de recortes con sus motivos, tu encargo original, lo
+hablado hasta esa versión y la transcripción de los pasajes implicados. Si Codex
+necesita leer otro pasaje, lo pide. Cada envío usa como máximo tres consultas, sumando
+lecturas y reintentos. Si la petición cambia una versión cuya continuidad ya estaba
+revisada, una más comprueba los empalmes nuevos.
+
+Transcriptor comprueba cada cambio por separado. Si uno no se puede aplicar, le explica
+el motivo a Codex para que lo corrija y, si sigue sin poder, conserva los demás y lo
+muestra en **Transcriptor no aplicó una parte**. La respuesta se guarda siempre como otra
+versión, también cuando no cambia nada. Usa **Ver V1** o el selector para comparar.
 
 #### Revisar los empalmes y aplicar
 
-Si un aviso de continuidad señala una pregunta perdida, puedes escribir «Recupera
-la pregunta que prepara esta respuesta» y pulsar **Corregir solo este aviso con Codex**.
-La app revisa el empalme corregido y conserva los demás avisos. Si falta una ubicación
-exacta, delimita un recorte completo con el botón derecho en la regla de **Fuente**
-y marca **Usar rango de Fuente**.
+**Revisar la continuidad con Codex** lee el texto que quedaría y señala preguntas
+perdidas o respuestas sin premisa. No propone otros recortes. Cada aviso se puede
+corregir desde el mismo cuadro de texto. Después solo se vuelven a revisar los empalmes
+que han cambiado y se conservan los demás avisos.
 
-**Aplicar al timeline** pasa la versión al editor. **Aplicar con avisos** pide
-confirmación. Si se interrumpe la revisión, **Reintentar solo la revisión con Codex**
-comprueba los mismos cortes. **Aplicar sin revisión** también pide confirmación y
-solo está disponible con un documento técnicamente válido. **⌘Z** deshace la aplicación.
-**Volver al chat** conserva la propuesta y **Descartar versión** la archiva.
+**Aplicar al timeline** pasa la versión al editor. **Aplicar con avisos** y **Aplicar sin
+revisión** piden confirmación. Si se interrumpe la revisión, **Reintentar solo la revisión
+con Codex** comprueba los mismos cortes. **⌘Z** deshace la aplicación. **Volver al chat**
+conserva la propuesta y **Descartar versión** la archiva.
 
 Si la fuente o la edición ha cambiado, el borrador queda en **Solo lectura**.
 Abre la secuencia original con los recortes, voces, capas y marcas de entonces, o
@@ -340,12 +362,11 @@ La app usa turnos efímeros de `codex exec` con el sandbox de solo lectura,
 entrada por stdin y salida JSON. No reanuda otros chats del CLI. Las reglas de
 edición están integradas en Transcriptor y no dependen de skills instaladas.
 Cada envío consume uso de Codex. Podcast hace una llamada para la propuesta y otra
-para revisar el montaje textual si hay recortes válidos. Corregir conflictos técnicos
-hace una llamada. Revisar la continuidad después es una segunda acción explícita.
-Corregir un aviso de continuidad puede hacer dos llamadas, una para el recorte y
-otra para verificar el empalme.
-Reintentar solo la revisión hace una llamada. Consultar versiones, aplicar o descartar
-son operaciones locales. Shorts puede pedir una corrección automática y utilizar hasta
+para revisar el montaje textual si hay recortes válidos. Hablar con Codex sobre un
+borrador hace entre una y tres, más otra para verificar los empalmes si esa versión ya
+estaba revisada. Ninguna corrección encadena otra sin que la pidas. Revisar la
+continuidad hace una llamada. Consultar versiones, aplicar o descartar son operaciones
+locales. Shorts puede pedir una corrección automática y utilizar hasta
 cuatro llamadas por envío. Si se supera el límite de contexto, acorta el historial y
 trabaja por rangos en Podcast.
 

@@ -27,8 +27,8 @@ Usa ⌘4 para ocultarlo o recuperarlo. El progreso y la cancelación siguen en l
 
 En **IA → Podcast**, cada propuesta de Codex queda como [borrador guardado](docs/guia-automatico.md#revisar-un-borrador-de-podcast).
 En **Borradores** puedes recuperar una propuesta que antes decía «No aplicable».
-Revisa los conflictos en Fuente, pide a Codex que corrija solo los recortes afectados
-y compara las versiones antes de aplicar y exportar.
+Escribe «Arregla lo que está mal», pregunta por un recorte o pide otro cambio, y compara
+las versiones antes de aplicar y exportar.
 
 Para pedirle cortes a otra IA, elige **Archivo → Exportar timeline para IA…**.
 [Timeline-IA.md](docs/ejemplo-timeline-ia.md) reúne las voces, tiempos y decisiones
@@ -109,7 +109,7 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 | `inspector/` | Vistas del inspector, geometría, disponibilidad y registro de actividad |
 | `codex_ui.py`, `codex_local.py` | Ventana de edición, contexto del proyecto y conexión con la sesión de Codex |
 | `codex_editor.py`, `premiere_json.py` | Selección de palabras, revisión de continuidad y JSON de podcast y shorts |
-| `codex_drafts.py`, `codex_podcast.py`, `codex_conflicts.py`, `codex_continuity.py` | Versiones locales de Podcast, corrección de conflictos y revisión de continuidad |
+| `codex_drafts.py`, `codex_podcast.py`, `codex_revision.py`, `codex_continuity.py` | Versiones locales de Podcast, conversación con Codex sobre el montaje y revisión de continuidad |
 | `codex_review_ui.py`, `codex_lane.py` | Revisión del borrador y marcadores de conflictos y avisos en Fuente |
 | `project_store.py` · `project_ui.py` | Manifiesto, versiones, recuperación, duplicación y relocalización |
 | `media_sequence.py` · `sequence_retime.py` | Referencias multipista, relojes y proyección de la transcripción |
