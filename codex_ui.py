@@ -20,7 +20,7 @@ import codex_local
 import codex_podcast as podcast
 from codex_activity import ActivityFeed
 from codex_drafts import DraftStore
-from codex_review_ui import DraftReview
+from codex_review_ui import DraftReview, destroy_view
 from editorial_io import atomic_write_json, atomic_write_text, digest_json, format_time, parse_time, read_json
 import editorial_trims as trims
 import premiere_json as cep
@@ -131,7 +131,7 @@ class Studio:
         if not self.busy:
             self.remember_draft()
         self.review.hide(resume=not reset)
-        self.win.destroy()
+        destroy_view(self.win)
         self.live = None
         self.win = None
         self.w.editor.tl.focus_set()
@@ -155,7 +155,7 @@ class Studio:
     def clear_activity(self):
         if self.live:
             self.show_activity(False)
-            self.live.destroy()
+            destroy_view(self.live)
             self.live = None
             self.live_button.pack_forget()
 
@@ -447,12 +447,13 @@ class Studio:
         preview.title(f"Guía editorial · {self.guide.name}")
         preview.geometry("680x540")
         preview.transient(self.win)
-        preview.bind("<Escape>", lambda e: preview.destroy())
+        preview.bind("<Escape>", lambda e: destroy_view(preview))
+        preview.protocol("WM_DELETE_WINDOW", lambda: destroy_view(preview))
         body = ctk.CTkTextbox(preview, wrap="word", fg_color=CARD, font=ctk.CTkFont(size=14))
         body.pack(fill="both", expand=True, padx=16, pady=16)
         body.insert("1.0", self.guide.text)
         body.configure(state="disabled")
-        ctk.CTkButton(preview, text="Cerrar", fg_color=ACCENT, command=preview.destroy).pack(
+        ctk.CTkButton(preview, text="Cerrar", fg_color=ACCENT, command=lambda: destroy_view(preview)).pack(
             anchor="e", padx=16, pady=(0, 16)
         )
         preview.grab_set()

@@ -95,7 +95,12 @@ def recover(w, root, ready, ask):
     review.jump()
     ready(lambda: ed.tl.find_withtag("codex-draft-issue"))
     assert ed.t_play == 503.954
+    panel_timer = review.body.after(60000, lambda: None)
+    editor_timer = ed.tl.after(60000, lambda: None)
     studio.close()
+    timers = ed.tl.tk.call("after", "info")
+    assert panel_timer not in timers and editor_timer in timers
+    ed.tl.after_cancel(editor_timer)
     marker, = ed.tl.find_withtag("codex-draft-issue")
     x, y, right, bottom = ed.tl.coords(marker)
     click = SimpleNamespace(x=(x + right) / 2, y=(y + bottom) / 2, state=0)

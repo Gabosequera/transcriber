@@ -47,6 +47,27 @@ def button(row, text, command, width, *, primary=False):
     )
 
 
+def destroy_view(widget):
+    """Cancelar solo los temporizadores del árbol que se va a destruir.
+
+    CTkTextbox programa otra comprobación de scroll en cada ciclo. Tkinter
+    elimina el comando al destruir el widget, pero Tcl conserva el temporizador
+    y puede invocar un control posterior que haya reutilizado el mismo nombre.
+    """
+    commands = set()
+    pending = [widget]
+    while pending:
+        child = pending.pop()
+        commands.update(child._tclCommands or ())
+        pending.extend(child.children.values())
+    tk = widget.tk
+    for timer in tk.splitlist(tk.call("after", "info")):
+        script, _ = tk.splitlist(tk.call("after", "info", timer))
+        if script in commands:
+            tk.call("after", "cancel", timer)
+    widget.destroy()
+
+
 class DraftReview:
     def __init__(self, studio):
         self.studio = studio
@@ -74,7 +95,7 @@ class DraftReview:
             if self.editing:
                 self.instructions[self.editing] = self.feedback.get(), bool(self.manual and self.manual.get())
                 self.editing = None
-            self.frame.destroy()
+            destroy_view(self.frame)
             self.frame = None
             self.body = self.hint = self.versions = self.manual = self.feedback = None
             self.accept_btn = self.repair_btn = self.recheck_btn = None
