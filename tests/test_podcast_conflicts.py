@@ -97,8 +97,25 @@ class ValidationTests(unittest.TestCase):
             if p["code"] in {"indices", "duration"}:
                 self.assertIsNone(p["start"])
                 self.assertIsNone(p["end"])
+            if p["code"] in {"title", "reason"}:
+                self.assertEqual((p["start"], p["end"]), report.ranges[9])
         self.assertNotIn(7, report.ranges)
         self.assertNotIn(8, report.ranges)
+
+    def test_document_must_not_clip_last_word_or_mask_other_defects(self):
+        self.cuts["duration"] = 3599.8
+        self.source[-1].update(t_ini=3599.5, t_fin=3599.95)
+        items = [item(len(self.source), len(self.source), "Final"), item(0, 2, "Inicio")]
+        report = self.check_plan(items)
+        self.assertEqual([p["code"] for p in report.problems], ["bounds", "indices"])
+        self.source[-1]["t_fin"] = 3600.1
+        self.assertEqual(self.check_plan(items).problems[0]["code"], "bounds")
+
+    def test_nested_cuts_are_repeated_words_not_simultaneous_speech(self):
+        items = [item(10, 100, "Largo"), item(11, 15, "Primero"), item(80, 90, "Segundo")]
+        problem, = self.check_plan(items).problems
+        self.assertEqual(problem["numbers"], [1, 2, 3])
+        self.assertNotIn("simultáneas", problem["note"])
 
     def test_touching_edges_safe_rounding_into_voice_or_zone_blocked(self):
         self.source[10]["t_ini"] = self.source[9]["t_fin"]
@@ -267,3 +284,28 @@ class RecoveryTests(unittest.TestCase):
         child["document"]["cuts"][0]["t_ini"] = 0
         with self.assertRaisesRegex(ValueError, "no coincide"):
             podcast.inspect_draft(self.store.master, [], self.cuts, child)
+
+    def test_missing_description_recovered_only_in_child(self):
+        self.result["items"].pop(5)
+        del self.result["summary"]
+        parent = self.save()
+        self.assertIsNotNone(podcast.inspect_draft(self.store.master, [], self.cuts, parent).document)
+        child = self.repair(parent, {"approved": True, "issues": [], "note": ""}, recheck=True)
+        self.assertEqual(child["result"]["items"], self.result["items"])
+        self.assertNotIn("summary", self.archive.load(parent["id"])["result"])
+        self.assertTrue(podcast.can_apply(child))
+
+    def test_protected_decisions_and_region_survive_even_hostile_shortening(self):
+        fixed = trims.add_cut(self.cuts, 504.2, 505, accepted=True)
+        self.original = deepcopy(self.cuts)
+        self.meta["basis"] = podcast.basis(self.store.source_digest, [], self.cuts, {}, [])
+        self.meta["turn"]["options"]["region"] = [503.954, 523]
+        self.result["items"] = self.result["items"][5:7]
+        parent = self.save()
+        with self.assertRaisesRegex(ValueError, "conflictos"):
+            self.repair(parent, reply(change(1, "merge")), all_conflicts=True)
+        for word in ("palabra874", "palabra910"):
+            self.assertNotIn(word, self.ask.call_args.args[1])
+        child = self.repair(parent, reply(change(1), change(2)), all_conflicts=True)
+        self.assertEqual(child["document"]["cuts"], [fixed])
+        self.assertFalse(child["result"]["items"])

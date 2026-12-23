@@ -8,7 +8,6 @@ import uuid
 from bisect import bisect_left
 from copy import deepcopy
 from dataclasses import dataclass
-from itertools import pairwise
 
 import app_paths
 import codex_local
@@ -278,12 +277,16 @@ class PodcastPlan:
     document: dict | None = None
 
     def flag(self, code, note, numbers=()):
-        spans = [self.ranges[n] for n in numbers if n in self.ranges]
         self.problems.append({
-            "code": code, "note": note, "numbers": list(numbers),
-            "start": min((a for a, _ in spans), default=None),
-            "end": max((b for _, b in spans), default=None),
+            "code": code, "note": note, "numbers": list(numbers), "start": None, "end": None,
         })
+
+    def locate(self):
+        # También los defectos de título y motivo pueden tener una posición fiable.
+        for problem in self.problems:
+            spans = [self.ranges[n] for n in problem["numbers"] if n in self.ranges]
+            if spans:
+                problem.update(start=min(a for a, _ in spans), end=max(b for _, b in spans))
 
     @property
     def affected(self):
@@ -307,11 +310,16 @@ def _overlap_groups(report, items, raw):
             groups.append(group)
     for group in groups:
         ranges = sorted((items[n - 1]["first"], items[n - 1]["last"]) for n in group)
+        last = ranges[0][1]
+        causes = set()
+        for a, b in ranges[1:]:
+            causes.add("simultaneous" if a > last else "repeated")
+            last = max(last, b)
         note = "Los recortes se solapan en Fuente."
-        if any(right < left for (_, right), (left, _) in pairwise(ranges)):
-            note += " Los índices separados comparten tiempo al incluir palabras simultáneas completas."
-        else:
-            note += " Repiten palabras de la propuesta."
+        if "repeated" in causes:
+            note += " Hay palabras repetidas entre los recortes."
+        if "simultaneous" in causes:
+            note += " Al incluir completas las palabras simultáneas, se cruzan incluso intervalos con índices distintos."
         report.flag("overlap", note, sorted(group))
 
 
@@ -354,6 +362,9 @@ def podcast_plan(master, cuts, options, source, zones, items):
         first, last = item["first"], item["last"]
         outside = not contains(region, r)
         a, b = r["t_ini"], r["t_fin"]
+        if not 0 <= a < b <= total:
+            report.flag("bounds", "Las palabras quedan fuera de Fuente.", [n])
+            continue
         if name == "Silencios":
             if last != first + 1:
                 report.flag("pause", "Indica dos palabras consecutivas alrededor de la pausa.", [n])
@@ -373,6 +384,9 @@ def podcast_plan(master, cuts, options, source, zones, items):
             continue
         raw[n] = (a, b)
         report.ranges[n] = (start, end)
+        if end > doc["duration"]:
+            report.flag("bounds", "El límite del documento de recortes truncaría el intervalo.", [n])
+            continue
         if outside or region and not region[0] <= start < end <= region[1]:
             report.flag("region", f"Sale del rango de Fuente {region[0]}–{region[1]} s al incluir "
                         "palabras completas o redondear los límites.", [n])
@@ -412,6 +426,7 @@ def podcast_plan(master, cuts, options, source, zones, items):
             report.flag("document", str(error))
         else:
             report.document = doc
+    report.locate()
     return report
 
 

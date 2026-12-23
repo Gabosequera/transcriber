@@ -21,6 +21,15 @@ def author_zones(timeline):
     return next((layer["items"] for layer in timeline if layer["layer_id"] == "autor"), [])
 
 
+def saved_result(draft):
+    """Puede faltar la descripción en un checkpoint antiguo. Nunca sustituir sus decisiones."""
+    result = draft.get("result")
+    if (not draft.get("document") and isinstance(result, dict) and isinstance(result.get("items"), list)
+            and not isinstance(result.get("summary"), str)):
+        return {**result, "summary": "Recortes recuperados de una versión sin resumen."}
+    return result
+
+
 def diagnose(master, cuts, options, source, zones, result):
     if not isinstance(result, dict):
         result = {}
@@ -34,7 +43,7 @@ def diagnose(master, cuts, options, source, zones, result):
 def inspect_draft(master, timeline, cuts, draft):
     """Vista derivada. No anotar el JSON verificado ni cambiar su revisión al abrir."""
     report = diagnose(master, cuts, draft["turn"]["options"], cep.words(master),
-                      author_zones(timeline), draft.get("result"))
+                      author_zones(timeline), saved_result(draft))
     if draft.get("document"):
         verify_document(draft, report)
     return report
@@ -71,7 +80,7 @@ def basis(source_digest, timeline, cuts, voices, stamps):
 
 
 def can_apply(draft):
-    return bool(draft and draft.get("document") and draft["status"] in {
+    return bool(draft and draft.get("document") and not draft.get("problems") and draft["status"] in {
         "approved", "warning", "checking", "failed",
     })
 
@@ -122,6 +131,7 @@ class Request:
             progress(Update("proposal", "Solicitando una propuesta de recortes"))
             result = ask(prompt, edit.schema("Podcast"))
             draft = self.archive.create({**self.metadata, "result": result, "status": "checking"})
+            zones = author_zones(timeline)
         else:
             parent = self.archive.load(self.parent["id"])
             if (parent != self.parent or parent["basis"] != self.metadata["basis"]
@@ -133,12 +143,13 @@ class Request:
             def validate(result):
                 return diagnose(store.master, cuts, options, source, zones, result)
 
-            before = validate(parent.get("result"))
+            original_result = saved_result(parent)
+            before = validate(original_result)
             if self.recheck:
                 if (parent["status"] not in {"failed", "checking", "invalid", "pending"}
                         or not before.document):
                     raise ValueError("Revisa la validación técnica antes de pedir continuidad.")
-                fields = {"result": parent["result"], "issues": []}
+                fields = {"result": original_result, "issues": []}
                 if parent.get("document"):
                     verify_document(parent, before)
                     for key in ("document", "intervals", "issues", "focus", "issue_index"):
