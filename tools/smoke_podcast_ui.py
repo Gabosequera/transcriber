@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import multiprocessing
 import os
 import sys
@@ -23,6 +24,7 @@ def prepare(w, root, ready):
     from test_projects import fixture
 
     import editorial_io
+    import editorial_trims
 
     paths = [root / "A.wav", root / "B.wav"]
     for i, path in enumerate(paths):
@@ -52,7 +54,10 @@ def prepare(w, root, ready):
     ready(w.codex.ready)
     archive = w.codex.archive()
     assert archive.directory.parent.parent == root / "Ensayo/AI/drafts"
-    assert not w.trims_path.exists()
+    # El editor ya había rechazado un corte que ahora pisan los recortes 6 y 7.
+    trims = copy.deepcopy(w.trims)
+    editorial_trims.add_cut(trims, 504.2, 505, enabled=False, reason="Conservar la prueba")
+    w.codex._commit_cuts(trims, "Decisión previa")
     archive.create({
         "status": "invalid", "basis": w.codex.basis(), "chat": "ensayo.json", "chat_stamp": None,
         "turn": {"model": "simulado", "effort": "medio", "feedback": "Montaje original",
@@ -62,9 +67,17 @@ def prepare(w, root, ready):
     assert w.projects.save()
 
 
-def recover(w, root, ready, ask):
-    from test_podcast_conflicts import change, reply
+def fits(win, *controls):
+    for control in controls:
+        assert control.winfo_ismapped(), control
+        assert control.winfo_rootx() + control.winfo_width() <= win.winfo_rootx() + win.winfo_width(), control
+        assert control.winfo_rooty() + control.winfo_height() <= win.winfo_rooty() + win.winfo_height(), control
 
+
+def recover(w, root, ready, ask):
+    from test_codex_revision import change, reply
+
+    import codex_review_ui as ui
     import editorial_io
     import project_store
 
@@ -74,6 +87,23 @@ def recover(w, root, ready, ask):
     data = original.read_bytes()
     w.projects.open(root / "Ensayo" / project_store.NAME)
     ready(studio.ready)
+
+    def active():
+        return [c for c in w.trims["cuts"] if c["enabled"]]
+
+    def send(text, *responses, target=None):
+        ask.side_effect = responses
+        calls = ask.call_count
+        review.feedback.delete("1.0", "end")
+        review.feedback.insert("1.0", text)
+        if target:
+            review.target.set(target)
+        review.repair_btn.invoke()
+        ready(lambda: not studio.busy)
+        assert not active()
+        return ask.call_count - calls
+
+    # 1. La V1 se recupera, explica sus problemas y conserva los 61 recortes válidos.
     assert review.current == studio.archive().load(original.stem)
     assert review.pending and review.report.affected == {6, 7}
     w.inspector.select("IA")
@@ -83,15 +113,16 @@ def recover(w, root, ready, ask):
     studio.versions.invoke()
     ready(lambda: review.frame.winfo_ismapped())
     parent = review.current
-    assert review.accept_btn is None and "V1" in review.versions.get()
-    assert review.repair_btn.winfo_ismapped() and not w.trims["cuts"]
-    for control in (review.versions, review.feedback, review.repair_btn):
-        assert control.winfo_rootx() + control.winfo_width() <= studio.win.winfo_rootx() + studio.win.winfo_width()
-        assert control.winfo_rooty() + control.winfo_height() <= studio.win.winfo_rooty() + studio.win.winfo_height()
+    assert "V1" in review.versions.get() and "Sin revisar" in review.versions.get()
+    fits(studio.win, review.versions, review.feedback, review.target, review.repair_btn,
+         review.recheck_btn, review.accept_btn)
     body = review.body.get("1.0", "end")
-    for text in ("#6 ", "#7 ", "08:23.954", "08:42.901", "Cierre 1015", "simultáneas", "la primera entrevista"):
+    for text in ("#6 ", "#7 ", "08:23.954", "recorte que desactivaste «Conservar la prueba», 08:24.200–08:25", "Los demás sí", "Cierre 1015"):
         assert text in body, text
+    assert len(review.report.intervals) == 61
     ask.assert_not_called()
+
+    # 2. Los marcadores de Fuente abren el problema y cerrar la ventana no deja temporizadores.
     review.jump()
     ready(lambda: ed.tl.find_withtag("codex-draft-issue"))
     assert ed.t_play == 503.954
@@ -101,100 +132,102 @@ def recover(w, root, ready, ask):
     timers = ed.tl.tk.call("after", "info")
     assert panel_timer not in timers and editor_timer in timers
     ed.tl.after_cancel(editor_timer)
-    marker, = ed.tl.find_withtag("codex-draft-issue")
+    marker = ed.tl.find_withtag("codex-draft-issue")[0]
     x, y, right, bottom = ed.tl.coords(marker)
     click = SimpleNamespace(x=(x + right) / 2, y=(y + bottom) / 2, state=0)
     ed._tl_press(click)
     ed._tl_release(click)
     ready(lambda: studio.win and review.frame and review.frame.winfo_ismapped())
     assert review.current == parent and ask.call_count == 0
-    review.feedback.insert(0, "Arregla lo que sale mal")
-    ask.side_effect = [
-        reply(change(1)), reply({**change(6, "merge"), "reason": "Se conserva la unión de los dos intervalos."}),
-        {"approved": False, "note": "Comprobar", "issues": [{"join": 6, "note": "Revisar esta unión."}]},
-    ]
-    review.repair_btn.invoke()
-    ready(lambda: not studio.busy)
-    assert review.current == parent and ask.call_count == 1
-    assert "conflicto elegido" in review.hint.cget("text")
-    assert review.feedback.get() == "Arregla lo que sale mal"
-    review.repair_btn.invoke()
-    ready(lambda: not studio.busy)
-    assert ask.call_count == 2 and review.current["status"] == "pending"
-    assert "Arregla lo que sale mal" in ask.call_args.args[1] and "Cierre 960" not in ask.call_args.args[1]
-    assert review.accept_btn is None and not w.trims["cuts"]
-    assert "Cambios respecto a V1" in review.body.get("1.0", "end")
+
+    # 3. Un fallo del servicio se muestra como tal y conserva lo escrito.
+    assert send("Arregla lo que sale mal", TimeoutError("Codex no respondió")) == 1
+    assert review.current == parent and "no respondió" in review.hint.cget("text")
+    assert review.feedback.get("1.0", "end-1c") == "Arregla lo que sale mal"
+
+    # 4. El primer intento sale del alcance. La app explica el motivo y Codex lo corrige.
+    assert send("Arregla lo que sale mal", reply(change([1])),
+                reply(change([6], (875, 880)), change([7]), text="Conservo la prueba que pediste.")) == 2
+    assert "Arregla lo que sale mal" in ask.call_args_list[-2].args[1]
+    assert "fuera del alcance" in ask.call_args.args[1]
     child = review.current
+    assert child["status"] == "pending" and not review.issues and len(child["result"]["items"]) == 62
+    body = review.body.get("1.0", "end")
+    for text in ("Tú\nArregla lo que sale mal", "Codex\nConservo la prueba", "Cambios respecto a V1", "Se recupera #7"):
+        assert text in body, text
     review.show(version=parent["id"])
     assert review.current == parent
     review.show(version=child["id"])
+
+    # 5. Una pregunta se contesta sin tocar el montaje.
+    assert review.target.get() == ui.WHOLE
+    assert send("¿Por qué quitas el cierre?", reply(text="Repite la despedida anterior.")) == 1
+    assert review.current["result"] == child["result"] and "changes" not in review.current
+    body = review.body.get("1.0", "end")
+    assert "Repite la despedida anterior." in body and "Conversación anterior" in body
+
+    # 6. Continuidad, corrección de un aviso y nueva revisión solo de ese empalme.
+    ask.side_effect = [{"approved": False, "note": "Comprobar", "issues": [
+        {"join": 3, "note": "Falta la pregunta."}, {"join": 9, "note": "Falta la despedida."}]}]
     review.recheck_btn.invoke()
     ready(lambda: not studio.busy)
-    assert ask.call_count == 3 and review.current["status"] == "warning"
-    assert "issues" in ask.call_args.args[2]["required"]
-    assert "palabra1080" in ask.call_args.args[1] and "palabra881" not in ask.call_args.args[1]
-    assert not w.trims["cuts"]
+    assert review.current["status"] == "warning" and len(review.issues) == 2
+    assert "issues" in ask.call_args.args[2]["required"] and not active()
+    fits(studio.win, review.feedback, review.target, review.repair_btn, review.accept_btn)
+    assert send("Recupera la pregunta", reply(change([3])),
+                {"approved": True, "note": "Resuelto", "issues": []}, target=ui.ONE) == 2
+    assert [p["note"] for p in review.issues] == ["Falta la despedida."]
+    assert len(review.current["intervals"]) == 61
+
+    # 7. Aplicar con confirmación, exportar y deshacer.
     with patch("codex_review_ui.messagebox.askyesno", side_effect=[False, True]) as confirm:
         review.accept_btn.invoke()
-        assert not w.trims["cuts"]
+        assert not active()
         review.accept_btn.invoke()
-        assert confirm.call_count == 2 and len(w.trims["cuts"]) == 62
+        assert confirm.call_count == 2 and len(active()) == 61
     output = root / "prueba.cuts.json"
     with patch("codex_ui.filedialog.asksaveasfilename", return_value=str(output)):
         studio.export_btn.invoke()
     plan = editorial_io.read_json(output)
-    assert plan["schema"] == "podcast-cuts/1" and len(plan["cuts"]) == 62
-    assert (plan["cuts"][5]["start"], plan["cuts"][5]["end"]) == (503.954, 522.901)
+    assert plan["schema"] == "podcast-cuts/1" and len(plan["cuts"]) == 61
+    assert (plan["cuts"][4]["start"], plan["cuts"][4]["end"]) == (503.954, 504.129)
     w.layers.undo()
-    assert not w.trims["cuts"]
+    assert not active()
     review.show(version=parent["id"])
     assert not review.pending and review.accept_btn is review.repair_btn is None
     assert "ha cambiado" in review.hint.cget("text")
     assert original.read_bytes() == data
-    mixed_conflicts(studio, parent, ready, ask)
+    blocked_by_duration(studio, parent, ready, ask, send)
     studio.close()
 
 
-def mixed_conflicts(studio, parent, ready, ask):
-    from copy import deepcopy
-
-    from test_podcast_conflicts import change, reply
+def blocked_by_duration(studio, parent, ready, ask, send):
+    """Si falta duración, Codex puede decidir qué recuperar entre todos los recortes."""
+    from test_codex_revision import change, reply
 
     review = studio.review
-    result = deepcopy(parent["result"])
-    result["items"][0]["first"] = -1
-    mixed = studio.archive().create({
-        "basis": studio.basis(), "turn": parent["turn"], "chat": "ensayo.json", "chat_stamp": None,
+    turn = copy.deepcopy(parent["turn"])
+    turn["options"]["target_seconds"] = 710
+    result = copy.deepcopy(parent["result"])
+    result["items"][5:7] = []
+    short = studio.archive().create({
+        "basis": studio.basis(), "turn": turn, "chat": "ensayo.json", "chat_stamp": None,
         "status": "invalid", "result": result,
     })
-    review.show(version=mixed["id"])
+    review.show(version=short["id"])
     ready(lambda: review.frame.winfo_ismapped())
-    assert review.selected == 0 and len(review.issues) == 2
-    assert "Sin ubicación exacta" in review.body.get("1.0", "end")
-    assert review.manual and not review.manual.get()
-    assert studio.w.editor.tl.find_withtag("codex-draft-notice")
-    assert studio.w.editor.tl.find_withtag("codex-draft-issue")
-    first = review.body.tag_ranges("issue-1")[0]
-    review.body.see(first)
-    ready(lambda: review.body.bbox(first))
-    x, y, width, height = review.body.bbox(first)
-    box = review.body._textbox
-    box.event_generate("<Motion>", x=x + width // 2, y=y + height // 2)
-    box.event_generate("<Button-1>", x=x + width // 2, y=y + height // 2)
-    ready(lambda: review.selected == 1)
-    assert review.issues[1]["numbers"] == [6, 7]
-    review.manual.select()
-    ask.side_effect = [reply(change(1), change(6, "merge"))]
-    review.repair_btn.invoke()
-    ready(lambda: not studio.busy)
-    assert review.current["status"] == "pending" and len(review.current["changes"]) == 2
-    assert not studio.w.trims["cuts"]
+    if review.report.document:
+        raise AssertionError("El ensayo debía quedar por debajo del mínimo.")
+    assert review.accept_btn is None and review.recheck_btn is None and "Con conflictos" in review.versions.get()
+    fits(studio.win, review.feedback, review.target, review.repair_btn)
+    assert send("", reply(*[change([n]) for n in range(6, 50)], text="Recupero los cierres.")) == 1
+    assert review.current["status"] == "pending" and review.report.document and not review.issues
     # Un documento no reproducible no debe bloquear el selector de versiones.
     with patch("codex_podcast.inspect_draft", side_effect=ValueError("Documento incompatible")):
         review.show()
         assert not review.pending and review.versions and review.accept_btn is None
         assert not review.lane.lanes() and "Documento incompatible" in review.body.get("1.0", "end")
-    review.show(version=mixed["id"])
+    review.show(version=short["id"])
     assert review.pending and review.repair_btn
 
 

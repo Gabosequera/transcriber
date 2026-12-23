@@ -15,6 +15,7 @@ import editorial_layers as layers
 import editorial_trims as trims
 import premiere_json as cep
 from codex_local import Update
+from editorial_io import format_time
 from timeline_ai import laughter, voice_key, voice_legend
 
 MODES = ("Zonas", "Podcast", "Shorts")
@@ -268,157 +269,188 @@ def overlaps(r, t):
     return r["t_ini"] < t["t_fin"] and t["t_ini"] < r["t_fin"]
 
 
+# Sin una respuesta a estos problemas no hay montaje. Los demás apartan un solo recorte.
+BLOCKING = {"format", "duration", "limit", "target", "document"}
+_TOLERANCE = 0.001  # Un cruce de un milisegundo procede del redondeo y es inaudible.
+
+
 @dataclass
 class PodcastPlan:
-    """Posiciones originales (desde 1), incluso si un recorte no tiene tiempo fiable."""
+    """Decisiones por su número original (desde 1), tiempos resueltos y montaje resultante.
+
+    problems necesita una decisión editorial. Si señala un recorte, solo ese queda apartado
+    y su contenido se conserva. notices cuenta lo que la app ha resuelto sin cambiar el criterio.
+    """
 
     ranges: dict
     problems: list
+    notices: list
+    intervals: list
     document: dict | None = None
 
     def flag(self, code, note, numbers=()):
-        self.problems.append({
-            "code": code, "note": note, "numbers": list(numbers), "start": None, "end": None,
-        })
+        self._add(self.problems, code, note, numbers)
 
-    def locate(self):
-        # También los defectos de título y motivo pueden tener una posición fiable.
-        for problem in self.problems:
-            spans = [self.ranges[n] for n in problem["numbers"] if n in self.ranges]
-            if spans:
-                problem.update(start=min(a for a, _ in spans), end=max(b for _, b in spans))
+    def adjust(self, code, note, numbers=()):
+        self._add(self.notices, code, note, numbers)
+
+    def _add(self, rows, code, note, numbers):
+        spans = [self.ranges[n] for n in numbers if n in self.ranges]
+        rows.append({
+            "code": code, "note": note, "numbers": list(numbers),
+            "start": min((a for a, _ in spans), default=None), "end": max((b for _, b in spans), default=None),
+        })
 
     @property
     def affected(self):
         return {n for p in self.problems for n in p["numbers"]}
 
+    @property
+    def blocked(self):
+        return any(not p["numbers"] and p["code"] in BLOCKING for p in self.problems)
 
-def _overlap_groups(report, items, raw):
-    # Un componente por grupo conectado, sin una matriz cuadrática de pares repetidos.
-    groups = []
-    group = []
-    end = 0
-    for n in sorted(raw, key=raw.get):
-        a, b = raw[n]
-        if not group or a >= end:
-            group = []
+
+def _groups(ranges, numbers):
+    """Quitar A y quitar B equivale a quitar su unión. No es un conflicto editorial."""
+    groups, end = [], 0
+    for n in sorted(numbers, key=ranges.get):
+        a, b = ranges[n]
+        if not groups or a >= end:
+            groups.append([])
             end = b
-        else:
-            end = max(end, b)
-        group.append(n)
-        if len(group) == 2:
-            groups.append(group)
-    for group in groups:
-        ranges = sorted((items[n - 1]["first"], items[n - 1]["last"]) for n in group)
-        last = ranges[0][1]
-        causes = set()
-        for a, b in ranges[1:]:
-            causes.add("simultaneous" if a > last else "repeated")
-            last = max(last, b)
-        note = "Los recortes se solapan en Fuente."
-        if "repeated" in causes:
-            note += " Hay palabras repetidas entre los recortes."
-        if "simultaneous" in causes:
-            note += " Al incluir completas las palabras simultáneas, se cruzan incluso intervalos con índices distintos."
-        report.flag("overlap", note, sorted(group))
+        end = max(end, b)
+        groups[-1].append(n)
+    return groups
+
+
+def _clock(t):
+    return format_time(t).removeprefix("00:").removesuffix(".000")
+
+
+def _named(kind, name):
+    name = " ".join((name or "").split())
+    return f"{kind} «{name[:80]}»" if name else kind
+
+
+def _described(item, n, report):
+    """Un título o motivo ausente no afecta al montaje. Premiere necesita ambos textos."""
+    texts = []
+    for key, default, limit in (("title", f"Recorte {n}", 300), ("reason", "Sin motivo guardado", 6000)):
+        value = item.get(key)
+        value = value.strip() if isinstance(value, str) else ""
+        texts.append((value or default)[:limit])
+        if not value or len(value) > limit:
+            report.adjust(key, f"El {'título' if key == 'title' else 'motivo'} "
+                          + ("faltaba." if not value else f"supera {limit} caracteres y se ha acortado."), [n])
+    return texts
 
 
 def podcast_plan(master, cuts, options, source, zones, items):
-    """La vista previa y la aplicación comparten el mismo validador. Nunca entrega un plan parcial."""
-    report = PodcastPlan({}, [])
+    """La vista previa, la corrección y la aplicación comparten estas mismas reglas."""
+    report = PodcastPlan({}, [], [], [])
     if not isinstance(items, list) or len(items) > 1000:
         report.flag("format", "Se necesita una lista de hasta 1000 recortes.")
         return report
     total = master["media"]["duration"]
     region = scope(options, total)
     name = options.get("editorial_pass", "General")
+    pauses = name == "Silencios"
     index = cep.WordIndex(source)
     laughs = laughter(master)
-    if name == "Silencios":
+    if pauses:
         speech = trims.speech_intervals(master, word_pad_before=0, word_pad_after=0,
                                         laughter_pad=trims.DEFAULT_SILENCE["laughter_pad"])
     doc = deepcopy(cuts)
-    fixed_cuts = [c for c in doc["cuts"] if preserve(c, options)]
-    doc["cuts"] = fixed_cuts.copy()
-    barriers = [("fixed", "la decisión fija " + (c.get("title") or c["cut_id"]), c) for c in fixed_cuts]
-    barriers.extend(("zone", "la zona protegida " + (z.get("label") or z.get("item_id", "")), r)
+    limit = min(total, doc["duration"])
+    kept = [c for c in doc["cuts"] if preserve(c, options)]
+    doc["cuts"] = kept.copy()
+    # Lo que ya quita otra decisión se descuenta. Lo que el editor quiso conservar es intocable.
+    removed = trims.merge_intervals((c["t_ini"], c["t_fin"]) for c in kept if c["enabled"])
+    barriers = [("fixed", _named("el recorte que desactivaste", c.get("title") or c["reason"]), c)
+                for c in kept if not c["enabled"]]
+    barriers.extend(("zone", _named("la zona protegida", z.get("label") or z.get("comment")), r)
                     for z in zones if z["state"] == "accepted" for r in z["ranges"])
+    edges = [x for _, _, x in barriers] + [c for c in kept if c["enabled"]]
     expand = not region and name in ("General", "Duración")
-    raw = {}
+    ready, texts = [], {}
     for n, item in enumerate(items, 1):
         if not isinstance(item, dict):
-            report.flag("format", "El recorte no contiene una decisión válida.", [n])
+            report.flag("indices", "El recorte no contiene una decisión legible.", [n])
             continue
-        title, reason = item.get("title"), item.get("reason")
-        if not isinstance(title, str) or not title.strip() or len(title) > 300:
-            report.flag("title", "Falta un título de hasta 300 caracteres.", [n])
-        if not isinstance(reason, str) or not reason.strip() or len(reason.strip()) > 6000:
-            report.flag("reason", "Falta un motivo de hasta 6000 caracteres.", [n])
+        texts[n] = _described(item, n, report)
         try:
             r = span(source, item, index)
         except (KeyError, ValueError):
-            report.flag("indices", f"Índices de palabras inválidos. Se admite de 1 a {len(source)}.", [n])
+            report.flag("indices", f"No se puede ubicar en la transcripción. Las palabras van de 1 a {len(source)}.", [n])
             continue
         first, last = item["first"], item["last"]
-        outside = not contains(region, r)
         a, b = r["t_ini"], r["t_fin"]
-        if not 0 <= a < b <= total:
-            report.flag("bounds", "Las palabras quedan fuera de Fuente.", [n])
-            continue
-        if name == "Silencios":
+        if pauses:
             if last != first + 1:
-                report.flag("pause", "Indica dos palabras consecutivas alrededor de la pausa.", [n])
+                report.adjust("skipped", "No señala una pausa entre dos palabras seguidas. No se aplica.", [n])
                 continue
             a, b = source[first - 1]["t_fin"] + 0.16, source[last - 1]["t_ini"] - 0.12
             if round(b, 3) - round(a, 3) < trims.PROPOSAL_MIN_SECONDS - 1e-9:
-                report.flag("pause", "La pausa es demasiado corta tras dejar los márgenes de voz.", [n])
+                report.adjust("skipped", "La pausa es demasiado corta tras dejar los márgenes de voz. No se aplica.", [n])
                 continue
         elif expand:
-            if first == 1 and not any(x["t_ini"] < a for _, _, x in barriers):
+            if first == 1 and not any(x["t_ini"] < a for x in edges):
                 a = 0.0
-            if last == len(source) and not any(x["t_fin"] > b for _, _, x in barriers):
+            if last == len(source) and not any(x["t_fin"] > b for x in edges):
                 b = total
-        start, end = round(a, 3), round(b, 3)
-        if not 0 <= a < b <= total or not 0 <= start < end <= total:
-            report.flag("bounds", "El intervalo no cabe dentro de Fuente.", [n])
+        start, end = round(max(0, a), 3), round(min(b, limit), 3)
+        if start >= end:
+            report.flag("bounds", "Las palabras quedan fuera de la duración de Fuente.", [n])
             continue
-        raw[n] = (a, b)
         report.ranges[n] = (start, end)
-        if end > doc["duration"]:
-            report.flag("bounds", "El límite del documento de recortes truncaría el intervalo.", [n])
+        if pauses and intersects(speech, start, end):
+            report.adjust("skipped", "La pausa contiene voz de otro micro o está junto a una risa. No se aplica.", [n])
             continue
-        if outside or region and not region[0] <= start < end <= region[1]:
-            report.flag("region", f"Sale del rango de Fuente {region[0]}–{region[1]} s al incluir "
-                        "palabras completas o redondear los límites.", [n])
-        if index.crosses(start) or index.crosses(end):
-            report.flag("speech", "El redondeo a milisegundos cortaría una palabra.", [n])
-        if name == "Silencios" and intersects(speech, start, end):
-            report.flag("speech", "La pausa contiene voz o está cerca de una risa.", [n])
-        if any(intersects(laughs, t, t) for t in (a, b, start, end)):
-            report.flag("laughter", "Un borde del recorte interrumpe una risa.", [n])
+        if end - start < trims.MIN_CUT_SECONDS:
+            report.adjust("skipped", f"Dura menos de {trims.MIN_CUT_SECONDS:.2f} s. No se aplica.", [n])
+            continue
+        count = len(report.problems)
+        if region and not region[0] - _TOLERANCE <= start < end <= region[1] + _TOLERANCE:
+            report.flag("region", f"Sale del rango de Fuente elegido ({region[0]}–{region[1]} s).", [n])
+        if any(intersects(laughs, t, t) for t in (start, end)):
+            report.flag("laughter", "Un borde del recorte parte una risa.", [n])
         for code, label, x in barriers:
-            left, right = x["t_ini"], x["t_fin"]
-            if min(a, start) < right and left < max(b, end):
-                cause = "Coincide con" if a < right and left < b else "El redondeo invade"
-                report.flag(code, f"{cause} {label} ({left}–{right} s de Fuente).", [n])
-        if min(b - a, end - start) < trims.MIN_CUT_SECONDS:
-            report.flag("short", f"El recorte debe durar al menos {trims.MIN_CUT_SECONDS:.2f} s.", [n])
+            if a < x["t_fin"] - _TOLERANCE and x["t_ini"] + _TOLERANCE < b:
+                report.flag(code, f"Coincide con {label}, {_clock(x['t_ini'])}–{_clock(x['t_fin'])} en Fuente.", [n])
+        if len(report.problems) > count:
             continue
-        cut = trims.add_cut(doc, start, end, origin="ai", reason=reason)
-        cut.update(title=title, codex=True, editorial_pass=name)
+        ready.append(n)
+        if not pauses and "aligned_end" in source[last - 1]:
+            report.adjust("timing", "La última palabra tiene un final dudoso en la transcripción. "
+                          "Escucha este empalme.", [n])
 
-    _overlap_groups(report, items, raw)
+    for group in _groups(report.ranges, ready):
+        start, end = report.ranges[group[0]][0], max(report.ranges[n][1] for n in group)
+        if len(group) > 1:
+            report.adjust("overlap", "Se superponen y se aplican como un solo recorte.", group)
+        parts = [(a, b) for a, b in trims.kept_segments(removed, start, end, min_keep=0)
+                 if round(b - a, 3) >= trims.MIN_CUT_SECONDS]
+        if parts != [(start, end)]:
+            report.adjust("covered", "Una decisión anterior ya quita una parte. Solo se añade el resto."
+                          if parts else "Una decisión anterior ya quita este contenido.", group)
+        title = " + ".join(texts[n][0] for n in group)[:300]
+        reason = "\n".join(texts[n][1] for n in group)[:6000]
+        for a, b in parts:
+            cut = trims.add_cut(doc, a, b, origin="ai", reason=reason)
+            cut.update(title=title, codex=True, editorial_pass=name)
+            report.intervals.append([cut["t_ini"], cut["t_fin"]])
+
     target = options.get("target_seconds")
     doc["target_seconds"] = target
     remaining = total - math.fsum(b - a for a, b in trims.enabled_intervals(doc))
     if type(target) not in (int, float) or not 0 < target <= total:
         report.flag("target", "La duración mínima debe ser positiva y caber en Fuente.")
     elif remaining < target - 1e-7:
-        report.flag("duration", f"Faltan {target - remaining:.3f} s para el mínimo de {target:g} s "
-                    "con los intervalos calculados. Recupera tiempo acortando o retirando recortes.")
+        report.flag("duration", f"El montaje dura {_clock(remaining)} y el mínimo es {_clock(target)}. "
+                    f"Hay que recuperar {target - remaining:.1f} s.")
     if sum(c["enabled"] for c in doc["cuts"]) > 1000:
-        report.flag("limit", "Premiere admite hasta 1000 recortes activos, incluidos los fijos.")
-    if not report.problems:
+        report.flag("limit", "Premiere admite hasta 1000 recortes activos, incluidos los anteriores.")
+    if not report.blocked:
         try:
             doc = trims.validate_document(doc)
             cep.podcast(master, doc, target, allow_empty=True)
@@ -426,18 +458,12 @@ def podcast_plan(master, cuts, options, source, zones, items):
             report.flag("document", str(error))
         else:
             report.document = doc
-    report.locate()
     return report
 
 
 def plan(store, cuts, mode, options, source, zones, prior, result):
     master = store.master
     items = result["items"]
-    if mode == "Podcast":
-        report = podcast_plan(master, cuts, options, source, zones, items)
-        if report.problems:
-            raise ValueError("\n".join(p["note"] for p in report.problems))
-        return report.document
     index = cep.WordIndex(source)
     if len(items) > 1000:
         raise ValueError("Demasiados elementos.")
@@ -540,9 +566,10 @@ def _draft_preview(mode, result):
     lines = [f"Borrador · {count}", result["summary"][:700]]
     if mode == "Podcast":
         for item in items[:3]:
-            title = " ".join(item["title"].split())[:90]
-            reason = " ".join(item["reason"].split())[:170]
-            lines.append(f"• {title} · {reason}")
+            if isinstance(item, dict):
+                title = " ".join(str(item.get("title", "")).split())[:90]
+                reason = " ".join(str(item.get("reason", "")).split())[:170]
+                lines.append(f"• {title} · {reason}")
     return "\n".join(lines)
 
 

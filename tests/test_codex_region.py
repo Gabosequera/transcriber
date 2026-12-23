@@ -33,21 +33,21 @@ class RegionTests(unittest.TestCase):
         self.doc = trims.new_document(fp, 12)
         self.opts = {"region": [3, 8], "target_seconds": 3, "editorial_pass": "Ritmo"}
 
+    def plan(self, first, last, zones=()):
+        items = [{"first": first, "last": last, "title": "Pausa", "reason": "Ritmo"}]
+        return edit.podcast_plan(self.store.master, self.doc, self.opts, self.words, zones, items)
+
     def apply(self, first, last):
-        return edit.plan(
-            self.store,
-            self.doc,
-            "Podcast",
-            self.opts,
-            self.words,
-            [],
-            {},
-            {
-                "items": [
-                    {"first": first, "last": last, "title": "Pausa", "reason": "Ritmo"}
-                ]
-            },
-        )
+        report = self.plan(first, last)
+        self.assertEqual(report.problems, [])
+        return report.document
+
+    def assertAside(self, report, *codes):
+        """El recorte queda fuera y las decisiones anteriores siguen igual."""
+        self.assertEqual({p["code"] for p in report.problems}, set(codes))
+        self.assertEqual(report.intervals, [])
+        kept = [c for c in self.doc["cuts"] if edit.preserve(c, self.opts)]
+        self.assertEqual(report.document["cuts"], trims.validate_document({**self.doc, "cuts": kept})["cuts"])
 
     def podcast(self):
         folder = Path(self.enterContext(TemporaryDirectory()))
@@ -82,17 +82,16 @@ class RegionTests(unittest.TestCase):
         self.assertEqual(saved["intervals"], [[4, 4.4]])
         self.assertEqual(self.doc["cuts"], [])
 
-    def test_out_of_scope_proposal_is_saved_without_retry_or_review(self):
+    def test_out_of_scope_proposal_is_saved_and_set_aside_without_retry(self):
         draft = {
             "summary": "Fuera de alcance",
             "items": [{"first": 2, "last": 4, "title": "Quitar", "reason": "Ritmo"}],
         }
-        with patch("codex_local.ask", return_value=draft) as ask:
+        with patch("codex_local.ask", side_effect=[draft, {"approved": True, "note": "", "issues": []}]) as ask:
             saved = self.podcast()
-        ask.assert_called_once()
-        self.assertEqual(saved["status"], "invalid")
+        self.assertEqual(ask.call_count, 2)
         self.assertEqual(saved["result"], draft)
-        self.assertNotIn("document", saved)
+        self.assertEqual(saved["intervals"], [])
         self.assertEqual(self.doc["cuts"], [])
 
     def test_outside_crossing_rejected_and_different_pass_remain(self):
@@ -107,26 +106,17 @@ class RegionTests(unittest.TestCase):
             cut.update(codex=True, editorial_pass=name)
         doc = self.apply(7, 7)
         self.assertEqual([c["t_ini"] for c in doc["cuts"]], [1, 2, 4, 5, 7])
-        for i in [2, 4, 5, 8]:
-            with self.assertRaises(ValueError):
-                self.apply(i, i)
+        self.assertAside(self.plan(2, 2), "region")
+        self.assertAside(self.plan(8, 8), "region")
+        self.assertAside(self.plan(4, 4), "fixed")
+        # Otra pasada ya quita este tramo. No hay nada que discutir ni que duplicar.
+        self.assertAside(self.plan(5, 5))
 
     def test_expanded_overlap_and_protected_zone_cannot_be_removed(self):
         self.words[1]["t_fin"] = 3.2
-        with self.assertRaises(ValueError):
-            self.apply(3, 4)
+        self.assertAside(self.plan(3, 4), "region")
         zones = [{"state": "accepted", "ranges": [{"t_ini": 4, "t_fin": 5}]}]
-        with self.assertRaises(ValueError):
-            edit.plan(
-                self.store,
-                self.doc,
-                "Podcast",
-                self.opts,
-                self.words,
-                zones,
-                {},
-                {"items": [{"first": 4, "last": 4, "title": "Pausa", "reason": "No"}]},
-            )
+        self.assertAside(self.plan(4, 4, zones), "zone")
 
     def test_nested_short_reaction_cannot_split_longer_speaker(self):
         self.words[1]["t_fin"] = 5.3
@@ -136,8 +126,7 @@ class RegionTests(unittest.TestCase):
         span = edit.span(self.words, {"first": 3, "last": 3}, index)
         self.assertEqual(span, {"t_ini": 2, "t_fin": 5.4})
         self.assertEqual(index.inside(3, 5.2), self.words[2:4])
-        with self.assertRaises(ValueError):
-            self.apply(3, 3)
+        self.assertAside(self.plan(3, 3), "region")
 
     def test_premiere_context_excludes_active_and_overlapping_cuts(self):
         trims.add_cut(self.doc, 2.2, 4)
@@ -154,12 +143,16 @@ class RegionTests(unittest.TestCase):
         self.opts["editorial_pass"] = "Silencios"
         other = {"words": [], "laughter": [{"t_ini": 3.6, "t_fin": 3.7}]}
         self.store.master["tracks"]["B"] = other
-        with self.assertRaisesRegex(ValueError, "risa"):
-            self.apply(3, 4)
+        def skipped():
+            report = self.plan(3, 4)
+            self.assertAside(report)
+            self.assertEqual([p["code"] for p in report.notices], ["skipped"])
+
+        skipped()
         other["laughter"].clear()
+        self.assertEqual(self.plan(3, 4).intervals, [[3.56, 3.88]])
         other["words"].append(dict(self.words[0], t_ini=3.62, t_fin=3.65))
-        with self.assertRaisesRegex(ValueError, "voz"):
-            self.apply(3, 4)
+        skipped()
         self.assertFalse(self.doc["cuts"])
 
     def test_laughter_context_is_clipped_and_cuts_cannot_bisect_reactions(self):
@@ -170,8 +163,7 @@ class RegionTests(unittest.TestCase):
         prompt, *_ = edit.prepare(self.store, [], self.doc, "Podcast", self.opts, [], "")
         self.assertIn('"laughter":[[3,3.2],[4.3,4.8],[7.9,8]]', prompt)
         for i in [3, 4]:
-            with self.assertRaisesRegex(ValueError, "risa"):
-                self.apply(i, i)
+            self.assertAside(self.plan(i, i), "laughter")
         self.assertEqual(self.apply(5, 5)["cuts"][0]["t_ini"], 5)
 
     def test_pause_keeps_both_words_and_rejects_overlap(self):
@@ -179,5 +171,4 @@ class RegionTests(unittest.TestCase):
         cut = self.apply(3, 4)["cuts"][0]
         self.assertEqual((cut["t_ini"], cut["t_fin"]), (3.56, 3.88))
         self.words[1]["t_fin"] = 3.7
-        with self.assertRaises(ValueError):
-            self.apply(3, 4)
+        self.assertAside(self.plan(3, 4))

@@ -218,7 +218,10 @@ def _stream(p, data, cancel, progress):
                 "El episodio excede el contexto del modelo. Reduce el historial o divide la fuente."
             )
         raise ValueError("Codex no completó el turno. Comprueba conexión, modelo y sesión de ChatGPT.")
-    result = json.loads(last)
+    try:
+        result = json.loads(last)
+    except json.JSONDecodeError:
+        raise ValueError("Codex terminó el turno con una respuesta ilegible. Vuelve a intentarlo.") from None
     emit("completed", "Respuesta recibida")
     return result
 

@@ -255,7 +255,8 @@ def run_smoke(args, root):
             note = "Falta la pregunta. " * 30 + "Fin del aviso."
             responses = [
                 proposal, {"approved": False, "note": "Apertura", "issues": [{"join": 0, "note": note}]},
-                {"action": "restore", "first": 1, "last": 1, "reason": "Se recupera la pregunta."},
+                {"reply": "Recupero la pregunta.", "read": [],
+                 "changes": [{"replaces": [1], "cuts": [], "reason": "Se recupera la pregunta."}]},
                 {"approved": True, "note": "Resuelto", "issues": []},
                 proposal, TimeoutError("Revisión interrumpida"),
                 {"approved": True, "note": "Revisión completada", "issues": []},
@@ -297,11 +298,11 @@ def run_smoke(args, root):
                 review.accept_btn.invoke()
                 confirm.assert_called_once()
                 assert review.current == parent and not workspace.trims["cuts"]
-                review.feedback.insert(0, "Recupera la introducción.")
+                review.feedback.insert("1.0", "Recupera la introducción.")
                 review.hide()
                 studio.feedback.insert("1.0", "Otra petición sin enviar.")
                 studio.versions.invoke()
-                assert review.feedback.get() == "Recupera la introducción."
+                assert review.feedback.get("1.0", "end-1c") == "Recupera la introducción."
                 review.repair_btn.invoke()
                 spin(lambda: not studio.busy)
                 assert ask.call_count == 4 and "Recupera la introducción." in ask.call_args_list[2].args[1]

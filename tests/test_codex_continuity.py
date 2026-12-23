@@ -1,7 +1,6 @@
 """Empalmes y correcciones locales sobre una conversación sintética, sin consultas al modelo."""
 
 import unittest
-from copy import deepcopy
 
 import codex_continuity as continuity
 import codex_editor as editor
@@ -9,19 +8,6 @@ import codex_editor as editor
 
 def rows(*ranges):
     return [[{"start": a, "end": b, "turns": []} for a, b in ranges]]
-
-
-def cut(a, b, title="Pausa"):
-    return {"title": title, "reason": "Ritmo", "first": a, "last": b}
-
-
-def response(action, first, last):
-    return {
-        "action": action,
-        "first": first,
-        "last": last,
-        "reason": "Recuperar la pregunta",
-    }
 
 
 class AuditTests(unittest.TestCase):
@@ -63,7 +49,7 @@ class AuditTests(unittest.TestCase):
 
     def test_single_segment_has_two_boundaries(self):
         kept = rows((2, 7))
-        self.assertIn("join=1", continuity.audit_prompt(kept))
+        self.assertIn("[[0,2,2],[1,7,7]]", continuity.audit_prompt(kept))
         audit = {
             "issues": [{"join": 0, "note": "Apertura"}, {"join": 1, "note": "Cierre"}]
         }
@@ -103,156 +89,8 @@ class AuditTests(unittest.TestCase):
                 [{"start": None, "end": None, "note": text}],
             )
 
-
-class RepairTests(unittest.TestCase):
-    def setUp(self):
-        self.source = [
-            {"t_ini": i, "t_fin": i + 0.5, "text": f"voz{i + 1}", "speaker_id": "A"}
-            for i in range(220)
-        ]
-        self.draft = {
-            "summary": "Resumen original",
-            "items": [
-                cut(1, 2, "Apertura"),
-                cut(100, 110),
-                cut(125, 132, "Corte ajeno"),
-            ],
-        }
-        self.issue = {"start": 99, "end": 109.5, "note": "Pregunta perdida"}
-
-    def request(self, issue=None):
-        return continuity.repair_request(
-            self.source, self.draft, issue or self.issue, "Recupera contexto"
-        )
-
-    def merge(self, scope, repair):
-        return continuity.merge_repair(self.source, self.draft, scope, repair)
-
-    def test_prompt_is_local_and_merge_changes_one_decision_without_mutation(self):
-        original = deepcopy(self.draft)
-        prompt, shape, scope = self.request()
-        for wanted in (
-            "Pregunta perdida",
-            "Recupera contexto",
-            '"voz99"',
-            '"voz111"',
-            '"voz103"',
-        ):
-            self.assertIn(wanted, prompt)
-        for unrelated in (
-            "Resumen original",
-            "Corte ajeno",
-            "Apertura",
-            '"voz2"',
-            '"voz125"',
-            '"voz219"',
-        ):
-            self.assertNotIn(unrelated, prompt)
-        self.assertFalse(shape["additionalProperties"])
-        self.assertIn("shorten", shape["properties"]["action"]["enum"])
-        repaired = self.merge(scope, response("shorten", 103, 109))
-        self.assertEqual(
-            repaired["items"],
-            [
-                original["items"][0],
-                dict(cut(103, 109), reason="Recuperar la pregunta"),
-                original["items"][2],
-            ],
-        )
-        self.assertEqual(repaired["summary"], "Recuperar la pregunta")
-        repaired["items"][0]["title"] = "Cambio posterior"
-        self.assertEqual(self.draft, original)
-
-    def test_restore_opening_or_closing_without_touching_other_cuts(self):
-        for time, slot in ((1.5, 0), (124, 2)):
-            with self.subTest(time=time):
-                _, _, scope = self.request(dict(self.issue, start=time, end=time))
-                items = self.draft["items"].copy()
-                original = items.pop(slot)
-                result = self.merge(
-                    scope, response("restore", original["first"], original["last"])
-                )
-                self.assertEqual(result["items"], items)
-
-    def test_manual_loop_must_identify_one_complete_draft_cut(self):
-        for a, b in (
-            (None, None),
-            (3, 5),
-            (100, 109),
-            (0, 200),
-            (-1, 0),
-            (112, 111),
-            (False, 2),
-            (1, float("inf")),
-        ):
-            with self.subTest(start=a, end=b), self.assertRaises(ValueError):
-                self.request(dict(self.issue, start=a, end=b))
-        _, _, scope = self.request(dict(self.issue, start=95, end=115))
-        self.assertEqual(
-            len(self.merge(scope, response("restore", 100, 110))["items"]), 2
-        )
-
-    def test_untrusted_response_cannot_expand_duplicate_or_replace_the_plan(self):
-        _, _, scope = self.request()
-        for repair in (
-            response("shorten", 99, 102),
-            response("shorten", 110, 111),
-            response("shorten", 102, 101),
-            response("shorten", 100, 110),
-            response("shorten", True, 105),
-            response("shorten", 100.0, 104),
-            response("restore", 102, 104),
-            response("unchanged", 100, 110),
-            response("replace", 100, 110),
-            dict(response("restore", 100, 110), items=[]),
-            dict(response("shorten", 101, 105), reason=" "),
-            {},
-            None,
-        ):
-            with self.subTest(repair=repair), self.assertRaises(ValueError):
-                self.merge(scope, repair)
-
-    def test_rejects_stale_source_or_draft(self):
-        _, _, scope = self.request()
-        self.source[100]["text"] = "Corregida"
-        with self.assertRaises(ValueError):
-            self.merge(scope, response("restore", 100, 110))
-        _, _, scope = self.request()
-        self.draft["items"].reverse()
-        with self.assertRaises(ValueError):
-            self.merge(scope, response("restore", 100, 110))
-
-    def test_simultaneous_speech_cannot_be_shortened_to_same_actual_span(self):
-        self.source[98]["t_fin"] = 112.7
-        _, _, scope = self.request(dict(self.issue, start=98, end=112.7))
-        with self.assertRaisesRegex(ValueError, "recupera"):
-            self.merge(scope, response("shorten", 100, 101))
-
-    def test_silence_uses_gap_not_word_interval(self):
-        self.draft["items"] = [cut(2, 3)]
-        issue = dict(self.issue, start=1.66, end=1.88, editorial_pass="Silencios")
-        _, shape, scope = self.request(issue)
-        self.assertNotIn("shorten", shape["properties"]["action"]["enum"])
-        self.assertEqual(self.merge(scope, response("restore", 2, 3))["items"], [])
-        with self.assertRaises(ValueError):
-            self.merge(scope, response("shorten", 2, 2))
-
-    def test_old_silence_requires_exact_gap_when_pass_is_unknown(self):
-        self.draft["items"] = [cut(2, 3)]
-        issue = dict(self.issue, start=1.66, end=1.88)
-        _, shape, _ = self.request(issue)
-        self.assertNotIn("shorten", shape["properties"]["action"]["enum"])
-        with self.assertRaises(ValueError):
-            self.request(dict(issue, end=1.90))
-        with self.assertRaises(ValueError):
-            self.request(dict(issue, editorial_pass="General"))
-
-    def test_long_cut_can_only_be_shortened_at_visible_edges(self):
-        self.draft["items"] = [cut(1, 220)]
-        prompt, _, scope = self.request(dict(self.issue, start=0, end=219.5))
-        self.assertNotIn('"voz111"', prompt)
-        with self.assertRaises(ValueError):
-            self.merge(scope, response("shorten", 111, 217))
-        self.assertEqual(
-            self.merge(scope, response("shorten", 2, 219))["items"][0]["first"], 2
-        )
+    def test_separate_passages_never_share_a_join(self):
+        kept = [rows((0, 3), (7, 9))[0], rows((40, 44), (50, 60))[0]]
+        self.assertIn("[[0,0,0],[1,3,7],[2,9,9],[3,40,40],[4,44,50],[5,60,60]]", continuity.audit_prompt(kept))
+        issue, = continuity.parse_issues({"issues": [{"join": 4, "note": "Falta la pregunta"}]}, kept, 100)
+        self.assertEqual((issue["start"], issue["end"]), (44, 50))

@@ -7,8 +7,8 @@ from tkinter import messagebox
 
 import customtkinter as ctk
 
-import codex_conflicts as conflicts
 import codex_podcast as podcast
+import codex_revision as revision
 import editorial_trims as trims
 from codex_lane import DraftLane
 from editorial_io import format_time
@@ -28,6 +28,8 @@ LABELS = {
     "stale": "Otra edición",
 }
 ARCHIVED = podcast.ARCHIVED
+ALL, ONE, RANGE, WHOLE = "Todos los problemas", "Este problema", "Rango de Fuente", "Todo el montaje"
+TARGETS = {ALL: "issues", ONE: "issue", RANGE: "range", WHOLE: "all"}
 
 
 def clock(t):
@@ -93,11 +95,11 @@ class DraftReview:
     def hide(self, *, resume=True):
         if self.frame:
             if self.editing:
-                self.instructions[self.editing] = self.feedback.get(), bool(self.manual and self.manual.get())
+                self.instructions[self.editing] = self.feedback.get("1.0", "end-1c"), self.target.get()
                 self.editing = None
             destroy_view(self.frame)
             self.frame = None
-            self.body = self.hint = self.versions = self.manual = self.feedback = None
+            self.body = self.hint = self.versions = self.target = self.feedback = None
             self.accept_btn = self.repair_btn = self.recheck_btn = None
             self.studio.composer.grid(row=3, column=0, sticky="nsew")
             if resume and not self.pending:
@@ -131,11 +133,10 @@ class DraftReview:
             except (ValueError, KeyError, TypeError, IndexError, OSError) as error:
                 self.problem_opening = str(error)
                 self.compatible = False
-        self.issues = (self.report.problems if self.report and self.report.problems
-                       else draft.get("issues", []))
+        self.issues = podcast.open_issues(self.report, draft)
         self.selected = index if 0 <= index < len(self.issues) else 0
         if self.report:
-            self.lane.set_preview(self.report.ranges.values(), self.issues, self.selected)
+            self.lane.set_preview(self.report.intervals, self.issues, self.selected)
         self.w.editor.refrescar_layout()
         self.w._refresh_plan_buttons()
         return self.compatible and self.report is not None
@@ -158,7 +159,9 @@ class DraftReview:
         label = LABELS[draft["status"]]
         warn = draft["status"] != "approved"
         self.w.pipeline_title.configure(text=f"Codex · Borrador · {label}", text_color=WARNING if warn else SUCCESS)
-        self.studio.status(f"Borrador de Podcast guardado · {label}. Aún sin aplicar.", warn)
+        answered = draft.get("reply") and not draft.get("changes")
+        self.studio.status("Codex ha respondido. Los recortes siguen igual." if answered
+                           else f"Borrador de Podcast guardado · {label}. Aún sin aplicar.", warn)
         self.show(version=draft["id"])
         if self.w.montage.mode == "source" and self.lane.lanes():
             self.w.editor.timeline_view.yview_moveto(0)
@@ -182,12 +185,18 @@ class DraftReview:
             compatible = self._preview(draft, index, compatible=self.studio.basis() == draft["basis"])
             labels = {
                 f"V{len(recent) - i}  ·  {d['created'][8:10]}/{d['created'][5:7]} "
-                f"{d['created'][11:16]}  ·  {LABELS[d['status']]}": d["id"]
+                f"{d['created'][11:16]}  ·  {self._label(d)}": d["id"]
                 for i, d in enumerate(recent)
             }
             self._render(labels, compatible)
         except (KeyError, TypeError, ValueError, OSError) as error:
             self.notify(f"No se pudo abrir el borrador · {error}")
+
+    def _label(self, summary):
+        # El diagnóstico de la versión abierta es actual. El archivo guarda el de su día.
+        if summary["id"] == self.current["id"] and self.report and summary["status"] == "invalid":
+            return LABELS["pending" if self.report.document else "invalid"]
+        return LABELS[summary["status"]]
 
     def _render(self, labels, compatible):
         s, draft = self.studio, self.current
@@ -211,41 +220,32 @@ class DraftReview:
         self.versions.set(next(k for k, v in labels.items() if v == draft["id"]))
         self.versions.pack(side="left", padx=12)
         button(head, "Volver al chat", self.hide, 105).pack(side="right")
-        status = draft["status"]
-        doc = draft.get("document")
-        self.accept_btn = self.repair_btn = self.recheck_btn = None
-        self.manual = self.candidate = None
+        status, report = draft["status"], self.report
+        doc = report.document if report else draft.get("document")
+        self.accept_btn = self.repair_btn = self.recheck_btn = self.target = None
         self.parent_version = next((label.split()[0] for label, key in labels.items()
                                     if key == draft.get("parent")), None)
         issues = self.issues
         issue = issues[self.selected] if issues else None
-        technical = bool(self.report and self.report.problems)
-        applicable = compatible and podcast.can_apply(draft)
-        incomplete = compatible and not technical and status in {"failed", "checking", "pending", "invalid"}
-        summary = "Solo lectura"
-        if technical:
-            count = len(self.items)
-            preserved = count - len(self.report.affected)
-            parts = ["1 recorte guardado" if count == 1 else f"{count} recortes guardados"]
-            if self.report.affected:
-                parts.append(f"{preserved} sin conflicto local")
-            parts.append("Continuidad pendiente")
-            summary = "    ·    ".join(parts)
-        elif incomplete:
-            summary = "Validación técnica correcta    ·    Continuidad pendiente"
-            if doc:
-                summary += "    ·    " + clock(podcast.duration(doc))
-        elif applicable:
-            summary = "Pendiente de aplicar"
-        if doc and not incomplete:
-            count = len(draft["intervals"])
-            cuts = "1 recorte" if count == 1 else f"{count} recortes"
-            summary += f"    ·    {cuts}    ·    Duración prevista {clock(podcast.duration(doc))}"
-        ctk.CTkLabel(panel, text=summary, text_color=MUTED, anchor="w").grid(row=1, column=0, sticky="ew")
+        applicable = compatible and podcast.can_apply(draft, report)
+        reviewed = status in {"approved", "warning"}
+        incomplete = applicable and not reviewed
+        parts = []
+        if doc:
+            count = len(report.intervals if report else draft["intervals"])
+            parts = ["1 recorte" if count == 1 else f"{count} recortes", "Duración prevista " + clock(podcast.duration(doc))]
+        elif compatible:
+            parts = [f"{len(self.items)} recortes guardados"]
+        if report and report.affected:
+            count = len(report.affected)
+            parts.append("1 apartado" if count == 1 else f"{count} apartados")
+        parts.append("Solo lectura" if not compatible else "Continuidad pendiente" if incomplete or not doc
+                     else "Pendiente de aplicar")
+        ctk.CTkLabel(panel, text="  ·  ".join(parts), text_color=MUTED, anchor="w").grid(row=1, column=0, sticky="ew")
         if issue:
             nav = row(2)
             pos = span(issue["start"], issue["end"])
-            kind = "Conflicto" if technical else "Aviso"
+            kind = "Conflicto" if "code" in issue else "Aviso"
             ctk.CTkLabel(nav, text=f"{kind} {self.selected + 1} de {len(issues)}    ·    {pos}",
                          font=ctk.CTkFont(size=13, weight="bold"), text_color=WARNING).pack(side="left")
             if issue["start"] is not None and compatible:
@@ -271,62 +271,52 @@ class DraftReview:
         elif not compatible:
             hint = ("La fuente o la edición ha cambiado. Abre la secuencia original con sus recortes, voces y "
                     "marcas de entonces, o elige otra versión compatible.")
-        elif incomplete:
-            label = ("Reintentar solo la revisión con Codex" if status in {"checking", "failed"} and doc
-                     else "Revisar la continuidad con Codex")
-            self.recheck_btn = button(panel, label, self.recheck, 225, primary=True)
-            self.recheck_btn.grid(row=5, column=0, sticky="ew", pady=4)
-            hint = ("Codex comprobará el empalme corregido sin generar otros recortes." if draft.get("focus")
-                    else "Codex revisará el texto del montaje conservado sin generar otra propuesta. Nada se aplicará.")
-        elif technical:
-            hint = "Revisa el motivo o vuelve a una versión anterior. Se conserva el montaje activo."
-            if issue["numbers"] or issue["code"] in conflicts.GLOBAL and self.report.ranges:
-                self._instruction(row(4), issue, technical=True)
-                hint = ("Elige un recorte para recuperar tiempo. Codex solo podrá cambiar ese recorte."
-                        if self.candidate else "Codex recibirá solo las decisiones señaladas y su contexto. "
-                        "La corrección se guardará en otra versión.")
-        elif issue and applicable:
-            self._instruction(row(4), issue, technical=False)
-            hint = ("Marca un solo recorte en la regla de Fuente para indicar dónde corregir."
-                    if issue["start"] is None else "Codex creará otra versión. Los demás recortes se conservarán.")
+        elif report:
+            self._instruction(row(5))
+            if incomplete:
+                label = ("Reintentar solo la revisión con Codex" if status in {"checking", "failed"}
+                         else "Revisar la continuidad con Codex")
+                self.recheck_btn = button(panel, label, self.recheck, 225, primary=not issues)
+                self.recheck_btn.grid(row=6, column=0, sticky="ew", pady=4)
+                hint = ("La revisión lee el montaje que queda y señala empalmes, sin proponer otros recortes. "
+                        "Arriba puedes preguntar o pedir cambios antes.")
+            elif not doc:
+                hint = "Falta una decisión para calcular el montaje. Escribe, por ejemplo, «Arregla lo que está mal»."
+            elif issue:
+                hint = ("Escribe, por ejemplo, «Arregla lo que está mal» o pregunta por un recorte. "
+                        "Cada respuesta se guarda como otra versión.")
         self.hint = ctk.CTkLabel(panel, text=hint, text_color=MUTED, wraplength=515, justify="left",
                                  anchor="w", height=36, font=ctk.CTkFont(size=12))
-        self.hint.grid(row=6, column=0, sticky="ew")
-        actions = row(7)
+        self.hint.grid(row=7, column=0, sticky="ew")
+        actions = row(8)
         if status not in ARCHIVED:
             button(actions, "Descartar versión", self.dismiss, 130).pack(side="left")
         if self.parent_version:
             button(actions, f"Ver {self.parent_version}", lambda: self.show(version=draft["parent"]),
                    85).pack(side="left", padx=8)
         if applicable:
-            clean = status == "approved"
-            label = "Aplicar al timeline" if clean else "Aplicar con avisos…" if issue else "Aplicar sin revisión…"
+            clean = status == "approved" and not issue
+            label = "Aplicar al timeline" if clean else "Aplicar con avisos…" if reviewed else "Aplicar sin revisión…"
             self.accept_btn = button(actions, label, self.accept, 173, primary=clean)
             self.accept_btn.pack(side="right")
 
-    def _instruction(self, row, issue, *, technical):
-        self.editing = self.current["id"], self.selected
-        text, checked = self.instructions.get(self.editing, ("", not technical and issue["start"] is None))
-        if technical and issue["code"] in conflicts.GLOBAL:
-            choices = [f"#{n} · {self._title(n)[:30]}" for n in self.report.ranges]
-            self.candidate = ctk.CTkOptionMenu(row, values=choices, width=185, dynamic_resizing=False,
-                                               fg_color=CARD, button_color="#35473c")
-            self.candidate.set("Elegir recorte…")
-            self.candidate.pack(side="right", padx=(10, 0))
-        elif not technical or self.report.affected.difference(issue["numbers"]):
-            label = "Todos los conflictos locales" if technical else "Usar rango de Fuente"
-            self.manual = ctk.CTkCheckBox(row, text=label, checkbox_width=18, checkbox_height=18,
-                                          fg_color=ACCENT, hover_color="#2d9168")
-            self.manual.pack(side="right", padx=(12, 0))
-            if checked:
-                self.manual.select()
-        self.feedback = ctk.CTkEntry(row, placeholder_text="Indicación para Codex (opcional)")
-        if text:
-            self.feedback.insert(0, text)
-        self.feedback.pack(side="left", fill="x", expand=True)
-        label = "Corregir solo los conflictos con Codex" if technical else "Corregir solo este aviso con Codex"
-        self.repair_btn = button(self.frame, label, self.fix, 225, primary=True)
-        self.repair_btn.grid(row=5, column=0, sticky="ew", pady=4)
+    def _instruction(self, row):
+        """Una sola conversación para arreglar, preguntar o pedir cambios en cualquier versión."""
+        self.editing = self.current["id"]
+        options = ([ALL] if self.issues else []) + ([ONE] if len(self.issues) > 1 else []) + [RANGE, WHOLE]
+        text, target = self.instructions.get(self.editing, ("", options[0] if self.issues else WHOLE))
+        self.feedback = ctk.CTkTextbox(self.frame, height=50, wrap="word", border_width=1, border_color="#3c5347",
+                                       font=ctk.CTkFont(size=13))
+        self.feedback.grid(row=4, column=0, sticky="ew", pady=(4, 0))
+        self.feedback.insert("1.0", text)
+        self.feedback.bind("<Command-Return>", lambda _: self.fix() or "break")
+        ctk.CTkLabel(row, text="Codex puede cambiar", text_color=MUTED, font=ctk.CTkFont(size=12)).pack(side="left")
+        self.target = ctk.CTkOptionMenu(row, values=options, width=178, dynamic_resizing=False,
+                                        fg_color=CARD, button_color="#35473c")
+        self.target.set(target if target in options else options[0])
+        self.target.pack(side="left", padx=8)
+        self.repair_btn = button(row, "Enviar a Codex  ⌘↵", self.fix, 155, primary=bool(self.issues))
+        self.repair_btn.pack(side="right")
 
     def _title(self, n):
         item = self.items[n - 1]
@@ -339,18 +329,21 @@ class DraftReview:
         body.tag_config("muted", foreground=MUTED)
         if self.problem_opening:
             body.insert("end", self.problem_opening + "\n\n", "warning")
+        self._describe_turn(draft)
         affected = self.report.affected if self.report else set()
         if issue:
             body.insert("end", (issue["note"] or "Revisar la continuidad del empalme.") + "\n", "warning")
             for n in issue.get("numbers", []):
                 self._describe_cut(n, detail=True)
+            if issue.get("numbers"):
+                rest = " Los demás sí." if self.report and self.report.document else ""
+                body.insert("end", f"Este recorte no se aplica mientras no se resuelva.{rest}\n", "muted")
             if issue.get("left") or issue.get("right"):
                 body.insert("end", "\nContexto en Fuente\n", "muted")
                 body.insert("end", f"{issue['left']}  […]  {issue['right']}\n")
             body.insert("end", "\n")
         if len(self.issues) > 1:
-            body.insert("end", "Todos los conflictos\n" if self.report and self.report.problems
-                        else "Todos los avisos\n", "heading")
+            body.insert("end", "Todos los problemas\n", "heading")
             for i, other in enumerate(self.issues):
                 tag = f"issue-{i}"
                 body.tag_config(tag, foreground=WARNING if i == self.selected else TEXT, underline=True)
@@ -359,22 +352,17 @@ class DraftReview:
                 body.tag_bind(tag, "<Button-1>", lambda _, index=i: self.show(index))
                 body.insert("end", other["note"] + "\n\n", "muted")
         note = draft.get("note")
-        if note and not (self.report and self.report.problems) and (not issue or issue["note"] != note):
-            body.insert("end", note + "\n\n", "muted" if draft.get("document") else "warning")
-        if draft.get("changes"):
-            body.insert("end", f"Cambios respecto a {self.parent_version or 'la versión anterior'}\n", "heading")
-            names = {"restore": "Retirado", "shorten": "Acortado", "merge": "Combinados"}
-            for change in draft["changes"]:
-                before = "  ·  ".join(f"#{n} {span(*r) if r else 'sin tiempo'}"
-                                      for n, r in zip(change["numbers"], change["previous"], strict=True))
-                after = "  →  " + span(*change["range"]) if "range" in change else ""
-                body.insert("end", f"{names[change['action']]}   {before}{after}\n")
-                body.insert("end", change["reason"] + "\n\n", "muted")
+        if note and draft["status"] != "invalid" and (not issue or issue["note"] != note):
+            body.insert("end", note + "\n\n", "muted")
+        if self.report and self.report.notices:
+            body.insert("end", "Ajustes automáticos sin consultar a Codex\n", "heading")
+            for p in self.report.notices:
+                ids = " y ".join(f"#{n}" for n in p["numbers"])
+                body.insert("end", f"{ids}   {span(p['start'], p['end'])}   {p['note']}\n", "muted")
+            body.insert("end", "\n")
         result = podcast.saved_result(draft)
-        if isinstance(result, dict):
-            corrected = draft.get("focus") or draft.get("changes")
-            body.insert("end", "Corrección de Codex\n" if corrected else "Propuesta guardada\n", "heading")
-            body.insert("end", str(result.get("summary", "")) + "\n")
+        body.insert("end", "Propuesta original\n", "heading")
+        body.insert("end", result["summary"] + "\n")
         if not self.report and draft.get("document"):
             intervals = {tuple(pair) for pair in draft.get("intervals", [])}
             body.insert("end", "\nTiempos de la versión guardada\n", "heading")
@@ -388,6 +376,37 @@ class DraftReview:
             for n in range(1, len(self.items) + 1):
                 self._describe_cut(n, affected=n in affected)
         body.configure(state="disabled")
+
+    def _describe_turn(self, draft):
+        """Lo último que se habló va primero. Lo que decidió Codex y lo que frenó la app, por separado."""
+        body = self.body
+        if draft.get("reply") or draft.get("instruction"):
+            body.insert("end", "Tú\n", "heading")
+            body.insert("end", draft.get("instruction", "") + "\n")
+            body.insert("end", "Codex\n", "heading")
+            body.insert("end", (draft.get("reply") or "No añadió ninguna explicación.") + "\n\n")
+        if draft.get("changes"):
+            body.insert("end", f"Cambios respecto a {self.parent_version or 'la versión anterior'}\n", "heading")
+            for change in draft["changes"]:
+                # Las versiones anteriores guardaban un solo intervalo resultante.
+                ranges = change.get("ranges", [change["range"]] if "range" in change else [])
+                before = "  ·  ".join(f"#{n} {span(*r) if r else 'sin ubicar'}"
+                                      for n, r in zip(change["numbers"], change["previous"], strict=True))
+                after = "  ·  ".join(span(*r) if r else "sin ubicar" for r in ranges)
+                body.insert("end", f"{before}  →  {after}\n" if before and after
+                            else f"Se recupera {before}\n" if before else f"Se añade {after}\n")
+                body.insert("end", change["reason"] + "\n\n", "muted")
+        if draft.get("rejected"):
+            body.insert("end", "Transcriptor no aplicó una parte\n", "warning")
+            for text in draft["rejected"]:
+                body.insert("end", f"{text}\n", "warning")
+            body.insert("end", f"Elige «{WHOLE}» para que Codex pueda cambiar cualquier recorte.\n\n"
+                        if any("alcance" in text for text in draft["rejected"]) else "\n", "muted")
+        previous = podcast.thread(self.studio.archive(), draft)["exchanges"][:-1] if draft.get("reply") else []
+        if previous:
+            body.insert("end", "Conversación anterior\n", "heading")
+            for turn in previous:
+                body.insert("end", f"Tú · {turn['editor']}\nCodex · {turn['codex']}\n\n", "muted")
 
     def _describe_cut(self, n, *, detail=False, affected=False):
         item = self.items[n - 1]
@@ -439,24 +458,16 @@ class DraftReview:
     def fix(self):
         try:
             draft = self._verified()
-            if self.report.problems:
-                candidate = None
-                if self.candidate:
-                    value = self.candidate.get()
-                    if not value.startswith("#"):
-                        raise ValueError("Elige primero qué recorte quieres cambiar.")
-                    candidate = int(value.split()[0][1:])
-                self.studio.send(repair={"parent": draft, "issue_index": self.selected, "candidate": candidate,
-                                         "all_conflicts": bool(self.manual and self.manual.get()),
-                                         "feedback": self.feedback.get().strip()})
-                return
-            focus = draft["issues"][self.selected].copy()
-            if self.manual.get():
+            text, target = self.feedback.get("1.0", "end-1c").strip(), TARGETS[self.target.get()]
+            if not text and not self.issues:
+                raise ValueError("Escribe qué quieres preguntar o cambiar.")
+            area = None
+            if target == "range":
                 if self.w.montage.mode != "source" or not self.w.editor.loop:
-                    raise ValueError("Arrastra un rango en la regla de Fuente que incluya un solo recorte.")
-                focus["start"], focus["end"] = self.w.editor.loop
-            self.studio.send(repair={"parent": draft, "issue_index": self.selected,
-                                     "focus": focus, "feedback": self.feedback.get().strip()})
+                    raise ValueError("Arrastra un rango en la regla de Fuente con el botón derecho.")
+                area = tuple(self.w.editor.loop)
+            self.studio.send(repair={"parent": draft, "feedback": text or revision.DEFAULT_REQUEST,
+                                     "target": target, "issue_index": self.selected, "area": area})
         except (ValueError, OSError) as error:
             self.notify(str(error))
 
@@ -475,10 +486,10 @@ class DraftReview:
 
     def accept(self):
         s = self.studio
-        if not self.pending or not podcast.can_apply(self.current):
+        if not self.pending or not podcast.can_apply(self.current, self.report):
             self.notify("Esta versión todavía no se puede aplicar.")
             return
-        if self.current["status"] != "approved" and not messagebox.askyesno(
+        if (self.current["status"] != "approved" or self.issues) and not messagebox.askyesno(
             "Aplicar propuesta de Podcast",
             "Hay avisos pendientes o la revisión no terminó. ¿Aplicar esta versión al timeline de todos modos?",
             parent=s.win, default="no",
@@ -486,8 +497,8 @@ class DraftReview:
             return
         try:
             draft = self._verified()
-            podcast.inspect_draft(s.current_master(), self.w.layers.all(), self.w.trims, draft)
-            doc = trims.validate_document(copy.deepcopy(draft["document"]), fingerprint=self.w.trims["media"],
+            report = podcast.inspect_draft(s.current_master(), self.w.layers.all(), self.w.trims, draft)
+            doc = trims.validate_document(copy.deepcopy(report.document), fingerprint=self.w.trims["media"],
                                            duration=self.w.trims["duration"])
             s._commit_cuts(doc, "Codex · " + draft["turn"]["options"]["editorial_pass"])
         except (KeyError, TypeError, ValueError, OSError, RuntimeError) as error:
@@ -496,7 +507,7 @@ class DraftReview:
         self.hide()
         self.clear()
         self.w.layers._after_write()
-        s.record_podcast(draft)
+        s.record_podcast(draft, doc)
         try:
             s.archive().update(draft, status="accepted")
         except (ValueError, OSError) as error:

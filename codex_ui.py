@@ -688,15 +688,7 @@ class Studio:
                 raise ValueError("Primero arrastra una región en el carril Zonas IA.")
             feedback = self.feedback.get("1.0", "end-1c").strip()
             if repair:
-                feedback = "Revisar de nuevo la continuidad de la propuesta"
-                if not repair.get("recheck"):
-                    if "all_conflicts" in repair:
-                        feedback = ("Corregir todos los conflictos locales" if repair["all_conflicts"]
-                                    else f"Corregir conflicto {repair['issue_index'] + 1}")
-                    else:
-                        feedback = f"Corregir aviso {repair['issue_index'] + 1}"
-                    if repair["feedback"]:
-                        feedback += " · " + repair["feedback"]
+                feedback = repair.get("feedback") or "Revisar de nuevo la continuidad de la propuesta"
             memory = self.memory.get()
             n = CONTEXT[memory]
             history = self.turns if n is None else self.turns[-n:] if n else []
@@ -877,7 +869,7 @@ class Studio:
         except (OSError, ValueError):
             self.status("Timeline actualizado. No se pudo guardar el historial del chat.", True)
 
-    def record_podcast(self, draft):
+    def record_podcast(self, draft, doc):
         # Only append to the original chat when it is still the selected revision.
         saved = tuple(draft["chat_stamp"]) if draft["chat_stamp"] else None
         same = self.path and self.path.name == draft["chat"] and self.chat_stamp == saved
@@ -886,11 +878,14 @@ class Studio:
             "path": self.path if same else new_chat_path(self.root), "stamp": saved if same else None,
         }
         try:
-            report = "Duración final · " + format_time(podcast.duration(draft["document"])).removeprefix("00:")
+            report = "Duración final · " + format_time(podcast.duration(doc)).removeprefix("00:")
             target = self.entries["target_seconds"]
             target.delete(0, "end")
-            target.insert(0, format_time(draft["document"]["target_seconds"]).removeprefix("00:").removesuffix(".000"))
-            self._record(self.pending, draft["result"]["summary"], report)
+            target.insert(0, format_time(doc["target_seconds"]).removeprefix("00:").removesuffix(".000"))
+            summary = podcast.saved_result(draft)["summary"]
+            if draft.get("reply"):
+                summary += "\nÚltima revisión · " + draft["reply"]
+            self._record(self.pending, summary, report)
         finally:
             self.pending = None
 
