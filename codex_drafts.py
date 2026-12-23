@@ -20,7 +20,7 @@ from editorial_io import atomic_write_text, json_bytes
 
 _ID = re.compile(r"[0-9]{20}-[0-9a-f]{32}")
 _CLOSED = {"accepted", "dismissed", "stale"}
-_STATES = _CLOSED | {"checking", "warning", "approved", "invalid", "failed"}
+_STATES = _CLOSED | {"checking", "pending", "warning", "approved", "invalid", "failed"}
 _RESERVED = {"id", "created", "_revision", "_digest"}
 _WRITE_LOCK = Lock()
 _HEADER_LIMIT = 1024
@@ -152,11 +152,13 @@ class DraftStore:
         atomic_write_text(self._path(data["id"]), _encode(data))
         return data
 
-    def create(self, data: dict) -> dict:
+    def create(self, data: dict, *, expected_parent=None) -> dict:
         if _RESERVED.intersection(data):
             raise ValueError("La propuesta contiene campos reservados.")
         self._check_directory(create=True)
         with _writer(self.directory):
+            if expected_parent is not None and self._read(data["parent"]) != expected_parent:
+                raise ValueError("El borrador cambió durante la consulta. Vuelve a abrirlo.")
             ids = self._ids()
             sequence = max(time.time_ns(), int(ids[0][:20]) + 1 if ids else 0)
             draft_id = f"{sequence:020d}-{uuid.uuid4().hex}"

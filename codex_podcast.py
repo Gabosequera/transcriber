@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+import codex_conflicts as conflicts
 import codex_continuity as continuity
 import codex_editor as edit
 import codex_local
@@ -12,6 +13,55 @@ import premiere_json as cep
 from codex_drafts import DraftStore
 from codex_local import Update
 from editorial_io import digest_json
+
+ARCHIVED = {"accepted", "dismissed", "stale"}
+
+
+def author_zones(timeline):
+    return next((layer["items"] for layer in timeline if layer["layer_id"] == "autor"), [])
+
+
+def diagnose(master, cuts, options, source, zones, result):
+    if not isinstance(result, dict):
+        result = {}
+    report = edit.podcast_plan(master, cuts, options, source, zones, result.get("items"))
+    if not isinstance(result.get("summary"), str):
+        report.flag("summary", "La propuesta no incluye un resumen válido.")
+        report.document = None
+    return report
+
+
+def inspect_draft(master, timeline, cuts, draft):
+    """Vista derivada. No anotar el JSON verificado ni cambiar su revisión al abrir."""
+    report = diagnose(master, cuts, draft["turn"]["options"], cep.words(master),
+                      author_zones(timeline), draft.get("result"))
+    if draft.get("document"):
+        verify_document(draft, report)
+    return report
+
+
+def verify_document(draft, report):
+    # Solo varían las horas de creación generadas por add_cut y el documento vacío.
+    def content(doc):
+        return {
+            **doc, "updated_at": None,
+            "cuts": [{**c, "created_at": None} for c in doc["cuts"]],
+        }
+
+    if not report.document or content(report.document) != content(draft["document"]):
+        raise ValueError("El montaje guardado no coincide con sus decisiones. Abre una versión compatible.")
+
+
+def document_fields(document, cuts):
+    original = {cut["cut_id"] for cut in cuts["cuts"]}
+    intervals = [[c["t_ini"], c["t_fin"]] for c in document["cuts"] if c["cut_id"] not in original]
+    return {"document": document, "intervals": intervals}
+
+
+def checkpoint(report, cuts, status):
+    if report.problems:
+        return {"status": "invalid", "problems": report.problems, "note": report.problems[0]["note"]}
+    return {"status": status, "issues": [], **document_fields(report.document, cuts)}
 
 
 def basis(source_digest, timeline, cuts, voices, stamps):
@@ -44,6 +94,8 @@ class Request:
     focus: dict | None = None
     feedback: str = ""
     recheck: bool = False
+    all_conflicts: bool = False
+    candidate: int | None = None
 
     def run(self, store, timeline, cuts, history, folder, cancel, progress, guide=None):
         turn = self.metadata["turn"]
@@ -62,7 +114,7 @@ class Request:
             raise ValueError(f"No se puede guardar el borrador. Comprueba la carpeta del proyecto · {error}") from error
         region = options.get("region")
         if self.parent is None:
-            prompt, source, zones, prior = edit.prepare(
+            prompt, source, zones, _ = edit.prepare(
                 store, timeline, cuts, "Podcast", options, history, turn["feedback"], guide=guide,
             )
             count = sum(edit.contains(region, word) for word in source) if region else len(source)
@@ -73,20 +125,51 @@ class Request:
         else:
             parent = self.archive.load(self.parent["id"])
             if (parent != self.parent or parent["basis"] != self.metadata["basis"]
-                    or parent["turn"]["options"] != options or not can_apply(parent)):
+                    or parent["turn"]["options"] != options or parent["status"] in ARCHIVED):
                 raise ValueError("Ha cambiado la propuesta o la fuente. Reabre el borrador.")
             source = cep.words(store.master)
+            zones = author_zones(timeline)
+
+            def validate(result):
+                return diagnose(store.master, cuts, options, source, zones, result)
+
+            before = validate(parent.get("result"))
             if self.recheck:
-                if parent["status"] not in ("failed", "checking"):
-                    raise ValueError("La revisión ya terminó.")
-                fields = ("document", "intervals", "issues", "result", "focus", "issue_index")
+                if (parent["status"] not in {"failed", "checking", "invalid", "pending"}
+                        or not before.document):
+                    raise ValueError("Revisa la validación técnica antes de pedir continuidad.")
+                fields = {"result": parent["result"], "issues": []}
+                if parent.get("document"):
+                    verify_document(parent, before)
+                    for key in ("document", "intervals", "issues", "focus", "issue_index"):
+                        if key in parent:
+                            fields[key] = parent[key]
+                else:
+                    fields.update(document_fields(before.document, cuts))
                 draft = self.archive.create({
-                    **self.metadata, "parent": parent["id"], "recheck": True,
-                    **{key: parent[key] for key in fields if key in parent},
-                })
+                    **self.metadata, "parent": parent["id"], "recheck": True, **fields,
+                }, expected_parent=parent)
                 return self._audit(draft, source, ask, progress, guide, cancel)
-            zones = next((layer["items"] for layer in timeline if layer["layer_id"] == "autor"), [])
-            prior = {}
+            if (not parent.get("document") and parent["status"] in {"invalid", "checking"}
+                    and isinstance(parent.get("result"), dict) and isinstance(parent["result"].get("items"), list)):
+                prompt, shape, scope = conflicts.request(
+                    source, parent["result"]["items"], before, options, self.feedback, self.issue_index,
+                    all_conflicts=self.all_conflicts, candidate=self.candidate,
+                )
+                progress(Update("correction", f"Corrigiendo solo los recortes señalados · {len(scope.numbers)}"))
+                response = ask(prompt, shape)
+                if cancel.is_set():
+                    raise InterruptedError("Corrección cancelada. Se conserva la versión original.")
+                progress(Update("validation", "Verificando los cambios y los recortes conservados"))
+                result, report, changes = conflicts.merge(parent["result"]["items"], scope, response, before, validate)
+                fields = checkpoint(report, cuts, status="pending")
+                return self.archive.create({
+                    **self.metadata, **fields, "parent": parent["id"], "result": result,
+                    "changes": changes, "instruction": self.feedback,
+                }, expected_parent=parent)
+            if not can_apply(parent) or parent["status"] != "warning":
+                raise ValueError("Selecciona un aviso de continuidad del borrador.")
+            verify_document(parent, before)
             if not 0 <= self.issue_index < len(parent["issues"]):
                 raise ValueError("Selecciona un aviso del borrador.")
             original_issue = parent["issues"][self.issue_index]
@@ -108,7 +191,7 @@ class Request:
             draft = self.archive.create({
                 **self.metadata, "parent": parent["id"], "status": "checking",
                 "repair": response, "focus": issue, "issue_index": self.issue_index, "instruction": self.feedback,
-            })
+            }, expected_parent=parent)
             try:
                 result = continuity.merge_repair(source, parent["result"], scope, response)
             except (ValueError, KeyError, TypeError, IndexError) as error:
@@ -117,15 +200,15 @@ class Request:
 
         progress(Update("validation", "Borrador guardado · Comprobando los límites de los recortes"))
         try:
-            if not isinstance(result, dict) or not isinstance(result.get("summary"), str):
-                raise TypeError("La propuesta no incluye un resumen válido.")
-            doc = edit.plan(store, cuts, "Podcast", options, source, zones, prior, result)
-            original = {cut["cut_id"] for cut in cuts["cuts"]}
-            intervals = [[c["t_ini"], c["t_fin"]] for c in doc["cuts"] if c["cut_id"] not in original]
+            report = diagnose(store.master, cuts, options, source, zones, result)
+            fields = checkpoint(report, cuts, status="checking")
         except (ValueError, TypeError, KeyError, IndexError, AttributeError) as error:
             return self.archive.update(draft, status="invalid", note=str(error))
-        draft = self.archive.update(draft, document=doc, intervals=intervals,
-                                    issues=parent["issues"] if self.parent else [])
+        if fields["status"] == "invalid":
+            return self.archive.update(draft, **fields)
+        if self.parent:
+            fields["issues"] = parent["issues"]
+        draft = self.archive.update(draft, **fields)
         progress(Update("draft", edit._draft_preview("Podcast", result)))
         if cancel.is_set():
             return self.archive.update(draft, status="failed", note="Revisión cancelada. Borrador guardado.")

@@ -2,12 +2,18 @@
 
 import unittest
 from copy import deepcopy
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import Event
+from unittest.mock import patch
 
-import editorial_trims as trims
-import premiere_json as cep
 from test_timeline_ai import make_store
 
 import codex_editor as edit
+import codex_podcast as podcast
+import editorial_trims as trims
+import premiere_json as cep
+from codex_drafts import DraftStore
 
 
 def item(first, last, title):
@@ -101,3 +107,163 @@ class ValidationTests(unittest.TestCase):
         zones = [{"state": "accepted", "ranges": [{"t_ini": 4, "t_fin": 5.0003}]}]
         report = self.check_plan([item(10, 10, "Uno")], zones)
         self.assertEqual({p["code"] for p in report.problems}, {"speech", "zone"})
+
+
+def change(n, action="restore", first=0, last=0):
+    return {"id": n, "action": action, "first": first, "last": last, "reason": "Recuperar la frase."}
+
+
+def reply(*changes):
+    return {"summary": "Revisado.", "changes": list(changes)}
+
+
+class RecoveryTests(unittest.TestCase):
+    def setUp(self):
+        self.store, self.cuts, self.result = episode()
+        self.original = deepcopy(self.cuts)
+        root = Path(self.enterContext(TemporaryDirectory())).resolve()
+        self.archive = DraftStore(root / "AI/drafts/ensayo/podcast")
+        self.ask = self.enterContext(patch("codex_local.ask"))
+        self.cancel = Event()
+        self.meta = {
+            "basis": podcast.basis(self.store.source_digest, [], self.cuts, {}, []),
+            "turn": {"model": "simulado", "effort": "medium", "feedback": "Instrucción antigua",
+                     "options": {"editorial_pass": "General", "target_seconds": 2700}},
+        }
+
+    def save(self, status="invalid"):
+        return self.archive.create({**self.meta, "status": status, "result": self.result,
+                                    "note": "Error antiguo sin identificar"})
+
+    def repair(self, parent, response, **kwargs):
+        self.ask.reset_mock()
+        self.ask.side_effect = response if callable(response) else [response]
+        request = podcast.Request(self.archive, self.meta, parent=parent, feedback="Arregla lo que sale mal", **kwargs)
+        child = request.run(self.store, [], self.cuts, [{"summary": "Historial privado"}],
+                            self.archive.directory.parent, self.cancel, lambda _: None)
+        self.assertEqual(self.cuts, self.original)
+        self.ask.assert_called_once()
+        self.assertEqual(self.archive.load(parent["id"]), parent)
+        self.assertEqual(self.archive.active(), child)
+        return child
+
+    def test_v1_restart_shortening_only_the_pair_then_explicit_full_audit_and_export(self):
+        parent = self.save()
+        path = self.archive.directory / (parent["id"] + ".json")
+        original = path.read_bytes()
+        restored = DraftStore(self.archive.directory).active()
+        self.assertEqual(restored, parent)
+        report = podcast.inspect_draft(self.store.master, [], self.cuts, restored)
+        self.assertEqual(report.affected, {6, 7})
+        self.assertNotIn("issues", restored)
+        self.assertFalse(podcast.can_apply(restored))
+        self.ask.assert_not_called()
+        child = self.repair(restored, reply(change(6, "shorten", 875, 880)))
+        prompt = self.ask.call_args.args[1]
+        for text in ("Arregla lo que sale mal", "Prueba de micro", "Segunda toma", "521.441", "palabra881"):
+            self.assertIn(text, prompt)
+        for text in ("Pasada completa", "Historial privado", "Instrucción antigua", "Cierre 960", "palabra10"):
+            self.assertNotIn(text, prompt)
+        self.assertEqual(child["status"], "pending")
+        self.assertFalse(podcast.can_apply(child))
+        self.assertEqual(child["parent"], restored["id"])
+        self.assertEqual(child["changes"][0]["range"], [503.954, 504.129])
+        expected = deepcopy(parent["result"]["items"])
+        expected[5].update(last=880, reason="Recuperar la frase.")
+        self.assertEqual(child["result"]["items"], expected)
+        self.cuts["updated_at"] = self.original["updated_at"] = "nuevo inicio"
+        self.assertEqual(podcast.basis(self.store.source_digest, [], self.cuts, {}, []), parent["basis"])
+        audited = self.repair(child, {"approved": False, "note": "Revisar",
+                                      "issues": [{"join": 7, "note": "Falta una pregunta."}]}, recheck=True)
+        self.assertEqual(audited["document"], child["document"])
+        prompt = self.ask.call_args.args[1]
+        self.assertIn("palabra100", prompt)
+        self.assertIn("palabra1080", prompt)
+        self.assertNotIn("palabra881", prompt)
+        self.assertNotIn("palabra960", prompt)
+        self.assertEqual(audited["status"], "warning")
+        self.assertTrue(podcast.can_apply(audited))
+        self.assertEqual(len(cep.podcast(self.store.master, audited["document"], 2700)["cuts"]), 63)
+        self.assertEqual(path.read_bytes(), original)
+
+    def test_combine_only_the_connected_union(self):
+        child = self.repair(self.save(), reply(change(6, "merge")))
+        self.assertEqual(child["changes"][0]["range"], [503.954, 522.901])
+        self.assertEqual(len(child["result"]["items"]), 62)
+        self.assertEqual(child["result"]["items"][6:], self.result["items"][7:])
+
+    def test_multiple_conflicts_partial_then_resume_or_batch_without_untouched_items(self):
+        self.result["items"][1]["last"] = 9999
+        parent = self.save()
+        partial = self.repair(parent, reply(change(2)))
+        self.assertNotIn("Prueba de micro", self.ask.call_args.args[1])
+        self.assertEqual(partial["status"], "invalid")
+        self.assertEqual(partial["problems"][0]["numbers"], [5, 6])
+        self.assertFalse(podcast.can_apply(partial))
+        final = self.repair(partial, reply(change(5, "merge")))
+        together = self.repair(parent, reply(change(2), change(6, "merge")), all_conflicts=True)
+        self.assertNotIn("Cierre 960", self.ask.call_args.args[1])
+        self.assertEqual(together["result"], final["result"])
+        self.assertEqual(final["status"], "pending")
+
+    def test_global_duration_only_allows_the_chosen_candidate(self):
+        self.result["items"] = [item(10, 20, "Uno"), item(80, 90, "Dos")]
+        self.meta["turn"]["options"]["target_seconds"] = 3594
+        parent = self.save()
+        with self.assertRaises(ValueError):
+            self.repair(parent, reply(change(1)))
+        self.ask.assert_not_called()
+        with self.assertRaises(ValueError):
+            self.repair(parent, reply(change(1)), candidate=2)
+        child = self.repair(parent, reply(change(2)), candidate=2)
+        self.assertNotIn("Uno", self.ask.call_args.args[1])
+        self.assertEqual(child["status"], "pending")
+
+    def test_failure_cancel_and_wrong_scope_keep_original_active(self):
+        parent = self.save()
+        for response in (
+            reply(), {}, reply(change(1)), reply(change(True)), reply(change(6), change(6)),
+            reply(change(7, "merge")), reply(change(6, "shorten", 874, 880)),
+            reply(change(6, "shorten", 875, 881)), reply(change(7, "shorten", 907, 908)),
+            reply(change(6, "merge"), change(7)), {**reply(change(6)), "items": []}, TimeoutError("Lento"),
+        ):
+            with self.subTest(response=response), self.assertRaises((ValueError, TimeoutError)):
+                self.repair(parent, response)
+            self.assertEqual(self.archive.active(), parent)
+
+        def cancelled(*args, **kwargs):
+            self.cancel.set()
+            return reply(change(6))
+
+        with self.assertRaises(InterruptedError):
+            self.repair(parent, cancelled)
+        self.assertEqual(self.archive.active(), parent)
+        self.cancel.clear()
+        self.assertEqual(self.repair(parent, reply(change(6)))["status"], "pending")
+
+    def test_basis_and_concurrent_parent_update(self):
+        parent = self.save()
+        self.meta["basis"] = "otro"
+        with self.assertRaises(ValueError):
+            self.repair(parent, reply(change(6)))
+        self.ask.assert_not_called()
+        self.meta["basis"] = parent["basis"]
+
+        def dismiss(*args, **kwargs):
+            DraftStore(self.archive.directory).update(parent, status="dismissed")
+            return reply(change(6))
+
+        with self.assertRaisesRegex(ValueError, "cambió"):
+            self.repair(parent, dismiss)
+        self.assertIsNone(self.archive.active())
+        self.assertEqual(len(self.archive.list_recent()), 1)
+
+    def test_interrupted_checkpoint_resumes_without_proposal_or_accepting_drift(self):
+        self.result["items"].pop(5)
+        parent = self.save(status="checking")
+        child = self.repair(parent, {"approved": True, "issues": [], "note": ""}, recheck=True)
+        self.assertEqual(child["status"], "approved")
+        self.assertEqual(child["result"], parent["result"])
+        child["document"]["cuts"][0]["t_ini"] = 0
+        with self.assertRaisesRegex(ValueError, "no coincide"):
+            podcast.inspect_draft(self.store.master, [], self.cuts, child)
