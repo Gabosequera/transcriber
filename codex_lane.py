@@ -52,12 +52,12 @@ class DraftLane:
         count = len(self._timed) + len(self._untimed)
         if not self._cuts and not count:
             return []
-        title = "Codex · Borrador de recortes"
+        title = "Borrador de recortes"
         if count:
             if self._technical:
                 title = f"Borrador · {count} conflicto{'s' if count != 1 else ''}"
             else:
-                title = "Codex · Borrador · 1 aviso" if count == 1 else f"Codex · Borrador · {count} avisos"
+                title = f"Borrador · {count} aviso{'s' if count != 1 else ''}"
         return [{
             "nombre": "codex:draft",
             "title": title,

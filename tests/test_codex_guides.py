@@ -123,6 +123,31 @@ class GuideTests(unittest.TestCase):
                 self.assertNotIn(omitted, audit)
                 self.assertIn("¿Cómo", audit)
 
+    def test_claude_answers_zones_and_shorts_in_their_own_lanes(self):
+        zone = {"item_id": "z1", "state": "proposed", "label": "Zona", "ranges": [{"t_ini": 0, "t_fin": 3}]}
+        short = {"title": "Inicio", "reason": "Gancho", "reorder_reason": "",
+                 "segments": [{"first": 1, "last": 4, "role": "Gancho"}]}
+        answer = {"title": "Respuesta", "reason": "Se entiende", "zone_id": "z1", "first": 1, "last": 2}
+        for mode, lane, options, timeline, item in (
+            ("Zonas", "Respuestas", {}, [{"layer_id": "autor", "items": [zone]}], answer),
+            ("Shorts", "Shorts", {"minimum_clips": 1, "min_clip_seconds": 1, "max_clip_seconds": 7}, [], short),
+        ):
+            def run(agent, options=options, timeline=timeline, mode=mode, item=item):
+                replies = [{"summary": "Listo", "items": [item]}, {"approved": True, "note": ""}]
+                with patch(f"{agent}_local.ask", side_effect=replies) as ask:
+                    doc, *_ = edit.interpret(self.store, timeline, self.cuts, mode, options, [], "", self.folder,
+                                             "modelo", "high", Event(), lambda _: None, agent=agent)
+                self.assertEqual(ask.call_args_list[0].args[3:5], ("modelo", "high"))
+                self.store.layers[doc["layer_id"]] = doc
+                return doc
+
+            with self.subTest(mode=mode):
+                self.assertEqual(run("codex")["name"], f"{lane} · Codex")
+                doc = run("claude")
+                self.assertEqual((doc["name"], len(doc["items"])), (f"{lane} · Claude", 1))
+                doc["name"] = "Mis favoritos"
+                self.assertEqual(run("codex")["name"], "Mis favoritos")
+
     def test_off_excludes_previous_guide_and_preserves_chat_and_prompt(self):
         for mode in ("Podcast", "Shorts"):
             with self.subTest(mode=mode):

@@ -377,9 +377,25 @@ class TalkTests(Conversation):
         self.send(second, reply(text="Nada más."), feedback="¿Algo más?", target="all")
         context = self.context()
         self.assertEqual(context["conversacion"], [
-            {"editor": "¿Por qué quitas la presentación?", "codex": "Porque se repite."},
-            {"editor": "Conserva el comienzo", "codex": "Recupero el comienzo."}])
+            {"editor": "¿Por qué quitas la presentación?", "agente": "Codex", "respuesta": "Porque se repite."},
+            {"editor": "Conserva el comienzo", "agente": "Codex", "respuesta": "Recupero el comienzo."}])
         self.assertEqual(context["encargo_original"]["resumen"], "Pasada completa")
+
+    def test_claude_continues_a_draft_that_codex_started_and_back(self):
+        first = self.send(self.save(), reply(text="Porque se repite."), feedback="¿Por qué quitas la presentación?", target="all")
+        old, claude = self.meta, patch("claude_local.ask", side_effect=[reply(change([2], (210, 220)))])
+        turn = {**old["turn"], "agent": "claude", "model": "claude-opus-5-6", "effort": "high"}
+        with patch.object(type(self), "meta", {**old, "turn": turn}), claude as ask:
+            second = self.send(first, feedback="Conserva el comienzo", target="all")
+        self.ask.assert_not_called()
+        self.assertEqual(ask.call_args.args[3:5], ("claude-opus-5-6", "high"))
+        self.assertIn("Claude estudia", " ".join(u.text for u in self.updates))
+        self.assertEqual(second["turn"]["agent"], "claude")
+        self.assertEqual(second["result"]["items"][1]["first"], 210)
+        third = self.send(second, reply(text="Nada más."), feedback="¿Algo más?", target="all")
+        self.assertEqual([t["agente"] for t in self.context()["conversacion"]], ["Codex", "Claude"])
+        self.assertEqual(self.context()["encargo_original"]["agente"], "Codex")
+        self.assertEqual(third["result"], second["result"])
 
     def test_editor_prefers_a_longer_episode(self):
         child = self.send(self.warned(), reply(change([2])), APPROVED, target="all",

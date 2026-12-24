@@ -6,7 +6,7 @@ import time
 
 import customtkinter as ctk
 
-from codex_local import Update
+from agent_process import Update
 from inspector.theme import FOCUS, MUTED, SUCCESS, SURFACE, TEXT, WARNING
 
 PHASES = {
@@ -29,9 +29,10 @@ def elapsed(seconds):
 
 
 class ActivityFeed(ctk.CTkFrame):
-    def __init__(self, studio, mode, options):
+    def __init__(self, studio, mode, options, agent):
         super().__init__(studio.composer, fg_color="transparent")
         self.studio = studio
+        self.agent = agent
         self.start = time.monotonic()
         self.last_signal = None
         self.last_tick = None
@@ -70,6 +71,10 @@ class ActivityFeed(ctk.CTkFrame):
 
     def append(self, event, now):
         kind, text = event.kind, event.text
+        if kind == "pulse":
+            # Sigue vivo aunque todavía no tenga nada que contar.
+            self.last_signal = now
+            return
         self.phase = PHASES.get(kind, self.phase)
         self.last_tick = None
         if kind in CALLS:
@@ -83,7 +88,7 @@ class ActivityFeed(ctk.CTkFrame):
             text = f"Llamada {self.calls} · {text}"
             tag = "signal"
         elif kind == "summary":
-            text = "Resumen de Codex\n" + text
+            text = f"Resumen de {self.agent}\n" + text
             tag = "signal"
         elif kind in {"retry", "revision", "error", "cancel"}:
             tag = "warn"
@@ -105,8 +110,8 @@ class ActivityFeed(ctk.CTkFrame):
         self.clock.configure(text=stamp)
         # Public summaries and draft content stay out of the technical log and chat context.
         if kind in CALLS or kind in {"prepare", "validation", "approved", "retry", "cancel"}:
-            self.studio.w._append_log(f"Codex · {stamp} · {text}")
-            self.studio.w.editor.status(f"Codex · {text}")
+            self.studio.w._append_log(f"{self.agent} · {stamp} · {text}")
+            self.studio.w.editor.status(f"{self.agent} · {text}")
 
     def tick(self):
         """Use the existing event pump. A local clock is never a new signal from the agent."""
@@ -126,12 +131,12 @@ class ActivityFeed(ctk.CTkFrame):
         if self.cancelling:
             detail = "Esperando el cierre del turno"
         elif self.last_signal is None:
-            detail = "Esperando la primera señal de Codex" if self.calls else "Preparando el contexto"
+            detail = f"Esperando la primera señal de {self.agent}" if self.calls else "Preparando el contexto"
         else:
             quiet = now - self.last_signal
-            detail = f"Última señal de Codex hace {elapsed(quiet)}"
+            detail = f"Última señal de {self.agent} hace {elapsed(quiet)}"
             if quiet >= 60:
                 detail += " · Sin nuevas actualizaciones"
                 color = WARNING
         studio.message.configure(text=f"{self.phase} · {detail}", text_color=color)
-        studio.w.pipeline_title.configure(text=f"Codex · {self.phase} · {stamp}", text_color=color)
+        studio.w.pipeline_title.configure(text=f"{self.agent} · {self.phase} · {stamp}", text_color=color)

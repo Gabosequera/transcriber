@@ -1719,7 +1719,7 @@ class AutomaticWorkspace:
         except (ValueError, OSError) as error:
             self.editor.status(str(error))
             return
-        self.editor.status("Pedido copiado · Pégalo en Codex para revisar tus zonas. La respuesta aparecerá en otro carril.")
+        self.editor.status("Pedido copiado · Pégalo en tu agente para revisar tus zonas. La respuesta aparecerá en otro carril.")
         self._append_log(f"Pedido de zonas listo · {path}")
 
     def _audio_index(self, t):
@@ -1889,6 +1889,7 @@ class AutomaticWorkspace:
         self.f.after_cancel(self.projects.timer)
         self.projects.flush(automatic=True)
         self.cancel.set()
+        self.codex.cancel_sign_in()
         self.mics.shutdown()
         self.editor.cerrar()
         if self.projects.current and not (self.worker and self.worker.is_alive()):

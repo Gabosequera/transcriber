@@ -14,10 +14,11 @@ from tkinter import filedialog
 
 import customtkinter as ctk
 
+import ai_agents
 import app_paths
 import codex_editor as edit
-import codex_local
 import codex_podcast as podcast
+from agent_process import LoginRequired, Update
 from codex_activity import ActivityFeed
 from codex_drafts import DraftStore
 from codex_review_ui import DraftReview, destroy_view
@@ -27,6 +28,7 @@ import premiere_json as cep
 import timeline_ai
 
 ACCENT, MUTED, CARD = "#23835f", "#a2b2aa", "#202924"
+LOADING = "Cargando…"
 CONTEXT = {"Últimas 4": 4, "Últimas 12": 12, "Todo el chat": None, "Sin historial": 0}
 
 
@@ -84,15 +86,33 @@ class Studio:
     def __init__(self, w):
         self.w = w
         self.win = None
-        self.catalog = {}
+        self.agent = ai_agents.DEFAULT
+        self.catalogs = {}
+        self.connecting = set()
+        self.signed_out = set()
+        self.sign_in = None
         self.busy = False
         self.pending = None
-        self.connecting = False
         self.auto = False
         self.store = None
         self.drafts = {}
         self.live = None
         self.review = DraftReview(self)
+
+    @property
+    def catalog(self):
+        """Modelos del agente elegido. Está vacío hasta que conecta."""
+        return self.catalogs.get(self.agent, {})
+
+    @property
+    def agent_name(self):
+        return ai_agents.NAMES[self.agent]
+
+    def choice(self):
+        """Modelo y razonamiento guardados de cada agente. Los de Codex siguen donde estaban."""
+        if self.agent == ai_agents.DEFAULT:
+            return self.prefs
+        return self.prefs.setdefault("agents", {}).setdefault(self.agent, {})
 
     def archive(self):
         w = self.w
@@ -130,6 +150,7 @@ class Studio:
             return
         if not self.busy:
             self.remember_draft()
+        self.cancel_sign_in()
         self.review.hide(resume=not reset)
         destroy_view(self.win)
         self.live = None
@@ -184,7 +205,7 @@ class Studio:
             w.editor.status("Primero procesa las pistas de voz.")
             return
         if self.busy and not self.win:
-            w.editor.status("Codex sigue trabajando. Puedes cancelar desde la barra superior.")
+            w.editor.status(f"{self.agent_name} sigue trabajando. Puedes cancelar desde la barra superior.")
             return
         if self.win and self.store is not w.layers.store:
             self.reset()
@@ -210,8 +231,9 @@ class Studio:
                 self.base = root / "chats"
         else:
             self.base = Path(self.prefs.get("folder") or self.store.root / ".transcriptor" / "codex")
+        self.agent = ai_agents.known(self.prefs.get("agent"))
         win = self.win = ctk.CTkToplevel(w.f, fg_color="#111814")
-        win.title("Codex · Transcriptor")
+        win.title("Edición con IA · Transcriptor")
         parent = w.f.winfo_toplevel()
         x = max(0, min(parent.winfo_rootx() + parent.winfo_width() - 610, win.winfo_screenwidth() - 610))
         y = max(30, min(parent.winfo_rooty() + 12, win.winfo_screenheight() - 691))
@@ -254,10 +276,16 @@ class Studio:
             return m
 
         top = row(0)
-        ctk.CTkLabel(top, text="Editar con Codex", font=ctk.CTkFont(size=20, weight="bold")).pack(
+        ctk.CTkLabel(top, text="Editar con", font=ctk.CTkFont(size=20, weight="bold")).pack(
             side="left", pady=(8, 3)
         )
-        self.connection = label(top, "Conectando…")
+        self.agents = ctk.CTkSegmentedButton(
+            top, values=list(ai_agents.NAMES.values()), height=30, selected_color=ACCENT,
+            selected_hover_color="#2d9168", font=ctk.CTkFont(size=14, weight="bold"), command=self.set_agent,
+        )
+        self.agents.set(self.agent_name)
+        self.agents.pack(side="left", padx=10, pady=(8, 3))
+        self.connection = label(top, "")
         self.connection.pack(side="right", pady=(8, 3))
         self.live_button = ctk.CTkButton(
             top, text="Actividad", width=90, fg_color=CARD, hover_color="#35473c",
@@ -272,11 +300,20 @@ class Studio:
             command=self.select,
         )
         self.mode.grid(row=1, column=0, sticky="ew", padx=20, pady=5)
-        models = row(2)
+        models = self.models = row(2)
         label(models, "Modelo").pack(side="left")
-        self.model = menu(models, ["Cargando…"], self.set_model, 192)
+        self.model = menu(models, [LOADING], self.set_model, 192)
         label(models, "Razonamiento").pack(side="left", padx=(6, 0))
         self.effort = menu(models, ["Auto"], None, 137)
+        # Ocupa el lugar de los modelos mientras no haya cuenta. También se ve desde Borradores.
+        self.access = row(2)
+        self.access_text = label(self.access, "")
+        self.access_text.pack(side="left")
+        self.access_btn = ctk.CTkButton(
+            self.access, text="", width=150, height=30, fg_color=ACCENT, hover_color="#2d9168",
+            command=self.toggle_sign_in,
+        )
+        self.access_btn.pack(side="right")
         composer = self.composer = ctk.CTkFrame(win, fg_color="transparent")
         composer.grid(row=3, column=0, sticky="nsew")
         composer.grid_columnconfigure(0, weight=1)
@@ -333,7 +370,7 @@ class Studio:
         self.versions = button(actions, "Borradores", self.review.show, 98)
         self.send_btn = ctk.CTkButton(
             actions,
-            text="Enviar a Codex  ⌘↵",
+            text="",
             width=175,
             height=36,
             fg_color=ACCENT,
@@ -342,7 +379,7 @@ class Studio:
         )
         self.send_btn.pack(side="right")
         label(
-            row(11, composer), "Codex recibe texto, voces, tiempos, zonas y decisiones. El audio permanece local."
+            row(11, composer), "El agente recibe texto, voces, tiempos, zonas y decisiones. El audio permanece local."
         ).pack(pady=(0, 8))
         self.draft_key = None
         self.select(mode or self.prefs.get("mode", "Zonas"))
@@ -507,7 +544,7 @@ class Studio:
                 self.history.insert(
                     "end",
                     f"YO   ·   {t['time']}{guide_label}\n{t['feedback'] or 'Interpretar timeline'}\n\n"
-                    f"CODEX   ·   {t['model']} / {t['effort']}\n{t['summary']}\n\n",
+                    f"{ai_agents.name(t).upper()}   ·   {t['model']} / {t['effort']}\n{t['summary']}\n\n",
                 )
             if not self.turns:
                 self.history.insert(
@@ -517,7 +554,7 @@ class Studio:
                     + "\n\n"
                     + {
                         "Zonas": "Arrastra en el carril ámbar y deja tus comentarios. Aquí verás las respuestas.",
-                        "Podcast": "Define la duración mínima. Codex propondrá qué quitar y revisará la continuidad.",
+                        "Podcast": "Define la duración mínima. Recibirás qué quitar y una revisión de la continuidad.",
                         "Shorts": "Pide piezas autónomas. Cada propuesta conserva los fragmentos en orden de reproducción.",
                     }[self.mode.get()],
                 )
@@ -584,11 +621,31 @@ class Studio:
         if not self.win:
             return
         state = "disabled" if self.busy else "normal"
+        agent, name = self.agent, self.agent_name
+        text, color = "Sin conexión", "#f1b770"
         if self.busy:
-            self.connection.configure(text="●  En curso", text_color="#72d7ac")
+            text, color = "●  En curso", "#72d7ac"
         elif self.catalog:
-            self.connection.configure(text="●  ChatGPT conectado", text_color="#72d7ac")
+            text, color = f"●  {ai_agents.ACCOUNTS[agent]} conectado", "#72d7ac"
+        elif self.sign_in:
+            text = "Esperando acceso"
+        elif agent in self.connecting:
+            text, color = "Conectando…", MUTED
+        elif agent in self.signed_out:
+            text = "Sin sesión"
+        self.connection.configure(text=text, text_color=color)
+        if self.sign_in or agent in self.signed_out:
+            self.models.grid_remove()
+            self.access.grid()
+            self.access_text.configure(
+                text="Aprueba el acceso en el navegador y vuelve aquí." if self.sign_in
+                else f"Usa tu suscripción de {name} desde Transcriptor.")
+            self.access_btn.configure(text="Cancelar" if self.sign_in else f"Iniciar sesión en {name}")
+        else:
+            self.access.grid_remove()
+            self.models.grid()
         for widget in (
+            self.agents,
             self.mode,
             self.model,
             self.effort,
@@ -609,30 +666,89 @@ class Studio:
         self.export_btn.configure(state=state if self.mode.get() != "Zonas" else "disabled")
         self.versions.configure(state=state)
         self.send_btn.configure(
-            text="Cancelar" if self.busy else "Enviar a Codex  ⌘↵",
+            text="Cancelar" if self.busy else f"Enviar a {name}  ⌘↵",
             state="normal" if self.busy or self.catalog else "disabled",
         )
 
-    def connect(self):
-        if self.connecting:
+    def set_agent(self, name):
+        """Cambiar de agente conserva el chat, el borrador abierto y las opciones del modo."""
+        agent = next(key for key, value in ai_agents.NAMES.items() if value == name)
+        if agent == self.agent or self.busy:
             return
-        self.connecting = True
-        self.catalog = {}
-        self.connection.configure(text="Conectando…")
+        self.cancel_sign_in()
+        self.auto = False
+        self.agent = self.prefs["agent"] = agent
+        self.guide_status()
+        if self.catalog:
+            self.connected()
+        else:
+            self.connect()
+        self.review.renamed()
+        try:
+            atomic_write_json(self.pref_path, self.prefs)
+        except OSError:
+            self.status("No se pudo guardar el agente elegido. Se usará en esta ventana.", True)
+
+    def connect(self, *, cancel=None):
+        """Con `cancel`, antes de pedir los modelos espera a que apruebes el acceso en el navegador."""
+        agent = self.agent
+        if agent in self.connecting:
+            self.controls()
+            return
+        self.connecting.add(agent)
+        self.signed_out.discard(agent)
+        self.catalogs.pop(agent, None)
+        self.sign_in = cancel
+        for menu, text in ((self.model, LOADING), (self.effort, "Auto")):
+            menu.configure(values=[text])
+            menu.set(text)
         self.controls()
 
         def work():
+            transport = ai_agents.TRANSPORTS[agent]
             try:
-                result = {"catalog": codex_local.models()}
+                if cancel:
+                    transport.login(cancel)
+                result = {"catalog": transport.models()}
             except Exception as error:
-                result = {"error": str(error)}
-            self.w.events.put(dict(tipo="codex_models", **result))
+                result = {"error": str(error), "signed_out": isinstance(error, LoginRequired)}
+            self.w.events.put(dict(tipo="codex_models", agent=agent, **result))
 
         threading.Thread(target=work, daemon=True).start()
 
+    def toggle_sign_in(self):
+        if self.sign_in:
+            self.cancel_sign_in()
+        else:
+            self.connect(cancel=threading.Event())
+
+    def cancel_sign_in(self):
+        if self.sign_in:
+            self.sign_in.set()
+            self.sign_in = None
+
+    def models_ready(self, event):
+        agent = event["agent"]
+        self.connecting.discard(agent)
+        self.catalogs[agent] = event.get("catalog", {})
+        (self.signed_out.add if event.get("signed_out") else self.signed_out.discard)(agent)
+        if agent == self.agent:
+            self.sign_in = None
+        if not self.win or agent != self.agent:
+            return
+        if self.catalog:
+            self.guide_status()
+            self.connected()
+            return
+        self.auto = False
+        self.controls()
+        self.status(event["error"], True)
+        if self.review.frame:
+            self.review.notify(event["error"])
+
     def connected(self):
         self.model.configure(values=list(self.catalog))
-        model = self.prefs.get("model")
+        model = self.choice().get("model")
         if model and model not in self.catalog:
             self.message.configure(text="Tu modelo anterior no aparece en la cuenta. Revisa la selección.")
         self.model.set(model if model in self.catalog else next(iter(self.catalog)))
@@ -645,7 +761,7 @@ class Studio:
                 and self.prefs.get("zones_enabled")
                 and not self.feedback.get("1.0", "end-1c").strip()
                 and model == self.model.get()
-                and self.effort.get() == self.prefs.get("effort")
+                and self.effort.get() == self.choice().get("effort")
             ):
                 self.send()
 
@@ -654,7 +770,8 @@ class Studio:
             return
         levels = self.catalog[model]
         self.effort.configure(values=levels)
-        previous = self.prefs.get("effort") if model == self.prefs.get("model") else None
+        saved = self.choice()
+        previous = saved.get("effort") if model == saved.get("model") else None
         self.effort.set(previous if previous in levels else levels[0])
 
     def current_master(self):
@@ -672,7 +789,10 @@ class Studio:
         w = self.w
         try:
             if w.processing or (w.worker and w.worker.is_alive()) or self.store is not w.layers.store:
-                raise ValueError("Espera a que termine el trabajo o vuelve a abrir Codex.")
+                raise ValueError("Espera a que termine el trabajo o vuelve a abrir la conversación.")
+            if not self.catalog:
+                raise ValueError(f"Conecta {self.agent_name} antes de enviar.")
+            agent, name = self.agent, self.agent_name
             model, effort = self.model.get(), self.effort.get()
             if effort not in self.catalog.get(model, []):
                 raise ValueError("Selecciona un modelo y razonamiento disponibles.")
@@ -702,7 +822,8 @@ class Studio:
                 self.prefs.pop("folder", None)
             else:
                 self.prefs["folder"] = str(self.base)
-            self.prefs.update(mode=mode, model=model, effort=effort, memory=memory)
+            self.prefs.update(mode=mode, agent=agent, memory=memory)
+            self.choice().update(model=model, effort=effort)
             if mode == "Zonas":
                 self.prefs["zones_enabled"] = True
             if mode == "Podcast":
@@ -715,6 +836,7 @@ class Studio:
             timeline, cuts = copy.deepcopy(w.layers.all()), copy.deepcopy(w.trims)
             turn = {
                 "time": datetime.now().strftime("%d/%m %H:%M"),
+                "agent": agent,
                 "model": model,
                 "effort": effort,
                 "feedback": feedback,
@@ -749,7 +871,7 @@ class Studio:
         self.review.hide()
         self.drafts.pop(self.draft_key, None)
         self.clear_activity()
-        self.live = ActivityFeed(self, mode, options)
+        self.live = ActivityFeed(self, mode, options, name)
         self.live_button.pack(side="right", padx=12, pady=(8, 3))
         self.show_activity(True)
         self.controls()
@@ -765,11 +887,11 @@ class Studio:
                 else:
                     doc, summary, count = edit.interpret(
                         store, timeline, cuts, mode, options, history, feedback,
-                        path.parent, model, effort, w.cancel, progress, guide=guide,
+                        path.parent, model, effort, w.cancel, progress, guide=guide, agent=agent,
                     )
                     event = {"doc": doc, "summary": summary, "count": count}
             except Exception as error:
-                event = {"error": str(error)}
+                event = {"error": str(error), "signed_out": isinstance(error, LoginRequired)}
             w.events.put(dict(tipo="codex_done", **event))
 
         # Changing versions and replacing ActivityFeed can leave cyclic Tk references.
@@ -783,15 +905,7 @@ class Studio:
 
     def event(self, event):
         if event["tipo"] == "codex_models":
-            self.connecting = False
-            self.catalog = event.get("catalog", {})
-            if self.win:
-                if self.catalog:
-                    self.connected()
-                else:
-                    self.auto = False
-                    self.connection.configure(text="Sin conexión", text_color="#f1b770")
-                    self.status(event["error"], True)
+            self.models_ready(event)
             return
         if event["tipo"] == "codex_progress":
             if self.busy and self.live and not self.w.cancel.is_set():
@@ -799,6 +913,10 @@ class Studio:
             return
         w = self.w
         self.busy = False
+        if event.get("signed_out"):
+            # La sesión caducó durante el pedido. El acceso vuelve a ofrecerse en la misma ventana.
+            self.catalogs.pop(self.agent, None)
+            self.signed_out.add(self.agent)
         self.controls()
         try:
             if "proposal" in event:
@@ -822,7 +940,7 @@ class Studio:
                 raise ValueError("Cambió el proyecto o el chat. Se descartó la respuesta antigua.")
             doc = event["doc"]
             w.layers.transact(
-                "propuesta de Codex", ["layer:" + doc["layer_id"]], lambda: self.store.save(doc)
+                "propuesta de " + ai_agents.name(pending["turn"]), ["layer:" + doc["layer_id"]], lambda: self.store.save(doc)
             )
             report = f"{len([i for i in doc['items'] if i['state'] != 'disabled'])} propuestas activas"
             if mode == "Shorts":
@@ -835,10 +953,10 @@ class Studio:
             self._record(pending, event["summary"], report)
         except Exception as error:
             if self.live:
-                self.live.append(codex_local.Update("error", str(error)), time.monotonic())
+                self.live.append(Update("error", str(error)), time.monotonic())
                 self.show_activity(False)
             label = "Revisión cancelada" if w.cancel.is_set() else "Error · Ver registro"
-            w.pipeline_title.configure(text=f"Codex · {label}", text_color="#f1b770")
+            w.pipeline_title.configure(text=f"{self.agent_name} · {label}", text_color="#f1b770")
             self.status(str(error), True)
             if self.win and self.pending and self.pending.get("repair"):
                 self.review.show()
@@ -849,9 +967,10 @@ class Studio:
 
     def _record(self, pending, summary, report):
         mode, path = pending["mode"], pending["path"]
-        self.w.pipeline_title.configure(text=f"Codex · {report}", text_color="#98daba")
+        name = ai_agents.name(pending["turn"])
+        self.w.pipeline_title.configure(text=f"{name} · {report}", text_color="#98daba")
         if self.live:
-            self.live.append(codex_local.Update("success", "Timeline actualizado · " + report), time.monotonic())
+            self.live.append(Update("success", "Timeline actualizado · " + report), time.monotonic())
             self.show_activity(False)
         turn = dict(pending["turn"], summary=summary + "\n" + report)
         try:
@@ -865,7 +984,7 @@ class Studio:
                     self.feedback.delete("1.0", "end")
                 self.list_chats()
             hint = "Para exportar, pulsa Premiere · JSON…" if mode == "Podcast" else "Revisa el timeline."
-            self.status(f"Codex · {report}. {hint} ⌘Z deshace esta ronda.")
+            self.status(f"{name} · {report}. {hint} ⌘Z deshace esta ronda.")
         except (OSError, ValueError):
             self.status("Timeline actualizado. No se pudo guardar el historial del chat.", True)
 
@@ -987,7 +1106,7 @@ class Studio:
                 or self.busy
                 or (self.w.worker and self.w.worker.is_alive())
             ):
-                raise ValueError("Espera a que termine la operación o vuelve a abrir Codex.")
+                raise ValueError("Espera a que termine la operación o vuelve a abrir la conversación.")
             mode, master = self.mode.get(), self.current_master()
             opts = self.options()
             if mode == "Podcast":

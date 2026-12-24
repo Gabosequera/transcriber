@@ -121,7 +121,7 @@ def run_smoke(args, root):
             import customtkinter as ctk
             # Ejercita el chat y el envío en un proyecto sintético sin conectar con una cuenta.
             studio = workspace.codex
-            studio.catalog = {"modelo-local": ["medio"]}
+            studio.catalogs["codex"] = {"modelo-local": ["medio"]}
             with (
                 mock.patch("codex_ui.settings", return_value=root / "preferencias.json"),
                 mock.patch("codex_local.ask", return_value={"summary": "Listo", "items": []}) as ask,
@@ -344,7 +344,7 @@ def run_smoke(args, root):
                 review.dismiss()
                 studio.close()
                 assert not workspace.trims["cuts"] and not review.pending
-            studio.catalog = {}
+            studio.catalogs.clear()
             editor = workspace.editor
             editor._fit()
             app.update()

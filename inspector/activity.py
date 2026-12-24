@@ -11,7 +11,7 @@ from .theme import ACCENT, BG, BODY, ERROR, MUTED, SURFACE, TEXT, WARNING
 
 OPERATIONS = {
     "pipeline": "Procesando pistas…",
-    "codex": "Codex · Preparando revisión…",
+    "codex": "IA · Preparando revisión…",
     "silence": "Analizando silencios…",
     "export:blocks": "Exportando bloques…",
     "export:timeline": "Exportando secuencia editable…",
@@ -59,7 +59,7 @@ class Activity:
         self.cancel = button(parent, "Cancelar", self.request_cancel, width=88)
         self.cancel.configure(text_color=WARNING)
         self.codex = button(
-            parent, "Ver Codex", w.codex.open, width=86, tip="Ver la actividad del pedido en curso."
+            parent, "Ver actividad", w.codex.open, width=104, tip="Ver la actividad del pedido en curso."
         )
         self.details = button(parent, "Registro", self.show, width=78, tip="Ver el registro de actividad.")
         self.details.grid(row=0, column=4, padx=4)

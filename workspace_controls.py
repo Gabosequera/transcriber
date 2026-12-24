@@ -196,7 +196,7 @@ def install_menus(app, w):
     view.add_separator()
     view.add_command(label="Ajustes…", command=app._abrir_ajustes)
     view.add_command(label="Buscar actualización…", command=app._buscar_actualizacion)
-    ai = submenu("Codex")
+    ai = submenu("IA")
     command(ai, "Enviar zonas…", control=w.zone_button)
     command(ai, "Edición y Premiere…", control=w.ai_button)
     for btn in w.direct_buttons:

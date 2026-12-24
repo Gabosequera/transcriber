@@ -182,7 +182,7 @@ class Transcript:
         self.next = button(bottom, "›", lambda: self.show(self.page + 1))
         button(bottom, "Ver Markdown", workspace._conversation_file)
         button(bottom, "Marcar rango", self.mark)
-        button(bottom, "Preparar en Codex", lambda: self.mark(codex=True), "#24534f")
+        button(bottom, "Preparar en IA", lambda: self.mark(codex=True), "#24534f")
         self.hint = ctk.CTkLabel(
             win,
             text="Pulsa un tiempo para ir a Fuente o selecciona texto para marcar un rango.",

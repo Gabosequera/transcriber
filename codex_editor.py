@@ -1,4 +1,4 @@
-"""Decisiones editoriales de Codex. El modelo selecciona palabras, la app resuelve tiempos."""
+"""Decisiones editoriales de Codex o Claude. El modelo selecciona palabras, la app resuelve tiempos."""
 
 from __future__ import annotations
 
@@ -9,12 +9,12 @@ from bisect import bisect_left
 from copy import deepcopy
 from dataclasses import dataclass
 
+import ai_agents
 import app_paths
-import codex_local
 import editorial_layers as layers
 import editorial_trims as trims
 import premiere_json as cep
-from codex_local import Update
+from agent_process import Update
 from editorial_io import format_time
 from timeline_ai import laughter, voice_key, voice_legend
 
@@ -461,7 +461,11 @@ def podcast_plan(master, cuts, options, source, zones, items):
     return report
 
 
-def plan(store, cuts, mode, options, source, zones, prior, result):
+def _lane_name(mode, agent):
+    return f"{'Shorts' if mode == 'Shorts' else 'Respuestas'} · {ai_agents.NAMES[agent]}"
+
+
+def plan(store, cuts, mode, options, source, zones, prior, result, agent=ai_agents.DEFAULT):
     master = store.master
     items = result["items"]
     index = cep.WordIndex(source)
@@ -476,13 +480,16 @@ def plan(store, cuts, mode, options, source, zones, prior, result):
         if prior
         else layers.new_layer(
             master,
-            "Shorts · Codex" if mode == "Shorts" else "Respuestas · Codex",
+            _lane_name(mode, agent),
             kind="ai",
             layer_id=lid,
             master_digest=store.source_digest,
         )
     )
     doc["color"] = "#499ac6" if mode == "Shorts" else "#9876ce"
+    # El carril lleva el nombre de quien hizo la última ronda, salvo que tú lo hayas cambiado.
+    if doc["name"] in {_lane_name(mode, a) for a in ai_agents.NAMES}:
+        doc["name"] = _lane_name(mode, agent)
     doc["items"] = [i for i in doc["items"] if locked(i)]
     fixed_ids = {i.get("zone_id") for i in doc["items"]}
     seen = set()
@@ -575,7 +582,7 @@ def _draft_preview(mode, result):
 
 def interpret(
     store, timeline, cuts, mode, options, history, feedback, folder, model, effort, cancel, progress,
-    *, guide=None,
+    *, guide=None, agent=ai_agents.DEFAULT,
 ):
     if mode == "Podcast":
         raise ValueError("Las propuestas de Podcast requieren un archivo de borradores.")
@@ -584,7 +591,7 @@ def interpret(
     review = f"Guía de revisión · {guide.name}\n{guide.review}\n" if guide else ""
 
     def ask(text, shape):
-        return codex_local.ask(folder, text, shape, model, effort, cancel, progress=progress)
+        return ai_agents.ask(agent, folder, text, shape, model, effort, cancel, progress=progress)
 
     region = options.get("region")
     count = sum(contains(region, word) for word in source) if region else len(source)
@@ -601,7 +608,7 @@ def interpret(
         result = ask(prompt, schema(mode))
         progress(Update("validation", "Comprobando la propuesta en el timeline"))
         try:
-            doc = plan(store, cuts, mode, options, source, zones, prior, result)
+            doc = plan(store, cuts, mode, options, source, zones, prior, result, agent)
         except ValueError as error:
             if attempt:
                 raise

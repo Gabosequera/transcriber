@@ -7,6 +7,7 @@ from tkinter import messagebox
 
 import customtkinter as ctk
 
+import ai_agents
 import codex_podcast as podcast
 import codex_revision as revision
 import editorial_trims as trims
@@ -106,6 +107,11 @@ class DraftReview:
                 self.restore()
                 self.w._refresh_plan_buttons()
 
+    def renamed(self):
+        """El borrador sigue abierto al cambiar de agente. Cualquiera de los dos puede continuarlo."""
+        if self.frame:
+            self.show()
+
     def notify(self, text):
         if self.frame:
             if len(text) > 135 or "\n" in text:
@@ -158,9 +164,9 @@ class DraftReview:
     def receive(self, draft):
         label = LABELS[draft["status"]]
         warn = draft["status"] != "approved"
-        self.w.pipeline_title.configure(text=f"Codex · Borrador · {label}", text_color=WARNING if warn else SUCCESS)
+        self.w.pipeline_title.configure(text=f"Podcast · Borrador · {label}", text_color=WARNING if warn else SUCCESS)
         answered = draft.get("reply") and not draft.get("changes")
-        self.studio.status("Codex ha respondido. Los recortes siguen igual." if answered
+        self.studio.status(f"{ai_agents.name(draft['turn'])} ha respondido. Los recortes siguen igual." if answered
                            else f"Borrador de Podcast guardado · {label}. Aún sin aplicar.", warn)
         self.show(version=draft["id"])
         if self.w.montage.mode == "source" and self.lane.lanes():
@@ -274,8 +280,8 @@ class DraftReview:
         elif report:
             self._instruction(row(5))
             if incomplete:
-                label = ("Reintentar solo la revisión con Codex" if status in {"checking", "failed"}
-                         else "Revisar la continuidad con Codex")
+                label = (f"Reintentar solo la revisión con {s.agent_name}" if status in {"checking", "failed"}
+                         else f"Revisar la continuidad con {s.agent_name}")
                 self.recheck_btn = button(panel, label, self.recheck, 225, primary=not issues)
                 self.recheck_btn.grid(row=6, column=0, sticky="ew", pady=4)
                 hint = ("La revisión lee el montaje que queda y señala empalmes, sin proponer otros recortes. "
@@ -310,12 +316,12 @@ class DraftReview:
         self.feedback.grid(row=4, column=0, sticky="ew", pady=(4, 0))
         self.feedback.insert("1.0", text)
         self.feedback.bind("<Command-Return>", lambda _: self.fix() or "break")
-        ctk.CTkLabel(row, text="Codex puede cambiar", text_color=MUTED, font=ctk.CTkFont(size=12)).pack(side="left")
+        ctk.CTkLabel(row, text=f"{self.studio.agent_name} puede cambiar", text_color=MUTED, font=ctk.CTkFont(size=12)).pack(side="left")
         self.target = ctk.CTkOptionMenu(row, values=options, width=178, dynamic_resizing=False,
                                         fg_color=CARD, button_color="#35473c")
         self.target.set(target if target in options else options[0])
         self.target.pack(side="left", padx=8)
-        self.repair_btn = button(row, "Enviar a Codex  ⌘↵", self.fix, 155, primary=bool(self.issues))
+        self.repair_btn = button(row, f"Enviar a {self.studio.agent_name}  ⌘↵", self.fix, 155, primary=bool(self.issues))
         self.repair_btn.pack(side="right")
 
     def _title(self, n):
@@ -355,13 +361,14 @@ class DraftReview:
         if note and draft["status"] != "invalid" and (not issue or issue["note"] != note):
             body.insert("end", note + "\n\n", "muted")
         if self.report and self.report.notices:
-            body.insert("end", "Ajustes automáticos sin consultar a Codex\n", "heading")
+            body.insert("end", "Ajustes automáticos de Transcriptor\n", "heading")
             for p in self.report.notices:
                 ids = " y ".join(f"#{n}" for n in p["numbers"])
                 body.insert("end", f"{ids}   {span(p['start'], p['end'])}   {p['note']}\n", "muted")
             body.insert("end", "\n")
         result = podcast.saved_result(draft)
-        body.insert("end", "Propuesta original\n", "heading")
+        author = podcast.thread(self.studio.archive(), draft)["original"]["agente"]
+        body.insert("end", f"Propuesta original de {author}\n", "heading")
         body.insert("end", result["summary"] + "\n")
         if not self.report and draft.get("document"):
             intervals = {tuple(pair) for pair in draft.get("intervals", [])}
@@ -378,12 +385,12 @@ class DraftReview:
         body.configure(state="disabled")
 
     def _describe_turn(self, draft):
-        """Lo último que se habló va primero. Lo que decidió Codex y lo que frenó la app, por separado."""
+        """Lo último que se habló va primero. Lo que decidió el agente y lo que frenó la app, por separado."""
         body = self.body
         if draft.get("reply") or draft.get("instruction"):
             body.insert("end", "Tú\n", "heading")
             body.insert("end", draft.get("instruction", "") + "\n")
-            body.insert("end", "Codex\n", "heading")
+            body.insert("end", ai_agents.name(draft["turn"]) + "\n", "heading")
             body.insert("end", (draft.get("reply") or "No añadió ninguna explicación.") + "\n\n")
         if draft.get("changes"):
             body.insert("end", f"Cambios respecto a {self.parent_version or 'la versión anterior'}\n", "heading")
@@ -400,13 +407,13 @@ class DraftReview:
             body.insert("end", "Transcriptor no aplicó una parte\n", "warning")
             for text in draft["rejected"]:
                 body.insert("end", f"{text}\n", "warning")
-            body.insert("end", f"Elige «{WHOLE}» para que Codex pueda cambiar cualquier recorte.\n\n"
+            body.insert("end", f"Elige «{WHOLE}» para que pueda cambiar cualquier recorte.\n\n"
                         if any("alcance" in text for text in draft["rejected"]) else "\n", "muted")
         previous = podcast.thread(self.studio.archive(), draft)["exchanges"][:-1] if draft.get("reply") else []
         if previous:
             body.insert("end", "Conversación anterior\n", "heading")
             for turn in previous:
-                body.insert("end", f"Tú · {turn['editor']}\nCodex · {turn['codex']}\n\n", "muted")
+                body.insert("end", f"Tú · {turn['editor']}\n{turn['agente']} · {turn['respuesta']}\n\n", "muted")
 
     def _describe_cut(self, n, *, detail=False, affected=False):
         item = self.items[n - 1]
@@ -481,7 +488,7 @@ class DraftReview:
         self.restore()
         self.w.editor.refrescar_layout()
         self.w._refresh_plan_buttons()
-        self.w.pipeline_title.configure(text="Codex · Versión descartada", text_color=MUTED)
+        self.w.pipeline_title.configure(text="Podcast · Versión descartada", text_color=MUTED)
         self.studio.status("Versión descartada. El timeline sigue igual.")
 
     def accept(self):
@@ -500,7 +507,7 @@ class DraftReview:
             report = podcast.inspect_draft(s.current_master(), self.w.layers.all(), self.w.trims, draft)
             doc = trims.validate_document(copy.deepcopy(report.document), fingerprint=self.w.trims["media"],
                                            duration=self.w.trims["duration"])
-            s._commit_cuts(doc, "Codex · " + draft["turn"]["options"]["editorial_pass"])
+            s._commit_cuts(doc, ai_agents.name(draft["turn"]) + " · " + draft["turn"]["options"]["editorial_pass"])
         except (KeyError, TypeError, ValueError, OSError, RuntimeError) as error:
             self.notify(str(error))
             return

@@ -20,7 +20,7 @@ from .theme import GAP, INSET
 class AIView:
     def __init__(self, w, page):
         self.w = w
-        heading(page, "Codex").grid(row=0, column=0, sticky="ew", padx=INSET, pady=(12, 4))
+        heading(page, "Codex y Claude").grid(row=0, column=0, sticky="ew", padx=INSET, pady=(12, 4))
         self.hint = note(page, "")
         self.hint.grid(row=1, column=0, sticky="ew", padx=INSET, pady=(0, 12))
         w.ai_button = button(
@@ -46,9 +46,9 @@ class AIView:
             w.direct_buttons.append(btn)
         w.zone_button = button(
             page,
-            "Enviar zonas a Codex",
+            "Enviar zonas",
             w.codex.quick,
-            tip="Puede enviar de inmediato con el modelo guardado y consumir uso de Codex.",
+            tip="Puede enviar de inmediato con el agente y el modelo guardados y consumir uso de tu cuenta.",
         )
         w.cycle_label = note(page, "Sin pedido preparado.")
         self.draft = button(
@@ -105,7 +105,7 @@ class AIView:
     def refresh(self, state):
         w = self.w
         watching = w.codex.busy and w.codex.win is not None
-        label = "Ver actividad de Codex" if watching else "Abrir conversación"
+        label = "Ver actividad" if watching else "Abrir conversación"
         if w.ai_button.cget("text") != label:
             w.ai_button.configure(text=label)
         primary_enabled(w.ai_button, state.codex or watching)
@@ -116,9 +116,9 @@ class AIView:
         for control in (self.options, self.copy, w.montage_minutes):
             enabled(control, state.review and state.layers)
         text = (
-            "Elige un modo para revisar la guía, el modelo y las instrucciones o retoma el último chat."
+            "Elige un modo para revisar el agente, el modelo y las instrucciones o retoma el último chat."
             if state.processed
-            else "Procesa las voces en Audio o abre un proyecto editorial para trabajar con Codex."
+            else "Procesa las voces en Audio o abre un proyecto editorial para trabajar con Codex o Claude."
         )
         if watching:
             text = "Consulta la fase, la última señal y los resúmenes disponibles sin interrumpir el pedido."

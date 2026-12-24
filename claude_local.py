@@ -177,7 +177,7 @@ def _failure(outcome, reason, limit):
     said = brief(" ".join(str(t) for t in (outcome.get("result"), *(outcome.get("errors") or [])) if t), 220)
     status, end = outcome.get("api_error_status"), outcome.get("terminal_reason")
     if reason in ("authentication_failed", "oauth_org_not_allowed") or status == 401:
-        return LoginRequired("La sesión de Claude ya no es válida. Pulsa Reconectar para volver a entrar.")
+        return LoginRequired("La sesión de Claude ya no es válida. Vuelve a iniciar sesión para continuar.")
     if reason in ("rate_limit", "billing_error") or status == 429 or limit.get("status") == "rejected":
         return ValueError("Límite de uso de Claude alcanzado." + _resets(limit))
     if end == "prompt_too_long" or "too long" in said.lower():

@@ -4,14 +4,14 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+import ai_agents
 import codex_continuity as continuity
 import codex_editor as edit
-import codex_local
 import codex_revision as revision
 import editorial_trims as trims
 import premiere_json as cep
+from agent_process import Update
 from codex_drafts import DraftStore
-from codex_local import Update
 from editorial_io import digest_json
 
 ARCHIVED = {"accepted", "dismissed", "stale"}
@@ -86,7 +86,8 @@ def thread(archive, draft):
     while True:
         seen.add(draft["id"])
         if draft.get("instruction") or draft.get("reply"):
-            exchanges.append({"editor": draft.get("instruction", ""), "codex": draft.get("reply", "")})
+            exchanges.append({"editor": draft.get("instruction", ""), "agente": ai_agents.name(draft["turn"]),
+                              "respuesta": draft.get("reply", "")})
         if not draft.get("parent") or draft["parent"] in seen:
             break
         try:
@@ -97,7 +98,7 @@ def thread(archive, draft):
     name = options.get("editorial_pass", "General")
     return {
         "original": {"instruccion": draft["turn"].get("feedback", ""), "pasada": f"{name}. {edit.PASSES[name]}",
-                     "resumen": saved_result(draft)["summary"]},
+                     "agente": ai_agents.name(draft["turn"]), "resumen": saved_result(draft)["summary"]},
         "exchanges": exchanges[:12][::-1],
     }
 
@@ -149,11 +150,12 @@ class Request:
         def ask(text, shape):
             if cancel.is_set():
                 raise InterruptedError("Revisión cancelada.")
-            return codex_local.ask(
-                folder, text, shape, turn["model"], turn["effort"], cancel, progress=progress
+            return ai_agents.ask(
+                turn.get("agent"), folder, text, shape, turn["model"], turn["effort"], cancel, progress=progress
             )
 
         self.ask, self.progress, self.cancel, self.guide = ask, progress, cancel, guide
+        self.agent = ai_agents.name(turn)
         self.options, self.master, self.cuts = turn["options"], store.master, cuts
         self.zones = author_zones(timeline)
         try:
@@ -236,7 +238,7 @@ class Request:
             )
             if complaints:
                 text += revision.retry(response, complaints)
-            self.progress(Update("correction", f"Codex estudia tu petición · {len(visible)} palabras de contexto · "
+            self.progress(Update("correction", f"{self.agent} estudia tu petición · {len(visible)} palabras de contexto · "
                                  f"consulta {revision.MAX_CALLS - left + 1} de {revision.MAX_CALLS} como máximo"))
             try:
                 response = self.ask(text, revision.SCHEMA)
@@ -262,7 +264,7 @@ class Request:
                 more = revision.reading(self.source, outcome.read, region) - visible
                 visible |= more
                 complaints = [] if more else ["El texto que pediste no existe o ya estaba incluido."]
-                self.progress(Update("context", f"Codex pide leer más conversación · {len(more)} palabras"))
+                self.progress(Update("context", f"{self.agent} pide leer más conversación · {len(more)} palabras"))
                 continue
             after = self._plan({"items": outcome.items})
             answered = not outcome.changes and not outcome.rejected

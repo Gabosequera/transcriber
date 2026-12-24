@@ -1,4 +1,4 @@
-"""Reapertura de V1 en dos procesos de Tk con proyecto multipista temporal y Codex simulado."""
+"""Reapertura de V1 en dos procesos de Tk con proyecto multipista temporal. Codex y Claude simulados."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ import multiprocessing
 import os
 import sys
 import tempfile
+import threading
 import time
 import traceback
 from pathlib import Path
@@ -72,6 +73,85 @@ def fits(win, *controls):
         assert control.winfo_ismapped(), control
         assert control.winfo_rootx() + control.winfo_width() <= win.winfo_rootx() + win.winfo_width(), control
         assert control.winfo_rooty() + control.winfo_height() <= win.winfo_rooty() + win.winfo_height(), control
+
+
+def change_agent(studio, name):
+    studio.agents._buttons_dict[name].invoke()
+
+
+def claude_answers(studio, ready, ask):
+    """Claude retoma el borrador de Codex. Sin cuenta, el acceso se ofrece en la misma ventana."""
+    from test_codex_revision import reply
+
+    from agent_process import LoginRequired
+
+    review, approved, account = studio.review, threading.Event(), []
+
+    def models():
+        if not account:
+            raise LoginRequired("Inicia sesión en Claude para usar tu cuenta desde Transcriptor.")
+        return {"claude-opus-5-6": ["medium", "low", "high"], "claude-haiku-5-5": ["medium", "low"]}
+
+    def login(cancel):
+        while not approved.wait(0.02):
+            if cancel.is_set():
+                raise LoginRequired("Inicio de sesión cancelado.")
+        account.append(True)
+
+    draft, calls = review.current, ask.call_count
+    review.feedback.insert("1.0", "¿Falta contexto?")
+    with (
+        patch("claude_local.models", side_effect=models), patch("claude_local.login", side_effect=login),
+        patch("claude_local.ask", return_value=reply(text="Se entiende sin la prueba.")) as claude,
+    ):
+        change_agent(studio, "Claude")
+        ready(lambda: studio.access_btn.winfo_ismapped())
+        assert studio.access_btn.cget("text") == "Iniciar sesión en Claude" and not studio.models.winfo_ismapped()
+        assert studio.connection.cget("text") == "Sin sesión"
+        assert review.repair_btn.cget("text").startswith("Enviar a Claude")
+        fits(studio.win, studio.agents, studio.connection, studio.access_btn, review.repair_btn)
+        review.repair_btn.invoke()
+        assert "Conecta Claude" in review.hint.cget("text") and not studio.busy
+        studio.access_btn.invoke()
+        ready(lambda: "navegador" in studio.access_text.cget("text"))
+        studio.access_btn.invoke()
+        ready(lambda: "claude" in studio.signed_out and studio.access_btn.cget("text") != "Cancelar")
+        studio.access_btn.invoke()
+        approved.set()
+        ready(lambda: studio.catalog)
+        assert studio.connection.cget("text") == "●  Claude conectado" and studio.models.winfo_ismapped()
+        assert (studio.model.get(), studio.effort.get()) == ("claude-opus-5-6", "medium")
+        studio.effort.set("high")
+        # Cambiar de agente conserva lo escrito y el borrador abierto.
+        assert review.current == draft and review.feedback.get("1.0", "end-1c") == "¿Falta contexto?"
+        review.repair_btn.invoke()
+        ready(lambda: not studio.busy)
+        assert claude.call_args.args[3:5] == ("claude-opus-5-6", "high") and ask.call_count == calls
+        assert '"agente":"Codex"' in claude.call_args.args[1]
+        turn = review.current["turn"]
+        assert (turn["agent"], review.current["parent"]) == ("claude", draft["id"])
+        body = review.body.get("1.0", "end")
+        for text in ("Claude\nSe entiende sin la prueba.", "Codex · Repite la despedida", "Propuesta original de Codex"):
+            assert text in body, text
+        # Si la sesión caduca durante un pedido, se conserva el texto y se vuelve a ofrecer el acceso.
+        current = review.current
+        claude.side_effect = LoginRequired("La sesión de Claude ya no es válida.")
+        review.feedback.insert("1.0", "¿Y el final?")
+        review.repair_btn.invoke()
+        ready(lambda: not studio.busy and studio.access_btn.winfo_ismapped())
+        assert review.current == current and review.feedback.get("1.0", "end-1c") == "¿Y el final?"
+        assert "ya no es válida" in review.hint.cget("text")
+        studio.access_btn.invoke()
+        ready(lambda: studio.catalog)
+        review.feedback.delete("1.0", "end")
+        # Cada agente recuerda su modelo, también al cerrar la ventana.
+        studio.close()
+        studio.review_issue()
+        ready(lambda: studio.catalog and review.frame)
+        assert (studio.agents.get(), studio.model.get(), studio.effort.get()) == ("Claude", "claude-opus-5-6", "high")
+        change_agent(studio, "Codex")
+        assert (studio.model.get(), studio.effort.get()) == ("simulado", "medio")
+        assert review.repair_btn.cget("text").startswith("Enviar a Codex")
 
 
 def recover(w, root, ready, ask):
@@ -166,6 +246,8 @@ def recover(w, root, ready, ask):
     body = review.body.get("1.0", "end")
     assert "Repite la despedida anterior." in body and "Conversación anterior" in body
 
+    claude_answers(studio, ready, ask)
+
     # 6. Continuidad, corrección de un aviso y nueva revisión solo de ese empalme.
     ask.side_effect = [{"approved": False, "note": "Comprobar", "issues": [
         {"join": 3, "note": "Falta la pregunta."}, {"join": 9, "note": "Falta la despedida."}]}]
@@ -257,6 +339,7 @@ def session(root, new):
         with (
             patch("codex_local.models", return_value={"simulado": ["medio"]}),
             patch("codex_local.ask", side_effect=AssertionError("Consulta inesperada")) as ask,
+            patch("claude_local.binary", side_effect=AssertionError("Claude inesperado")),
         ):
             if new:
                 prepare(w, root, ready)
@@ -278,4 +361,4 @@ if __name__ == "__main__":
             task.start()
             task.join()
             assert task.exitcode == 0
-    print("PODCAST OK · V1 tras reinicio, corrección, continuidad, aplicación, Premiere JSON y deshacer")
+    print("PODCAST OK · V1 tras reinicio, corrección, cambio a Claude, continuidad, aplicación, Premiere JSON y deshacer")
