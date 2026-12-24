@@ -115,6 +115,7 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 | `codex_review_ui.py`, `codex_lane.py` | Revisión del borrador y marcadores de conflictos y avisos en Fuente |
 | `project_store.py` · `project_ui.py` | Manifiesto, versiones, recuperación, duplicación y relocalización |
 | `media_sequence.py` · `sequence_retime.py` | Referencias multipista, relojes y proyección de la transcripción |
+| `cameras_ui.py` | Cámaras añadidas a un episodio ya transcrito y resumen de su sincronía |
 | `timeline_exchange.py` | Intercambio multipista en XML clásico y FCPXML |
 | `automatico_ui.py` | Workspace Automático: pistas, progreso, carriles de bloques y recortes, exportación |
 | `editorial_pipeline.py` | Orquestador transaccional del perfil editorial (reanudable, CLI) |

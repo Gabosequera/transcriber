@@ -92,6 +92,8 @@ se mantienen en el proyecto anterior.
   inicio e introducir los segundos exactos.
 - **Sincronizar** compara el sonido de las grabaciones con la cámara en monitor, incluso
   si la añadiste con **+ Video**. Si falta sonido prueba con otra cámara disponible.
+  Cuando ya hay transcripción, la referencia son las voces transcritas y solo se mueven
+  las cámaras. Mira [Añadir cámaras a un episodio ya recortado](#añadir-cámaras-a-un-episodio-ya-recortado).
   En proyectos de solo audio usa la primera pista con señal. La app conserva el audio
   previo al inicio de cámara y señala las pistas sin coincidencia fiable para revisarlas.
 - Antes de transcribir, un ajuste sencillo de tiempo reutiliza las formas de onda.
@@ -838,6 +840,31 @@ el video, el XML y el proyecto hijo. Los clips siguen en su lugar en el editor.
 Puedes deshacer el cambio. La opción está activada por defecto, también al abrir
 montajes antiguos que se exportaban compactados.
 
+## Añadir cámaras a un episodio ya recortado
+
+Si transcribiste y recortaste el episodio solo con los micrófonos, puedes añadir el video
+después sin repetir nada:
+
+1. Pulsa **+ Cámaras** en la barra del timeline o **Secuencia → Añadir cámaras a este episodio**.
+   El botón se llama **+ Video** hasta que el episodio tiene transcripción.
+2. Elige todos los archivos a la vez, también los trozos en que la cámara partió la grabación.
+3. La app los sincroniza por sonido con las voces transcritas y abre un resumen: cuándo empieza
+   cada cámara, qué parte del episodio cubre y el error medido.
+4. Pulsa **Exportar a Premiere** en ese resumen, o hazlo más tarde desde **Salida**.
+
+Las palabras, los recortes, las zonas, las marcas y los borradores de Podcast no se mueven,
+y el episodio conserva su duración. Una cámara que empezó a grabar antes aparece con un
+inicio negativo, y lo que grabó antes o después de los micrófonos no se exporta. El audio de
+cámara solo sirve para sincronizar. **⌘Z** quita las cámaras y la sesión anterior queda intacta.
+
+- **Cámara partida en varios archivos.** Si un archivo empieza donde acaba el anterior y tiene
+  el mismo formato, se tratan como una sola cámara, con una pista en la app y en el XML. En
+  **Pistas** puedes **Separar** los archivos o volver a **Unir** los que son consecutivos.
+- **Archivos sin sonido en común.** No se añaden, para que no lleguen descolocados a Premiere.
+  Si los necesitas, usa **Secuencia → Añadir pistas de video** y colócalos a mano.
+- **Borrador sin aplicar.** Puedes aplicarlo antes o después de añadir las cámaras. El XML
+  solo lleva los recortes activos, y la app te avisa si exportas con un borrador pendiente.
+
 ## Exportar timeline
 
 Abre **Salida** y elige **Premiere / Resolve · XML** o **Final Cut Pro · FCPXML** en **Secuencia editable**.
@@ -859,8 +886,9 @@ el historial y los diálogos con la IA se conservan en Transcriptor.
   con una sola referencia y código no drop. Para varias fuentes usa XML.
 
 Al importar, verifica los enlaces, el orden de los canales, los ángulos habilitados
-y una unión al principio, en medio y al final. En particular, comprueba la velocidad
-cuando se haya corregido deriva de reloj. Cada editor puede interpretar el ajuste
+y una unión al principio, en medio y al final. Cada clip empieza en sincronía con las voces.
+El XML solo cambia la velocidad de un clip si dentro de él la deriva de reloj llega a medio
+fotograma. En ese caso compruébala, porque cada editor puede interpretar el ajuste
 de manera distinta. Los cortes de intercambio se cuantizan a fotogramas. Las tasas
 23,976, 29,97 y 59,94 se expresan como 24000/1001, 30000/1001 y 60000/1001.
 En el render revisa `exports.json` si falta un formato de intercambio.
