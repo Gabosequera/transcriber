@@ -25,7 +25,8 @@ que una persona revisa sobre un timeline antes de que se corte nada.
 El [inspector](docs/guia-automatico.md#el-panel-derecho) reúne **Audio**, **Edición**, **IA** y **Salida**.
 Usa ⌘4 para ocultarlo o recuperarlo. El progreso y la cancelación siguen en la cabecera.
 
-En **IA → Podcast**, cada propuesta de Codex queda como [borrador guardado](docs/guia-automatico.md#revisar-un-borrador-de-podcast).
+En **IA → Abrir conversación** eliges **Codex** o **Claude**, el modelo y el razonamiento.
+[Conecta tu cuenta](docs/guia-automatico.md#conectar-tu-cuenta) la primera vez. En **Podcast**, cada propuesta queda como [borrador guardado](docs/guia-automatico.md#revisar-un-borrador-de-podcast).
 En **Borradores** puedes recuperar una propuesta que antes decía «No aplicable».
 Escribe «Arregla lo que está mal», pregunta por un recorte o pide otro cambio, y compara
 las versiones antes de aplicar y exportar.
@@ -39,7 +40,7 @@ Consulta [proyectos y recuperación](docs/guia-automatico.md#crear-guardar-y-rec
 y [exportación de timelines](docs/guia-automatico.md#exportar-timeline).
 
 Consulta la [instalación en Mac](INSTALL-MACOS.md) y la
-[guía de modelos, chats y exportación](docs/guia-automatico.md#codex-y-premiere).
+[guía de modelos, chats y exportación](docs/guia-automatico.md#codex-claude-y-premiere).
 
 ## Dos modos de trabajo
 
@@ -107,9 +108,10 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 |---|---|
 | `app.py` | Interfaz: cabecera, menú ⋮, modo Automático y pestañas del modo Manual |
 | `inspector/` | Vistas del inspector, geometría, disponibilidad y registro de actividad |
-| `codex_ui.py`, `codex_local.py` | Ventana de edición, contexto del proyecto y conexión con la sesión de Codex |
+| `codex_ui.py`, `codex_activity.py` | Ventana de edición con IA, contexto del proyecto y actividad del pedido |
+| `ai_agents.py`, `agent_process.py`, `codex_local.py`, `claude_local.py` | Agentes disponibles y conexión con la sesión de Codex y de Claude Code |
 | `codex_editor.py`, `premiere_json.py` | Selección de palabras, revisión de continuidad y JSON de podcast y shorts |
-| `codex_drafts.py`, `codex_podcast.py`, `codex_revision.py`, `codex_continuity.py` | Versiones locales de Podcast, conversación con Codex sobre el montaje y revisión de continuidad |
+| `codex_drafts.py`, `codex_podcast.py`, `codex_revision.py`, `codex_continuity.py` | Versiones locales de Podcast, conversación con el agente sobre el montaje y revisión de continuidad |
 | `codex_review_ui.py`, `codex_lane.py` | Revisión del borrador y marcadores de conflictos y avisos en Fuente |
 | `project_store.py` · `project_ui.py` | Manifiesto, versiones, recuperación, duplicación y relocalización |
 | `media_sequence.py` · `sequence_retime.py` | Referencias multipista, relojes y proyección de la transcripción |

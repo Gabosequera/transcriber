@@ -34,21 +34,26 @@ desde el Mac, consulta la [guía de micrófonos y vMix](docs/microfonos-y-vmix.m
 En una instalación anterior, vuelve a ejecutar `setup-macos.command` para actualizar
 las dependencias. La captura en directo requiere permiso de micrófono en macOS.
 
-## Edición con Codex
+## Edición con Codex o Claude
 
-Es opcional. Transcribir y revisar el timeline sigue funcionando sin Codex.
-Para enviar un pedido necesitas conexión a internet y una sesión de ChatGPT en
+Es opcional. Transcribir y revisar el timeline sigue funcionando sin ellos.
+Para usar Codex necesitas conexión a internet y una sesión de ChatGPT en
 Codex CLI. La app busca el ejecutable en el PATH y en los paquetes de ChatGPT
 y Codex en Aplicaciones. Si se requiere iniciar sesión, usa `codex login` en
 Terminal con una instalación del CLI. Verifica la sesión con `codex login status`.
-La app no solicita ni guarda la contraseña o el token.
 
-La primera vez, abre **Codex · Edición y Premiere** y comprueba modelo,
-razonamiento y contexto antes de enviar. Consulta la [guía de uso](docs/guia-automatico.md#codex-y-premiere).
+Para usar Claude necesitas la app de Claude o Claude Code y una suscripción. La app
+busca `claude` en el PATH, en las rutas habituales de instalación y dentro de la app
+de Claude. En **IA → Abrir conversación → Claude**, pulsa **Iniciar sesión en Claude**
+y aprueba el acceso en el navegador. Hazlo aunque ya uses la app de Claude.
+Transcriptor no solicita ni guarda la contraseña o el token de ninguno de los dos.
+
+La primera vez, abre **IA → Abrir conversación** y comprueba agente, modelo,
+razonamiento y contexto antes de enviar. Consulta la [guía de uso](docs/guia-automatico.md#codex-claude-y-premiere).
 Los paneles CEP se instalan aparte para importar JSON. Para enviar un montaje
 sin renderizar usa **Archivo → Exportar timeline · Premiere / Resolve (.xml)**.
-Los modelos locales, los chats, los plugins de Adobe y la cuenta
-de Codex no forman parte del ZIP de la aplicación.
+Los modelos locales, los chats, los plugins de Adobe y las cuentas
+de Codex y Claude no forman parte del ZIP de la aplicación.
 
 ## Uso
 

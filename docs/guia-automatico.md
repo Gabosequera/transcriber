@@ -1,7 +1,7 @@
 # Guía del modo Automático (podcasts)
 
 Automático sincroniza cámaras y micrófonos, transcribe por pista y reúne las voces
-en una conversación. Puedes editarla a mano, pedir propuestas a Codex, revisar
+en una conversación. Puedes editarla a mano, pedir propuestas a Codex o Claude, revisar
 el resultado y exportar una secuencia editable o un video. Los originales quedan vinculados.
 
 ## Crear, guardar y recuperar un proyecto
@@ -143,9 +143,9 @@ alineación, se toma la intervención completa. El rango incluye las voces simul
 y las pausas entre los extremos. Cada página muestra hasta 60 intervenciones.
 Para seleccionar más, marca el intervalo en la regla del timeline.
 
-**Preparar en Codex** marca el rango y abre **Podcast** con **Solo rango de Fuente**
+**Preparar en IA** marca el rango y abre **Podcast** con **Solo rango de Fuente**
 activado. Revisa los límites, el mínimo de duración, la pasada y tu instrucción
-antes de pulsar **Enviar a Codex**. **Ver Markdown** conserva la vista completa
+antes de enviarla. **Ver Markdown** conserva la vista completa
 con los identificadores de las intervenciones.
 
 ## Zonas IA
@@ -160,21 +160,39 @@ con los identificadores de las intervenciones.
 3. Haz doble clic para editar. Arrastra el cuerpo para mover la zona o los extremos
    para ajustar sus límites. **Shift + arrastre** en espacio vacío conserva la selección
    múltiple. En Mac usa **⌘ + Z** para deshacer y **⌘ + Shift + Z** para rehacer.
-4. Procesa las pistas de voz. Abre **IA** y pulsa **Enviar zonas a Codex**. Revisa el modelo y
-   el razonamiento la primera vez y confirma con **Enviar a Codex**. En las siguientes
-   rondas, **Enviar zonas a Codex** puede enviar directamente con los ajustes guardados.
-5. Mira el carril **Respuestas · Codex**. Cambia el comentario de origen y vuelve a
+4. Procesa las pistas de voz. Abre **IA** y pulsa **Enviar zonas**. La primera vez,
+   elige el agente, el modelo y el razonamiento y confirma con **Enviar**. En las siguientes
+   rondas, **Enviar zonas** puede enviar directamente con los ajustes guardados.
+5. Mira el carril **Respuestas**, que lleva el nombre del agente. Cambia el comentario de origen y vuelve a
    pedir otra ronda. Para recibir cortes que afecten a la exportación usa **Podcast**
    o **Shorts**. Las respuestas de zonas que aceptes se incluyen como indicaciones.
 
-## Codex y Premiere
+## Codex, Claude y Premiere
 
-Tras procesar la voz, entra en **IA → Abrir conversación**. El catálogo de
-modelos y razonamientos viene de la sesión de ChatGPT del CLI. **Reconectar**
-renueva la lista. La transcripción local y la exportación de JSON no requieren
-enviar una petición al modelo.
+Tras procesar la voz, entra en **IA → Abrir conversación** y elige arriba **Codex** o
+**Claude**. Los dos trabajan igual en Zonas, Podcast y Shorts. Después elige el modelo y
+el razonamiento. La lista viene de tu cuenta y **Reconectar** la renueva. La transcripción
+local y la exportación de JSON no requieren enviar una petición al modelo.
 
-El Codex integrado lee la conversación del máster y recibe las etiquetas de las voces y
+Transcriptor recuerda en cada proyecto el último agente y el modelo de cada uno. Puedes
+cambiar de agente en mitad de un chat o de un borrador. El nuevo recibe lo hablado hasta
+entonces y sabe qué respondió el otro. El historial indica quién contestó cada vez.
+
+### Conectar tu cuenta
+
+| Agente | Qué necesita | Cómo se inicia sesión |
+|---|---|---|
+| **Codex** | Codex CLI o la app de ChatGPT | Ejecuta `codex login` en Terminal |
+| **Claude** | La app de Claude o Claude Code | Pulsa **Iniciar sesión en Claude** en la ventana |
+
+Al iniciar sesión en Claude se abre el navegador. Aprueba el acceso y vuelve a la ventana,
+que carga tus modelos. La sesión la guarda Claude Code y Transcriptor no ve tu contraseña.
+Estar dentro de la app de Claude no basta, porque Claude Code usa una sesión propia. Si el
+navegador no confirma el acceso, ejecuta `claude auth login` en Terminal.
+
+### Qué lee el agente
+
+El agente integrado lee la conversación del máster y recibe las etiquetas de las voces y
 pistas del rango que analiza. No hace falta buscar los JSON ni adjuntarlos.
 
 ### Usar tus guías de recorte
@@ -206,7 +224,7 @@ No requiere instalar nada, ejecutar scripts ni volver a procesar las voces.
   de autor con **Incluir** protege ese tramo. Escucha el resultado con **Saltar recortes
   al reproducir**. Elige **General**, **Silencios**, **Muletillas**, **Ritmo**,
   **Desvíos**, **Duración**, **Continuidad** o **Empalmes**.
-  Codex recibe los intervalos de risa detectados. Un recorte de Podcast que parta
+  El agente recibe los intervalos de risa detectados. Un recorte de Podcast que parta
   una risa queda apartado hasta que decidas. En **Silencios** se comprueban todas las
   pistas transcritas y se dejan 250 ms de margen alrededor de cada risa detectada.
   Para trabajar en un fragmento, en Fuente arrastra con el botón derecho sobre
@@ -224,7 +242,7 @@ No requiere instalar nada, ejecutar scripts ni volver a procesar las voces.
   horizontal siempre representa tiempo de fuente. Una zona **Excluir** impide
   proponer fragmentos que la atraviesen.
 
-Para pedir una ronda nueva, escribe tus indicaciones y pulsa **Enviar a Codex** o
+Para pedir una ronda nueva, escribe tus indicaciones y pulsa **Enviar** o
 **⌘ + Intro**. Al aplicar una ronda, se reemplazan las propuestas pendientes dentro
 de su alcance y se mantienen las decisiones editadas, aceptadas y desactivadas.
 Para descartar una sugerencia de forma persistente,
@@ -242,11 +260,11 @@ La reproducción y la exportación siguen usando los recortes activos.
 #### Qué resuelve la app y qué necesita una decisión
 
 Transcriptor resuelve por su cuenta lo que tiene una sola respuesta y lo cuenta en
-**Ajustes automáticos sin consultar a Codex**. Por ejemplo, une dos recortes que se
+**Ajustes automáticos de Transcriptor**. Por ejemplo, une dos recortes que se
 superponen, descuenta lo que ya quita una decisión anterior y descarta las pausas que
 no dejan margen de voz.
 
-Un recorte queda **apartado** si choca con algo que solo tú o Codex podéis decidir,
+Un recorte queda **apartado** si choca con algo que solo tú o el agente podéis decidir,
 como una zona protegida, un recorte que desactivaste o una risa partida. El resto del
 montaje sigue siendo válido y se puede revisar y aplicar. Solo unos pocos problemas
 afectan al conjunto e impiden calcularlo. El más habitual es quedarse por debajo de la
@@ -256,17 +274,18 @@ En **Fuente**, los recortes propuestos aparecen en violeta y los problemas en á
 Pulsa una marca, elige una entrada de la lista o usa las flechas. **Ir a Fuente** acerca
 la vista al tramo.
 
-#### Hablar con Codex sobre el montaje
+#### Hablar sobre el montaje
 
-Escribe con tus palabras en cualquier versión y pulsa **Enviar a Codex** o **⌘ + Intro**:
+Escribe con tus palabras en cualquier versión y pulsa **Enviar** o **⌘ + Intro**:
 
 - «Arregla lo que está mal». Es también lo que se envía si dejas el texto vacío y hay problemas.
-- «¿Por qué quitaste ese fragmento?». Codex responde y los recortes siguen igual.
+- «¿Por qué quitaste ese fragmento?». El agente responde y los recortes siguen igual.
 - «Eso era importante para entender la respuesta posterior, recupéralo».
 
-Codex puede recuperar un recorte, mover sus límites, unirlo, dividirlo, sustituirlo o
-añadir otro. **Codex puede cambiar** marca hasta dónde llega. Lo que queda fuera se
-conserva idéntico.
+El agente puede recuperar un recorte, mover sus límites, unirlo, dividirlo, sustituirlo o
+añadir otro. El menú **puede cambiar** marca hasta dónde llega. Lo que queda fuera se
+conserva idéntico. Para pedir otra opinión, cambia de agente arriba y escribe sobre la
+misma versión.
 
 | Alcance | Recortes que puede cambiar |
 |---|---|
@@ -276,31 +295,31 @@ conserva idéntico.
 | **Todo el montaje** | Cualquiera |
 
 Con cada petición viajan la lista de recortes con sus motivos, tu encargo original, lo
-hablado hasta esa versión y la transcripción de los pasajes implicados. Si Codex
+hablado hasta esa versión y la transcripción de los pasajes implicados. Si el agente
 necesita leer otro pasaje, lo pide. Cada envío usa como máximo tres consultas, sumando
 lecturas y reintentos. Si la petición cambia una versión cuya continuidad ya estaba
 revisada, una más comprueba los empalmes nuevos.
 
 Transcriptor comprueba cada cambio por separado. Si uno no se puede aplicar, le explica
-el motivo a Codex para que lo corrija y, si sigue sin poder, conserva los demás y lo
+el motivo al agente para que lo corrija y, si sigue sin poder, conserva los demás y lo
 muestra en **Transcriptor no aplicó una parte**. La respuesta se guarda siempre como otra
 versión, también cuando no cambia nada. Usa **Ver V1** o el selector para comparar.
 
 #### Revisar los empalmes y aplicar
 
-**Revisar la continuidad con Codex** lee el texto que quedaría y señala preguntas
+**Revisar la continuidad** lee el texto que quedaría y señala preguntas
 perdidas o respuestas sin premisa. No propone otros recortes. Cada aviso se puede
 corregir desde el mismo cuadro de texto. Después solo se vuelven a revisar los empalmes
 que han cambiado y se conservan los demás avisos.
 
 **Aplicar al timeline** pasa la versión al editor. **Aplicar con avisos** y **Aplicar sin
-revisión** piden confirmación. Si se interrumpe la revisión, **Reintentar solo la revisión
-con Codex** comprueba los mismos cortes. **⌘Z** deshace la aplicación. **Volver al chat**
+revisión** piden confirmación. Si se interrumpe la revisión, **Reintentar solo la
+revisión** comprueba los mismos cortes. **⌘Z** deshace la aplicación. **Volver al chat**
 conserva la propuesta y **Descartar versión** la archiva.
 
 Si la fuente o la edición ha cambiado, el borrador queda en **Solo lectura**.
 Abre la secuencia original con los recortes, voces, capas y marcas de entonces, o
-elige otra versión compatible. Si Codex no llegó a devolver una propuesta, no hay
+elige otra versión compatible. Si el agente no llegó a devolver una propuesta, no hay
 un borrador nuevo que recuperar.
 
 Los borradores se guardan en `AI/drafts/<huella>/podcast/` dentro del proyecto.
@@ -308,27 +327,27 @@ En proyectos antiguos se guardan en `.transcriptor/codex/drafts/<huella>/podcast
 dentro de la carpeta editorial. Pueden contener texto sensible. Para llevar los
 cortes a Premiere, aplica la versión elegida y pulsa **Premiere · JSON…**.
 
-### Seguir un pedido de Codex
+### Seguir un pedido
 
-Al enviar, se abre **Actividad** en la ventana de Codex. Arriba verás el modo, la
+Al enviar, se abre **Actividad** en la misma ventana. Arriba verás el modo, la
 pasada de Podcast y el tiempo total. Cada línea indica cuándo ocurrió ese evento
 desde el inicio del pedido.
 
 - **Preparación** indica el número de palabras y zonas del episodio o del rango elegido.
-- **Propuesta** identifica cada llamada a Codex. Cuando el modelo publica un resumen
+- **Propuesta** identifica cada llamada al agente. Cuando el modelo publica un resumen
   de actividad, aparece en cuanto lo recibe la app. La frecuencia depende del modelo.
 - **Validación** comprueba la propuesta con los tiempos y las decisiones del proyecto.
   En Podcast, el borrador muestra el resumen y los motivos de hasta tres recortes.
 - **Continuidad** revisa cómo quedaría la conversación. En Podcast, los avisos se
   guardan en el borrador y tú eliges si quieres pedir una corrección.
 
-El tiempo junto a **Última señal** se cuenta desde el evento más reciente de Codex.
+El tiempo junto a **Última señal** se cuenta desde el evento más reciente del agente.
 Si pasa un minuto sin novedades, el aviso cambia a amarillo. Puede haber periodos
 largos sin mensajes. El reloj por sí solo no permite saber si el modelo está avanzando.
 
 **Ver chat** y **Actividad** alternan entre la conversación y el seguimiento.
-Puedes cerrar la ventana durante el trabajo y recuperarla desde **Ver Codex** en
-la cabecera o **IA → Ver actividad de Codex**. Esto conserva el pedido en curso.
+Puedes cerrar la ventana durante el trabajo y recuperarla desde **Ver actividad** en
+la cabecera o en el panel **IA**. Esto conserva el pedido en curso.
 Para detenerlo, pulsa **Cancelar**. Si cancelas, el texto que escribiste queda disponible.
 
 Al terminar, se muestra el borrador de Podcast o la conversación de Zonas o Shorts.
@@ -339,7 +358,7 @@ que se envía en peticiones posteriores. **Registro** conserva los cambios de fa
 
 ### Carpeta, contexto y cuenta
 
-La app envía a Codex el texto de la grabación con índices de palabras, tiempos,
+La app envía al agente elegido el texto de la grabación con índices de palabras, tiempos,
 identificadores de voz, marcas, comentarios, recortes y propuestas del modo actual.
 El audio y el video quedan en el equipo. Un modelo puede equivocarse sobre un
 empalme. Revisa sonido e imagen antes de dar el montaje por terminado.
@@ -358,11 +377,12 @@ la cuenta del CLI permanecen fuera del proyecto.
 Si cambias la ubicación, tus chats anteriores permanecen en la carpeta original.
 El historial contiene texto sensible. Evita carpetas públicas o compartidas.
 
-La app usa turnos efímeros de `codex exec` con el sandbox de solo lectura,
-entrada por stdin y salida JSON. No reanuda otros chats del CLI. Las reglas de
-edición están integradas en Transcriptor y no dependen de skills instaladas.
-Cada envío consume uso de Codex. Podcast hace una llamada para la propuesta y otra
-para revisar el montaje textual si hay recortes válidos. Hablar con Codex sobre un
+La app usa turnos efímeros de `codex exec` con el sandbox de solo lectura o de
+`claude -p` sin herramientas, con entrada por stdin y salida JSON. No reanuda otros
+chats del CLI ni carga tus instrucciones, skills o conectores. Las reglas de edición
+están integradas en Transcriptor. Cada envío consume uso de la cuenta del agente
+elegido. Con una suscripción de Claude, cuenta en los límites de tu plan. Podcast hace una llamada para la propuesta y otra
+para revisar el montaje textual si hay recortes válidos. Hablar sobre un
 borrador hace entre una y tres, más otra para verificar los empalmes si esa versión ya
 estaba revisada. Ninguna corrección encadena otra sin que la pidas. Revisar la
 continuidad hace una llamada. Consultar versiones, aplicar o descartar son operaciones
@@ -419,7 +439,7 @@ Las marcas de risa solo aparecen si se detectaron. La app rechaza toda la propue
 un corte atraviesa una zona **Incluir**, toca recortes existentes, parte una risa o
 incluye frases marcadas **SOLAPE** o **REVISAR**. Revisa esos tramos a mano. Si cambias
 la transcripción, las zonas o los recortes, vuelve a exportar antes de pedir otra ronda.
-Para afinar por palabras o trabajar por rangos, usa **Codex → Podcast**.
+Para afinar por palabras o trabajar por rangos, usa **IA → Podcast**.
 
 Los JSON de `editorial/tracks/` permiten reanudar etapas y revisar cada micrófono.
 Conserva la carpeta del proyecto. Para leer la conversación sin pedir cortes puedes
@@ -448,7 +468,7 @@ en el timeline mantiene la pestaña actual.
 |---|---|---|
 | **Audio** | Preparar pistas y revisar análisis | Marca VOZ en el timeline. Revisa Whisper y las casillas de **Opciones de análisis**. Pulsa **Procesar pistas** o **Reanudar** al pie del panel. |
 | **Edición** | Revisar y corregir el contenido | Selecciona un recorte, una intervención o un clip para ver sus tiempos y editarlo. Aquí también puedes buscar en la transcripción, revisar bloques, organizar carriles y ajustar silencios y huecos. |
-| **IA** | Trabajar con Codex o por archivos | **Abrir conversación** retoma el chat. **Zonas**, **Podcast** y **Shorts** abren el modo elegido. **Enviar zonas a Codex** puede iniciar una solicitud de inmediato con la configuración guardada. |
+| **IA** | Trabajar con Codex, con Claude o por archivos | **Abrir conversación** retoma el chat. **Zonas**, **Podcast** y **Shorts** abren el modo elegido. **Enviar zonas** puede iniciar una solicitud de inmediato con la configuración guardada. |
 | **Salida** | Crear una secuencia editable o renderizar | Arriba, comprueba si exportarás Fuente o Montaje y elige XML o FCPXML. Abajo, elige el formato y la acción de render. |
 
 **Actividad.** La cabecera muestra la tarea actual y el porcentaje cuando está
@@ -519,7 +539,7 @@ la voz y la fila identifica el micrófono de origen. Las filas pueden coincidir 
   Esta última opción respeta los tramos ya corregidos. Usa **⌘Z** para deshacer.
 
 Las correcciones quedan en `editorial/views/voice-review.json` desde la primera edición.
-Se aplican a la transcripción en pantalla, a los nuevos envíos de Codex, al archivo
+Se aplican a la transcripción en pantalla, a los nuevos envíos al agente, al archivo
 `Timeline-IA.md` que exportes y a nuevos proyectos derivados. Exporta otra vez si cambias
 una voz. El máster y `views/conversation.md` conservan la detección original.
 La app verifica que las palabras y sus tiempos coincidan antes de recuperar correcciones.
@@ -769,7 +789,7 @@ franja fina con los temas de cada clip y, debajo, las waveforms de las pistas de
 compuestas en tiempo de secuencia. Cada clip reproduce un tramo de Fuente con
 todos sus audios. La pista activa superior cubre las inferiores durante su intervalo.
 
-Para pasar del trabajo con Codex a la edición manual, desactiva los recortes
+Para pasar del trabajo con la IA a la edición manual, desactiva los recortes
 que quieras descartar y usa **Secuencia → Crear montaje con recortes activos**.
 Las propuestas pendientes también cuentan si están activas. La acción coloca lo
 conservado en V1 y mantiene los recortes de Fuente. Pide confirmación antes de
@@ -826,7 +846,7 @@ en cada intervalo. Las cámaras y los canales físicos se exportan por separado,
 con las rutas a los originales, sus entradas y salidas, los cambios de ángulo y
 las marcas de autor que caen dentro del material conservado. Los ángulos alternativos
 quedan desactivados. Mute y solo son ajustes de escucha. Las capas editoriales,
-el historial y los diálogos de Codex se conservan en Transcriptor.
+el historial y los diálogos con la IA se conservan en Transcriptor.
 
 - **Premiere / Resolve (.xml)** genera Final Cut Pro 7 XML (`xmeml`). Para Premiere,
   importa el archivo desde el menú Archivo. En Resolve usa la opción para importar
