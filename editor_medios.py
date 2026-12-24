@@ -45,6 +45,7 @@ from pathlib import Path
 import customtkinter as ctk
 
 import marcas as marcas_mod
+import media_sequence
 import medios
 
 PREVIEW_H = 240                                # altura INICIAL del preview (después es responsivo)
@@ -473,11 +474,12 @@ class EditorMedios:
                         return
                 if cancel.is_set():
                     return
-                if info.get("video") and not self._camera(info).get("offset"):
+                first = self._first_picture(info, path) if info.get("video") else None
+                if first:
                     # el frame inicial TAMBIÉN va por el worker (cancelable/last-wins);
                     # el frame_preview síncrono acá dejaba ffmpeg de hasta 60s vivos al
                     # cambiar rápido de video (review impl h.6)
-                    self._frames.pedir(info.get("video_path") or path, 0.0, info,
+                    self._frames.pedir(first[0], first[1], info,
                                        (gen, epoch),
                                        lambda tok, tr, img, costo:
                                        self.q.put(("frame", tok, None, img, costo)))
@@ -532,16 +534,30 @@ class EditorMedios:
             return info["videos"][info["sequence"]["camera"]]
         return {}
 
-    def _program_camera(self, piece):
-        """Keep the program monitor independent from the source and its audio mix."""
+    def _first_picture(self, info, path):
+        """(file, local time) shown at zero. None if the camera starts later."""
+        if not info.get("videos"):
+            return info.get("video_path") or path, 0.0
+        found = media_sequence.locate(self._camera(info), 0.0)
+        return found and (found[0]["path"], found[1])
+
+    def _program_camera(self, piece, src=None):
+        """Keep the program monitor independent from the source and its audio mix.
+
+        A camera split across files shows the one that was recording at `src`."""
         angle = (piece or {}).get("camera")
         target = None
-        if angle is not None and self.info.get("videos"):
-            if angle >= len(self.info["videos"]):
+        if self.info.get("videos"):
+            default = self.info["sequence"]["camera"]
+            if angle is not None and angle >= len(self.info["videos"]):
                 self.status("Cámara ausente. Revisa la selección del clip.")
-            elif angle != self.info["sequence"]["camera"]:
-                video = self.info["videos"][angle]
-                target = dict(self.info, video=video["video"], video_path=video["path"],
+                angle = None
+            angle = default if angle is None else angle
+            video = self.info["videos"][angle]
+            found = media_sequence.locate(video, src) if src is not None else None
+            part = found[0] if found else video
+            if angle != default or part["path"] != self.info.get("video_path"):
+                target = dict(self.info, video=part["video"], video_path=part["path"],
                               sequence=dict(self.info["sequence"], camera=angle))
         if (target or {}).get("video_path") == (self._program or {}).get("video_path"):
             return
@@ -556,15 +572,21 @@ class EditorMedios:
 
     def _local_frame_time(self, src):
         camera = self._camera(self._program or self.info)
-        return (src - camera.get("offset",0.0)) / camera.get("scale",1.0)
+        found = media_sequence.locate(camera, src) if camera else None
+        return found[1] if found else (src - camera.get("offset",0.0)) / camera.get("scale",1.0)
+
+    def _next_file(self, src):
+        """Whether playback has reached the next file of a split camera."""
+        monitor = self._program or self.info
+        found = media_sequence.locate(self._camera(monitor), src) if monitor.get("videos") else None
+        return bool(found and found[0]["path"] != monitor["video_path"])
 
     def _picture_available(self, src):
         if not self.info or not self.info.get("video") or src is None:
             return False
         if "sequence" not in self.info:
             return True
-        camera = self._camera(self._program or self.info)
-        return camera["offset"] <= src < camera["offset"]+camera["duration"]
+        return media_sequence.locate(self._camera(self._program or self.info), src) is not None
 
     def _clear_picture(self):
         self._t_pedido = None
@@ -594,7 +616,7 @@ class EditorMedios:
             self._mover_linea_playhead()
         if frame and self.info and self.info.get("video") and not self._playback_activo():
             src, piece = self._src_of(self.t_play)
-            self._program_camera(piece)
+            self._program_camera(piece, src)
             if src is None:
                 self._clear_picture()
                 return
@@ -864,7 +886,7 @@ class EditorMedios:
             return
         if self.info.get("video"):
             src, piece = self._src_of(position)
-            self._program_camera(piece)
+            self._program_camera(piece, src)
             if not self._picture_available(src):
                 scan.close()
                 self._clear_picture()
@@ -1039,10 +1061,11 @@ class EditorMedios:
             return
         W, H = self._dims_preview()
         monitor = self._program or self.info
-        camera = self._camera(monitor)
+        found = media_sequence.locate(self._camera(monitor), src) if monitor.get("videos") else None
+        part = found[0] if found else {}
         self._prefetch.apuntar(monitor.get("video_path") or monitor["path"], self._local_frame_time(src), W, H,
                                (self._gen, self._preview_epoch),
-                               dur_total=camera.get("duration",self.info["duracion"])/camera.get("scale",1.))
+                               dur_total=part.get("duration",self.info["duracion"])/part.get("scale",1.))
 
     # ---- viewport (zoom/pan estilo editor — consenso q.4/q.5) ----
     def _tl_geo(self):
@@ -2297,6 +2320,9 @@ class EditorMedios:
             self._dibujar_timeline()           # salto de página del viewport
         else:
             self._mover_linea_playhead()
+        if self._next_file(clock_position):
+            self._play(reiniciar=True, desde=self.t_play)
+            return
         if self._vses is not None and not self._picture_available(clock_position):
             self._clear_picture()
         elif self._vses is not None:
@@ -2409,7 +2435,7 @@ class EditorMedios:
         tok = self._anim_tok
         self.t_play = t
         self._piece = piece
-        self._program_camera(piece)
+        self._program_camera(piece, src)
         monitor = self._program or self.info
         if not self._picture_available(src):
             self._clear_picture()

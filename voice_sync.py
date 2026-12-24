@@ -287,21 +287,29 @@ def assemble(inputs, destination, *, video=None, cancel=None, log=lambda text: N
     return clocks
 
 
-def align_tracks(rows, camera=0, *, cancel=None, log=lambda text: None):
-    """Match original recorder clocks, even when only the picture is on the timeline."""
+def align_tracks(rows, camera=0, *, fixed=(), only=None, keep_origin=False, report=None,
+                 cancel=None, log=lambda text: None):
+    """Match original recorder clocks, even when only the picture is on the timeline.
+
+    `fixed` are the files behind a transcription: one of them is the reference and none
+    moves, so a camera that started earlier gets a negative start. `only` limits which files
+    may move. `report`, if given, receives the measurement of each file."""
     import copy
 
+    from media_sequence import cameras as angles
     from media_sequence import retime, timing
     from medios import inspeccionar
 
     aligned = copy.deepcopy(rows)
-    cameras = [r for r in aligned if r["kind"] == "video"]
+    report = [] if report is None else report
+    cameras = [aligned[group[0]] for group in angles(aligned)]
     files = {}
     for row in aligned:
         files.setdefault(row["path"], []).append(row)
     if len(aligned) < 2:
         raise ValueError("Añade otra cámara o un micrófono para sincronizar.")
-    candidates = (
+    pinned = [group[0] for path, group in files.items() if path in fixed]
+    candidates = pinned or (
         [cameras[camera]] + [r for i, r in enumerate(cameras) if i != camera]
         if cameras
         else [group[0] for group in files.values()]
@@ -342,14 +350,17 @@ def align_tracks(rows, camera=0, *, cancel=None, log=lambda text: None):
             except ValueError as exc:
                 log(f"{anchor['label']} · Sin cambios · {exc}")
                 skipped.append(anchor["label"])
+                report.append(dict(path=reference, label=anchor["label"], status="failed", reason=str(exc)))
                 unavailable.add(reference)
         else:
             raise ValueError("Falta sonido de referencia. Revisa el audio de las cámaras o alinea a mano.")
-        reference_start = timing(anchor)[0]
-        clocks = {reference: Clock(reference_start)}
+        reference_start, reference_scale = timing(anchor)
+        if not pinned:
+            reference_scale = 1.0
+        clocks = {reference: Clock(reference_start, reference_scale)}
         log(f"Referencia · {anchor['label']}")
         for path, group in files.items():
-            if path == reference or path in unavailable:
+            if path == reference or path in unavailable or only is not None and path not in only and path not in fixed:
                 continue
             check(cancel)
             name = group[0]["label"]
@@ -361,26 +372,42 @@ def align_tracks(rows, camera=0, *, cancel=None, log=lambda text: None):
                 finally:
                     del clip
                 # The acoustic lag compares first decoded samples, not container origins.
-                offset = reference_start + ref_delta + clock.offset - clock.scale * delta
-                clocks[path] = Clock(offset, clock.scale, clock.matches, clock.error_ms)
+                scale = clock.scale * reference_scale
+                offset = reference_start + (ref_delta + clock.offset) * reference_scale - scale * delta
+                if path in fixed:
+                    # Its words are already on the timeline. Report a disagreement, never move it.
+                    start, speed = timing(group[0])
+                    length = inspeccionar(path)["duracion"]
+                    if max(abs(start - offset), abs(start - offset + length * (speed - scale))) > 0.04:
+                        skipped.append(name)
+                        report.append(dict(path=path, label=name, status="mismatch", offset=offset - start))
+                        log(f"{name} · No se mueve porque ya está transcrito · difiere {offset - start:+.3f} s")
+                    continue
+                clocks[path] = Clock(offset, scale, clock.matches, clock.error_ms)
+                report.append(dict(path=path, label=name, status="ok", offset=offset, scale=scale,
+                                   matches=clock.matches, error_ms=clock.error_ms))
                 log(
                     f"{name} · {offset - reference_start:+.4f} s · {clock.matches} coincidencias · error {clock.error_ms:g} ms"
                 )
             except ValueError as error:
+                if path in fixed:
+                    continue  # Two close microphones may share too little sound to compare.
                 skipped.append(name)
+                report.append(dict(path=path, label=name, status="failed", reason=str(error)))
                 log(f"{name} · Sin cambios · {error}")
             finally:
                 Path(tmp, "clip").unlink(missing_ok=True)
         del ref
     check(cancel)
-    if len(files) > 1 and len(clocks) == 1:
+    if len(files) > 1 and len(clocks) == 1 and any(path not in fixed for path in only or files):
         raise ValueError(
             "Sin coincidencias fiables. Revisa la cámara del monitor o alinea las pistas a mano."
         )
-    # Move the timeline origin back if a recorder started before the reference.
-    lead = max(0.0, -min(c.offset for c in clocks.values()))
+    # Move the timeline origin back if a recorder started before the reference. Words, cuts
+    # and marks already hold positions in a transcribed episode, so its origin stays.
+    lead = 0.0 if pinned or keep_origin else max(0.0, -min(c.offset for c in clocks.values()))
     for r in aligned:
         c = clocks.get(r["path"])
-        if c:
+        if c and r["path"] not in fixed:
             retime(r, c.offset + lead, c.scale)
     return aligned, skipped

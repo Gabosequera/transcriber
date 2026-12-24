@@ -248,3 +248,89 @@ class SequenceTests(unittest.TestCase):
         self.assertEqual(len(info["pistas"]), 3)
         self.assertIsNone(medios.frame_preview(path, 0.1, info))
         self.assertGreater(medios.frame_preview(path, 1.5, info).getpixel((2, 2))[2], 210)
+
+    def episode(self):
+        """A transcribed microphone and two cameras that started earlier. The second one split its take."""
+        try:
+            import numpy as np
+
+            from voice_sync import RATE
+        except ImportError:
+            self.skipTest("requires scipy")
+        rng = np.random.default_rng(21)
+        count = RATE * 40
+        sound = (rng.standard_normal(count) * np.repeat(rng.uniform(10, 3100, 400), RATE // 10)).astype("<i2")
+
+        def record(name, start, end, color=None, data=sound):
+            file = self.root / (name + ".wav")
+            with wave.open(str(file), "wb") as f:
+                f.setparams((1, 2, RATE, 0, "NONE", ""))
+                f.writeframes(data[round(start * RATE) : round(end * RATE)].tobytes())
+            if not color:
+                return file
+            movie = self.root / (name + ".mov")
+            subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+                            f"color={color}:size=64x48:rate=30000/1001:duration={end - start}", "-i", str(file),
+                            "-c:v", "mpeg4", "-c:a", "pcm_s16le", str(movie)], check=True, **medios.flags_subprocess())
+            return movie
+
+        mic = record("Voz", 3, 30)
+        wide = record("Plano", 1.5, 34, "green")
+        parts = [record("Toma 1", .5, 15, "red"), record("Toma 2", 15.02, 36, "blue")]
+        alien = record("Otro día", 0, 20, "white", rng.normal(0, 900, count).astype("<i2"))
+        return mic, wide, parts, alien
+
+    def test_cameras_adapt_to_a_transcribed_voice(self):
+        from voice_sync import align_tracks
+
+        mic, wide, parts, alien = self.episode()
+        rows = sequence.collect([mic])
+        rows[0].update(sample=[1, 2])
+        rows = sequence.collect([wide, *parts, alien], rows, kind="video")
+        report = []
+        aligned, skipped = align_tracks(rows, fixed={str(mic)}, keep_origin=True, report=report)
+        self.assertEqual(aligned[0], rows[0])
+        self.assertEqual(skipped, ["Otro día"])
+        self.assertEqual({r["label"]: r["status"] for r in report},
+                         {"Plano": "ok", "Toma 1": "ok", "Toma 2": "ok", "Otro día": "failed"})
+        for row, start in zip(aligned[1:4], (-1.5, -2.5, 12.02)):
+            self.assertAlmostEqual(sequence.timing(row)[0], start, delta=.004)
+
+        known = {r["path"]: medios.inspeccionar(r["path"]) for r in aligned[1:]}
+        joined = sequence.join_splits(aligned, known, set(known) - {str(alien)})
+        self.assertEqual(sequence.cameras(joined), [[1], [2, 3], [4]])
+        for row in joined[2:4]:
+            row["group"] = False
+        sequence.join_splits(joined, known, set(known))
+        self.assertEqual(len(sequence.cameras(joined)), 4)
+
+    def test_a_split_camera_is_continuous_and_the_program_keeps_its_length(self):
+        import podcast_export as export
+
+        mic, wide, parts, _ = self.episode()
+        rows = sequence.collect([wide, *parts], sequence.collect([mic]), kind="video")
+        for row, start in zip(rows[1:], (-1.5, -2.5, 12.02)):
+            sequence.retime(row, start, 1)
+        rows[2]["group"] = rows[3]["group"] = "cam-1"
+        doc = {"schema": sequence.SCHEMA, "tracks": rows, "camera": 1}
+        path = self.root / "Secuencia.tseq"
+        with self.assertRaises(ValueError):  # Only an anchored episode accepts earlier recorders.
+            sequence.compose(path, doc)
+        doc["program"] = 27.0
+        info = sequence.compose(path, doc)
+        path.write_text(json.dumps(info["sequence"]), encoding="utf-8")
+        self.assertEqual(info["duracion"], 27)
+        self.assertEqual([len(v["parts"]) for v in info["videos"]], [1, 2])
+        for t, channel in ((0, 0), (11.9, 0), (12.01, 0), (12.1, 2), (26.9, 2)):
+            self.assertGreater(medios.frame_preview(path, t, info).getpixel((9, 9))[channel], 200, t)
+
+        script, target = self.root / "graph.txt", self.root / "program.mov"
+        script.write_text(export.filter_script([(0, 27)], 1, True, clock="30000/1001"))
+        inputs = sequence.export_inputs(info, 0, 27, script)
+        subprocess.run(["ffmpeg", "-v", "error", *inputs, export.filter_script_option(), str(script),
+                        "-map", "[vout]", "-map", "[ac0]", "-c:v", "mpeg4", "-c:a", "pcm_s16le", str(target)],
+                       check=True, **medios.flags_subprocess())
+        self.assertAlmostEqual(medios.inspeccionar(target)["duracion"], 27, delta=.04)
+        for n in range(-3, 4):  # No black frame around the join.
+            pixel = medios.frame_preview(target, 12 + n / 30).getpixel((9, 9))
+            self.assertGreater(max(pixel[0], pixel[2]), 200, n)

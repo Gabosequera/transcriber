@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import json
 import math
+import uuid
 from fractions import Fraction
 from pathlib import Path
 
@@ -12,6 +13,8 @@ from editorial_io import atomic_write_json, digest_json
 
 EXT = ".tseq"
 SCHEMA = "transcriptor-sequence/1"
+JOIN_GAP = 1.0  # s. Hueco máximo entre dos archivos de una misma toma partida por la cámara.
+HOLD = 0.05  # s. Hueco que se cubre con la imagen anterior, poco más de un fotograma.
 
 
 def is_sequence(path):
@@ -43,6 +46,76 @@ def key(row):
 def timing(row):
     """Map original file time to timeline seconds with offset + time * scale."""
     return row.get("offset", 0.0), row.get("scale", 1.0)
+
+
+def cameras(rows):
+    """Row indices of each camera. A take split across files is a single camera."""
+    groups = {}
+    for i, row in enumerate(rows):
+        if row["kind"] == "video":
+            groups.setdefault(row.get("group") or i, []).append(i)
+    return list(groups.values())
+
+
+def camera_index(rows, path):
+    """Camera that shows a file, or the first one if the file is not on the timeline."""
+    return next((n for n, group in enumerate(cameras(rows)) if any(rows[i]["path"] == path for i in group)), 0)
+
+
+def spans(parts, hold=HOLD):
+    """(part, start, end) without overlaps. A gap up to `hold` keeps the previous picture."""
+    result = []
+    for part, following in zip(parts, [*parts[1:], None]):
+        end = part["offset"] + part["duration"]
+        if following and following["offset"] - end <= hold:
+            end = following["offset"]
+        result.append((part, part["offset"], end))
+    return result
+
+
+def locate(camera, t):
+    """(part, local time) of the picture at `t`. None while the camera is not recording."""
+    for part, start, end in spans(camera["parts"]):
+        if start <= t < end:
+            # Seeking inside the last frame of a file finds nothing, so that frame is held.
+            return part, max(0.0, min(t - start, part["duration"] - HOLD)) / part["scale"]
+    return None
+
+
+def _take(source):
+    """What cannot change between two files of the same take."""
+    video, sound = source["video"], source["pistas"]
+    keys = ("codec", "width", "height", "rotacion", "fps", "pix_fmt")
+    return [video.get(k) for k in keys], [(p["codec"], p["canales"], p["sample_rate"]) for p in sound]
+
+
+def join_splits(rows, sources, synced):
+    """Give one camera to the files that a recorder split mid-take.
+
+    Only clocks measured from sound count: same format, and each file starts where the
+    previous one ends. A camera the editor separated by hand (group False) stays apart."""
+    clips = [r for r in rows if r["kind"] == "video" and r["path"] in synced and r.get("group") is not False]
+    joins = []
+    for i, row in enumerate(clips):
+        offset, scale = timing(row)
+        end = offset + sources[row["path"]]["duracion"] * scale
+        for j, following in enumerate(clips):
+            gap = timing(following)[0] - end
+            if i != j and -HOLD <= gap <= JOIN_GAP and _take(sources[following["path"]]) == _take(sources[row["path"]]):
+                joins.append((abs(gap), i, j))
+    # Two cameras of the same model may split almost together. The tightest joins go first.
+    ended, started = set(), set()
+    for _, i, j in sorted(joins):
+        if i in ended or j in started:
+            continue
+        ended.add(i)
+        started.add(j)
+        names = {clips[i].get("group"), clips[j].get("group")} - {None}
+        group = min(names) if names else "cam-" + uuid.uuid4().hex[:8]
+        for row in clips:
+            if row is clips[i] or row is clips[j] or row.get("group") in names:
+                row["group"] = group
+    return rows
 
 
 def retime(row, offset, scale):
@@ -100,6 +173,11 @@ def validate_document(doc):
         or not doc["tracks"]
     ):
         raise ValueError("Secuencia de Transcriptor no válida.")
+    # A transcribed episode keeps its origin and length. Cameras that started earlier are
+    # placed before zero instead of pushing words, cuts and marks.
+    program = doc.get("program")
+    if program is not None and (type(program) not in (int, float) or not math.isfinite(program) or program <= 0):
+        raise ValueError("Duración del programa no válida.")
     for row in doc["tracks"]:
         if (
             not isinstance(row, dict)
@@ -116,17 +194,19 @@ def validate_document(doc):
                 type(t) in (int, float) and math.isfinite(t)
                 for t in (offset, scale, row.get("source_delta", 0))
             )
-            or offset < 0
+            or (offset < 0 and program is None)
             or not 0.99 <= scale <= 1.01
         ):
             raise ValueError("Posición o reloj de pista no válido.")
         if is_sequence(row["path"]):
             raise ValueError("La pista debe vincular un original.")
+        if row.get("group") not in (None, False) and not isinstance(row["group"], str):
+            raise ValueError("Grupo de cámara no válido.")
     empty = doc.get("empty", [])
     if not isinstance(empty, list) or any(k not in ("video", "audio") for k in empty):
         raise ValueError("Lista de pistas vacías no válida.")
-    cameras = sum(r["kind"] == "video" for r in doc["tracks"])
-    if type(doc.get("camera")) is not int or not 0 <= doc["camera"] < max(1, cameras):
+    count = len(cameras(doc["tracks"]))
+    if type(doc.get("camera")) is not int or not 0 <= doc["camera"] < max(1, count):
         raise ValueError("La cámara elegida no existe.")
     return doc
 
@@ -202,9 +282,9 @@ def compose(path, doc, *, cached=None):
     sources = (cached or {}).get("_sources", {})
     files = {}
     fingerprints = {}
-    audio, videos = [], []
+    audio, parts = [], {}
     end = 0.0
-    for row in doc["tracks"]:
+    for position, row in enumerate(doc["tracks"]):
         file = row["path"]
         if file not in files:
             stat = Path(file).stat()
@@ -220,17 +300,15 @@ def compose(path, doc, *, cached=None):
         if row["kind"] == "video":
             if idx or not source["video"]:
                 raise ValueError("No se encuentra la imagen de " + file)
-            videos.append(
-                {
-                    "path": file,
-                    "label": row["label"],
-                    "duration": source["duracion"] * scale,
-                    "offset": offset,
-                    "scale": scale,
-                    "has_audio": bool(source["pistas"]),
-                    "video": source["video"],
-                }
-            )
+            parts[position] = {
+                "path": file,
+                "label": row["label"],
+                "duration": source["duracion"] * scale,
+                "offset": offset,
+                "scale": scale,
+                "has_audio": bool(source["pistas"]),
+                "video": source["video"],
+            }
             end = max(end, offset + source["duracion"] * scale)
         else:
             if idx >= len(source["pistas"]):
@@ -254,6 +332,8 @@ def compose(path, doc, *, cached=None):
                 )
             )
             end = max(end, p["duracion"] * scale + delta)
+    end = doc.get("program") or end
+    videos = [_camera([parts[i] for i in group]) for group in cameras(doc["tracks"])]
     camera = doc["camera"]
     doc["duration"] = end
     selected = videos[camera] if videos else None
@@ -291,6 +371,16 @@ def compose(path, doc, *, cached=None):
         "sequence_fp": fp,
         "_sources": {file: (source, fingerprints[file]) for file, source in files.items()},
     }
+
+
+def _camera(parts):
+    """One lane per camera. The first file names it and gives the monitor its format."""
+    parts = sorted(parts, key=lambda p: p["offset"])
+    first = parts[0]
+    end = max(p["offset"] + p["duration"] for p in parts)
+    label = first["label"] + (f" · {len(parts)} archivos" if len(parts) > 1 else "")
+    return dict(first, label=label, duration=end - first["offset"], parts=parts,
+                has_audio=any(p["has_audio"] for p in parts))
 
 
 def audio_refs(path):
@@ -355,14 +445,20 @@ def mix(path, active, t, speed):
 def export_inputs(info, start, duration, script=None, *, cameras=None):
     """Build a synchronized window before splitting into the exported cuts."""
     doc = info["sequence"]
-    rows = [r for r in doc["tracks"] if r["kind"] == "audio"]
-    angles = []
+    sound = [r for r in doc["tracks"] if r["kind"] == "audio"]
+    rows, angles, reframe = [], [], bool(cameras)
     if info["video"]:
-        video_rows = [r for r in doc["tracks"] if r["kind"] == "video"]
-        angles = list(dict.fromkeys(cameras or [doc["camera"]]))
-        if any(type(i) is not int or not 0 <= i < len(video_rows) for i in angles):
+        wanted = list(dict.fromkeys(cameras or [doc["camera"]]))
+        if any(type(i) is not int or not 0 <= i < len(info["videos"]) for i in wanted):
             raise ValueError("El montaje usa una cámara ausente.")
-        rows = [video_rows[i] for i in angles] + rows
+        for i in wanted:
+            files = spans(info["videos"][i]["parts"])
+            reframe |= len(files) > 1
+            # A camera that is not recording in this window still needs an input for its black frames.
+            angles.append([s for s in files if s[2] > start and s[1] < start + duration] or files[:1])
+            rows += [dict(part, kind="video", stream=0) for part, _, _ in angles[-1]]
+    pictures = len(rows)
+    rows += sound
     args, streams = input_args(rows, start, duration)
     if script is None:
         if any(timing(row) != (0, 1) for row in rows):
@@ -370,30 +466,50 @@ def export_inputs(info, start, duration, script=None, *, cameras=None):
         return args + [part for stream in streams for part in ("-map", stream)]
     graph = script.read_text(encoding="utf-8")
     prefix = []
-    for pos, (row, stream) in enumerate(zip(rows, streams)):
-        kind = row["kind"][0]
-        idx = pos if kind == "v" else pos - len(angles)
-        tag = f"linked{pos}"
-        graph = graph.replace(f"[0:{kind}:{idx}]", f"[{tag}]")
-        if kind == "v":
-            offset, scale = timing(row)
-            v = info["videos"][angles[pos]]
-            target = info["video"]
-            rate = info.get("frame_rate") or target.get("fps") or 25
-            width, height = target["display_width"], target["display_height"]
-            delay = min(duration, max(0.0, offset - start))
-            if start >= offset + v["duration"] or delay >= duration:
-                filters = f"color=black:s={width}x{height}:r={rate}:d={duration:.8f}"
-            else:
-                filters = f"[{stream}]settb=AVTB,setpts=(PTS-STARTPTS)*{scale:.10f}"
-                if scale != 1 or offset or cameras:
-                    filters += f",fps={rate}"
-                if cameras:
-                    filters += (f",scale={width}:{height}:force_original_aspect_ratio=decrease,"
-                                f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1")
-                filters += f",tpad=start_duration={delay:.8f}:stop_duration={duration:.8f},trim=duration={duration:.8f}"
-        else:
-            filters = f"[{stream}]" + audio_filter(row, start, duration)
-        prefix.append(f"{filters}[{tag}]")
+    pending = iter(streams[:pictures])
+    for idx, window in enumerate(angles):
+        tag = f"linked{idx}"
+        graph = graph.replace(f"[0:v:{idx}]", f"[{tag}]")
+        prefix += _picture_filters(info, window, pending, tag, start, duration, reframe)
+    for idx, (row, stream) in enumerate(zip(sound, streams[pictures:])):
+        tag = f"linked{len(angles) + idx}"
+        graph = graph.replace(f"[0:a:{idx}]", f"[{tag}]")
+        prefix.append(f"[{stream}]" + audio_filter(row, start, duration) + f"[{tag}]")
     script.write_text(";\n".join(prefix + [graph]), encoding="utf-8")
     return args
+
+
+def _picture_filters(info, window, streams, tag, start, duration, reframe):
+    """Filters that fill [start, start + duration) with one camera, joining the files of a split take."""
+    target = info["video"]
+    rate = info.get("frame_rate") or target.get("fps") or 25
+    width, height = target["display_width"], target["display_height"]
+    split = len(window) > 1
+
+    def grid(t):  # Joins fall on whole frames, so they add no time to the program.
+        fps = Fraction(str(rate))
+        return float(round(Fraction(t) * fps) / fps)
+
+    joins = [0.0, *(grid(begin - start) for _, begin, _ in window[1:]), duration]
+    result = []
+    for n, ((part, begin, end), stream) in enumerate(zip(window, streams)):
+        at, length = start + joins[n], joins[n + 1] - joins[n]
+        delay = min(length, max(0.0, begin - at))
+        if at >= end or delay >= length:
+            filters = f"color=black:s={width}x{height}:r={rate}:d={length:.8f}"
+        else:
+            filters = f"[{stream}]settb=AVTB,setpts=(PTS-STARTPTS)*{part['scale']:.10f}"
+            if part["scale"] != 1 or part["offset"] or reframe:
+                filters += f",fps={rate}"
+            if reframe:
+                filters += (f",scale={width}:{height}:force_original_aspect_ratio=decrease,"
+                            f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1")
+            held = end - part["offset"] - part["duration"]
+            if held > 1e-6:
+                filters += f",tpad=stop_mode=clone:stop_duration={held + HOLD:.8f}"
+            filters += f",tpad=start_duration={delay:.8f}:stop_duration={length:.8f},trim=duration={length:.8f}"
+        result.append(f"{filters}[{tag}{f'p{n}' if split else ''}]")
+    if split:
+        result.append("".join(f"[{tag}p{n}]" for n in range(len(window)))
+                      + f"concat=n={len(window)}:v=1:a=0[{tag}]")
+    return result

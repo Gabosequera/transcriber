@@ -28,6 +28,7 @@ import subprocess
 import threading
 import time
 from collections import deque
+from fractions import Fraction
 from pathlib import Path
 
 import hardware  # Importarlo antepone tools/ffmpeg al PATH en el bundle.
@@ -172,6 +173,28 @@ def ffplay_disponible() -> bool:
 
 
 # ------------------------------------------------------------------------- inspección --
+FRAME_RATES = tuple(Fraction(n, d) for n, d in (
+    (24000, 1001), (24, 1), (25, 1), (30000, 1001), (30, 1), (48000, 1001), (48, 1), (50, 1),
+    (60000, 1001), (60, 1), (100, 1), (120000, 1001), (120, 1)))
+
+
+def standard_rate(value) -> Fraction | None:
+    """La tasa normalizada de `value`, o None. 23,976 y 24 distan un 0,1 %, así que la
+    tolerancia es la mitad: absorbe un reloj de cámara impreciso y no confunde las dos."""
+    fps = Fraction(str(value))
+    return next((r for r in FRAME_RATES if abs(fps - r) <= r / 2000), None)
+
+
+def nominal_rate(average, declared) -> str | None:
+    """El promedio delata una tasa variable. Si apenas se aparta de una normalizada, esa es
+    la tasa del clip: 630762000/26309473 es 24000/1001. La declarada solo suple su falta."""
+    values = [v for v in (average, declared) if v and v.split("/")[0] != "0" and v.split("/")[-1] != "0"]
+    if not values:
+        return None
+    rate = standard_rate(values[0])
+    return f"{rate.numerator}/{rate.denominator}" if rate else values[0]
+
+
 def inspeccionar(path) -> dict:
     """ffprobe completo de la fuente. Devuelve un dict canónico:
       {path, size, mtime_ns, duracion, t0, video: {width, height, rotacion, fps, codec},
@@ -212,8 +235,9 @@ def inspeccionar(path) -> dict:
                 if candidate and candidate not in ("0/0", "0/1"):
                     num, den = candidate.split("/")
                     fps = float(num) / float(den)
-                    frame_rate = candidate
                     break
+            # `fps` forma parte de la huella de los proyectos guardados y no se corrige.
+            frame_rate = nominal_rate(vs.get("avg_frame_rate"), vs.get("r_frame_rate"))
         except Exception:
             pass
         w, h = int(vs.get("width") or 0), int(vs.get("height") or 0)
@@ -409,10 +433,12 @@ def frame_preview(video, t: float, info: dict | None = None, max_w: int = 1024):
         video = info.get("video_path")
         if not video:
             return None
-        camera = info["videos"][info["sequence"]["camera"]]
-        t = (t-camera["offset"])/camera["scale"]
-        if t < 0 or t >= camera["duration"]/camera["scale"]:
+        import media_sequence
+        found = media_sequence.locate(info["videos"][info["sequence"]["camera"]], t)
+        if not found:
             return None
+        part, t = found
+        video = part["path"]
     cmd = ["ffmpeg", "-v", "error", "-nostdin", "-ss", f"{max(0.0, t):.3f}", "-i", str(video),
            "-frames:v", "1", "-an", "-sn", "-dn",
            "-vf", f"scale='min({int(max_w)},iw)':-2",
