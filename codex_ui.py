@@ -97,6 +97,7 @@ class Studio:
         self.store = None
         self.drafts = {}
         self.live = None
+        self.spoken = None, ""
         self.review = DraftReview(self)
 
     @property
@@ -128,14 +129,22 @@ class Studio:
     def _edition(self):
         w = self.w
         voices = w.voices.review.edits if w.voices.review else {}
-        return w.layers.store.source_digest, w.layers.all(), w.trims, voices
+        return w.layers.all(), w.trims, voices
 
     def basis(self):
-        return podcast.basis(*self._edition())
+        store = self.w.layers.store
+        if self.spoken[0] is not store:
+            self.spoken = store, podcast.speech(store.master)
+        return podcast.basis(self.spoken[1], *self._edition())
 
     def bases(self):
-        edition = self._edition()
-        return {podcast.basis(*edition), *podcast.old_bases(*edition, source_files(self.w)[2:])}
+        store, current = self.w.layers.store, self.basis()
+        return {current, *podcast.inherited(store.root, current),
+                *podcast.old_bases(store.source_digest, *self._edition(), source_files(self.w)[2:])}
+
+    def carried(self):
+        """Lo que una sesión nueva necesita para seguir aceptando los borradores de esta."""
+        return (self.basis(), self.bases()) if self.ready() and self.w._master_path() else None
 
     def compatible(self, draft):
         """El borrador parte de los recortes, las voces y las zonas que hay ahora."""

@@ -12,9 +12,11 @@ import editorial_trims as trims
 import premiere_json as cep
 from agent_process import Update
 from codex_drafts import DraftStore
-from editorial_io import digest_json
+from editorial_io import atomic_write_json, digest_json, read_json
+from timeline_ai import laughter
 
 ARCHIVED = {"accepted", "dismissed", "stale"}
+CARRIED = "draft-bases.json"
 RESOLVER = 2  # Reglas que convierten palabras en tiempos. Al cambiarlas, los montajes se recalculan.
 
 
@@ -59,7 +61,7 @@ def verify_document(draft, report):
     # Un montaje calculado con reglas anteriores se vuelve a resolver desde sus decisiones.
     if not draft.get("document") or draft.get("resolver") != RESOLVER:
         return
-    if not report.document or decisions(report.document) != decisions(draft["document"]):
+    if not report.document or choices(report.document) != choices(draft["document"]):
         raise ValueError("El montaje guardado no coincide con sus decisiones. Abre una versión compatible.")
 
 
@@ -104,13 +106,56 @@ def decisions(doc):
     }
 
 
-def basis(source_digest, timeline, cuts, voices):
+def choices(doc):
+    """Las decisiones sin el medio que las contiene. Añadir una cámara no cambia ninguna."""
+    kept = {k: v for k, v in decisions(doc).items() if k not in {"media", "duration"}}
+    # Un recorte que llega al final sigue llegando al final si cambia la duración.
+    kept["cuts"] = [{**cut, "t_fin": None} if abs(cut["t_fin"] - doc["duration"]) <= 0.001 else cut
+                    for cut in kept["cuts"]]
+    return kept
+
+
+def speech(master):
+    """Huella de lo dicho y de cuándo. Un borrador señala palabras por su posición en esta lista."""
+    keys = ("word_id", "track_id", "speaker_id", "text", "ref")
+    return digest_json([[[*(w.get(k) for k in keys), *(round(float(w[k]), 3) for k in ("t_ini", "t_fin"))]
+                         for w in cep.words(master)],
+                        [[round(float(t), 3) for t in span] for span in laughter(master)]])
+
+
+def basis(speech_digest, timeline, cuts, voices):
     """Huella de aquello con lo que se valida un borrador. Las demás capas y los archivos no cuentan."""
-    return digest_json(["podcast/2", source_digest, author_zones(timeline), decisions(cuts), voices])
+    return digest_json(["podcast/3", speech_digest, author_zones(timeline), choices(cuts), voices])
+
+
+def inherited(root, current):
+    """Huellas anteriores que equivalen a `current`, anotadas al cambiar las pistas de la sesión."""
+    path = root / "views" / CARRIED
+    if not path.is_file():
+        return set()
+    try:
+        return set(read_json(path).get(current, []))
+    except (OSError, ValueError, AttributeError, TypeError):
+        return set()
+
+
+def carry(root, target, current, accepted):
+    """La sesión nueva reconoce los borradores de la anterior sin reescribirlos."""
+    path = root / "views" / CARRIED
+    known = read_json(path) if path.is_file() else {}
+    known[current] = sorted({*known.get(current, []), *accepted} - {current})
+    atomic_write_json(target / "views" / CARRIED, known)
 
 
 def old_bases(source_digest, timeline, cuts, voices, stamps):
-    """Huellas de los borradores anteriores, que incluían las fechas de los archivos y su revisión."""
+    """Huellas de los borradores anteriores, que incluían la identidad del medio o las fechas de los archivos."""
+    return {
+        digest_json(["podcast/2", source_digest, author_zones(timeline), decisions(cuts), voices]),
+        *_dated_bases(source_digest, timeline, cuts, voices, stamps),
+    }
+
+
+def _dated_bases(source_digest, timeline, cuts, voices, stamps):
     states = [(cuts, stamps)]
     if not cuts["cuts"]:
         # Deshacer el primer corte crea un trims.json vacío que no existía al pedir el borrador.
@@ -225,7 +270,8 @@ class Request:
         if not before.document:
             raise ValueError("Resuelve primero los problemas que impiden calcular el montaje.")
         fields = document_fields(before)
-        if parent.get("document") and parent.get("resolver") == RESOLVER:
+        if (parent.get("document") and parent.get("resolver") == RESOLVER
+                and all(parent["document"].get(k) == before.document[k] for k in ("media", "duration"))):
             fields.update({k: parent[k] for k in ("document", "intervals", "regions", "goals") if k in parent})
         draft = self.archive.create({
             **self.metadata, "parent": parent["id"], "recheck": True, "status": "checking",
