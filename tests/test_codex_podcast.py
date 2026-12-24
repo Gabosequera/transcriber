@@ -12,6 +12,7 @@ from test_timeline_ai import make_store
 import codex_podcast as podcast
 import editorial_trims as trims
 from codex_drafts import DraftStore
+from editorial_io import digest_json
 
 
 def proposal():
@@ -79,7 +80,7 @@ class PodcastTests(unittest.TestCase):
         trims.add_cut(self.cuts, 195, 195.5, accepted=True)
         self.original = deepcopy(self.cuts)
         self.metadata = {
-            "basis": podcast.basis(self.store.source_digest, [], self.cuts, {}, {}),
+            "basis": podcast.basis(self.store.source_digest, [], self.cuts, {}),
             "turn": {
                 "options": {"editorial_pass": "General", "target_seconds": 180},
                 "feedback": "Primer borrador",
@@ -87,6 +88,9 @@ class PodcastTests(unittest.TestCase):
                 "effort": "medium",
             },
         }
+
+    def basis(self, timeline=(), voices=None):
+        return podcast.basis(self.store.source_digest, list(timeline), self.cuts, voices or {})
 
     def request(self, responses, *, parent=None, progress=None, recheck=False):
         self.ask.reset_mock()
@@ -235,3 +239,38 @@ class PodcastTests(unittest.TestCase):
         self.assertEqual(draft["status"], "failed")
         self.assertTrue(podcast.can_apply(draft))
         self.assertEqual(self.ask.call_count, 2)
+
+    def test_saving_or_undoing_the_same_cuts_keeps_the_draft(self):
+        draft = self.request([proposal(), approved()])
+        path = self.root / "trims.json"
+        trims.save_document(path, self.cuts)
+        before = deepcopy(self.cuts)
+        trims.add_cut(self.cuts, 100, 101)
+        trims.save_document(path, self.cuts)
+        self.assertNotEqual(self.basis(), draft["basis"])
+        trims.save_document(path, before)
+        self.cuts = trims.load_document(path)
+        self.cuts["lanes"][0].update(name="Otro nombre", color="#123456")
+        self.assertNotEqual(self.cuts["revision"], self.original["revision"])
+        self.assertEqual(self.basis(), draft["basis"])
+        self.assertEqual(podcast.inspect_draft(self.store.master, [], self.cuts, draft).intervals, draft["intervals"])
+
+    def test_only_the_layers_that_decide_the_cuts_change_the_basis(self):
+        topics = {"layer_id": "temas", "items": [{"item_id": "t1"}]}
+        self.assertEqual(self.basis([topics]), self.basis())
+        self.assertEqual(self.basis([{"layer_id": "autor", "items": []}]), self.basis())
+        self.assertNotEqual(self.basis([{"layer_id": "autor", "items": [{"item_id": "z1"}]}]), self.basis())
+        self.assertNotEqual(self.basis(voices={"1": "!false-positive"}), self.basis())
+
+    def test_old_drafts_open_after_an_undone_edit_but_not_after_a_real_one(self):
+        empty = trims.new_document(self.cuts["media"], 220)
+        files = ((1, 2), None, (3, 4), None)
+        content = {k: v for k, v in empty.items() if k != "updated_at"}
+        saved = digest_json([self.store.source_digest, [], content, {}, files])
+        path = self.root / "trims.json"
+        trims.save_document(path, empty)
+        later = ((1, 2), (5, 6), (3, 4), None)
+        self.assertIn(saved, podcast.old_bases(self.store.source_digest, [], empty, {}, later))
+        self.assertNotIn(saved, podcast.old_bases(self.store.source_digest, [], empty, {}, ((9, 9), *later[1:])))
+        trims.add_cut(empty, 100, 101)
+        self.assertNotIn(saved, podcast.old_bases(self.store.source_digest, [], empty, {}, later))

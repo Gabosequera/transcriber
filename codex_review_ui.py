@@ -155,9 +155,12 @@ class DraftReview:
             return
         try:
             draft = self.studio.archive().active()
-            if draft and draft["basis"] == self.studio.basis():
+            if draft and self.studio.compatible(draft):
                 self._preview(draft, compatible=True)
                 self.w.editor.status("Podcast · Borrador guardado. Ábrelo en IA para revisarlo.")
+            elif draft:
+                self.w.editor.status("Podcast · El borrador no se muestra porque han cambiado los recortes, las voces "
+                                     "o las zonas. Sigue en IA → Borradores.")
         except (KeyError, TypeError, OSError, ValueError) as error:
             self.w._append_log(f"Borrador de Podcast · {error}")
 
@@ -188,7 +191,7 @@ class DraftReview:
                 index = self.selected if self.current and self.current["id"] == version else 0
             self.hide(resume=False)
             self.studio.show_activity(False)
-            compatible = self._preview(draft, index, compatible=self.studio.basis() == draft["basis"])
+            compatible = self._preview(draft, index, compatible=self.studio.compatible(draft))
             labels = {
                 f"V{len(recent) - i}  ·  {d['created'][8:10]}/{d['created'][5:7]} "
                 f"{d['created'][11:16]}  ·  {self._label(d)}": d["id"]
@@ -275,8 +278,8 @@ class DraftReview:
         elif not compatible and self.compatible:
             hint = "No se guardó una propuesta completa. Vuelve a la versión anterior para intentarlo de nuevo."
         elif not compatible:
-            hint = ("La fuente o la edición ha cambiado. Abre la secuencia original con sus recortes, voces y "
-                    "marcas de entonces, o elige otra versión compatible.")
+            hint = ("Los recortes, las voces o las zonas han cambiado desde este borrador. Deshaz ese cambio "
+                    "o elige otra versión compatible.")
         elif report:
             self._instruction(row(5))
             if incomplete:
@@ -452,8 +455,11 @@ class DraftReview:
         if s.busy or self.w.processing or s.store is not self.w.layers.store:
             raise ValueError("Espera a que termine la operación del proyecto.")
         draft = s.archive().load(self.current["id"])
-        if not self.pending or draft != self.current or draft["basis"] != s.basis():
+        if not self.pending or draft != self.current or not s.compatible(draft):
             raise ValueError("Cambió el borrador o la edición. Vuelve a abrir Borradores.")
+        saved = trims.load_document(self.w.trims_path)
+        if saved and podcast.decisions(saved) != podcast.decisions(self.w.trims):
+            raise ValueError("Otra ventana cambió los recortes. Vuelve a abrir el proyecto.")
         return draft
 
     def recheck(self):

@@ -327,7 +327,7 @@ def run_smoke(args, root):
                 assert workspace.trims["cuts"][0]["title"] == "Saludo"
                 workspace.layers.undo()
                 studio.versions.invoke()
-                assert "ha cambiado" in review.hint.cget("text")
+                assert review.pending and review.accept_btn and review.current["parent"] == parent["id"]
                 review.dismiss()
                 studio.send_btn.invoke()
                 spin(lambda: not studio.busy)

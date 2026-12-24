@@ -56,17 +56,10 @@ def open_issues(report, draft):
 
 
 def verify_document(draft, report):
-    # Solo varían las horas de creación generadas por add_cut y el documento vacío.
-    def content(doc):
-        return {
-            **doc, "updated_at": None,
-            "cuts": [{**c, "created_at": None} for c in doc["cuts"]],
-        }
-
     # Un montaje calculado con reglas anteriores se vuelve a resolver desde sus decisiones.
     if not draft.get("document") or draft.get("resolver") != RESOLVER:
         return
-    if not report.document or content(report.document) != content(draft["document"]):
+    if not report.document or decisions(report.document) != decisions(draft["document"]):
         raise ValueError("El montaje guardado no coincide con sus decisiones. Abre una versión compatible.")
 
 
@@ -103,10 +96,29 @@ def thread(archive, draft):
     }
 
 
-def basis(source_digest, timeline, cuts, voices, stamps):
-    """A new, unsaved trims document receives a different timestamp at every load."""
-    content = {k: v for k, v in cuts.items() if k != "updated_at"}
-    return digest_json([source_digest, timeline, content, voices, stamps])
+def decisions(doc):
+    """Lo que decide un montaje, sin lo que cambia al guardar, deshacer o renombrar un carril."""
+    return {
+        **{k: v for k, v in doc.items() if k not in {"revision", "next_id", "updated_at", "lanes"}},
+        "cuts": [{k: v for k, v in cut.items() if k not in {"cut_id", "created_at"}} for cut in doc["cuts"]],
+    }
+
+
+def basis(source_digest, timeline, cuts, voices):
+    """Huella de aquello con lo que se valida un borrador. Las demás capas y los archivos no cuentan."""
+    return digest_json(["podcast/2", source_digest, author_zones(timeline), decisions(cuts), voices])
+
+
+def old_bases(source_digest, timeline, cuts, voices, stamps):
+    """Huellas de los borradores anteriores, que incluían las fechas de los archivos y su revisión."""
+    states = [(cuts, stamps)]
+    if not cuts["cuts"]:
+        # Deshacer el primer corte crea un trims.json vacío que no existía al pedir el borrador.
+        states.append(({**cuts, "revision": 0, "next_id": 1}, (stamps[0], None, *stamps[2:])))
+    return {
+        digest_json([source_digest, timeline, {k: v for k, v in doc.items() if k != "updated_at"}, voices, files])
+        for doc, files in states
+    }
 
 
 def can_apply(draft, report=None):
@@ -143,6 +155,7 @@ class Request:
     target: str = "issues"
     issue_index: int = 0
     area: tuple | None = None
+    bases: frozenset = frozenset()
 
     def run(self, store, timeline, cuts, history, folder, cancel, progress, guide=None):
         turn = self.metadata["turn"]
@@ -165,7 +178,7 @@ class Request:
         if self.parent is None:
             return self._propose(store, timeline, history)
         parent = self.archive.load(self.parent["id"])
-        if (parent != self.parent or parent["basis"] != self.metadata["basis"]
+        if (parent != self.parent or parent["basis"] not in {self.metadata["basis"], *self.bases}
                 or parent["turn"]["options"] != self.options or parent["status"] in ARCHIVED):
             raise ValueError("Ha cambiado la propuesta o la fuente. Reabre el borrador.")
         self.source = cep.words(self.master)

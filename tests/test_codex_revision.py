@@ -42,7 +42,7 @@ class Conversation(unittest.TestCase):
 
     @property
     def meta(self):
-        return {"basis": podcast.basis(self.store.source_digest, self.timeline, self.cuts, {}, []),
+        return {"basis": podcast.basis(self.store.source_digest, self.timeline, self.cuts, {}),
                 "turn": {"model": "simulado", "effort": "medium", "feedback": "Conserva el tono íntimo",
                          "options": self.options}}
 

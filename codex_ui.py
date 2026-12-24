@@ -125,10 +125,21 @@ class Studio:
         return bool(w.layers.store and w.trims is not None and not w.projects.pending
                     and w.layers.store.master.get("schema") != "editorial-layer-context/1")
 
-    def basis(self):
+    def _edition(self):
         w = self.w
         voices = w.voices.review.edits if w.voices.review else {}
-        return podcast.basis(w.layers.store.source_digest, w.layers.all(), w.trims, voices, source_files(w)[2:])
+        return w.layers.store.source_digest, w.layers.all(), w.trims, voices
+
+    def basis(self):
+        return podcast.basis(*self._edition())
+
+    def bases(self):
+        edition = self._edition()
+        return {podcast.basis(*edition), *podcast.old_bases(*edition, source_files(self.w)[2:])}
+
+    def compatible(self, draft):
+        """El borrador parte de los recortes, las voces y las zonas que hay ahora."""
+        return draft["basis"] in self.bases()
 
     def review_issue(self, index=None):
         self.open("Podcast")
@@ -851,7 +862,7 @@ class Studio:
                     "chat": parent["chat"] if parent else path.name,
                     "chat_stamp": parent["chat_stamp"] if parent else self.chat_stamp,
                 }
-                request = podcast.Request(self.archive(), metadata, **(repair or {}))
+                request = podcast.Request(self.archive(), metadata, bases=frozenset(self.bases()), **(repair or {}))
             self.pending = {
                 "signature": None if request else signature(w),
                 "mode": mode,

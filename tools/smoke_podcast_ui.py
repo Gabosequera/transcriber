@@ -159,6 +159,7 @@ def recover(w, root, ready, ask):
 
     import codex_review_ui as ui
     import editorial_io
+    import editorial_trims
     import project_store
 
     studio, ed = w.codex, w.editor
@@ -182,6 +183,18 @@ def recover(w, root, ready, ask):
         ready(lambda: not studio.busy)
         assert not active()
         return ask.call_count - calls
+
+    # 0. Una edición distinta oculta el borrador y lo dice. Deshacerla y reabrir lo devuelve al timeline.
+    assert review.lane.lanes()
+    cuts = copy.deepcopy(w.trims)
+    editorial_trims.add_cut(cuts, 20, 22)
+    studio._commit_cuts(cuts, "Corte de prueba")
+    review.restore()
+    assert not review.lane.lanes() and "han cambiado los recortes" in ed.lbl_status.cget("text")
+    w.layers.undo()
+    assert w.projects.save()
+    w.projects.open(root / "Ensayo" / project_store.NAME)
+    ready(lambda: studio.ready() and review.lane.lanes())
 
     # 1. La V1 se recupera, explica sus problemas y conserva los 61 recortes válidos.
     assert review.current == studio.archive().load(original.stem)
@@ -275,9 +288,14 @@ def recover(w, root, ready, ask):
     assert (plan["cuts"][4]["start"], plan["cuts"][4]["end"]) == (503.954, 504.129)
     w.layers.undo()
     assert not active()
+    # Deshacer devuelve las demás versiones. Con otro corte quedan en solo lectura.
+    review.show(version=parent["id"])
+    assert review.pending and review.lane.lanes() and review.repair_btn
+    studio._commit_cuts(cuts, "Corte de prueba")
     review.show(version=parent["id"])
     assert not review.pending and review.accept_btn is review.repair_btn is None
-    assert "ha cambiado" in review.hint.cget("text")
+    assert "han cambiado" in review.hint.cget("text")
+    w.layers.undo()
     assert original.read_bytes() == data
     blocked_by_duration(studio, parent, ready, ask, send)
     studio.close()

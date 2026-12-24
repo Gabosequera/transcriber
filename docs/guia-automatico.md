@@ -317,9 +317,10 @@ revisión** piden confirmación. Si se interrumpe la revisión, **Reintentar sol
 revisión** comprueba los mismos cortes. **⌘Z** deshace la aplicación. **Volver al chat**
 conserva la propuesta y **Descartar versión** la archiva.
 
-Si la fuente o la edición ha cambiado, el borrador queda en **Solo lectura**.
-Abre la secuencia original con los recortes, voces, capas y marcas de entonces, o
-elige otra versión compatible. Si el agente no llegó a devolver una propuesta, no hay
+El borrador se ve en violeta sobre las voces, en modo **Fuente**, hasta que lo aplicas o
+lo descartas. Si después cambias los recortes, las voces o las zonas, deja de mostrarse y
+queda en **Solo lectura**. Deshaz ese cambio con **⌘Z** o elige otra versión compatible.
+Guardar, reabrir, deshacer un corte o crear otras capas no le afecta. Si el agente no llegó a devolver una propuesta, no hay
 un borrador nuevo que recuperar.
 
 Los borradores se guardan en `AI/drafts/<huella>/podcast/` dentro del proyecto.
