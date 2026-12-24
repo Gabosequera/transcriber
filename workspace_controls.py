@@ -151,6 +151,8 @@ def install_menus(app, w):
 
         edit.add_command(label=label, command=send)
     tracks = submenu("Secuencia")
+    command(tracks, "Añadir cámaras a este episodio…", w.sources.cameras.pick, control=w.import_button)
+    tracks.add_separator()
     command(tracks, "Añadir pistas de audio…", lambda: w.sources.pick("audio"), control=w.import_button)
     command(tracks, "Añadir pistas de video…", lambda: w.sources.pick("video"), control=w.import_button)
     command(tracks, "Crear pista de audio vacía", lambda: w.sources.reserve("audio"), control=w.import_button)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import math
 from tkinter import simpledialog
 
@@ -24,6 +25,20 @@ def group_indices(rows, target, independent=False):
         and row.get("linked") is not False
         and (selected.get("linked") or seq.timing(row) == seq.timing(selected))
     }
+
+
+def restored(rows, saved):
+    """Tracks of an earlier step at their earlier clocks, with today's names and controls."""
+    current = {seq.key(row): row for row in rows}
+    result = []
+    for old in saved:
+        row = copy.deepcopy(current.get(seq.key(old), old))
+        seq.retime(row, *seq.timing(old))
+        row.pop("group", None)
+        if "group" in old:
+            row["group"] = old["group"]
+        result.append(row)
+    return result
 
 
 def blocked(rows, moving):
@@ -55,6 +70,24 @@ class TimelineSync:
             return
         self.w.sources.add([], rows=rows, operation="sync")
 
+    def anchored(self):
+        """A transcribed episode with pictures keeps its origin. Cameras may start before it."""
+        info = self.w.info
+        if not isinstance(info, dict) or "sequence" not in info:
+            return False
+        return info["sequence"].get("program") is not None or bool(self.w.result and info["videos"])
+
+    def lowest(self, rows, moving):
+        """Earliest change allowed for these tracks. A transcribed voice cannot lose its first words."""
+        starts = [seq.timing(rows[i])[0] for i in moving]
+        if self.anchored():
+            import sequence_retime
+
+            store = self.w.layers.store
+            voices = sequence_retime.transcribed(store.master, self.w.info) if self.w.result and store else set()
+            starts = [seq.timing(rows[i])[0] for i in moving if rows[i]["path"] in voices]
+        return -min(starts) if starts else None
+
     def position(self, kind, i, original):
         return self.preview.get((kind, i), original)
 
@@ -64,11 +97,11 @@ class TimelineSync:
         if self.busy() or w.montage.mode != "source" or w.layers.tool != "select":
             return False
         rows = seq.tracks(w.info)
-        lane = [r for r in rows if r["kind"] == kind]
-        if not (0 <= index < len(lane)):
+        cameras = seq.cameras(rows)
+        lanes = cameras if kind == "video" else [[i] for i, r in enumerate(rows) if r["kind"] == kind]
+        if not (0 <= index < len(lanes)):
             return False
-        target = lane[index]
-        start = seq.timing(target)[0]
+        start = min(seq.timing(rows[i])[0] for i in lanes[index])
         duration = (
             w.sources.videos()[index]["duration"]
             if kind == "video"
@@ -76,20 +109,15 @@ class TimelineSync:
         )
         if not start <= ed._x2t(event.x, g) <= start + duration:
             return False
-        keys = []
         # By default the camera sound follows the picture. Moving a mic is independent.
         independent = bool(event.state & (0x10 if ed.aqua else 0x8))
-        counts = {"audio": 0, "video": 0}
-        moving = group_indices(
-            rows, next(i for i, r in enumerate(rows) if r is target), independent
-        )
+        moving = set().union(*(group_indices(rows, i, independent) for i in lanes[index]))
         if blocked(rows, moving):
             ed.status("Pista bloqueada. Revisa el grupo en Pistas.")
             return False
-        for row in rows:
-            key = (row["kind"], counts[row["kind"]])
-            keys.append(key)
-            counts[row["kind"]] += 1
+        keys = {i: ("video", n) for n, group in enumerate(cameras) for i in group}
+        audio = (i for i, r in enumerate(rows) if r["kind"] == "audio")
+        keys.update((i, ("audio", n)) for n, i in enumerate(audio))
         self.drag = {
             "x": event.x,
             "units": ed.view[1] / g[1],
@@ -98,6 +126,8 @@ class TimelineSync:
             "keys": keys,
             "moving": moving,
             "locked": any(row.get("locked") for row in rows),
+            "anchored": self.anchored(),
+            "lowest": self.lowest(rows, moving),
             "start": start,
             "generation": ed._gen,
             "starts": [seq.timing(row)[0] for row in rows],
@@ -119,14 +149,16 @@ class TimelineSync:
             drag["moved"] = True
             delta = round(dx * drag["units"], 6)
             # Preserve early material when the requested position precedes time zero.
-            earliest = min(drag["starts"][i] for i in drag["moving"])
-            if drag["locked"]:
-                delta = max(-earliest, delta)
-            lead = max(0.0, -earliest - delta)
-            self.preview = {
-                key: round(value + lead + (delta if i in drag["moving"] else 0), 6)
-                for i, (key, value) in enumerate(zip(drag["keys"], drag["starts"]))
-            }
+            lowest = drag["lowest"]
+            if lowest is not None and (drag["locked"] or drag["anchored"]):
+                delta = max(lowest, delta)
+            lead = 0.0 if drag["anchored"] else max(0.0, lowest - delta)
+            drag["positions"] = [round(value + lead + (delta if i in drag["moving"] else 0), 6)
+                                 for i, value in enumerate(drag["starts"])]
+            self.preview = {}
+            for i, value in enumerate(drag["positions"]):
+                key = drag["keys"][i]  # The files of a split camera share a lane.
+                self.preview[key] = min(value, self.preview.get(key, value))
             pos = self.preview[(drag["kind"], drag["index"])]
             ed.tl.configure(cursor="sb_h_double_arrow")
             ed.status(
@@ -135,7 +167,7 @@ class TimelineSync:
             if phase != "release":
                 ed._dibujar_timeline()
         if phase == "release":
-            positions = list(self.preview.values())
+            positions = drag.get("positions", drag["starts"])
             self.cancel()
             if not drag["moved"]:
                 if drag["kind"] == "video":
@@ -158,31 +190,37 @@ class TimelineSync:
         ed._dibujar_timeline()
         return True
 
+    @staticmethod
+    def files(rows, index):
+        """Every file of the camera that owns this track, or the track itself."""
+        return next((group for group in seq.cameras(rows) if index in group), [index])
+
     def precise(self, index):
         w = self.w
         if self.busy():
             return
         rows = w.sources.snapshot()
         row = rows[index]
-        moving = group_indices(rows, index)
+        moving = set().union(*(group_indices(rows, i) for i in self.files(rows, index)))
         if blocked(rows, moving):
             w.editor.status(
                 "Desbloquea la pista o desvincula el grupo para ajustar la posición."
             )
             return
         offset = seq.timing(row)[0]
+        lowest = self.lowest(rows, moving)
         position = simpledialog.askfloat(
             "Posición de la pista",
             row["label"] + " · Inicio en segundos",
             initialvalue=round(offset, 6),
-            minvalue=offset - min(seq.timing(rows[i])[0] for i in moving),
+            minvalue=None if lowest is None else offset + lowest,
             parent=w.sources.dialog,
         )
         if position is None or not math.isfinite(position) or position == offset:
             return
         for i in moving:
             start, scale = seq.timing(rows[i])
-            seq.retime(rows[i], max(0, start + position - offset), scale)
+            seq.retime(rows[i], start + position - offset, scale)
         w.sources.add([], rows=rows, operation="move")
 
     def action(self, action):
@@ -199,17 +237,13 @@ class TimelineSync:
         if self.busy():
             return True
         rows = self.w.sources.snapshot()
-        if any(
-            r.get("locked") and seq.timing(r) != clock
-            for r, clock in zip(rows, stack[-1])
-        ):
+        clocks = {seq.key(row): seq.timing(row) for row in stack[-1]}
+        if any(r.get("locked") and seq.timing(r) != clocks.get(seq.key(r)) for r in rows):
             self.w.editor.status(
                 "Desbloquea la pista para recuperar la posición anterior."
             )
             return True
-        for row, clock in zip(rows, stack[-1]):
-            seq.retime(row, *clock)
-        self.w.sources.add([], rows=rows, operation="redo" if redo else "undo")
+        self.w.sources.add([], rows=restored(rows, stack[-1]), operation="redo" if redo else "undo")
         return True
 
     def loaded(self, state):
@@ -236,15 +270,19 @@ class TimelineSync:
             label = "Revisar · " + ", ".join(skipped)
         elif operation == "sync":
             label = "Pistas sincronizadas por audio"
+        elif operation == "cameras":
+            label = "Cámaras añadidas y sincronizadas"
         else:
             label = {
                 "move": "Posición guardada",
-                "undo": "Movimiento deshecho",
-                "redo": "Movimiento rehecho",
+                "undo": "Cambio de pistas deshecho",
+                "redo": "Cambio de pistas rehecho",
             }[operation]
         self.w.pipeline_title.configure(text=label[:37])
         self.w._append_log(label)
-        if state.get("reused"):
+        if state.get("reused") and not state.get("speech_moved"):
+            self.w._append_log("La transcripción, los recortes, las zonas y las marcas siguen en su sitio.")
+        elif state.get("reused"):
             self.w._append_log(
                 "Voces realineadas sin inferencia. Revisa los cortes, las zonas y los solapes."
             )

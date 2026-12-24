@@ -304,6 +304,17 @@ class Projects:
         if w.montage.mode == "montage" and not document:
             w.editor.status("Añade clips al montaje antes de exportarlo.")
             return
+        if not document and w.codex.review.pending:
+            active = sum(c.get("enabled", True) for c in (w.trims or {}).get("cuts", ()))
+            if not messagebox.askyesno(
+                "Borrador sin aplicar",
+                "Hay un borrador de Podcast sin aplicar. El timeline saldrá "
+                + (f"solo con los {active} recortes activos" if active > 1 else
+                   "solo con el recorte activo" if active else "entero, sin recortes")
+                + ".\n\n¿Exportar de todos modos?",
+                parent=w.f.winfo_toplevel(),
+            ):
+                return
         filename = filedialog.asksaveasfilename(
             parent=w.f.winfo_toplevel(),
             title="Exportar timeline",

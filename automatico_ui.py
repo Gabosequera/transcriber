@@ -325,7 +325,9 @@ class AutomaticWorkspace:
         import keymap
         import toolbar_ui
         toolbar_ui.Tooltip(self.project_title, "Crear, abrir, guardar o recuperar un proyecto.")
-        toolbar_ui.Tooltip(self.sync_button, "Alinea las pistas por sonido usando la cámara en monitor o el primer audio.")
+        toolbar_ui.Tooltip(self.sync_button, lambda: "Alinea las cámaras por sonido con las voces transcritas, que no se mueven."
+                           if self.sources.cameras.available else
+                           "Alinea las pistas por sonido usando la cámara en monitor o el primer audio.")
         toolbar_ui.Tooltip(self.tracks_button, "Añade, ordena y quita pistas. Pulsa el inicio para ajustar la sincronía.")
         toolbar_ui.Tooltip(self.import_button, "Añade archivos al timeline. Usa ⌘ o Mayús para seleccionar varios.")
         toolbar_ui.Tooltip(self.mics.launcher, "Sincroniza archivos y elige qué voces aislar por pista.")
@@ -384,10 +386,12 @@ class AutomaticWorkspace:
         for i,(label,kind) in enumerate((("＋ Audio","audio"),("＋ Video","video"))):
             btn=ctk.CTkButton(self.editor.fr_tools,text=label,width=74,height=28,corner_radius=4,
                 fg_color=SURFACE_RAISED, text_color=TEXT,
-                hover_color=BORDER, command=lambda k=kind:self.sources.pick(k))
+                hover_color=BORDER, command=self.sources.pick_audio if kind == "audio" else self.sources.add_pictures)
             self.add_track_buttons.append(btn)
             btn.grid(row=0,column=11+i,padx=(8 if not i else 3,0))
-            toolbar_ui.Tooltip(btn,"Añadir una o más pistas de "+kind+" desde archivos.")
+            toolbar_ui.Tooltip(btn, "Añadir una o más pistas de audio desde archivos." if kind == "audio" else
+                lambda: "Añade cámaras y sincronízalas con el episodio, sin mover la transcripción ni los recortes."
+                if self.sources.cameras.available else "Añadir una o más pistas de video desde archivos.")
         for button in (*self.editor.botones.values(),self.editor.btn_menu,self.editor.btn_rate):
             button.configure(fg_color=SURFACE_RAISED, hover_color=BORDER,corner_radius=4)
         self.editor.btn_play.configure(fg_color=ACCENT,hover_color=ACCENT_HOVER,corner_radius=4)
@@ -795,6 +799,7 @@ class AutomaticWorkspace:
         self.inspector.editing.set_busy(active)
         count = len((self.info or {}).get("pistas", [])) + len(self.sources.videos())
         enabled(self.sync_button, count > 1 and not active)
+        self.sources.name_pictures()
         if active:
             self.mics.close()
         enabled(self.output_entry, not (active or self.projects.current))

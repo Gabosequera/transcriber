@@ -1,3 +1,4 @@
+import copy
 import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -44,3 +45,92 @@ class LinkedTracks(unittest.TestCase):
             self.sync.precise(1)
         self.assertEqual([r["offset"] for r in self.rows], [0.25, 1.25, 0])
         self.sync.w.sources.add.assert_called_once()
+
+
+class EpisodeCameras(unittest.TestCase):
+    """Cameras around a transcribed voice: only pictures move, and they may start before zero."""
+
+    def setUp(self):
+        self.rows = [
+            {"kind": "audio", "label": "Voz", "path": "mic.wav"},
+            {"kind": "video", "label": "A", "path": "a.mov", "offset": -9.4},
+            {"kind": "video", "label": "B1", "path": "b1.mp4", "offset": -23.1, "group": "cam-b"},
+            {"kind": "video", "label": "B2", "path": "b2.mp4", "offset": 1672.0, "group": "cam-b"},
+        ]
+        for row in self.rows:
+            row["stream"] = 0
+        videos = [{"duration": 4384}, {"duration": 3300}]
+        info = {"sequence": {"tracks": self.rows, "program": 4347.8}, "videos": videos,
+                "pistas": [{"duracion": 4347.8, "source_path": "mic.wav"}]}
+        sources = Mock(loading=False, dialog=None)
+        sources.snapshot.side_effect = lambda: copy.deepcopy(self.rows)
+        sources.videos.return_value = videos
+        editor = Mock(_gen=1, aqua=True, view=[0, 4000.0])
+        editor._x2t.side_effect = lambda x, g: x
+        self.sync = TimelineSync(SimpleNamespace(
+            sources=sources, worker=None, processing=False, editor=editor, info=info, result=True,
+            montage=SimpleNamespace(mode="source"), pipeline_title=Mock(), _append_log=Mock(),
+            layers=SimpleNamespace(tool="select", store=Mock(), history=Mock())))
+        voices = patch("sequence_retime.transcribed", return_value={"mic.wav"})
+        voices.start()
+        self.addCleanup(voices.stop)
+        self.sync.w.layers.history.can_undo.return_value = False
+
+    def moved(self):
+        rows = self.sync.w.sources.add.call_args.kwargs["rows"]
+        return [row.get("offset", 0) for row in rows]
+
+    def drag(self, kind, index, start, end):
+        g = (0, 4000)
+        self.assertTrue(self.sync.press(kind, index, SimpleNamespace(x=start, state=0), g))
+        self.sync.gesture("release", SimpleNamespace(x=end, state=0), g, 0)
+
+    def test_dragging_a_split_camera_moves_all_its_files_and_nothing_else(self):
+        self.drag("video", 1, 100, 90)
+        self.assertEqual(self.moved(), [0, -9.4, -33.1, 1662.0])
+
+    def test_a_transcribed_voice_cannot_lose_its_first_words(self):
+        self.drag("audio", 0, 100, 50)
+        self.sync.w.sources.add.assert_not_called()
+
+    def test_exact_position_accepts_a_start_before_the_episode(self):
+        with patch("timeline_sync.simpledialog.askfloat", return_value=-24.1) as ask:
+            self.sync.precise(3)
+        self.assertIsNone(ask.call_args.kwargs["minvalue"])
+        with patch("timeline_sync.simpledialog.askfloat", return_value=-10.4):
+            self.sync.precise(1)
+        self.assertEqual(self.moved(), [0, -10.4, -23.1, 1672.0])
+
+    def test_undo_removes_the_cameras_and_redo_brings_them_back(self):
+        before = copy.deepcopy(self.rows[:1])
+        self.sync.loaded({"operation": "cameras", "before": before, "scroll": 0, "reused": True})
+        self.sync.w.sources.snapshot.side_effect = lambda: copy.deepcopy(self.rows)
+        self.assertTrue(self.sync.action("edit.undo"))
+        call = self.sync.w.sources.add.call_args.kwargs
+        self.assertEqual((call["operation"], [r["path"] for r in call["rows"]]), ("undo", ["mic.wav"]))
+        self.sync.loaded({"operation": "undo", "before": copy.deepcopy(self.rows), "scroll": 0})
+        self.sync.w.layers.history.can_redo.return_value = False
+        self.sync.w.sources.snapshot.side_effect = lambda: before
+        self.assertTrue(self.sync.action("edit.redo"))
+        self.assertEqual(self.sync.w.sources.add.call_args.kwargs["rows"], self.rows)
+
+
+class CameraSummary(unittest.TestCase):
+    def test_result_names_joined_files_gaps_and_what_was_left_out(self):
+        from cameras_ui import coverage, describe
+
+        part = lambda path, offset, duration: dict(path=path, label=path, offset=offset, scale=1, duration=duration)
+        whole = {"parts": [part("b1", -5, 55), part("b2", 50.02, 60)]}
+        short = {"parts": [part("a", 10, 40)]}
+        self.assertEqual(coverage(whole, 100), [])
+        self.assertEqual(coverage(short, 100), [(0.0, 10), (50, 100)])
+        ok = dict(status="ok", matches=29, error_ms=1.25)
+        state = {"sync": [dict(ok, path="b1", label="b1"), dict(ok, path="b2", label="b2"),
+                          dict(path="z", label="z", status="failed", reason="Sin sonido."),
+                          dict(path="m", label="m", status="mismatch", offset=.2)]}
+        joined, failed, mic = describe({"videos": [whole, short], "duracion": 100}, state)
+        self.assertIn("b1  +  b2", joined["title"])
+        self.assertIn("antes del episodio", joined["lines"][0])
+        self.assertEqual((joined["warning"], failed["warning"], mic["warning"]), (False, True, True))
+        self.assertIn("No se ha añadido", failed["lines"][0])
+        self.assertIn("+0.200", mic["lines"][0])

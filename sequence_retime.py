@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 from pathlib import Path
 
+import codex_podcast
 import editorial_chunks
 import editorial_layers
 import editorial_master
@@ -28,16 +29,31 @@ def carries_speech(master, old, new):
     )
 
 
+def transcribed(master, info):
+    """Files that hold the transcribed voices."""
+    return {info["pistas"][t["stream_index"]].get("source_path") for t in master["tracks"].values()} - {None}
+
+
+def speech_moved(master, old, new):
+    clocks = {_audio_key(track): seq.timing(track) for track in new["pistas"]}
+    rows = [old["pistas"][t["stream_index"]] for t in master["tracks"].values()]
+    return any(clocks[_audio_key(row)] != seq.timing(row) for row in rows)
+
+
+def _files(camera):
+    return [part["path"] for part in camera.get("parts", [camera])]
+
+
 def remap_angles(montage, old, new):
     """An explicit angle follows its file, even after reordering the camera list."""
     document = copy.deepcopy(montage)
-    cameras = {row["path"]: index for index, row in enumerate(new.get("videos", []))}
+    cameras = {path: index for index, row in enumerate(new.get("videos", [])) for path in _files(row)}
     for clip in document["clips"]:
         index = clip.get("camera")
         if index is None:
             continue
-        path = old["videos"][index]["path"]
-        if path not in cameras:
+        path = next((p for p in _files(old["videos"][index]) if p in cameras), None)
+        if path is None:
             raise ValueError(
                 "Hay clips que usan esta cámara. Elige otra cámara para ellos antes de quitarla."
             )
@@ -114,7 +130,10 @@ def publish_edits(old, new, state, store, plan, montage):
     master = editorial_layers.media_context(new, fp)
     if state["processed"]:
         master = reproject(store.master, old, new, store.source_digest)
+        state["speech_moved"] = speech_moved(store.master, old, new)
         editorial_master.write_package(root, master)
+        if state.get("drafts") and not state["speech_moved"]:
+            codex_podcast.carry(store.root, root, *state["drafts"])
         if (store.root / "views/voice-review.json").is_file():
             from voice_review import Review
             previous = Review(store.root, store.master)

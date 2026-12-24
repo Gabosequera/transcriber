@@ -1,0 +1,129 @@
+"""Add cameras to an episode that is already transcribed, and explain how each one fits."""
+
+from __future__ import annotations
+
+import customtkinter as ctk
+
+from editorial_layers import clock
+
+WARNING, MUTED = "#e6bc6a", "#a6b3c5"
+
+
+def coverage(camera, end):
+    """Stretches of the episode without picture, ignoring joins too short to be seen."""
+    import media_sequence as seq
+
+    gaps, at = [], 0.0
+    for _, start, stop in seq.spans(camera["parts"]):
+        if start - at > seq.HOLD:
+            gaps.append((at, min(start, end)))
+        at = max(at, stop)
+    if end - at > seq.HOLD:
+        gaps.append((at, end))
+    return [(a, b) for a, b in gaps if b > a]
+
+
+def describe(info, state):
+    """One entry per camera, then the files that could not be placed."""
+    report = {entry["path"]: entry for entry in state.get("sync", ())}
+    entries = []
+    for n, camera in enumerate(info["videos"], 1):
+        parts = camera["parts"]
+        measured = [report[p["path"]] for p in parts if report.get(p["path"], {}).get("status") == "ok"]
+        if not measured:
+            continue
+        start = parts[0]["offset"]
+        lines = [f"Empieza {abs(start):.3f} s {'antes' if start < 0 else 'después'} del episodio"
+                 if abs(start) >= 0.001 else "Empieza con el episodio"]
+        if len(parts) > 1:
+            lines[0] += f"  ·  {len(parts)} archivos en una sola pista"
+        gaps = coverage(camera, info["duracion"])
+        lines.append("Cubre todo el episodio" if not gaps else
+                     "Sin imagen en " + ", ".join(f"{clock(a)} – {clock(b)}" for a, b in gaps[:3])
+                     + (f" y {len(gaps) - 3} tramos más" if len(gaps) > 3 else ""))
+        lines.append(f"Sincronía por sonido  ·  {min(m['matches'] for m in measured)} coincidencias"
+                     f"{' o más' if len(measured) > 1 else ''}"
+                     f"  ·  error máximo {max(m['error_ms'] for m in measured):.1f} ms")
+        entries.append({"title": f"V{n}   " + "  +  ".join(p["label"] for p in parts), "lines": lines,
+                        "warning": bool(gaps)})
+    for entry in report.values():
+        if entry["status"] == "failed":
+            entries.append({"title": entry["label"], "warning": True, "lines": [
+                "No se ha añadido. " + entry["reason"],
+                "Si quieres usarlo, añádelo con Secuencia → Añadir pistas de video y colócalo a mano."]})
+        elif entry["status"] == "mismatch":
+            entries.append({"title": entry["label"], "warning": True, "lines": [
+                f"El sonido sitúa este micrófono a {entry['offset']:+.3f} s de su posición actual.",
+                "No se ha movido porque ya está transcrito. Comprueba su sincronía de oído."]})
+    return entries
+
+
+class Cameras:
+    def __init__(self, sources):
+        self.sources = sources
+        self.w = sources.w
+        self.win = None
+
+    @property
+    def available(self):
+        """Cameras adapt to an episode once its voices are transcribed."""
+        return bool(self.w.result and self.w.info and self.w.info.get("sequence"))
+
+    def pick(self):
+        if not self.available:
+            self.w.editor.status("Primero procesa las pistas de voz. Hasta entonces, usa ＋ Video y Sincronizar.")
+            return
+        self.sources.pick("video", cameras=True)
+
+    def close(self):
+        if self.win:
+            self.win.destroy()
+            self.win = None
+
+    def show(self, state):
+        w = self.w
+        self.close()
+        win = self.win = ctk.CTkToplevel(w.f, fg_color="#16191e")
+        win.title("Cámaras del episodio")
+        win.geometry("760x480")
+        win.minsize(640, 340)
+        win.protocol("WM_DELETE_WINDOW", self.close)
+        entries = describe(w.info, state)
+        ctk.CTkLabel(win, text="Cámaras del episodio", font=ctk.CTkFont(size=17, weight="bold")).pack(
+            anchor="w", padx=16, pady=(14, 2))
+        kept = state.get("reused") and not state.get("speech_moved")
+        ctk.CTkLabel(
+            win, text_color=MUTED, anchor="w", justify="left", wraplength=715,
+            text=("La transcripción, los recortes, las zonas y las marcas siguen en su sitio. " if kept else "")
+            + "Se usa el audio de los micrófonos; el de cámara solo ha servido para sincronizar. ⌘Z quita las cámaras.",
+        ).pack(fill="x", padx=16, pady=(0, 8))
+        foot = ctk.CTkFrame(win, fg_color="transparent")
+        foot.pack(side="bottom", fill="x", padx=16, pady=12)
+        ctk.CTkButton(foot, text="Listo", width=90, fg_color="#343d49", command=self.close).pack(side="right")
+        self.export_button = ctk.CTkButton(foot, text="Exportar a Premiere (.xml)…", width=210, command=self.export)
+        self.export_button.pack(side="right", padx=8)
+        if state.get("draft"):
+            ctk.CTkButton(foot, text="Revisar borrador…", width=150, fg_color="#343d49",
+                          command=self.review).pack(side="left")
+            ctk.CTkLabel(win, text="Hay un borrador de Podcast sin aplicar. Aplícalo antes de exportar si quieres "
+                         "que el timeline salga con sus recortes.", text_color=WARNING, anchor="w", justify="left",
+                         wraplength=715).pack(side="bottom", fill="x", padx=16)
+        body = ctk.CTkScrollableFrame(win, fg_color="#111317")
+        body.pack(fill="both", expand=True, padx=14)
+        for entry in entries:
+            card = ctk.CTkFrame(body, fg_color="#22272f")
+            card.pack(fill="x", padx=3, pady=3)
+            ctk.CTkLabel(card, text=entry["title"], anchor="w", justify="left", wraplength=670,
+                         text_color=WARNING if entry["warning"] else "#80b7ff",
+                         font=ctk.CTkFont(size=13, weight="bold")).pack(fill="x", padx=11, pady=(7, 0))
+            ctk.CTkLabel(card, text="\n".join(entry["lines"]), anchor="w", justify="left", wraplength=670,
+                         text_color="#d5dde7").pack(fill="x", padx=11, pady=(1, 8))
+        win.after(120, lambda: self.win is win and win.lift())
+
+    def export(self):
+        self.close()
+        self.w.projects.export_timeline(".xml")
+
+    def review(self):
+        self.close()
+        self.w.codex.review_issue()

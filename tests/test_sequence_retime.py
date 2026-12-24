@@ -5,6 +5,7 @@ from pathlib import Path
 
 from test_projects import fixture
 
+import codex_podcast
 import editorial_layers
 import editorial_montaje
 import editorial_trims
@@ -112,3 +113,47 @@ class Reprojection(unittest.TestCase):
             self.assertEqual(
                 read_json(folder / "views/montaje.json")["clips"][0]["source_ini"], 3
             )
+
+    def test_adding_cameras_moves_no_decision_and_keeps_drafts_open(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for i, track in enumerate(self.old["pistas"]):
+                track.update(source_path=f"/tmp/mic{i}.wav", source_index=0, offset=0, scale=1)
+            self.master["media"]["duration"] = 24
+            new = dict(copy.deepcopy(self.old), path=str(root / "Secuencia.tseq"), duracion=24,
+                       sequence_fp=dict(self.fp, hash_muestreado="con cámaras"),
+                       videos=[{"path": "a.mov", "parts": [{"path": "a.mov"}]}],
+                       sequence={"program": 24, "tracks": [{"kind": "audio"}, {"kind": "audio"}, {"kind": "video"}]})
+            store = editorial_layers.LayerStore(root / "old", self.master)
+            zones = editorial_layers.new_layer(self.master, "Zonas")
+            zones["items"] = [editorial_layers.new_item(2, 4)]
+            store.save(zones)
+            trims = editorial_trims.new_document(self.fp, 24)
+            editorial_trims.add_cut(trims, 1, 2)
+            editorial_trims.add_cut(trims, 20, 24)
+            digest = codex_podcast.speech(self.master)
+            basis = codex_podcast.basis(digest, [], trims, {})
+            marks = [{"id": "m0001", "tipo": "region", "t_ini": 3.0, "t_fin": 5.0, "prompt": "idea"}]
+            state = {"processed": True, "marks": marks, "trims": trims, "order": [],
+                     "drafts": (basis, {basis, "huella-antigua"})}
+            before = {p: p.read_bytes() for p in (root / "old").rglob("*") if p.is_file()}
+            sequence_retime.publish_edits(self.old, new, state, store, None, None)
+
+            folder = root / "editorial"
+            master = read_json(folder / "Secuencia.editorial.master.json")
+            self.assertFalse(state["speech_moved"])
+            for track, source in self.master["tracks"].items():
+                self.assertEqual([(w["word_id"], w["t_ini"], w["t_fin"]) for w in master["tracks"][track]["words"]],
+                                 [(w["word_id"], w["t_ini"], w["t_fin"]) for w in source["words"]])
+            saved = read_json(folder / "views/trims.json")
+            self.assertEqual([(c["t_ini"], c["t_fin"]) for c in saved["cuts"]], [(1, 2), (20, 24)])
+            self.assertEqual(codex_podcast.basis(codex_podcast.speech(master), [], saved, {}), basis)
+            self.assertIn("huella-antigua", codex_podcast.inherited(folder, basis))
+            self.assertNotIn("huella-antigua", codex_podcast.inherited(folder, "otra edición"))
+            self.assertEqual(read_json(root / "Secuencia.marcas.json")["marcas"][0]["t_ini"], 3)
+            self.assertEqual({p: p.read_bytes() for p in before}, before)
+
+    def test_a_moved_voice_does_not_carry_drafts(self):
+        self.assertTrue(sequence_retime.speech_moved(self.master, self.old, self.new))
+        same = copy.deepcopy(self.old)
+        self.assertFalse(sequence_retime.speech_moved(self.master, self.old, same))

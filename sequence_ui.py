@@ -13,6 +13,7 @@ import editorial_trims
 import media_sequence as seq
 import medios
 import toolbar_ui
+from cameras_ui import Cameras
 from editorial_io import atomic_write_json
 
 AUDIO = "*.wav *.flac *.aif *.aiff *.m4a *.mp3 *.ogg *.opus *.mka *.aac *.caf *.wma"
@@ -27,8 +28,9 @@ class Sources:
         self.loading = False
         self.queue = []
         self.empty = []
+        self.cameras = Cameras(self)
 
-    def pick(self, kind=None, *, replace=False):
+    def pick(self, kind=None, *, replace=False, cameras=False):
         if not self.w.projects.ready():
             return
         title = {
@@ -38,6 +40,8 @@ class Sources:
         }[kind]
         if replace:
             title = "Abrir otra secuencia o grabación"
+        elif cameras:
+            title = "Añadir cámaras a este episodio"
         pattern = VIDEO if kind == "video" else AUDIO + " " + VIDEO
         if not kind and (replace or not self.w.info):
             pattern += " *.tseq"
@@ -47,7 +51,17 @@ class Sources:
             filetypes=[("Medios", pattern), ("Todos", "*")],
         )
         if files:
-            self.add(files, kind, replace=replace)
+            self.add(files, kind, replace=replace, operation="cameras" if cameras else None)
+
+    def pick_audio(self):
+        self.pick("audio")
+
+    def add_pictures(self):
+        """The video buttons sync on their own once there is an episode to match."""
+        if self.cameras.available:
+            self.cameras.pick()
+        else:
+            self.pick("video")
 
     def open_legacy(self):
         if not self.w.projects.ready():
@@ -75,7 +89,7 @@ class Sources:
 
     def add(self, files, kind=None, *, replace=False, rows=None, operation=None, legacy=False):
         if self.loading:
-            self.queue.append((files, kind, replace))
+            self.queue.append((files, kind, replace, operation))
             return
         w = self.w
         if not files and not rows:
@@ -83,6 +97,7 @@ class Sources:
         if not w.projects.ready() or not w.projects.flush():
             return
         self.close()
+        self.cameras.close()
         if operation and w.editor._playback_activo():
             w.editor._stop_preview()
             w.editor.btn_play.configure(text="▶")
@@ -135,22 +150,26 @@ class Sources:
                 "trims": copy.deepcopy(w.trims),
                 "embeddings": w.mics.embeddings,
                 "processed": bool(w.result),
+                "draft": w.codex.review.pending,
             }
         store, plan, montage = w.layers.store, w.plan, w.montage.doc
-        fast = bool(operation and project is w.projects.current and store and not w.result and
+        same = rows is None or [seq.key(row) for row in rows] == [seq.key(row) for row in existing]
+        fast = bool(operation and operation != "cameras" and same and
+                    project is w.projects.current and store and not w.result and
                     not store.layers and not state["marks"] and not state["trims"] and not montage and
                     not w._master_path() and not (store.root / "tracks").exists() and not state["order"])
         if operation:
-            state.update(
-                operation=operation,
-                before=[seq.timing(row) for row in existing],
-                scroll=w.editor.timeline_view.yview()[0],
-            )
+            state.update(operation=operation, before=existing, scroll=w.editor.timeline_view.yview()[0])
+        if state.get("processed") and base.get("sequence"):
+            try:
+                state["drafts"] = w.codex.carried()
+            except (OSError, ValueError) as error:
+                w._append_log(f"Borradores de Podcast · {error}")
         self.loading = True
         self.previous_title = w.pipeline_title.cget("text")
         progress = (
             "Sincronizando por audio…"
-            if operation == "sync"
+            if operation in ("sync", "cameras")
             else "Ajustando pistas…"
             if operation
             else "Importando medios…"
@@ -166,42 +185,46 @@ class Sources:
                 if info["duracion"] <= 0 or not (info["video"] or info["pistas"]):
                     raise ValueError("El archivo no contiene audio ni video reproducible.")
             else:
+                import sequence_retime
+
+                carried = bool(state.get("processed") and base.get("sequence"))
+                if carried and not store.master.get("tracks"):
+                    raise ValueError("Espera a que termine de abrirse la transcripción.")
                 result = rows or seq.collect(files, existing, kind, w.cancel)
                 if w.cancel.is_set():
                     raise InterruptedError("Importación cancelada.")
                 first = Path(base["path"] if base else result[0]["path"])
-                folder = project.new_folder()
-                cameras = [r["path"] for r in result if r["kind"] == "video"]
+                program = ((base or {}).get("sequence") or {}).get("program")
+                if program is None and carried and any(row["kind"] == "video" for row in result):
+                    # From here on pictures adapt to the episode, never the other way around.
+                    program = base["duracion"]
                 current = (base or {}).get("video_path") or str(first)
-                camera = cameras.index(current) if current in cameras else 0
-                if operation == "sync":
-                    from voice_sync import align_tracks
-
-                    result, skipped = align_tracks(
-                        result,
-                        camera,
-                        cancel=w.cancel,
-                        log=lambda text: w.events.put({"tipo": "log", "message": text}),
-                    )
-                    state["skipped"] = skipped
-                    if state["before"] == [seq.timing(row) for row in result]:
-                        w.events.put({"tipo": "already_synced", "skipped": skipped})
+                if operation in ("sync", "cameras"):
+                    fixed = sequence_retime.transcribed(store.master, base) if carried else set()
+                    result = self.align(result, existing, seq.camera_index(result, current), fixed,
+                                        program is not None, state)
+                    if operation == "sync" and [(seq.timing(r), r.get("group")) for r in existing] == [
+                            (seq.timing(r), r.get("group")) for r in result]:
+                        w.events.put({"tipo": "already_synced", "skipped": state["skipped"]})
                         return
+                camera = seq.camera_index(result, current)
+                folder = project.new_folder()
                 for row in result[len(existing) :]:
                     if row["kind"] in empty:
                         empty.remove(row["kind"])
                 path = Path(base["path"]) if fast else folder / "Secuencia.tseq"
                 doc = {"schema":seq.SCHEMA, "tracks":result, "camera":camera,
                        "embeddings":state.get("embeddings",True), "empty":empty}
+                if program is not None:
+                    doc["program"] = program
                 info = seq.compose(path, doc, cached=base)
+                end = self.added_voice_end(info, existing)
+                if program is not None and end > program:
+                    info = seq.compose(path, dict(doc, program=end), cached=info)
                 if not fast and base and base.get("sequence"):
                     import shutil
 
-                    import sequence_retime
-
                     try:
-                        if state["processed"] and not store.master.get("tracks"):
-                            raise ValueError("Espera a que termine de abrirse la transcripción.")
                         if state["processed"] and not sequence_retime.carries_speech(store.master, base, info):
                             # A microphone was deliberately removed. Keep the old master intact.
                             state["processed"] = False
@@ -221,6 +244,38 @@ class Sources:
                           "project":None if legacy else project})
 
         w._background(work, label="media")
+
+    def align(self, rows, existing, camera, fixed, keep_origin, state):
+        """Worker. Sync by sound and give a single lane to a camera split across files."""
+        from voice_sync import align_tracks
+
+        w, report = self.w, []
+        new = {r["path"] for r in rows} - {r["path"] for r in existing}
+        adding = state["operation"] == "cameras"
+        try:
+            rows, skipped = align_tracks(
+                rows, camera, fixed=fixed, only=new if adding else None, keep_origin=keep_origin,
+                report=report, cancel=w.cancel, log=lambda text: w.events.put({"tipo": "log", "message": text}))
+        except ValueError as error:
+            if not adding or not any(r["status"] == "failed" for r in report):
+                raise
+            raise ValueError("Ningún archivo comparte sonido con el episodio, así que no se ha añadido nada. "
+                             "Comprueba que son de esa grabación y que la cámara grabó audio.") from error
+        failed = {r["path"] for r in report if r["status"] == "failed"}
+        if adding:
+            # A picture without a known position would reach Premiere out of sync.
+            rows = [r for r in rows if r["path"] not in failed]
+        known = (self.w.info or {}).get("_sources", {})
+        sources = {r["path"]: known[r["path"]][0] if r["path"] in known else medios.inspeccionar(r["path"])
+                   for r in rows if r["kind"] == "video"}
+        state.update(skipped=skipped, sync=report)
+        return seq.join_splits(rows, sources, set(sources) - failed)
+
+    @staticmethod
+    def added_voice_end(info, existing):
+        """A longer recording added on purpose extends the program. The sound of a camera does not."""
+        known = {r["path"] for r in existing} | {p["path"] for v in info["videos"] for p in v["parts"]}
+        return max((p["delta"] + p["duracion"] for p in info["pistas"] if p["source_path"] not in known), default=0.0)
 
     def reposition(self, event):
         """Keep live widgets, original waveforms and worker generation on clock-only edits."""
@@ -306,8 +361,10 @@ class Sources:
             if not w.projects.pending:
                 w.projects.flush(automatic=True)
         if self.queue:
-            files, kind, replace = self.queue.pop(0)
-            w.f.after(5, lambda: self.add(files, kind, replace=replace))
+            files, kind, replace, operation = self.queue.pop(0)
+            w.f.after(5, lambda: self.add(files, kind, replace=replace, operation=operation))
+        if state.get("operation") == "cameras":
+            self.cameras.show(state)
 
     def restore(self, state):
         w = self.w
@@ -411,10 +468,14 @@ class Sources:
         total_v = v + self.empty.count("video")
         total_a = a + self.empty.count("audio")
         w.tracks_button.configure(text=f"Pistas  {total_v}V  {total_a}A" if info or self.empty else "Pistas")
+        self.name_pictures()
         if info:
             w.project_status.configure(
                 text=f"{editorial_layers.clock(info['duracion'])}   /   {v} video   ·   {a} audio"
             )
+
+    def name_pictures(self):
+        self.w.add_track_buttons[1].configure(text="＋ Cámaras" if self.cameras.available else "＋ Video")
 
     def switch(self, index):
         w = self.w
@@ -433,6 +494,7 @@ class Sources:
         info.update(video=v["video"], video_path=v["path"], sequence=doc,
                     frame_rate=info["_sources"][v["path"]][0].get("frame_rate"))
         ed = w.editor
+        ed._program = None
         playing = ed._playback_activo()
         reverse = ed._reverse
         ed._stop_preview()
@@ -508,7 +570,7 @@ class Sources:
                     fill=color,
                     tags=tag,
                 )
-                command(tag, lambda k=kind: self.pick(k))
+                command(tag, self.add_pictures if kind == "video" else self.pick_audio)
                 panel.create_text(
                     220, center, text="×", fill="#b0b8c3", font=("TkDefaultFont", 16), tags=tag + "-remove"
                 )
@@ -521,6 +583,11 @@ class Sources:
                 i = int(name.split("-")[1])
                 tag = "video" + str(i)
                 on = i == camera
+                more = len(videos[i].get("parts", ())) - 1
+                label = videos[i]["parts"][0]["label"] if more > 0 else videos[i]["label"]
+                tail = f" +{more}" if more > 0 else ""
+                room = (15 if on else 20) - len(tail)
+                label = (label if len(label) <= room else label[:room - 1] + "…") + tail
                 panel.create_rectangle(
                     1, y + 2, 234, y + h - 2, fill="#243e5c" if on else "#242a33", outline="", tags=tag
                 )
@@ -528,7 +595,7 @@ class Sources:
                     6,
                     center,
                     anchor="w",
-                    text=f"V{i + 1}   {videos[i]['label'][:21]}",
+                    text=f"V{i + 1}   {label}",
                     font=("TkDefaultFont", 11, "bold"),
                     fill="#b2d4ff" if on else "#a4b4c7",
                     tags=tag,
@@ -584,7 +651,7 @@ class Sources:
 
         def fill(phase, *args):
             if phase == "press":
-                self.w.f.after_idle(lambda: self.pick(kind))
+                self.w.f.after_idle(self.add_pictures if kind == "video" else self.pick_audio)
             return True
 
         return [
@@ -619,6 +686,7 @@ class Sources:
         offset = self.w.timing.position("video", i, v.get("offset", 0.0))
         start = max(left, ed._t2x(offset, g))
         end = min(left + width, ed._t2x(offset + v["duration"], g))
+        joins = [ed._t2x(offset + p["offset"] - v["offset"], g) for p in v.get("parts", [])[1:]]
         canvas.create_rectangle(left, y, left + width, y + self.lane_height, fill="#161a20", outline="#282e35")
         if end <= start:
             return
@@ -634,6 +702,9 @@ class Sources:
             if selected
             else "#394e67",
         )
+        for x in joins:
+            if start < x < end:
+                canvas.create_line(x, y + 3, x, y + self.lane_height - 3, fill="#7fa3c9", dash=(2, 3))
         label = f"V{i + 1}   {'●  ' if selected else ''}{v['label']}"
         if offset:
             label = f"{offset:.3f} s  ·  {label}"
@@ -666,13 +737,15 @@ class Sources:
         ctk.CTkLabel(bar, text="Pistas de la secuencia", font=ctk.CTkFont(size=17, weight="bold")).pack(
             side="left"
         )
-        for label, kind in [("＋ Video", "video"), ("＋ Audio", "audio"), ("＋ Medios", None)]:
-            ctk.CTkButton(bar, text=label, width=90, height=28, command=lambda k=kind: self.pick(k)).pack(
-                side="right", padx=3
-            )
+        episode = self.cameras.available
+        for label, action in [("＋ Cámaras" if episode else "＋ Video", self.add_pictures),
+                              ("＋ Audio", self.pick_audio), ("＋ Medios", self.pick)]:
+            ctk.CTkButton(bar, text=label, width=90, height=28, command=action).pack(side="right", padx=3)
         ctk.CTkLabel(
             win,
-            text="Arrastra los clips en el timeline o pulsa su tiempo de inicio. El audio de la cámara en monitor sirve de referencia.",
+            text="Arrastra los clips en el timeline o pulsa su tiempo de inicio. "
+            + ("Al sincronizar, las voces transcritas no se mueven." if episode
+               else "El audio de la cámara en monitor sirve de referencia."),
             text_color="#a6b3c5",
             anchor="w",
         ).pack(fill="x", padx=16, pady=(0, 8))
@@ -682,9 +755,13 @@ class Sources:
         if not rows and not self.empty:
             ctk.CTkLabel(body, text="Selecciona uno o varios archivos o crea pistas vacías.").pack(pady=52)
         for kind in ("video", "audio"):
-            indices = [i for i, row in enumerate(rows) if row["kind"] == kind]
-            for pos, i in enumerate(indices):
+            # A camera split across files is one line. Every control acts on all its files.
+            lanes = seq.cameras(rows) if kind == "video" else [
+                [i] for i, row in enumerate(rows) if row["kind"] == kind]
+            for pos, lane in enumerate(lanes):
+                i = min(lane, key=lambda n: seq.timing(rows[n])[0])
                 r = rows[i]
+                locked = any(rows[n].get("locked") for n in lane)
                 line = ctk.CTkFrame(body, fg_color="#22272f")
                 line.pack(fill="x", padx=3, pady=2)
                 ctk.CTkLabel(
@@ -693,9 +770,10 @@ class Sources:
                     width=40,
                     text_color="#80b7ff" if kind == "video" else "#69d7aa",
                 ).pack(side="left", padx=3)
-                name = ctk.CTkLabel(line, text=r["label"][:23], width=190, anchor="w")
+                more = f"  +{len(lane) - 1}" if len(lane) > 1 else ""
+                name = ctk.CTkLabel(line, text=r["label"][:23 - len(more)] + more, width=190, anchor="w")
                 name.pack(side="left", pady=7)
-                toolbar_ui.Tooltip(name, r["path"])
+                toolbar_ui.Tooltip(name, "\n".join(rows[n]["path"] for n in lane))
                 position = ctk.CTkButton(
                     line,
                     text=f"{seq.timing(r)[0]:.3f} s",
@@ -707,11 +785,15 @@ class Sources:
                 position.pack(side="left", padx=(0, 6))
                 toolbar_ui.Tooltip(position, "Ajustar el inicio de esta pista en segundos.")
                 if self.w.info.get("sequence"):
-                    locked = r.get("locked")
                     ctk.CTkButton(line, text="Desbloquear" if locked else "Bloquear", width=88,
                                   height=24, fg_color="#694338" if locked else "#39414c",
                                   command=lambda n=i: self.toggle(n, "locked")).pack(side="left", padx=3)
-                    if kind == "video" and any(a["kind"] == "audio" and a["path"] == r["path"] for a in rows):
+                    if len(lane) > 1 or r.get("group") is False:
+                        ctk.CTkButton(line, text="Separar" if more else "Unir", width=70, height=24,
+                                      fg_color="#39414c", state="disabled" if locked else "normal",
+                                      command=lambda lane=lane: self.regroup(lane)).pack(side="left", padx=3)
+                    paths = {rows[n]["path"] for n in lane}
+                    if kind == "video" and any(a["kind"] == "audio" and a["path"] in paths for a in rows):
                         linked = r.get("linked", True)
                         ctk.CTkButton(line, text="Desvincular" if linked else "Vincular", width=88,
                                       height=24, fg_color="#39414c",
@@ -727,9 +809,9 @@ class Sources:
                         command=lambda n=pos: self.switch(n),
                     ).pack(side="left")
                 for text, other in [("Quitar", None), ("↓", pos + 1), ("↑", pos - 1)]:
-                    valid = len(rows) > 1 if other is None else 0 <= other < len(indices)
-                    j = indices[other] if valid and other is not None else None
-                    valid = valid and not r.get("locked") and (j is None or not rows[j].get("locked"))
+                    valid = len(rows) > len(lane) if other is None else 0 <= other < len(lanes)
+                    swap = lanes[other] if valid and other is not None else None
+                    valid = valid and not locked and not any(rows[n].get("locked") for n in swap or ())
                     ctk.CTkButton(
                         line,
                         text=text,
@@ -737,7 +819,7 @@ class Sources:
                         height=25,
                         fg_color="#343d49",
                         state="normal" if valid else "disabled",
-                        command=lambda i=i, j=j: self.change(i, j),
+                        command=lambda lane=lane, swap=swap: self.change(lane, swap),
                     ).pack(side="right", padx=3)
             count = self.empty.count(kind)
             if count:
@@ -747,7 +829,8 @@ class Sources:
                 ctk.CTkButton(
                     line, text="Quitar una", width=90, command=lambda k=kind: self.reserve(k, True)
                 ).pack(side="right", padx=4)
-                ctk.CTkButton(line, text="Elegir…", width=88, command=lambda k=kind: self.pick(k)).pack(
+                ctk.CTkButton(line, text="Elegir…", width=88,
+                              command=self.add_pictures if kind == "video" else self.pick_audio).pack(
                     side="right", padx=4
                 )
         foot = ctk.CTkFrame(win, fg_color="transparent")
@@ -769,14 +852,17 @@ class Sources:
         if not w.projects.ready() or not w.info or "sequence" not in w.info:
             return
         rows = self.snapshot()
-        row = rows[index]
+        lane = w.timing.files(rows, index)
         if flag == "linked":
-            value = not row.get("linked", True)
+            value = not rows[index].get("linked", True)
+            paths = {rows[i]["path"] for i in lane}
             for child in rows:
-                if child["path"] == row["path"]:
+                if child["path"] in paths:
                     child["linked"] = value
         else:
-            row["locked"] = not row.get("locked")
+            value = not any(rows[i].get("locked") for i in lane)
+            for i in lane:
+                rows[i]["locked"] = value
         before = w.info["sequence"]
         doc = dict(before, tracks=rows)
         w.info["sequence"] = doc
@@ -794,13 +880,36 @@ class Sources:
         self.close()
         self.manage()
 
-    def change(self, i, j):
+    def change(self, lane, swap):
+        """Remove a track or exchange it with its neighbour, with every file of a split camera."""
         rows = self.snapshot()
-        if rows[i].get("locked") or j is not None and rows[j].get("locked"):
+        if any(rows[i].get("locked") for i in [*lane, *(swap or ())]):
             self.w.editor.status("Desbloquea la pista antes de modificarla.")
             return
-        if j is None:
-            rows.pop(i)
+        if swap is None:
+            rows = [row for i, row in enumerate(rows) if i not in lane]
         else:
-            rows[i], rows[j] = rows[j], rows[i]
+            order = swap + lane if min(lane) < min(swap) else lane + swap
+            moved = [rows[i] for i in order]
+            for slot, row in zip(sorted(order), moved):
+                rows[slot] = row
+        self.add([], rows=rows)
+
+    def regroup(self, lane):
+        """Separate the files of a camera, or join again the ones that follow each other."""
+        rows = self.snapshot()
+        if len(lane) > 1:
+            for i in lane:
+                rows[i]["group"] = False
+        else:
+            known = self.w.info["_sources"]
+            pictures = [r for r in rows if r["kind"] == "video"]
+            for row in pictures:
+                if row.get("group") is False:
+                    del row["group"]
+            before = len(seq.cameras(rows))
+            seq.join_splits(rows, {r["path"]: known[r["path"]][0] for r in pictures}, {r["path"] for r in pictures})
+            if len(seq.cameras(rows)) == before:
+                self.w.editor.status("Solo se unen archivos de la misma cámara que empiezan donde acaba el anterior.")
+                return
         self.add([], rows=rows)
