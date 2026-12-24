@@ -11,19 +11,17 @@ from pathlib import Path
 import editorial_montaje as montage
 import editorial_trims as trims
 import media_sequence as seq
+import medios
 from editorial_io import atomic_write_text
 from editorial_master import EventIndex
 
 
 def rate(value):
+    """Exact rate of a clip. A slightly irregular camera clock still means its standard rate."""
     fps = Fraction(str(value or 25))
-    for nominal in (24, 30, 60, 120):
-        ntsc = Fraction(nominal * 1000, 1001)
-        if abs(fps - ntsc) < Fraction(1, 1000):
-            return ntsc
     if fps <= 0:
         raise ValueError("Frecuencia de fotogramas inválida.")
-    return fps
+    return medios.standard_rate(fps) or fps
 
 
 def frames(seconds, fps):
@@ -60,24 +58,35 @@ def plan(info, document=None, cuts=None, marks=(), *, cancel=None):
     fps = rate(info.get("frame_rate") or (info.get("video") or {}).get("fps"))
     camera = info.get("sequence", {}).get("camera", 0)
     rows = seq.tracks(info)
+    if any(seq.is_sequence(row["path"]) for row in rows):
+        raise ValueError("El intercambio necesita las rutas originales.")
+    cameras = seq.cameras(rows)
     videos = info.get("videos") or (
         [{"duration": info["duracion"]}] if info["video"] else []
     )
-    counts = {"audio": 0, "video": 0}
-    for row in rows:
-        if seq.is_sequence(row["path"]):
-            raise ValueError("El intercambio necesita las rutas originales.")
-        kind = row["kind"]
-        n = counts[kind]
-        counts[kind] += 1
-        row["number"] = n
-        row["pieces"] = []
-        row["source"] = info.get("_sources", {}).get(row["path"], (info,))[0]
-        if kind == "video":
-            row["start"], row["length"] = seq.timing(row)[0], videos[n]["duration"]
-        else:
+
+    def clip(row, start, end):
+        return dict(row, start=start, stop=end,
+                    source=info.get("_sources", {}).get(row["path"], (info,))[0])
+
+    # One lane per camera and per microphone. A camera split across files fills a single lane.
+    lanes = []
+    for i, row in enumerate(rows):
+        if row["kind"] == "audio":
+            n = sum(lane["kind"] == "audio" for lane in lanes)
             p = info["pistas"][n]
-            row["start"], row["length"] = p["delta"], p["duracion"]
+            clips = [clip(row, p["delta"], p["delta"] + p["duracion"])]
+        else:
+            n = next(n for n, group in enumerate(cameras) if i in group)
+            if i != cameras[n][0]:
+                continue
+            files = {rows[k]["path"]: rows[k] for k in cameras[n]}
+            parts = videos[n].get("parts") or [
+                dict(path=row["path"], offset=seq.timing(row)[0], duration=videos[n]["duration"])]
+            # A join shorter than a frame belongs to the previous file, not to a black frame.
+            clips = [clip(files[part["path"]], start, end)
+                     for part, start, end in seq.spans(parts, hold=float(1 / fps))]
+        lanes.append({"kind": row["kind"], "number": n, "clips": clips, "pieces": []})
 
     @lru_cache(maxsize=64)
     def frame(t):
@@ -101,34 +110,40 @@ def plan(info, document=None, cuts=None, marks=(), *, cancel=None):
         for mark in index.between(a, b, points=True):
             x, y = max(mark["t_ini"], a), min(mark["t_fin"], b)
             markers.append((frame(at + x - a), frame(at + y - a), mark["name"]))
-        for row in rows:
-            left = max(a, row["start"])
-            right = min(b, row["start"] + row["length"])
-            if right <= left:
-                continue
-            start = frame(at + left - a)
-            stop = frame(at + right - a)
-            if stop <= start:
-                continue
-            offset, scale = seq.timing(row)
-            src = max(0, (left - offset) / scale)
-            enabled = row["kind"] == "audio" or row["number"] == angle
-            row["pieces"].append(
-                {
-                    "start": start,
-                    "end": stop,
-                    "in": src,
-                    "scale": scale,
-                    "enabled": enabled,
-                    "name": label or row["label"],
-                }
-            )
-    if not end or not any(row["pieces"] for row in rows):
+        for lane in lanes:
+            for row in lane["clips"]:
+                left, right = max(a, row["start"]), min(b, row["stop"])
+                if right <= left:
+                    continue
+                start = frame(at + left - a)
+                stop = frame(at + right - a)
+                if stop <= start:
+                    continue
+                offset, scale = seq.timing(row)
+                # Every track reads the same instant on the same frame, so rounding does not separate them.
+                moment = float((frame(a) + start - frame(at)) / fps)
+                src = max(0, (moment - offset) / scale)
+                drift = abs(float((stop - start) / fps) * (1 - 1 / scale))
+                lane["pieces"].append(
+                    {
+                        "start": start,
+                        "end": stop,
+                        "in": src,
+                        # Each cut starts in sync. A retime is only worth it if the clip drifts visibly.
+                        "scale": scale if drift >= float(1 / fps) / 2 else 1.0,
+                        "enabled": lane["kind"] == "audio" or lane["number"] == angle,
+                        "name": label or row["label"],
+                        "path": row["path"],
+                        "stream": row["stream"],
+                        "source": row["source"],
+                    }
+                )
+    if not end or not any(lane["pieces"] for lane in lanes):
         raise ValueError("No hay clips activos de un fotograma o más.")
     return {
         "fps": fps,
         "duration": end,
-        "tracks": rows,
+        "tracks": lanes,
         "markers": markers,
         "video": info.get("video") or {},
     }
@@ -220,13 +235,13 @@ def xmeml(data, name):
     for row in data["tracks"]:
         is_video = row["kind"] == "video"
         track = node(video if is_video else audio, "track")
-        source = row["source"]
-        path = Path(row["path"]).resolve()
-        src_rate = rate(
-            source.get("frame_rate") or (source.get("video") or {}).get("fps") or fps
-        )
-        duration = frames(source["duracion"], src_rate)
         for n, p in enumerate(row["pieces"], 1):
+            source = p["source"]
+            path = Path(p["path"]).resolve()
+            src_rate = rate(
+                source.get("frame_rate") or (source.get("video") or {}).get("fps") or fps
+            )
+            duration = frames(source["duracion"], src_rate)
             item = node(track, "clipitem", id=f"{row['kind']}-{row['number'] + 1}-{n}")
             node(item, "name", p["name"])
             node(item, "enabled", str(p["enabled"]).upper())
@@ -234,10 +249,10 @@ def xmeml(data, name):
             add_rate(item, src_rate)
             node(item, "start", p["start"])
             node(item, "end", p["end"])
-            first = frames(p["in"], src_rate)
-            length = round((p["end"] - p["start"]) * src_rate / fps / p["scale"])
+            first = min(frames(p["in"], src_rate), duration - 1)
+            length = round((p["end"] - p["start"]) * src_rate / fps / Fraction(p["scale"]))
             node(item, "in", first)
-            node(item, "out", first + max(1, length))
+            node(item, "out", min(first + max(1, length), duration))
             if path in files:
                 node(item, "file", id=files[path])
             else:
@@ -259,7 +274,7 @@ def xmeml(data, name):
                     node(sound, "trackindex", i)
             ref = node(item, "sourcetrack")
             node(ref, "mediatype", row["kind"])
-            node(ref, "trackindex", row["stream"] + 1)
+            node(ref, "trackindex", p["stream"] + 1)
             if p["scale"] != 1:
                 effect = node(node(item, "filter"), "effect")
                 for tag, val in (
@@ -319,10 +334,13 @@ def fcpxml(data, name):
         duration=t(data["duration"]),
     )
     files = {}
-    for row in data["tracks"]:
-        file = Path(row["path"]).resolve()
-        source = row["source"]
-        clock = rate(source.get("frame_rate") or (source.get("video") or {}).get("fps") or fps)
+    sources = {}
+    for piece in (p for row in data["tracks"] for p in row["pieces"]):
+        sources.setdefault(Path(piece["path"]).resolve(), piece["source"])
+    clocks = {file: rate(source.get("frame_rate") or (source.get("video") or {}).get("fps") or fps)
+              for file, source in sources.items()}
+    for file, source in sources.items():
+        clock = clocks[file]
         origin = source_origin(source.get("timecode"), clock)
         if file not in files:
             files[file] = f"asset{len(files) + 1}"
@@ -343,9 +361,13 @@ def fcpxml(data, name):
                     audioChannels=str(sum(p["canales"] for p in source["pistas"])),
                 )
             node(asset, "media-rep", kind="original-media", src=file.as_uri())
+    for row in data["tracks"]:
         audio = row["kind"] == "audio"
         lane = (row["number"] + 1) * (-1 if audio else 1)
         for p in row["pieces"]:
+            file, source = Path(p["path"]).resolve(), p["source"]
+            clock = clocks[file]
+            origin = source_origin(source.get("timecode"), clock)
             length = p["end"] - p["start"]
             start = origin + frames(p["in"], clock)
             clip = node(
@@ -380,7 +402,7 @@ def fcpxml(data, name):
                         clip,
                         "audio-channel-source",
                         srcCh=", ".join(map(str, range(first, last))),
-                        enabled=str(int(i == row["stream"])),
+                        enabled=str(int(i == p["stream"])),
                     )
                     first = last
     for a, b, title in data["markers"]:

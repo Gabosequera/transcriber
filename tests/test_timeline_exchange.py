@@ -6,6 +6,7 @@ from fractions import Fraction
 from pathlib import Path
 
 import editorial_montaje as montage
+import medios
 import timeline_exchange as xml
 
 
@@ -163,3 +164,78 @@ class Exchange(unittest.TestCase):
     def test_timecode_is_non_drop_at_real_frame_count(self):
         self.assertEqual(montage._timecode(3600, 29.97), "00:59:56:12")
         self.assertEqual(montage._timecode(3600, 23.976), "00:59:56:10")
+
+    def test_slightly_irregular_cameras_mean_their_standard_rate(self):
+        ntsc = Fraction(24000, 1001)
+        for value in ("630762000/26309473", 23.975, 23.976, "24000/1001"):
+            self.assertEqual(xml.rate(value), ntsc)
+        self.assertEqual([xml.rate(v) for v in (24, 25, "30/1", 29.97, 50, 12)],
+                         [24, 25, 30, Fraction(30000, 1001), 50, 12])
+        self.assertEqual(medios.nominal_rate("630762000/26309473", "24000/1001"), "24000/1001")
+
+    def episode(self):
+        """Two microphones as the clock, a camera with drift and another split across two files."""
+        info = fixture("630762000/26309473")
+        info.update(duracion=4000.0, pistas=[{"delta": 0, "duracion": 4000.0}] * 2)
+        names = [str(Path(n).resolve()) for n in ("A.mov", "B1.mp4", "B2.mp4", "Gabe.wav", "Mami.wav")]
+        clocks = [(-9.4383, .99999), (-23.1416, 1), (1672.0749, 1), (0, 1), (0, 1)]
+        lengths = [4384.9, 1695.1935, 2500.0, 4000.0, 4000.0]
+        info["sequence"] = {"camera": 0, "program": 4000.0, "tracks": [
+            dict(path=n, kind="video" if i < 3 else "audio", label=Path(n).stem, stream=0, offset=o, scale=s,
+                 **({"group": "cam-b"} if i in (1, 2) else {})) for i, (n, (o, s)) in enumerate(zip(names, clocks))]}
+        part = [dict(path=n, label=Path(n).stem, offset=o, scale=s, duration=d * s)
+                for n, (o, s), d in zip(names, clocks, lengths)]
+        info["videos"] = [dict(part[0], parts=part[:1]), dict(part[1], parts=part[1:3])]
+        info["_sources"] = {n: ({
+            "video": {"fps": 29.97 if i in (1, 2) else 23.975} if i < 3 else None, "duracion": d,
+            "frame_rate": (None, "30000/1001", "30000/1001")[i] if i < 3 else None,
+            "pistas": [{"canales": 1}]}, None) for i, (n, d) in enumerate(zip(names, lengths))}
+        return info
+
+    def test_cameras_around_a_transcribed_episode(self):
+        cuts = {"cuts": [{"enabled": True, "t_ini": a, "t_fin": b} for a, b in ((0, 192.2), (1900.013, 2100.4))]}
+        plan = xml.plan(self.episode(), cuts=cuts)
+        root = ET.fromstring(xml.xmeml(plan, "Episodio"))
+        fps = Fraction(24000, 1001)
+        lanes = {k: root.findall(f"./sequence/media/{k}/track") for k in ("video", "audio")}
+        self.assertEqual([len(lanes["video"]), len(lanes["audio"])], [2, 2])
+        self.assertFalse(root.findall(".//filter"), "No clip needs a speed change")
+        split = lanes["video"][1].findall("clipitem")
+        self.assertEqual([c.findtext("name") for c in split], ["B1", "B2", "B2"])
+        self.assertEqual({c.findtext("enabled") for c in split}, {"FALSE"})
+        end = root.findtext("./sequence/duration")
+        for track in lanes["video"] + lanes["audio"]:
+            clips = track.findall("clipitem")
+            self.assertEqual(clips[0].findtext("start"), "0")
+            self.assertEqual(clips[-1].findtext("end"), end)
+            for a, b in zip(clips, clips[1:]):
+                self.assertEqual(a.findtext("end"), b.findtext("start"))
+
+        def source(track, frame):
+            """Program time shown by a track on a frame, according to the XML alone."""
+            for clip in track.findall("clipitem"):
+                start, stop, first = (int(clip.findtext(k)) for k in ("start", "end", "in"))
+                if start <= frame < stop:
+                    base = int(clip.findtext("rate/timebase")) * Fraction(1000, 1001)
+                    row = next(r for r in rows if r["label"] == clip.findtext("name"))
+                    return row["offset"] + float(first / base + (frame - start) / fps) * row["scale"]
+
+        rows = self.episode()["sequence"]["tracks"]
+        clips = lanes["audio"][0].findall("clipitem")
+        self.assertAlmostEqual(source(lanes["audio"][0], 0), 192.2, delta=.022)
+        for clip in clips:
+            a, b = int(clip.findtext("start")), int(clip.findtext("end"))
+            for frame in (a, (a + b) // 2, b - 1):
+                voice = source(lanes["audio"][0], frame)
+                self.assertEqual(voice, source(lanes["audio"][1], frame))
+                for track in lanes["video"]:
+                    self.assertAlmostEqual(source(track, frame), voice, delta=float(1 / fps))
+        ET.fromstring(xml.fcpxml(plan, "Episodio"))
+        self.assertNotIn("timeMap", xml.fcpxml(plan, "Episodio"))
+
+    def test_a_visible_drift_still_corrects_the_speed(self):
+        info = self.episode()
+        info["sequence"]["tracks"][0]["scale"] = 1.0005
+        root = ET.fromstring(xml.xmeml(xml.plan(info), "Deriva"))
+        self.assertEqual(len(root.findall(".//video/track[1]//filter")), 1)
+        self.assertFalse(root.findall(".//audio//filter"))
