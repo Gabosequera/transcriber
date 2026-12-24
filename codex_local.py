@@ -1,29 +1,20 @@
-"""Transporte local para edición. La sesión y el catálogo pertenecen a Codex."""
+"""Transporte local para Codex. La sesión y el catálogo pertenecen a su CLI."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 import json
 import os
 from pathlib import Path
 import re
 import shutil
-import signal
 import subprocess
 import sys
 import tempfile
 import threading
-import time
+
+from agent_process import Update, brief, environment, follow, stop
 
 TURN_TIMEOUT = 3600
-
-
-@dataclass(frozen=True)
-class Update:
-    """Only public CLI summaries and local milestones may reach the activity view."""
-
-    kind: str
-    text: str
 
 
 def binary():
@@ -40,24 +31,7 @@ def binary():
 
 
 def _env():
-    # Usa el inicio de sesión del CLI sin reenviar claves de otros servicios.
-    names = (
-        "HOME",
-        "USER",
-        "LOGNAME",
-        "PATH",
-        "LANG",
-        "LC_ALL",
-        "TMPDIR",
-        "SHELL",
-        "CODEX_HOME",
-        "SystemRoot",
-        "APPDATA",
-        "LOCALAPPDATA",
-        "USERPROFILE",
-        "TEMP",
-    )
-    return {k: os.environ[k] for k in names if k in os.environ}
+    return environment("CODEX_HOME")
 
 
 def _check_login():
@@ -76,17 +50,6 @@ def _check_login():
     return exe
 
 
-def _stop(p):
-    if p.poll() is None:
-        try:
-            if os.name == "posix":
-                os.killpg(p.pid, signal.SIGKILL)
-            else:
-                p.kill()
-        except ProcessLookupError:
-            pass
-
-
 def models():
     """La API local comunica también qué esfuerzos admite cada modelo de la cuenta."""
     exe = _check_login()
@@ -100,7 +63,7 @@ def models():
         text=True,
         start_new_session=True,
     ) as p:
-        timer = threading.Timer(20, _stop, args=(p,))
+        timer = threading.Timer(20, stop, args=(p,))
         timer.start()
 
         def call(method, params, i=None):
@@ -138,78 +101,42 @@ def models():
             return result
         finally:
             timer.cancel()
-            _stop(p)
+            stop(p)
 
 
-def _stream(p, data, cancel, progress):
-    """Drain JSONL while sending a potentially large prompt, even if the CLI pauses."""
-    finished = threading.Event()
-    deadline = time.monotonic() + TURN_TIMEOUT
-
-    def send():
-        try:
-            with p.stdin:
-                p.stdin.write(data)
-        except BrokenPipeError:
-            # The CLI may report an error before consuming the input.
-            pass
-
-    def watch():
-        # readline and wait can both block without any more stdout to wake us.
-        while not finished.wait(0.15):
-            if cancel.is_set() or time.monotonic() >= deadline:
-                _stop(p)
-                return
+def _stream(p, prompt, cancel, progress):
+    last, error, done, failed = None, "", False, False
 
     def emit(kind, text):
         if progress and not cancel.is_set():
             progress(Update(kind, text))
 
-    writer = threading.Thread(target=send, daemon=True)
-    watchdog = threading.Thread(target=watch, daemon=True)
-    writer.start()
-    watchdog.start()
-    last, error, done, failed = None, "", False, False
-    try:
-        for line in p.stdout:
-            if cancel.is_set() or time.monotonic() >= deadline:
-                break
-            if not line.strip():
-                continue
-            event = json.loads(line)
-            kind = event.get("type")
-            item = event.get("item") or {}
-            item_type = item.get("type")
-            if item_type in ("command_execution", "mcp_tool_call", "file_change", "web_search"):
-                raise ValueError("Se descartó una respuesta con uso inesperado de herramientas.")
-            if kind == "turn.started":
-                emit("started", "Turno iniciado en Codex")
-            elif kind == "item.completed" and item_type == "reasoning":
-                # In exec --json this item is the published summary. Never forward
-                # raw events, hidden content, partial agent messages or tool arguments.
-                text = item.get("text")
-                if isinstance(text, str) and text.strip():
-                    text = " ".join(text.split())
-                    emit("summary", text if len(text) <= 900 else text[:899] + "…")
-            elif kind == "item.completed" and item_type == "agent_message":
-                last = item.get("text")
-            elif kind == "turn.completed":
-                done = True
-            elif kind in ("error", "turn.failed"):
-                failed |= kind == "turn.failed"
-                error = str(event.get("message") or (event.get("error") or {}).get("message", ""))
-                if kind == "error" and "reconnecting" in error.lower():
-                    emit("retry", "Codex está intentando reconectar")
-        p.wait()
-    finally:
-        finished.set()
-        watchdog.join()
-        _stop(p)
-        writer.join()
-    if cancel.is_set():
-        raise InterruptedError("Cancelado")
-    if time.monotonic() >= deadline:
-        raise TimeoutError("Codex superó una hora. Prueba con menor razonamiento.")
+    def handle(event):
+        nonlocal last, error, done, failed
+        kind = event.get("type")
+        item = event.get("item") or {}
+        item_type = item.get("type")
+        if item_type in ("command_execution", "mcp_tool_call", "file_change", "web_search"):
+            raise ValueError("Se descartó una respuesta con uso inesperado de herramientas.")
+        if kind == "turn.started":
+            emit("started", "Turno iniciado en Codex")
+        elif kind == "item.completed" and item_type == "reasoning":
+            # In exec --json this item is the published summary. Never forward
+            # raw events, hidden content, partial agent messages or tool arguments.
+            text = item.get("text")
+            if isinstance(text, str) and text.strip():
+                emit("summary", brief(text))
+        elif kind == "item.completed" and item_type == "agent_message":
+            last = item.get("text")
+        elif kind == "turn.completed":
+            done = True
+        elif kind in ("error", "turn.failed"):
+            failed |= kind == "turn.failed"
+            error = str(event.get("message") or (event.get("error") or {}).get("message", ""))
+            if kind == "error" and "reconnecting" in error.lower():
+                emit("retry", "Codex está intentando reconectar")
+
+    follow(p, prompt, cancel, TURN_TIMEOUT, handle, name="Codex")
     if p.returncode or not last or not done or failed:
         if re.search("usage limit|quota|rate limit", error, re.I):
             raise ValueError("Límite de uso de Codex alcanzado. Reintenta más tarde.")
@@ -283,4 +210,4 @@ def ask(folder, prompt, schema, model, effort, cancel, *, progress=None):
             stderr=subprocess.DEVNULL,
             start_new_session=True,
         ) as p:
-            return _stream(p, prompt.encode("utf-8"), cancel, progress)
+            return _stream(p, prompt, cancel, progress)
