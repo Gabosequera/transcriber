@@ -237,6 +237,16 @@ class Exchange(unittest.TestCase):
         ET.fromstring(xml.fcpxml(plan, "Episodio"))
         self.assertNotIn("timeMap", xml.fcpxml(plan, "Episodio"))
 
+    def test_a_drift_under_one_frame_keeps_the_speed(self):
+        # Premiere starts a retimed clip one frame late: worse than the 17 ms it would correct here.
+        info = self.episode()
+        info["sequence"]["camera"] = 1
+        info["video"] = dict(info["video"], fps="30000/1001")
+        plan = xml.plan(info, cuts={"cuts": [{"enabled": True, "t_ini": a, "t_fin": b}
+                                             for a, b in ((0, 192.2), (1900.013, 2100.4))]})
+        self.assertEqual(plan["fps"], Fraction(30000, 1001))
+        self.assertFalse(ET.fromstring(xml.xmeml(plan, "B")).findall(".//filter"))
+
     def test_a_visible_drift_still_corrects_the_speed(self):
         info = self.episode()
         info["sequence"]["tracks"][0]["scale"] = 1.0005

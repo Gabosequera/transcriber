@@ -130,8 +130,9 @@ def plan(info, document=None, cuts=None, marks=(), *, cancel=None):
                         "start": start,
                         "end": stop,
                         "in": src,
-                        # Each cut starts in sync. A retime is only worth it if the clip drifts visibly.
-                        "scale": scale if drift >= float(1 / fps) / 2 else 1.0,
+                        # Each cut starts in sync. Premiere starts a retimed clip one frame late, so a
+                        # retime is only worth it if the clip drifts more than that.
+                        "scale": scale if drift >= float(1 / fps) else 1.0,
                         "enabled": lane["kind"] == "audio" or lane["number"] == angle,
                         "name": label or row["label"],
                         "path": row["path"],

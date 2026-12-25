@@ -887,7 +887,7 @@ el historial y los diálogos con la IA se conservan en Transcriptor.
 
 Al importar, verifica los enlaces, el orden de los canales, los ángulos habilitados
 y una unión al principio, en medio y al final. Cada clip empieza en sincronía con las voces.
-El XML solo cambia la velocidad de un clip si dentro de él la deriva de reloj llega a medio
+El XML solo cambia la velocidad de un clip si dentro de él la deriva de reloj llega a un
 fotograma. En ese caso compruébala, porque cada editor puede interpretar el ajuste
 de manera distinta. Los cortes de intercambio se cuantizan a fotogramas. Las tasas
 23,976, 29,97 y 59,94 se expresan como 24000/1001, 30000/1001 y 60000/1001.
