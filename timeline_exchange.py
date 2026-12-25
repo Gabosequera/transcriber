@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 import xml.etree.ElementTree as ET
 from fractions import Fraction
@@ -241,18 +242,22 @@ def xmeml(data, name):
             src_rate = rate(
                 source.get("frame_rate") or (source.get("video") or {}).get("fps") or fps
             )
-            duration = frames(source["duracion"], src_rate)
+            # Premiere reads a clip's in and out on the clock of the sequence, whatever rate the
+            # clip declares. On that same clock every editor agrees. Only the file keeps its own.
+            total = math.ceil(Fraction(str(source["duracion"])) * fps)
             item = node(track, "clipitem", id=f"{row['kind']}-{row['number'] + 1}-{n}")
             node(item, "name", p["name"])
             node(item, "enabled", str(p["enabled"]).upper())
-            node(item, "duration", duration)
-            add_rate(item, src_rate)
+            node(item, "duration", total)
+            add_rate(item, fps)
             node(item, "start", p["start"])
             node(item, "end", p["end"])
-            first = min(frames(p["in"], src_rate), duration - 1)
-            length = round((p["end"] - p["start"]) * src_rate / fps / Fraction(p["scale"]))
+            length = max(1, round((p["end"] - p["start"]) / Fraction(p["scale"])))
+            first = min(frames(p["in"], fps), total - 1)
+            if first + length == total + 1:  # Rounding must not leave the last frame without picture.
+                first = max(0, first - 1)
             node(item, "in", first)
-            node(item, "out", min(first + max(1, length), duration))
+            node(item, "out", min(first + length, total))
             if path in files:
                 node(item, "file", id=files[path])
             else:
@@ -261,7 +266,7 @@ def xmeml(data, name):
                 node(file, "name", path.name)
                 node(file, "pathurl", path.as_uri())
                 add_rate(file, src_rate)
-                node(file, "duration", duration)
+                node(file, "duration", frames(source["duracion"], src_rate))
                 timecode(file, src_rate, source.get("timecode"))
                 streams = node(file, "media")
                 if source["video"]:

@@ -216,10 +216,14 @@ class Exchange(unittest.TestCase):
             for clip in track.findall("clipitem"):
                 start, stop, first = (int(clip.findtext(k)) for k in ("start", "end", "in"))
                 if start <= frame < stop:
-                    base = int(clip.findtext("rate/timebase")) * Fraction(1000, 1001)
+                    # Premiere ignores the rate of the clip and counts on the clock of the sequence.
+                    base = fps
                     row = next(r for r in rows if r["label"] == clip.findtext("name"))
                     return row["offset"] + float(first / base + (frame - start) / fps) * row["scale"]
 
+        self.assertEqual({c.findtext("rate/timebase") for c in root.iter("clipitem")}, {"24"})
+        self.assertEqual({f.findtext("name"): f.findtext("rate/timebase") for f in root.iter("file") if len(f)},
+                         {"A.mov": "24", "B1.mp4": "30", "B2.mp4": "30", "Gabe.wav": "24", "Mami.wav": "24"})
         rows = self.episode()["sequence"]["tracks"]
         clips = lanes["audio"][0].findall("clipitem")
         self.assertAlmostEqual(source(lanes["audio"][0], 0), 192.2, delta=.022)
