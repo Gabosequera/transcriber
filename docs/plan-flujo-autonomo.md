@@ -404,3 +404,16 @@ Qué debe quedar:
   `ensure_track_audio`.
 - `speech_intervals(..., corrected=False)` conserva los finales originales, porque los borradores guardados se
   resolvieron con ellos.
+
+**Ronda 1 de revisión · reglas que cambian**
+- **Un corte de contenido quita solo lo que señaló la IA.** Nunca se lleva voz de una frase que se queda, sea de la pista que sea. Donde
+  las voces se pisan, el borde cede. Si así quedara menos de la mitad de lo pedido, no se corta y se avisa. `codex_podcast.RESOLVER` pasa a 3, y los
+  borradores hechos con 1 y 2 se calculan como antes.
+- **Dos cortes de contenido seguidos se unen** si entre ellos solo queda un silencio más corto que el que mide el ritmo.
+- **El borrador ya no se esconde cuando la persona corta, protege una zona o deja una nota.** Se vuelve a calcular sobre lo que hay ahora, y lo suyo
+  manda. Solo deja de valer si cambia lo que se dice.
+- **Lo que la persona ajusta vale para toda propuesta que tenga ese mismo corte**, no solo para la versión en la que lo hizo.
+- **El micro que empieza antes queda en 0**, no el primero de la lista. Un micro partido en varios archivos se coloca con ayuda de la cámara. Si no
+  se puede, el flujo se para y lo dice: nunca deja dos momentos sonando a la vez.
+- **Un canal sin voz no detiene el episodio.** Las copias idénticas y la mezcla de la grabadora se apartan con aviso.
+- **La ventana de shorts es la única entrada** desde el inspector y el menú. El modo antiguo sigue dentro de la conversación.
