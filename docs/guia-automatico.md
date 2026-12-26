@@ -865,6 +865,63 @@ cámara solo sirve para sincronizar. **⌘Z** quita las cámaras y la sesión an
 - **Borrador sin aplicar.** Puedes aplicarlo antes o después de añadir las cámaras. El XML
   solo lleva los recortes activos, y la app te avisa si exportas con un borrador pendiente.
 
+## Cambiar de cámara según quién habla
+
+Con dos cámaras o más y las voces procesadas, la app elige el plano de cada momento. Abre
+**Cámaras** en la barra superior o **Secuencia → Cámaras y voces**.
+
+1. Une cada persona con las cámaras en las que sale. Arrastra de la persona a la cámara, o
+   pulsa una y después la otra. Si varias personas comparten micrófono, el micrófono las
+   conecta a todas a la vez.
+2. Une varias personas a la misma cámara si es un plano compartido o general.
+3. Elige el ritmo: **Tranquilo**, **Normal** o **Ágil**.
+4. Reproduce con la barra espaciadora. El monitor cambia de plano y la ventana marca quién habla
+   y qué cámara está en uso.
+
+Pulsa un cable para quitar esa conexión. La primera vez, la app propone una cámara por persona
+y conecta a todos con las que sobren. Nada se guarda hasta que la aceptas o la cambias. Si
+después cambias el nombre de una voz o vuelves a procesar el episodio, cada persona conserva
+sus cámaras.
+
+**Cómo decide.** Busca el plano más cerrado en el que salgan todos los que hablan:
+
+| Situación | Plano |
+|---|---|
+| Habla una persona | Su cámara |
+| Varias hablan a la vez | La cámara conectada a todas ellas o, si no hay, la que reúna a más |
+| Varias a la vez, solo con cámaras individuales | Se queda en una de ellas. Si se alarga, puede pasar a la última que empezó a hablar |
+| Habla alguien sin cámara | Cuenta como una pausa |
+| Se responden muy rápido | La cámara compartida, en vez de saltar de una a otra |
+| Alguien dice solo «sí» o «ajá», o se pisan un instante | No cambia |
+| Pausa larga | El plano más general, si lo hay |
+| Un plano dura demasiado | Con **Variar los planos largos**, unos segundos de otra cámara en la que también salga quien habla |
+| La cámara elegida no tiene imagen | La siguiente que sirva |
+
+Los planos duran al menos unos 4 s en **Tranquilo**, 2,5 s en **Normal** y 1,6 s en **Ágil**. El
+ritmo se mide sobre el episodio ya recortado. Si cambias un recorte o corriges una voz, los
+planos se calculan de nuevo. Todo ocurre en tu equipo, sin consultar a Codex ni a Claude.
+
+**Corregir un plano.** El carril **PLANOS** muestra cada cambio en el timeline. Arrastra el borde
+entre dos planos para mover el cambio, que queda fijo donde lo sueltes, o usa el clic derecho
+para elegir otra cámara en ese plano o en el rango marcado. Tus correcciones se conservan aunque
+cambies las conexiones o el ritmo. **Volver al automático** quita la del plano elegido y **⌘Z**
+deshace cualquier cambio.
+
+**Ver una sola cámara.** Pulsa su pista para dejarla fija en el monitor. Los planos y lo que se
+exporta no cambian. Pulsa la cabecera de **PLANOS** para volver a seguirlos.
+
+El tamaño y los fps de la exportación son los de la cámara que tenía el monitor antes de encender
+los cambios automáticos. Para usar los de otra, apágalos, pulsa la pista de esa cámara y vuelve
+a encenderlos.
+
+**Exportar.** En el XML cada cámara conserva su pista entera, cortada en los cambios y activada
+solo en sus planos. Los micrófonos no se cortan en los cambios de plano. Para corregir un plano
+en Premiere, activa el clip de una cámara y desactiva el de la otra. Los videos renderizados
+llevan los mismos cambios. En **Montaje**, los clips sin cámara propia siguen los planos, que se
+calculan solo con lo que usan esos clips.
+
+Para dirigir cámaras en directo usa [vMix](microfonos-y-vmix.md), que tiene su propio mapa.
+
 ## Exportar timeline
 
 Abre **Salida** y elige **Premiere / Resolve · XML** o **Final Cut Pro · FCPXML** en **Secuencia editable**.
@@ -946,6 +1003,7 @@ inferencia no se duplican y pueden faltar en esa nueva sesión.
 <proyecto>/Sequences/<id>/editorial/
   Secuencia.editorial.master.json   # metadata combinada, tiempos de Fuente
   run.json                         # resultado de la última corrida
+  views/angles.json                # voces de cada cámara, ritmo y planos corregidos
   voice-focus.json                 # resumen del análisis de micrófonos
   voice-audit.json                 # palabras descartadas al verificar
   tracks/A/                        # una carpeta por pista de voz

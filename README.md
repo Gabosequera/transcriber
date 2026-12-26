@@ -18,6 +18,7 @@ que una persona revisa sobre un timeline antes de que se corte nada.
 3. Revisa las sugerencias y desactiva los recortes que quieras descartar.
    **Secuencia → Crear montaje con recortes activos** convierte lo conservado en clips.
    Elige la cámara de cada clip con el menú contextual.
+   En **Cámaras**, une cada persona con sus cámaras y la app cambia de plano según quién habla.
 4. **Archivo → Exportar timeline** genera XML para continuar editando sin render.
    El formato JSON para paneles CEP sigue disponible. Guarda con ⌘S y vuelve a abrir
    `Proyecto.transcriptor` con ⌘O.
