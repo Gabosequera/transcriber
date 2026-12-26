@@ -13,7 +13,7 @@ después los contratos. Los contratos mandan. Quien necesite cambiar uno lo anot
 | 1 | C · IA de Podcast | En curso |
 | 1 | D · Motor de shorts | En curso |
 | 1 | E · Vista con cortes y exportación | En curso |
-| 1 | H · Quién sale en cada cámara | En curso |
+| 1 | H · Quién sale en cada cámara | Hecho |
 | 2 | F · Flujo automático | Pendiente |
 | 2 | G · Revisión | Pendiente |
 | 2 | S · Ventana de shorts | Pendiente |
@@ -282,6 +282,15 @@ Qué debe quedar:
    cortes para poder exportar, y todo lo que haga se puede deshacer.
 
 ## Cambios de contrato
+
+**H · Quién sale en cada cámara**
+- `evidence[i]["moments"] = [[segundo de Fuente, id de voz], …]`: los usa la pregunta para elegir imágenes.
+- `deduce` va en un hilo y `CameraQuestion` en Tk. `guess` es el dict completo de `deduce`.
+- Con `sure=False` no se aplica `cameras` sin preguntar: puede incluir una pista o un descarte.
+- `deduce` no toma `jobs.heavy`. Quien lo llame lo toma fuera si quiere turno.
+- La respuesta se guarda en `document["cameras"]` con `Angles.change`. Con `None`, las cámaras quedan sin decidir.
+- Con una sola cámara devuelve `sure=True` con todas las voces.
+- Los umbrales salen de medios generados. Con personas reales hay que mirar `scores` y `margin`.
 
 **A · Importación y sincronía**
 - `collect(..., rejected=None)`: con una lista, los archivos inservibles van ahí en vez de parar el lote.
