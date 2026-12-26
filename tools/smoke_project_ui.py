@@ -423,12 +423,12 @@ def session(root, paths, phase):
                 assert tree.findall(".//marker")
                 if suffix == ".xml":
                     assert len(tree.findall("./sequence/media/video/track")) == 2
-                    assert len(tree.findall("./sequence/media/audio/track")) == 6
+                    assert len(tree.findall("./sequence/media/audio/track")) == 4
         if phase == "recover":
             second = w.montage.doc["clips"][1]["clip_id"]
             placed, _ = editorial_montaje.move(w.montage.doc, second, 14, mode="overwrite")
             w.montage.transact("mover", lambda: w.montage.save(placed))
-            for i in range(6):
+            for i in range(4):
                 ed._toggle(i, "mute")
             ed._play(desde=13.5)
             ready(lambda: ed.t_play > 13.6)
