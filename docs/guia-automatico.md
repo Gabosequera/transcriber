@@ -75,7 +75,8 @@ se mantienen en el proyecto anterior.
 - Pulsa **⌘I** para añadir archivos. En el selector usa **⌘** para elegir varios o **Mayús**
   para seleccionar un grupo. Si ya tienes A en el timeline, importar B conserva A.
 - **+ Audio** carga el sonido, incluso desde un video. **+ Video** carga solo la imagen.
-  **Importar** incluye ambos. Volver a elegir el mismo archivo omite las pistas ya presentes.
+  **Importar** incluye ambos, salvo que haya micros sueltos: entonces el sonido de cámara solo sirve
+  para sincronizar. Volver a elegir el mismo archivo omite las pistas ya presentes.
 - Desde **Pistas** o el menú **Secuencia** puedes crear pistas vacías. Haz clic en una
   para elegir el archivo, o en la × para quitarla. En **Pistas** también puedes reordenar
   y quitar pistas sin modificar los originales. Los controles **M** y **S** afectan la escucha.

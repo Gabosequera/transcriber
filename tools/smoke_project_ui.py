@@ -268,7 +268,7 @@ def session(root, paths, phase):
         if phase == "new":
             assert w.projects.new(project)
             w.sources.add(paths)
-            ready(lambda: len(ed._envs) == 6)
+            ready(lambda: len(ed._envs) == 4)
             assert w.run_button.cget("state") == "normal" and not w.result
             assert w.ai_button.cget("state") == "disabled"
             assert w.trim_export_button.cget("state") == "disabled"
@@ -349,12 +349,12 @@ def session(root, paths, phase):
                     legacy.parent.mkdir()
                     legacy.write_bytes(internal.read_bytes())
                     w.sources.add([legacy], replace=True, legacy=True)
-                    ready(lambda: w.info is not None and len(ed._envs) == 6)
+                    ready(lambda: w.info is not None and len(ed._envs) == 4)
                     assert w.projects.current is None and Path(w.info["path"]) == legacy
                 finally:
                     owner.release()
                 w.projects.open(project / project_store.NAME)
-            ready(lambda: w.projects.current is not None and w.info is not None and len(ed._envs) == 6)
+            ready(lambda: w.projects.current is not None and w.info is not None and len(ed._envs) == 4)
             if ed.aqua:
                 assert (ed.lane_height, ed.video_height) == (46, 68)
             if phase == "recover":
@@ -380,7 +380,7 @@ def session(root, paths, phase):
                 movie, master = w._export_child
                 assert master is None
                 rendered = medios.inspeccionar(movie)
-                assert len(rendered["pistas"]) == 6
+                assert len(rendered["pistas"]) == 4
                 assert abs(rendered["duracion"] - 30) < 0.05
                 for t, channel in [(4, 0), (15, 2)]:
                     pixel = subprocess.check_output(
