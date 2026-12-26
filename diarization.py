@@ -72,6 +72,7 @@ def detect(audio, *, model=MODEL, num_speakers=None, cancel=None, log_cb=None, p
                           log_cb=log_cb, progress_cb=progress_cb)
     check_access(model)
     import audiocache
+    import hardware
     import sherpa_onnx as so
 
     def cancelled():
@@ -87,11 +88,13 @@ def detect(audio, *, model=MODEL, num_speakers=None, cancel=None, log_cb=None, p
         raise InterruptedError("diarización cancelada")
     if log_cb:
         log_cb("Separando hablantes en este equipo con Sherpa ONNX…")
+    threads = min(4, hardware.cpu_threads())       # medido: con más tarda lo mismo y gasta el doble de CPU
     config = so.OfflineSpeakerDiarizationConfig(
         segmentation=so.OfflineSpeakerSegmentationModelConfig(
             pyannote=so.OfflineSpeakerSegmentationPyannoteModelConfig(
-                model=str(SHERPA_DIR / "seg.onnx"), window_shift_ratio=.1)),
-        embedding=so.SpeakerEmbeddingExtractorConfig(model=str(SHERPA_DIR / "embedding.onnx")),
+                model=str(SHERPA_DIR / "seg.onnx"), window_shift_ratio=.1), num_threads=threads),
+        embedding=so.SpeakerEmbeddingExtractorConfig(
+            model=str(SHERPA_DIR / "embedding.onnx"), num_threads=threads),
         clustering=so.FastClusteringConfig(num_clusters=number or -1, threshold=.5),
         min_duration_on=.3, min_duration_off=.5)
     if not config.validate():
