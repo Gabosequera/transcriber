@@ -15,9 +15,10 @@ después los contratos. Los contratos mandan. Quien necesite cambiar uno lo anot
 | 1 | E · Vista con cortes y exportación | Hecho |
 | 1 | H · Quién sale en cada cámara | Hecho |
 | 1 | Cierre: 701 pruebas y seis ensayos de la app, en una copia limpia | Hecho |
-| 2 | F · Flujo automático | En curso |
-| 2 | G · Revisión | En curso |
-| 2 | S · Ventana de shorts | En curso |
+| 2 | F · Flujo automático | Hecho |
+| 2 | G · Revisión | Hecho |
+| 2 | S · Ventana de shorts | Hecho |
+| 2 | Cierre: 773 pruebas y seis ensayos de la app con todo unido | Hecho |
 | 3 | Ensayo de principio a fin (`tools/smoke_episode_ui.py`, `tools/fake_ai.py`) | En curso |
 | 4 | Revisores independientes | Pendiente |
 | 5 | Episodio real en copia aislada, guía y README | Pendiente |
@@ -283,6 +284,37 @@ Qué debe quedar:
    cortes para poder exportar, y todo lo que haga se puede deshacer.
 
 ## Cambios de contrato
+
+**F · Flujo automático**
+- `Flow` añade `connect`, `use_ai`, `ask`, `dismiss`, `leave(then)`, `look`, `go_on`, `prepare`, `snapshot`, y de lectura `question`,
+  `assigned`, `cuts` (`read`, `unread` o `None`), `without_ai`, `outpaced` y `paced`.
+- `start()` respeta «Seguir sin IA» salvo con `options={"ai": True}`. Con pistas en el proyecto olvida los archivos de un intento
+  a medias. Para retomarlos, `resume()`.
+- `flow:finished` trae `state` = `done`, `failed`, `cancelled` o `waiting`, además de `id`, `run`, `step`, `message` y `project`. Si las
+  cámaras se asignan a mano, llega con el flujo ya terminado.
+- Un paso hecho vuelve a `pending`, sin evento, si la sesión abierta no tiene su resultado.
+- El ritmo no se cambia desde que se pide la propuesta hasta el final de esa marcha.
+- Sin diálogos: `w.process(rebuild=False)`, `w.projects.create(folder)`, `w.projects.keep()` y
+  `w.projects.write_timeline(filename, draft=None | "apply" | "ignore")`. `projects.open()` y `save_as()` todavía preguntan.
+- Al importar, `state["lost"]` dice qué ediciones dañadas se quedaron en la versión anterior.
+
+**G · Revisión**
+- `codex`: `propose`, `recheck`, `revise(draft, feedback, on_done)`, `marked()`. Cancelado con el borrador ya guardado, `on_done` recibe los dos:
+  borrador y error.
+- `codex.review`: `proposal`, `report`, `current`, `pending`, `find`, `touched`, `set_range`, `set_keep`, `restore_piece`,
+  `accept(ask=True)`, `discard(ask=True)`. `accept(ask=False)` aplica aunque haya avisos: antes se mira `current["status"]`.
+- `review_list`: `items`, `count`, `open`, `go`, `next`, `previous`, `mark`, `show`, `refresh`, `decide(id, "keep"|"remove"|"restore")`.
+- Quien cambie cortes, voces o cámaras termina en `w.angles.edited()`.
+- La huella de un borrador ya no incluye de quién es cada tramo, solo las palabras descartadas. Corregir una voz no lo invalida.
+- Al aplicar un borrador se vacían los ajustes. Al descartarlo, solo si ninguna otra versión abierta de la misma propuesta los usa.
+- Archivo nuevo: `AI/drafts/<origen>/revisado.json`, con lo ya visto.
+
+**S · Ventana de shorts**
+- `Shorts` añade `resume`, `set_vertical`, `next`, `previous`, `choose`, `connect`, `problem` y `dismiss`. `vertical` es de solo lectura.
+- `snapshot()["last"]` = `{"job": "search"|"export", "result": "done"|"failed"|"cancelled", "text"}`. Una cancelación no es un error.
+- `request()` con shorts ya encontrados exige `again=True`. `export()` se niega si el episodio cambió.
+- Un `short_id` señala siempre el mismo short, también al repetir la búsqueda.
+- Archivos: `AI/shorts/<origen>.json` (búsqueda a medias) y `AI/shorts/exportaciones.json`.
 
 **E · Vista con cortes y exportación**
 - Fuera del contrato inicial: `EditorMedios.vista` y `line_time(src)` (de Fuente a la línea que se ve),
