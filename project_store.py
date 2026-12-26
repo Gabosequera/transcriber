@@ -29,6 +29,7 @@ EDIT_FILES = (
     "editorial/views/chunks.json",
     "editorial/views/lanes.json",
     "editorial/views/montaje.json",
+    "editorial/views/angles.json",
 )
 
 

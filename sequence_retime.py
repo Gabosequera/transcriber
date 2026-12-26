@@ -6,6 +6,7 @@ import copy
 from pathlib import Path
 
 import codex_podcast
+import editorial_angles
 import editorial_chunks
 import editorial_layers
 import editorial_master
@@ -161,6 +162,15 @@ def publish_edits(old, new, state, store, plan, montage):
         doc = remap_angles(montage, old, new)
         doc.update(media=identity(fp), duration_source=length)
         editorial_montaje.save_document(root / "views/montaje.json", doc)
+    try:
+        angles = editorial_angles.load_document(store.root / "views" / editorial_angles.FILE) if store else None
+    except (ValueError, OSError):
+        angles, state["angles_lost"] = None, True  # The previous session keeps the file as it is.
+    if angles:
+        angles = editorial_angles.remap(angles, old, new)
+        if angles.get("transcript") == store.source_digest:
+            angles["transcript"] = target.source_digest
+        editorial_angles.save_document(root / "views" / editorial_angles.FILE, angles)
     if plan:
         updated = copy.deepcopy(plan)
         updated["source_master_digest"] = target.source_digest
