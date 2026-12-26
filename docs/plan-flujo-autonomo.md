@@ -9,7 +9,7 @@ después los contratos. Los contratos mandan. Quien necesite cambiar uno lo anot
 |---|---|---|
 | 0 | Puntos de extensión: historial, eventos y archivos del proyecto | Hecho |
 | 1 | A · Importación y sincronía | En curso |
-| 1 | B · Pausas | En curso |
+| 1 | B · Pausas | Hecho |
 | 1 | C · IA de Podcast | En curso |
 | 1 | D · Motor de shorts | En curso |
 | 1 | E · Vista con cortes y exportación | En curso |
@@ -280,4 +280,16 @@ Qué debe quedar:
 
 ## Cambios de contrato
 
-Ninguno todavía.
+**B · Pausas**
+- Un sonido en medio de un hueco lo divide en varias pausas. La segunda lleva `part: 2` y clave
+  `p120-121-2`. Para indexar se usa `key()` o `id`, nunca `after`.
+- `analysis["brief"]` guarda las pausas por debajo del ritmo elegido. `retime` las necesita. Los `id` no cambian
+  con el ritmo, así que la numeración visible puede saltarse números.
+- `decide(analysis, answers, *, log=None)`: una pausa protegida se puede acortar, pero no quitar. Si el corte no
+  cabe, se conserva. Los avisos llegan por `log`.
+- `stats.gain` cuenta todas las sugerencias, también las dudosas. Sin respuesta de la IA solo se aplica el aire
+  muerto, y la ganancia real es menor.
+- `measure` exige el audio de todos los micros. En proyectos derivados hay que llamar antes a
+  `ensure_track_audio`.
+- `speech_intervals(..., corrected=False)` conserva los finales originales, porque los borradores guardados se
+  resolvieron con ellos.

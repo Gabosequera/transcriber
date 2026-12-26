@@ -7,7 +7,7 @@ timeline, el usuario ajusta con el mouse y `podcast_export` aplica SOLO al pulsa
 
 Flujo previsto:
   1. `analyze_silences` mide huecos sin palabras ni risas en NINGUNA pista (opcionalmente
-     la actividad acústica del hueco) y propone recortes — no corta nada.
+     los picos de sonido del hueco) y propone recortes — no corta nada.
   2. El usuario mueve/estira/borra/agrega recortes en el timeline (`edited=True`).
   3. `write_review_package` genera la revisión por bloque para la AI, que devuelve
      `views/trims.proposed.json`; `validate_proposal` + `merge_proposal` la incorporan.
@@ -28,7 +28,7 @@ from editorial_io import (SCHEMA_CHUNKS, atomic_write_json, atomic_write_text, d
 
 SCHEMA_TRIMS = "editorial-trims/1"
 SCHEMA_PROPOSAL = "editorial-trims-proposal/1"
-SILENCE_VERSION = "silence-gaps/1"
+SILENCE_VERSION = "silence-gaps/2"
 ORIGINS = ("silence", "ai", "user")
 CUT_ID = re.compile(r"cut-\d{6,}\Z")
 MIN_CUT_SECONDS = 0.05                 # una región más corta no es un recorte
@@ -56,8 +56,8 @@ DEFAULT_SILENCE = {
     "word_pad_before": 0.10,   # s — colchón antes de cada palabra (ataque de consonantes)
     "word_pad_after": 0.20,    # s — colchón tras cada palabra (colas)
     "laughter_pad": 0.25,      # s — colchón alrededor de cada risa detectada
-    "activity_db": 12.0,       # dB sobre el piso de la pista para marcar «actividad»
-    "activity_floor_dbfs": -55.0,   # por debajo de esto nunca cuenta como actividad
+    "activity_db": 12.0,       # dB de un pico sobre el piso cercano para marcar «actividad»
+    "activity_floor_dbfs": -55.0,   # un pico por debajo de esto nunca cuenta como actividad
 }
 
 
@@ -361,6 +361,13 @@ def export_identity(document: dict | None) -> str:
 
 
 # ----------------------------------------------------------- índice de bordes --
+def _word_end(word: dict) -> float:
+    """El alineador estira algunas palabras sobre el silencio que las sigue. Con el final
+    original, esa pausa parecería voz."""
+    from premiere_json import MAX_WORD_SECONDS
+    return min(float(word["t_fin"]), float(word["t_ini"]) + MAX_WORD_SECONDS)
+
+
 class BoundaryIndex:
     """Palabras y risas de TODAS las pistas, con consulta O(log N): ¿este instante parte
     una palabra o una risa? Lo usa la UI para pintar bordes peligrosos y la exportación
@@ -370,7 +377,7 @@ class BoundaryIndex:
         events = []
         for track_id, track in (master.get("tracks") or {}).items():
             for word in track.get("words") or []:
-                events.append((float(word["t_ini"]), float(word["t_fin"]), "word", track_id,
+                events.append((float(word["t_ini"]), _word_end(word), "word", track_id,
                                str(word.get("text") or "")))
             for laugh in track.get("laughter") or []:
                 events.append((float(laugh["t_ini"]), float(laugh["t_fin"]), "laughter", track_id, ""))
@@ -406,12 +413,14 @@ class BoundaryIndex:
 
 # ---------------------------------------------------------- huecos sin voz --
 def speech_intervals(master: dict, *, word_pad_before: float, word_pad_after: float,
-                     laughter_pad: float) -> list[tuple[float, float]]:
+                     laughter_pad: float, corrected: bool = False) -> list[tuple[float, float]]:
+    """Voz y risas de todas las pistas. `corrected` acorta las palabras estiradas. No es el
+    valor por defecto porque los borradores guardados se resolvieron con los finales originales."""
     intervals = []
     for track in (master.get("tracks") or {}).values():
         for word in track.get("words") or []:
-            intervals.append((max(0.0, float(word["t_ini"]) - word_pad_before),
-                              float(word["t_fin"]) + word_pad_after))
+            end = _word_end(word) if corrected else float(word["t_fin"])
+            intervals.append((max(0.0, float(word["t_ini"]) - word_pad_before), end + word_pad_after))
         for laugh in track.get("laughter") or []:
             intervals.append((max(0.0, float(laugh["t_ini"]) - laughter_pad),
                               float(laugh["t_fin"]) + laughter_pad))
@@ -435,52 +444,13 @@ def find_gaps(speech: list[tuple[float, float]], duration: float, min_gap: float
     return gaps
 
 
-class ActivityProfile:
-    """Energía RMS por bucket (~50 ms) de una pista, con su piso: mide si un hueco «sin
-    voz» tiene actividad (golpes, ruido, música, risas que el detector no vio)."""
-
-    def __init__(self, envelope, duration: float, *, floor_percentile: float = 20.0):
-        import numpy as np
-        self.duration = max(float(duration), 1e-9)
-        rms = np.asarray([bucket[2] for bucket in envelope], dtype=np.float64)
-        self.energy = rms * rms
-        self.buckets = len(self.energy)
-        audible = rms[rms > 1e-5]
-        if audible.size:
-            self.floor_dbfs = float(np.percentile(20 * np.log10(audible), floor_percentile))
-        else:
-            self.floor_dbfs = -60.0
-
-    def level_dbfs(self, start: float, end: float) -> float | None:
-        if not self.buckets:
-            return None
-        first = int(max(0.0, start) / self.duration * self.buckets)
-        last = int(math.ceil(min(end, self.duration) / self.duration * self.buckets))
-        window = self.energy[max(0, first):max(first + 1, min(last, self.buckets))]
-        if not window.size:
-            return None
-        mean = float(window.mean())
-        return round(10 * math.log10(max(mean, 1e-12)), 2)
-
-
-def track_activity(audio_path: str | Path, duration: float, *, bucket_seconds: float = 0.05,
-                   cancel=None, progress_cb=None) -> ActivityProfile:
-    import medios
-    buckets = max(1, int(round(float(duration) / bucket_seconds)))
-    envelope = medios.envolvente(str(audio_path), 0, buckets=buckets, dur=float(duration),
-                                 cancel=cancel, progreso=progress_cb)
-    if cancel is not None and cancel.is_set():
-        raise InterruptedError("análisis de silencios cancelado")
-    return ActivityProfile(envelope, duration)
-
-
 def _flat_words(master: dict) -> list[tuple[float, float, str, str]]:
     words = []
     for track_id, track in (master.get("tracks") or {}).items():
         for word in track.get("words") or []:
             text = str(word.get("text") or "").strip()
             if text:
-                words.append((float(word["t_ini"]), float(word["t_fin"]), text, track_id))
+                words.append((float(word["t_ini"]), _word_end(word), text, track_id))
     words.sort()
     return words
 
@@ -517,28 +487,28 @@ def analyze_silences(master: dict, *, audio_paths: dict[str, str | Path] | None 
                      params: dict | None = None, cancel=None, progress_cb=None,
                      log_cb=None) -> dict:
     """Propone recortes en los huecos sin voz de NINGUNA pista. Solo mide: devuelve la
-    lista para que la app la muestre; el usuario decide."""
+    lista para que la app la muestre; el usuario decide. La actividad se mide por picos: un
+    golpe breve se perdería en la media de todo el hueco."""
     options = _silence_params(params)
     duration = finite_time(master["media"]["duration"], name="media.duration")
     speech = speech_intervals(master, word_pad_before=options["word_pad_before"],
                               word_pad_after=options["word_pad_after"],
-                              laughter_pad=options["laughter_pad"])
+                              laughter_pad=options["laughter_pad"], corrected=True)
     gaps = find_gaps(speech, duration, options["min_gap"])
     if log_cb:
         log_cb(f"Huecos sin voz ≥ {options['min_gap']:.1f}s en todas las pistas: {len(gaps)}")
 
-    profiles: dict[str, ActivityProfile] = {}
+    import pause_analysis
+    sounds = {}
     measurable = {track_id: Path(path) for track_id, path in (audio_paths or {}).items()
                   if path and Path(path).is_file()}
     for position, (track_id, path) in enumerate(sorted(measurable.items())):
-        if cancel is not None and cancel.is_set():
-            raise InterruptedError("análisis de silencios cancelado")
         if log_cb:
             log_cb(f"Midiendo actividad acústica de la pista {track_id}…")
-        base = position / max(1, len(measurable))
-        profiles[track_id] = track_activity(
-            path, duration, cancel=cancel,
-            progress_cb=(lambda fraction, base=base: progress_cb(base + fraction / max(1, len(measurable))))
+        base = position / len(measurable)
+        sounds[track_id] = pause_analysis.listen(
+            path, cancel=cancel,
+            progress=(lambda fraction, base=base: progress_cb(base + fraction / len(measurable)))
             if progress_cb else None)
 
     words = _flat_words(master)
@@ -552,14 +522,11 @@ def analyze_silences(master: dict, *, audio_paths: dict[str, str | Path] | None 
             continue
         activity = {}
         active_tracks = []
-        for track_id, profile in profiles.items():
-            level = profile.level_dbfs(start, end)
-            if level is None:
-                continue
-            over = round(level - profile.floor_dbfs, 2)
-            activity[track_id] = {"rms_dbfs": level, "floor_dbfs": round(profile.floor_dbfs, 2),
-                                  "over_floor_db": over}
-            if over > options["activity_db"] and level > options["activity_floor_dbfs"]:
+        for track_id, sound in sounds.items():
+            level = sound.between(start, end)
+            peak, over = level["peak_dbfs"], round(level["peak_dbfs"] - level["floor_dbfs"], 1)
+            activity[track_id] = {"peak_dbfs": peak, "floor_dbfs": level["floor_dbfs"], "over_floor_db": over}
+            if over > options["activity_db"] and peak > options["activity_floor_dbfs"]:
                 active_tracks.append(track_id)
         previous, following = _neighbours(words, ends_sorted, gap)
         context = ""
@@ -571,9 +538,9 @@ def analyze_silences(master: dict, *, audio_paths: dict[str, str | Path] | None 
         elif gap["trailing"]:
             context = " tras la última palabra"
         if active_tracks:
-            loudest = max(active_tracks, key=lambda track_id: activity[track_id]["rms_dbfs"])
+            loudest = max(active_tracks, key=lambda track_id: activity[track_id]["peak_dbfs"])
             reason = (f"Hueco de {gap['dur']:.1f} s sin palabras{context}, pero con actividad "
-                      f"en {', '.join(active_tracks)} ({activity[loudest]['rms_dbfs']:.0f} dBFS, "
+                      f"en {', '.join(active_tracks)} (pico de {activity[loudest]['peak_dbfs']:.0f} dBFS, "
                       f"+{activity[loudest]['over_floor_db']:.0f} dB sobre el piso): revisar antes de activar.")
             active_seconds += end - start
         else:
@@ -589,7 +556,7 @@ def analyze_silences(master: dict, *, audio_paths: dict[str, str | Path] | None 
     enabled = [cut for cut in cuts if cut["enabled"]]
     result = {
         "version": SILENCE_VERSION, "params": options, "analyzed_at": _now(),
-        "tracks_measured": sorted(profiles),
+        "tracks_measured": sorted(sounds),
         "stats": {"gaps": len(gaps), "cuts": len(cuts), "enabled": len(enabled),
                   "removed_seconds": round(sum(cut["t_fin"] - cut["t_ini"] for cut in enabled), 3),
                   "active_seconds": round(active_seconds, 3)},

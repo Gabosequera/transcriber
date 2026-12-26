@@ -7,6 +7,9 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import numpy as np
+import soundfile as sf
+
 import editorial_chunks
 import editorial_io
 import editorial_trims
@@ -54,6 +57,17 @@ def master_fixture(duration=60.0):
     }
 
 
+def room(path, sounds=(), duration=60.0, rate=8000):
+    """Un micro con ruido de fondo y ráfagas de ruido [(inicio, fin, amplitud)]."""
+    rng = np.random.default_rng(7)
+    audio = rng.normal(0, 0.0005, int(duration * rate))
+    for start, end, level in sounds:
+        first, last = int(start * rate), int(end * rate)
+        audio[first:last] += rng.uniform(-level, level, last - first)
+    sf.write(path, audio, rate)
+    return path
+
+
 def plan_fixture(master, boundaries):
     return {"schema": "editorial-chunks/1", "planner": "test",
             "source_master_digest": editorial_chunks.source_master_digest(master),
@@ -93,16 +107,10 @@ class SilenceHeuristicTests(unittest.TestCase):
 
     def test_activity_in_a_gap_leaves_the_cut_disabled_but_visible(self):
         master = master_fixture()
-        buckets = 1200
-        envelope = [(-0.001, 0.001, 0.001)] * buckets
-        for bucket in range(int(5 / 60 * buckets), int(8 / 60 * buckets)):
-            envelope[bucket] = (-0.2, 0.2, 0.1)
         with tempfile.TemporaryDirectory() as tmp:
-            audio = Path(tmp) / "audio.flac"
-            audio.write_bytes(b"x")
-            with mock.patch("medios.envolvente", return_value=envelope):
-                analysis = editorial_trims.analyze_silences(
-                    master, audio_paths={"A": audio, "B": Path(tmp) / "missing.flac"})
+            audio = room(Path(tmp) / "audio.wav", sounds=[(5.0, 8.0, 0.2)])
+            analysis = editorial_trims.analyze_silences(
+                master, audio_paths={"A": audio, "B": Path(tmp) / "missing.flac"})
         self.assertEqual(analysis["tracks_measured"], ["A"])
         active = [cut for cut in analysis["cuts"] if not cut["enabled"]]
         self.assertEqual(len(active), 1)
@@ -111,6 +119,26 @@ class SilenceHeuristicTests(unittest.TestCase):
         self.assertIn("actividad", active[0]["reason"])
         self.assertEqual(active[0]["evidence"]["active_tracks"], ["A"])
         self.assertEqual(active[0]["confidence"], 0.4)
+
+    def test_a_brief_knock_is_not_averaged_away(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            audio = room(Path(tmp) / "audio.wav", sounds=[(6.0, 6.015, 0.05)])
+            cuts = editorial_trims.analyze_silences(master_fixture(), audio_paths={"A": audio})["cuts"]
+        active = [cut for cut in cuts if not cut["enabled"]]
+        self.assertEqual([cut["t_ini"] < 6 < cut["t_fin"] for cut in active], [True])
+        self.assertGreater(active[0]["evidence"]["activity"]["A"]["over_floor_db"], 20)
+
+    def test_stretched_words_do_not_hide_the_pause_after_them(self):
+        master = master_fixture()
+        master["tracks"]["A"]["words"][2]["t_fin"] = 39.0          # el alineador estiró «bien»
+        master["tracks"]["B"]["words"], master["tracks"]["B"]["laughter"] = [], []
+        cuts = editorial_trims.analyze_silences(master)["cuts"]
+        self.assertIn((12.0, 39.6), [(cut["t_ini"], cut["t_fin"]) for cut in cuts])
+        self.assertEqual(cuts[2]["evidence"]["prev_word"]["t_fin"], 11.5)
+        self.assertEqual(editorial_trims.BoundaryIndex(master).cut_warnings(cuts[2]), [])
+        pads = {"word_pad_before": 0, "word_pad_after": 0, "laughter_pad": 0}
+        self.assertIn((10.0, 39.0), editorial_trims.speech_intervals(master, **pads))     # borradores guardados
+        self.assertIn((10.0, 11.5), editorial_trims.speech_intervals(master, **pads, corrected=True))
 
     def test_reanalysis_keeps_user_edits_and_disabled_state(self):
         master = master_fixture()
