@@ -6,7 +6,8 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 import editorial_montaje as montaje
 import editorial_trims as trims
@@ -336,6 +337,177 @@ class HistoryTests(unittest.TestCase):
         # un cambio por fuera (la AI importó) descarta la entrada en vez de pisar
         with self.assertRaises(history.Stale):
             stack.redo({"montaje": "otro"})
+
+
+class Workspace:
+    """Lo que el controlador de Montaje usa del workspace, con el historial de verdad y sin ventana."""
+
+    def __init__(self, folder):
+        import editorial_history
+        from editorial_layers_ui import LayersController
+        from editorial_montaje_ui import MontageController
+
+        self.info = {"duracion": 100.0}
+        editor = self.editor = Mock(info=self.info, view=[0.0, 100.0], t_play=0.0, loop=None, mapa_tiempo=None, min_span=2.0)
+        editor._playback_activo.return_value = False
+        editor._dur.side_effect = lambda: editor.mapa_tiempo.extent if editor.mapa_tiempo else 100.0
+        editor._set_playhead.side_effect = lambda t: setattr(editor, "t_play", t)
+        self.worker, self.trims, self.inspector, self.shown = None, None, Mock(), []
+        self.projects, self.f = Mock(), Mock()
+        layers = self.layers = object.__new__(LayersController)
+        layers.w, layers.documents, layers.history = self, {}, editorial_history.HistoryStack()
+        layers.detail = layers.selected = None
+        layers.selection, layers.store = [], SimpleNamespace(master=self.master())
+        layers._after_write = lambda: self.montage._after_write()
+        self.montage = MontageController(self)
+        self.montage.load(Path(folder) / "editorial" / "master.json", self.master())
+
+    @staticmethod
+    def master():
+        return {"media": {"fingerprint": FP, "duration": 100.0}, "schema": "editorial-master/1"}
+
+    def set_mode(self, mode):
+        self.montage.set_mode(mode)
+
+    def montage_changed(self):
+        self.shown.append(self.montage.doc)
+
+
+class LoanTests(unittest.TestCase):
+    """Un documento prestado (un short) se edita con el Montaje de siempre sin tocar el del usuario."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.w = Workspace(tmp.name)
+        self.m, self.ed = self.w.montage, self.w.editor
+        self.file = self.m.path
+        self.w.set_mode("montage")
+        self.m.add_range(10, 30)
+        self.m.add_range(40, 50)
+        self.m.select(["clip-000001"])
+        self.ed.view, self.ed.t_play, self.ed.loop = [5.0, 12.0], 9.0, (6.0, 8.0)
+        self.mine = self.file.read_bytes()
+        self.shorts = {"S1": doc_with((60, 70), (75, 80)), "S2": doc_with((1, 4))}
+        self.saved = []
+        self.w.layers.register("shorts", lambda: self.shorts, self.restore)
+
+    def restore(self, shorts):
+        self.shorts = shorts
+        self.m.refresh_document(shorts[self.m.external])
+
+    def save(self, key):
+        def run(doc):
+            self.saved.append((key, doc["revision"]))
+            self.shorts = {**self.shorts, key: doc}
+        return run
+
+    def open(self, key="S1"):
+        self.m.open_document(self.shorts[key], key=key, title="Short " + key[1:], save=self.save(key), history="shorts")
+
+    def ranges(self, doc=None):
+        return spans(self.m.doc if doc is None else doc, "source")
+
+    def test_open_edit_and_close_leaves_the_user_montage_as_it_was(self):
+        self.open()
+        self.assertEqual((self.m.external, self.m.mode, self.ranges()), ("S1", "montage", [(60, 70), (75, 80)]))
+        self.assertEqual((self.ed.mapa_tiempo.extent, self.ed.view, self.ed.t_play, self.ed.loop), (15.0, [0.0, 15.0], 0.0, None))
+        self.assertEqual(self.m.selection, [])
+        self.m.select(["clip-000001"])
+        self.m.transact("quitar", lambda: self.m.save(montaje.remove(self.m.doc, "clip-000001", ripple=True)[0]))
+        self.m.add_range(20, 25)  # También «añadir al montaje» va a lo que se ve.
+        self.assertEqual(self.ranges(self.shorts["S1"]), [(75, 80), (20, 25)])
+        self.assertEqual([key for key, _ in self.saved], ["S1", "S1"])
+        self.assertEqual(self.file.read_bytes(), self.mine)
+        self.m.close_document()
+        self.assertEqual((self.m.external, self.m.mode, self.ranges()), (None, "montage", [(10, 30), (40, 50)]))
+        self.assertEqual((self.ed.view, self.ed.t_play, self.ed.loop), ([5.0, 12.0], 9.0, (6.0, 8.0)))
+        self.assertEqual((self.m.selection, self.m.selected), (["clip-000001"], "clip-000001"))
+        self.assertIs(self.w.shown[-1], self.m.own)
+
+    def test_undo_goes_to_the_document_of_each_change(self):
+        self.open()
+        self.m.add_range(20, 25)
+        self.m.close_document()
+        self.m.add_range(90, 95)
+        self.assertEqual(list(self.w.layers.history.peek_undo().docs), ["montaje"])
+        self.w.layers.undo()
+        self.assertEqual(self.ranges(), [(10, 30), (40, 50)])
+        self.open()
+        self.w.layers.undo()
+        self.assertEqual(self.ranges(), [(60, 70), (75, 80)])
+        self.w.layers.undo(redo=True)
+        self.assertEqual(self.ranges(), [(60, 70), (75, 80), (20, 25)])
+        # Deshacer un cambio del Montaje con el short a la vista cambia el del usuario, que no se ve.
+        self.w.layers.undo()
+        self.w.layers.undo()
+        self.assertEqual(self.ranges(self.m.own), [(10, 30)])
+        self.assertEqual(self.ranges(), [(60, 70), (75, 80)])
+        self.assertEqual(spans(montaje.load_document(self.file), "source"), [(10, 30)])
+
+    def test_in_fuente_the_loan_waits_and_the_montage_is_the_one_of_the_user(self):
+        self.w.set_mode("source")
+        self.ed.t_play = 33.0
+        self.open()
+        self.ed.t_play = 4.0
+        self.w.set_mode("source")
+        self.assertEqual((self.m.external, self.m.doc, self.ed.mapa_tiempo), ("S1", self.m.own, None))
+        self.assertEqual(self.m.other_view(), {"view": [5.0, 12.0], "position": 9.0, "loop": [6.0, 8.0]})
+        self.m.add_range(90, 95)
+        self.assertEqual((len(self.m.own["clips"]), len(self.shorts["S1"]["clips"])), (3, 2))
+        self.w.set_mode("montage")
+        self.assertEqual((self.ranges(), self.ed.t_play), ([(60, 70), (75, 80)], 4.0))
+        self.m.close_document()  # Se abrió desde Fuente, y ahí vuelve.
+        self.assertEqual((self.m.mode, self.ed.t_play, self.ed.mapa_tiempo), ("source", 33.0, None))
+        self.w.set_mode("montage")
+        self.assertEqual((len(self.ranges()), self.ed.t_play), (3, 9.0))
+
+    def test_another_short_replaces_the_first_and_the_same_one_keeps_its_place(self):
+        self.open()
+        self.ed.t_play = 3.0
+        self.shorts["S1"] = doc_with((60, 66))
+        self.open()
+        self.assertEqual((self.ranges(), self.ed.t_play), ([(60, 66)], 3.0))
+        self.open("S2")
+        self.assertEqual((self.m.external, self.ranges(), self.ed.t_play), ("S2", [(1, 4)], 0.0))
+        self.m.close_document()
+        self.assertEqual((self.ranges(), self.ed.t_play), ([(10, 30), (40, 50)], 9.0))
+
+    def test_the_project_and_the_actions_of_the_user_never_see_the_loan(self):
+        self.assertEqual(self.m.captured(), {})
+        self.open()
+        self.assertEqual(self.m.captured(), {"position": 9.0, "view": [5.0, 12.0], "loop": [6.0, 8.0],
+                                             "clips": ["clip-000001"], "target": "V1"})
+        self.assertTrue(self.m.has_clips())
+        self.m.load(self.file.parents[1] / "master.json", self.w.master())
+        self.assertEqual((self.ranges(), self.ranges(self.m.own)), ([(60, 70), (75, 80)], [(10, 30), (40, 50)]))
+        self.w.trims = trims.new_document(FP, 100.0)
+        trims.add_cut(self.w.trims, 3, 7)
+        with patch("editorial_montaje_ui.messagebox.askyesno", return_value=True):
+            self.m.build_from_cuts()
+        self.assertIsNone(self.m.external)
+        self.assertEqual(self.ranges(self.shorts["S1"]), [(60, 70), (75, 80)])
+        self.assertEqual(self.ranges(), [(0, 3), (7, 100)])
+        self.open()
+        self.m.reset()
+        self.assertEqual((self.m.external, self.m.own, self.m.mode, self.m.has_clips()), (None, None, "source", False))
+
+    def test_a_failed_save_changes_nothing(self):
+        def fail(doc):
+            raise OSError("disco lleno")
+
+        self.m.open_document(self.shorts["S1"], key="S1", title="Short 1", save=fail, history="shorts")
+        with self.assertRaises(OSError):
+            self.m.add_range(20, 25)
+        self.assertEqual(self.ranges(), [(60, 70), (75, 80)])
+        self.assertEqual(self.file.read_bytes(), self.mine)
+
+    def test_the_view_with_cuts_closes_before_changing_mode(self):
+        self.w.set_mode("source")
+        self.w.program = program = Mock(on=True)
+        program.set.side_effect = lambda on: setattr(program, "on", on)
+        self.w.set_mode("montage")
+        program.set.assert_called_once_with(False)
 
 
 @unittest.skipUnless(__import__("shutil").which("ffmpeg"), "FFmpeg no instalado")

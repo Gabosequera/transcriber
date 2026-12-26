@@ -2,7 +2,10 @@
 video `V1`, `V2`… con clips, gestos de la misma herramienta Selección/Corte, teclas del
 keymap y preview clip a clip. La lógica vive en `editorial_montaje` (puro); esto solo
 dibuja, traduce gestos y escribe por `save()` dentro de `LayersController.transact`
-(documento de historial `montaje`)."""
+(documento de historial `montaje`).
+
+El mismo editor puede mostrar un documento prestado (un short): `open_document` lo abre,
+sus cambios van a su dueño y a su historial, y el Montaje del usuario (`own`) no se toca."""
 from __future__ import annotations
 
 import copy
@@ -26,10 +29,19 @@ LANE_PREFIX = "montage:"
 TOPICS_LANE = "montage:topics"
 
 
+class Loan:
+    """Un documento de otro dueño abierto en Montaje, con lo que el del usuario tenía al llegar."""
+
+    def __init__(self, doc, key, title, save, history):
+        self.doc, self.key, self.title, self.save, self.history = doc, key, title, save, history
+        self.mode = self.parked = None
+
+
 class MontageController:
     def __init__(self, workspace):
         self.w = workspace
-        self.doc = None
+        self.loan = None             # documento prestado, a la vista solo en modo Montaje
+        self.own = None              # el Montaje del usuario
         self.path = None
         self.mode = "source"
         self.snap, self.target = True, "V1"
@@ -42,10 +54,101 @@ class MontageController:
         self._saved = {"source": None, "montage": None}      # (view, t_play) por modo
         self._hover_state = None
         self._cursor = None
+        register = getattr(getattr(workspace, "layers", None), "register", None)
+        if register:                 # el historial de `montaje` es siempre el del usuario
+            register("montaje", lambda: self.own, self.restore)
 
     # ---- documento ----
+    @property
+    def lent(self):
+        """El préstamo que se ve y se edita ahora, o None. En Fuente espera sin mezclarse."""
+        return self.loan if self.mode == "montage" else None
+
+    @property
+    def doc(self):
+        return self.lent.doc if self.lent else self.own
+
+    @doc.setter
+    def doc(self, value):
+        if self.lent:
+            self.lent.doc = value
+        else:
+            self.own = value
+
+    @property
+    def external(self):
+        """Clave del documento prestado, o None si el editor es del Montaje del usuario."""
+        return self.loan.key if self.loan else None
+
+    def open_document(self, doc, *, key, title, save, history):
+        """Edita aquí un documento de montaje ajeno. `save(doc)` lo guarda su dueño, ya validado
+        y con la revisión nueva, e `history` es su documento en el historial."""
+        if self.loan and self.loan.key == key:
+            self.loan.title, self.loan.save, self.loan.history = title, save, history
+            self.refresh_document(doc)
+        else:
+            loan = Loan(doc, key, title, save, history)
+            loan.mode = self.loan.mode if self.loan else self.mode
+            self.close_document(leave=False)
+            if self.mode == "montage":
+                self._remember()
+            loan.parked = self._saved["montage"], self.selection, self.selected, self.target
+            self._saved["montage"] = None
+            self.selection, self.selected, self.target, self.drag = [], None, "V1", None
+            self.loan = loan
+            if self.mode == "montage":
+                self._show()
+        self.w.set_mode("montage")
+        if self.mode != "montage":
+            self.close_document()            # no se pudo mostrar: el editor sigue siendo el del usuario
+            return
+        self.w.editor.status(f"{title} · Se edita como un montaje. El tuyo queda como estaba.")
+
+    def refresh_document(self, doc):
+        """El dueño cambió el documento prestado (deshacer, otra propuesta): se ve el nuevo sin
+        perder la posición ni la selección."""
+        if not self.loan:
+            return
+        self.loan.doc = doc
+        self._map = self._map_key = None
+        if self.lent:
+            self._after_write()
+
+    def close_document(self, *, leave=True):
+        """Vuelve al Montaje del usuario, con su posición y su selección. `leave` regresa además
+        al modo en que se abrió el documento."""
+        if not self.loan:
+            return
+        shown, loan = self.lent is not None, self.loan
+        if shown and leave and loan.mode == "source":
+            self.w.set_mode("source")
+            shown = False
+        self.loan = None
+        self._saved["montage"], self.selection, self.selected, self.target = loan.parked
+        self._map = self._map_key = self.drag = None
+        if shown:
+            self._show()
+        elif self.w.editor.info:
+            self.w.montage_changed()
+
+    def _remember(self):
+        editor = self.w.editor
+        self._saved[self.mode] = (list(editor.view), editor.t_play, editor.loop)
+
+    def _show(self):
+        """El documento de Montaje es otro: su mapa, su vista y sus carriles."""
+        editor = self.w.editor
+        if editor._playback_activo():
+            editor._stop_preview()
+            editor.btn_play.configure(text="▶")
+        editor.mapa_tiempo = self.map()
+        self._recall("montage")
+        self.w.montage_changed()
+        self.sync_detail()
+
     def reset(self):
-        self.doc, self.path = None, None
+        self.loan = None
+        self.own = self.path = None
         self.snap, self.target = True, "V1"
         self.selection, self.selected, self.drag = [], None, None
         self._map = self._map_key = None
@@ -56,7 +159,7 @@ class MontageController:
 
     def load(self, master_path, master):
         self.path = Path(master_path).parent / "views" / "montaje.json"
-        self.doc = montaje.load_document(self.path, fingerprint=master["media"].get("fingerprint"),
+        self.own = montaje.load_document(self.path, fingerprint=master["media"].get("fingerprint"),
                                          duration=float(master["media"]["duration"]))
         self._map = self._map_key = None
 
@@ -72,29 +175,42 @@ class MontageController:
         return self.doc
 
     def has_clips(self) -> bool:
-        return bool(self.doc and self.doc["clips"])
+        """¿Tiene clips el Montaje del usuario? Un documento prestado no cuenta."""
+        return bool(self.own and self.own["clips"])
 
     def save(self, doc):
-        """Único punto de escritura: persiste (revisión +1) y refresca el mapa."""
+        """Único punto de escritura de lo que se ve: persiste (revisión +1) y refresca el mapa.
+        El documento prestado lo guarda su dueño."""
+        if not self.lent:
+            self._save_own(doc)
+            return
+        montaje.check_locks(self.lent.doc, doc)
+        montaje.stamp(doc)
+        self.lent.save(doc)
+        self.lent.doc = doc
+        self._map = self._map_key = None
+
+    def _save_own(self, doc):
         if self.path is None:
             raise ValueError("no hay proyecto abierto")
-        montaje.check_locks(self.doc, doc)
+        montaje.check_locks(self.own, doc)
         montaje.save_document(self.path, doc)
-        self.doc = doc
+        self.own = doc
         self._map = self._map_key = None
 
     def restore(self, snapshot):
-        """Deshacer/rehacer: por el camino de guardado; None = el montaje no existía."""
+        """Deshacer/rehacer del Montaje del usuario: por el camino de guardado; None = no existía."""
         if snapshot is None:
-            self.doc = None
+            self.own = None
             self._map = self._map_key = None
             if self.path and self.path.is_file():
                 self.path.unlink()
             return
-        self.save(copy.deepcopy(snapshot))
+        self._save_own(copy.deepcopy(snapshot))
 
     def transact(self, label, fn):
-        result = self.w.layers.transact("montaje: " + label, ["montaje"], fn)
+        name, history = (self.lent.title, self.lent.history) if self.lent else ("montaje", "montaje")
+        result = self.w.layers.transact(f"{name}: {label}", [history], fn)
         self._after_write()
         return result
 
@@ -125,8 +241,20 @@ class MontageController:
         return self._map
 
     # ---- modo ----
+    def captured(self):
+        """Lo que el proyecto guarda del modo Montaje: con un documento prestado a la vista, el
+        sitio donde quedó el del usuario, porque el préstamo no vuelve al abrir el proyecto."""
+        if not self.lent:
+            return {}
+        saved, selection, _, target = self.loan.parked
+        view, position, loop = saved or ([0.0, float(self.w.info["duracion"])], 0.0, None)
+        return {"position": position, "view": list(view), "loop": list(loop) if loop else None,
+                "clips": list(selection), "target": target}
+
     def other_view(self):
         saved = self._saved["montage" if self.mode == "source" else "source"]
+        if self.loan and self.mode == "source":
+            saved = self.loan.parked[0]
         if not saved:
             return None
         view, position, loop = saved
@@ -142,33 +270,38 @@ class MontageController:
         if mode not in ("source", "montage") or mode == self.mode:
             return
         editor = self.w.editor
+        program = getattr(self.w, "program", None)
+        if program is not None and program.on:
+            program.set(False)           # la posición de Fuente se guarda en segundos de Fuente
         if editor.info:
             editor._stop_preview()
             editor.btn_play.configure(text="▶")
-            self._saved[self.mode] = (list(editor.view), editor.t_play, editor.loop)
+            self._remember()
         self.mode = mode
-        if mode == "montage":
-            editor.mapa_tiempo = self.map()
-        else:
-            editor.mapa_tiempo = None
+        editor.mapa_tiempo = self.map() if mode == "montage" else None
         editor.loop = None
         if editor.info:
-            saved = self._saved.get(mode)
-            if saved:
-                editor.view, editor.t_play, editor.loop = list(saved[0]), saved[1], saved[2]
-            else:
-                editor.view = [0.0, max(editor._dur(), editor.min_span)]
-                editor.t_play = 0.0
-            if editor.loop and editor.loop[1] > editor._dur():
-                editor.loop = None
-            editor._clamp_view()
-            editor.refrescar_layout()
-            editor._set_playhead(min(editor.t_play, editor._dur()))
+            self._recall(mode)
         self._hover_state = None
         self.w.montage_changed()
         if not quiet:
             editor.status("Modo Montaje: la regla mide la secuencia; V1 abajo, V2 encima; arrastra un clip "
                           "hacia arriba para crear una pista" if mode == "montage" else "Modo Fuente")
+
+    def _recall(self, mode):
+        """La vista, la posición y el rango donde quedó un modo, o el principio si es nuevo."""
+        editor, saved = self.w.editor, self._saved.get(mode)
+        self._lane_y = {}                # las pistas de otro documento ya no están
+        if saved:
+            editor.view, editor.t_play, editor.loop = list(saved[0]), saved[1], saved[2]
+        else:
+            editor.view = [0.0, max(editor._dur(), editor.min_span)]
+            editor.t_play, editor.loop = 0.0, None
+        if editor.loop and editor.loop[1] > editor._dur():
+            editor.loop = None
+        editor._clamp_view()
+        editor.refrescar_layout()
+        editor._set_playhead(min(editor.t_play, editor._dur()))
 
     # ---- carriles ----
     @property
@@ -588,10 +721,13 @@ class MontageController:
 
     def add_range(self, source_ini, source_fin, *, label="", topic_ids=None, origin="user"):
         doc = copy.deepcopy(self.ensure_doc())
+        waiting = self.loan is not None and not self.lent    # la selección es la del prestado
         new_doc, clip = montaje.add_clip(doc, source_ini, source_fin, origin=origin, label=label,
-                                         topic_ids=topic_ids or [], edited=True, track=self.target)
+                                         topic_ids=topic_ids or [], edited=True,
+                                         track=self.loan.parked[3] if waiting else self.target)
         self.transact("añadir clip", lambda: self.save(new_doc))
-        self.select([clip["clip_id"]])
+        if not waiting:
+            self.select([clip["clip_id"]])
         return clip
 
     def set_gap_policy(self):
@@ -611,6 +747,7 @@ class MontageController:
         try:
             if not w.trims:
                 raise ValueError("Activa al menos un recorte en Fuente.")
+            self.close_document()        # lo que se crea es el Montaje del usuario
             doc = montaje.from_cuts(self.ensure_doc(), w.trims)
             if self.has_clips() and not messagebox.askyesno(
                 "Crear montaje", "Se reemplazarán todos los clips del montaje actual. "

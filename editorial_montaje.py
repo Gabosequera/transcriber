@@ -182,8 +182,14 @@ def load_document(path, *, fingerprint=None, duration=None) -> dict | None:
 
 
 def save_document(path, document: dict) -> Path:
-    """Persiste validado (revisión +1), atómico, conservando la identidad de los dicts
-    de clip que la UI tenga referenciados (como `editorial_trims.save_document`)."""
+    """Persiste validado (revisión +1), atómico."""
+    return atomic_write_json(path, stamp(document))
+
+
+def stamp(document: dict) -> dict:
+    """El documento validado, con revisión +1 y fecha, listo para guardarse donde corresponda.
+    Conserva la identidad de los dicts de clip que la UI tenga referenciados (como
+    `editorial_trims.save_document`)."""
     validated = validate_document(document)
     live = {c["clip_id"]: c for c in document["clips"] if isinstance(c, dict)}
     clips = []
@@ -199,7 +205,7 @@ def save_document(path, document: dict) -> Path:
     validated["revision"] = int(validated.get("revision") or 0) + 1
     validated["updated_at"] = _now()
     document.update(validated)
-    return atomic_write_json(path, validated)
+    return validated
 
 
 def content_digest(document: dict | None) -> str | None:

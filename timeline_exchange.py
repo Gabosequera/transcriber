@@ -96,24 +96,25 @@ def _check_cancel(cancel):
         raise InterruptedError("Exportación de timeline cancelada.")
 
 
-def plan(info, document=None, cuts=None, marks=(), *, shots=(), cancel=None):
-    """Clips of every track in frames of the sequence. `shots` choose the camera on screen, and the
-    rest stay in place but disabled, so any change can still be corrected by hand in the editor."""
-    fps = rate(info.get("frame_rate") or (info.get("video") or {}).get("fps"))
-    camera = info.get("sequence", {}).get("camera", 0)
+def frame_rate(info):
+    return rate(info.get("frame_rate") or (info.get("video") or {}).get("fps"))
+
+
+def _videos(info):
+    return info.get("videos") or ([{"duration": info["duracion"]}] if info["video"] else [])
+
+
+def _lanes(info, fps):
+    """One lane per camera and per microphone. A camera split across files fills a single lane."""
     rows = seq.tracks(info)
     if any(seq.is_sequence(row["path"]) for row in rows):
         raise ValueError("El intercambio necesita las rutas originales.")
-    cameras = seq.cameras(rows)
-    videos = info.get("videos") or (
-        [{"duration": info["duracion"]}] if info["video"] else []
-    )
+    cameras, videos = seq.cameras(rows), _videos(info)
 
     def clip(row, start, end):
         return dict(row, start=start, stop=end,
                     source=info.get("_sources", {}).get(row["path"], (info,))[0])
 
-    # One lane per camera and per microphone. A camera split across files fills a single lane.
     lanes = []
     for i, row in enumerate(rows):
         if row["kind"] == "audio":
@@ -131,6 +132,71 @@ def plan(info, document=None, cuts=None, marks=(), *, shots=(), cancel=None):
             clips = [clip(files[part["path"]], start, end)
                      for part, start, end in seq.spans(parts, hold=float(1 / fps))]
         lanes.append({"kind": row["kind"], "number": n, "clips": clips, "pieces": []})
+    return lanes
+
+
+def _placed(lanes, at, a, b, frame):
+    """[(lane, file, start, end)] in frames of what each track has recorded in a stretch."""
+    placed = []
+    for lane in lanes:
+        for row in lane["clips"]:
+            left, right = max(a, row["start"]), min(b, row["stop"])
+            if right <= left:
+                continue
+            start = frame(at + left - a)
+            stop = frame(at + right - a)
+            if stop > start:
+                placed.append((lane, row, start, stop))
+    return placed
+
+
+def _on_air(angles, placed, count, fps, camera):
+    """The chosen cameras of a stretch, resolved with the pictures there really are."""
+    pictures = [[] for _ in range(count)]
+    for lane, _, start, stop in placed:
+        if lane["kind"] == "video":
+            ranges = pictures[lane["number"]]
+            if ranges and 0 < start - ranges[-1][1] < fps:
+                # Between two files, another camera for an instant would be a flash. It stays a second.
+                start = min(stop, start + round(fps))
+            ranges.append((start, stop))
+    return visible(angles, pictures, camera)
+
+
+class Program:
+    """What some cuts leave, with the same stretches and cameras as its XML.
+
+    The cameras of a stretch are resolved when it is asked for, so that watching one does not wait for
+    the rest."""
+
+    def __init__(self, info, cuts):
+        self.stretches = [(at, a, b) for at, a, b, *_ in spans(info, None, cuts)]
+        self.info, self.fps = info, frame_rate(info)
+        self.camera, self.count = info.get("sequence", {}).get("camera", 0), len(_videos(info))
+        self.lanes = None
+
+    def on_air(self, index, track):
+        """[(start, end, camera)] of a stretch in seconds of Fuente, for an `editorial_angles.Track`."""
+        at, a, b = self.stretches[index]
+        if self.lanes is None:
+            self.lanes = [lane for lane in _lanes(self.info, self.fps) if lane["kind"] == "video"]
+
+        def frame(t):
+            return frames(t, self.fps)
+        angles = [(frame(at + x - a), frame(at + y - a), self.camera if n is None else n)
+                  for x, y, n in editorial_angles.split(track.between(a, b), a, b)]
+        rows = _on_air(angles, _placed(self.lanes, at, a, b, frame), self.count, self.fps, self.camera)
+        rows = rows or angles[:1]  # Less than a frame does not reach the XML, but the monitor goes through it.
+        edges = [a, *(min(b, max(a, a + float(x / self.fps) - at)) for x, *_ in rows[1:]), b]
+        return [(x, y, n) for x, y, (*_, n) in zip(edges, edges[1:], rows)]
+
+
+def plan(info, document=None, cuts=None, marks=(), *, shots=(), cancel=None):
+    """Clips of every track in frames of the sequence. `shots` choose the camera on screen, and the
+    rest stay in place but disabled, so any change can still be corrected by hand in the editor."""
+    fps = frame_rate(info)
+    camera = info.get("sequence", {}).get("camera", 0)
+    videos, lanes = _videos(info), _lanes(info, fps)
 
     @lru_cache(maxsize=64)
     def frame(t):
@@ -154,26 +220,9 @@ def plan(info, document=None, cuts=None, marks=(), *, shots=(), cancel=None):
         for mark in index.between(a, b, points=True):
             x, y = max(mark["t_ini"], a), min(mark["t_fin"], b)
             markers.append((frame(at + x - a), frame(at + y - a), mark["name"]))
-        placed = []
-        for lane in lanes:
-            for row in lane["clips"]:
-                left, right = max(a, row["start"]), min(b, row["stop"])
-                if right <= left:
-                    continue
-                start = frame(at + left - a)
-                stop = frame(at + right - a)
-                if stop > start:
-                    placed.append((lane, row, start, stop))
+        placed = _placed(lanes, at, a, b, frame)
         if shots and videos:
-            pictures = [[] for _ in videos]
-            for lane, _, start, stop in placed:
-                if lane["kind"] == "video":
-                    ranges = pictures[lane["number"]]
-                    if ranges and 0 < start - ranges[-1][1] < fps:
-                        # Between two files, another camera for an instant would be a flash. It stays a second.
-                        start = min(stop, start + round(fps))
-                    ranges.append((start, stop))
-            angles = visible(angles, pictures, camera)
+            angles = _on_air(angles, placed, len(videos), fps, camera)
         for lane, row, first, last in placed:
             offset, scale = seq.timing(row)
             # Only the picture is divided. The sound keeps one clip per stretch.
@@ -276,23 +325,55 @@ def picture(parent, video, fps):
     node(sample, "fielddominance", "none")
 
 
+def fill(video, frame):
+    """Scale that covers the frame, in percent of the clip's own size, which is how Premiere measures it."""
+    width, height = video.get("display_width", 1920), video.get("display_height", 1080)
+    return 100 * max(frame["display_width"] / width, frame["display_height"] / height)
+
+
+def _motion(item, scale):
+    """The clip centred at that scale, as an adjustable Motion instead of a rendered crop."""
+    effect = node(node(item, "filter"), "effect")
+    for tag, val in (("name", "Basic Motion"), ("effectid", "basic"), ("effectcategory", "motion"),
+                     ("effecttype", "motion"), ("mediatype", "video")):
+        node(effect, tag, val)
+    for tag, title in (("scale", "Scale"), ("rotation", "Rotation"), ("center", "Center")):
+        param = node(effect, "parameter")
+        node(param, "parameterid", tag)
+        node(param, "name", title)
+        if tag == "center":  # Measured from the middle of the frame.
+            value = node(param, "value")
+            node(value, "horiz", 0)
+            node(value, "vert", 0)
+        else:
+            for limit, val in zip(("valuemin", "valuemax"), (0, 1000) if tag == "scale" else (-8640, 8640)):
+                node(param, limit, val)
+            node(param, "value", f"{scale:.6f}" if tag == "scale" else 0)
+
+
 def xmeml(data, name):
-    fps = data["fps"]
     root = ET.Element("xmeml", version="5")
-    sequence = node(root, "sequence", id="sequence-1")
+    _sequence(root, data, name, {})
+    return serialize(root)
+
+
+def _sequence(parent, data, name, files, *, number=1, prefix="", frame=None):
+    """One sequence under `parent`. `files` holds the media already defined in the document, and
+    `frame` is another picture size, which every clip has to fill."""
+    fps = data["fps"]
+    sequence = node(parent, "sequence", id=f"sequence-{number}")
     node(sequence, "name", name)
     node(sequence, "duration", data["duration"])
     add_rate(sequence, fps)
     timecode(sequence, fps)
     media = node(sequence, "media")
     video = node(media, "video")
-    picture(node(video, "format"), data["video"], fps)
+    picture(node(video, "format"), frame or data["video"], fps)
     audio = node(media, "audio")
     node(audio, "numOutputChannels", 2)
     sample = node(node(audio, "format"), "samplecharacteristics")
     node(sample, "depth", 24)
     node(sample, "samplerate", 48000)
-    files = {}
     for row in data["tracks"]:
         is_video = row["kind"] == "video"
         track = node(video if is_video else audio, "track")
@@ -305,7 +386,7 @@ def xmeml(data, name):
             # Premiere reads a clip's in and out on the clock of the sequence, whatever rate the
             # clip declares. On that same clock every editor agrees. Only the file keeps its own.
             total = math.ceil(Fraction(str(source["duracion"])) * fps)
-            item = node(track, "clipitem", id=f"{row['kind']}-{row['number'] + 1}-{n}")
+            item = node(track, "clipitem", id=f"{prefix}{row['kind']}-{row['number'] + 1}-{n}")
             node(item, "name", p["name"])
             node(item, "enabled", str(p["enabled"]).upper())
             node(item, "duration", total)
@@ -353,6 +434,8 @@ def xmeml(data, name):
                 node(param, "parameterid", "speed")
                 node(param, "name", "speed")
                 node(param, "value", f"{100 / p['scale']:.9f}")
+            if frame and is_video:
+                _motion(item, fill(source.get("video") or {}, frame))
         node(track, "enabled", "TRUE")
         node(track, "locked", "FALSE")
     for a, b, title in data["markers"]:
@@ -360,7 +443,6 @@ def xmeml(data, name):
         node(marker, "name", title)
         node(marker, "in", a)
         node(marker, "out", b if b > a else -1)
-    return serialize(root)
 
 
 def fcpxml(data, name):
@@ -483,5 +565,35 @@ def write(path, info, document=None, cuts=None, marks=(), *, shots=(), cancel=No
     _check_cancel(cancel)
     data = plan(info, document, cuts, marks, shots=shots, cancel=cancel)
     text = writer(data, path.stem)
+    _check_cancel(cancel)
+    return atomic_write_text(path, text)
+
+
+# 9:16 at the usual delivery size: a 1080p camera is enlarged once, here, and a 4K one keeps its detail.
+VERTICAL = {"display_width": 1080, "display_height": 1920}
+
+
+def write_many(path, info, sequences, *, vertical=False, cancel=None):
+    """One XML with a sequence for each {"name", "document", "shots", "marks"}, ready to import at once.
+
+    With `vertical` the sequences are 9:16 and each clip is scaled to fill the height, centred."""
+    path = Path(path)
+    if path.suffix.lower() != ".xml":
+        raise ValueError("Varias secuencias juntas necesitan un archivo .xml.")
+    sequences = list(sequences)
+    if not sequences:
+        raise ValueError("No hay secuencias que exportar.")
+    root = ET.Element("xmeml", version="5")
+    project = node(root, "project")
+    node(project, "name", path.stem)
+    children = node(project, "children")
+    files = {}
+    for number, row in enumerate(sequences, 1):
+        _check_cancel(cancel)
+        data = plan(info, row["document"], None, row.get("marks") or (),
+                    shots=row.get("shots") or (), cancel=cancel)
+        _sequence(children, data, row["name"], files, number=number, prefix=f"s{number}-",
+                  frame=VERTICAL if vertical else None)
+    text = serialize(root)
     _check_cancel(cancel)
     return atomic_write_text(path, text)

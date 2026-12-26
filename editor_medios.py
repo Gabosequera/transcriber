@@ -39,6 +39,7 @@ import math
 import queue
 import threading
 import time
+from bisect import bisect_right
 from collections import OrderedDict
 from pathlib import Path
 
@@ -47,6 +48,7 @@ import customtkinter as ctk
 import marcas as marcas_mod
 import media_sequence
 import medios
+import program_view
 
 PREVIEW_H = 240                                # altura INICIAL del preview (después es responsivo)
 RULER_H = 20                                   # altura del ruler del timeline
@@ -65,6 +67,7 @@ RADIO_PUNTO = 2.0                              # s — al convertir punto→regi
 SPEEDS = (1.0, 2.0, 3.0, 4.0, 8.0)             # velocidades de reproducción (diseño §1)
 RATE_DEBOUNCE_MS = 150                         # pulsar L tres veces seguidas = UNA re-sesión
 SWAP_LEAD_S = 2.0                              # wall seconds a decoder gets before its camera change
+CHAIN_AHEAD = 3                                # decoders waiting at once when the cuts are very close
 
 
 class EditorMedios:
@@ -72,6 +75,11 @@ class EditorMedios:
     nunca tocan Tk) y su propio ciclo `after`."""
 
     min_span = SPAN_MIN
+    # ---- tramos encadenados: la sesión que cruza uniones sin parar el audio ----
+    _chain = None                              # tramos seguidos que suenan en esta sesión, o None
+    _chain_map = None                          # su mapa de tiempo: si cambia, la sesión ya no vale
+    _points = _point = None                    # próximos cambios de decodificador de la cadena
+    _ready = ()                                # [(cambio, sesión)] ya abiertos, a la espera
 
     def __init__(self, parent, *, ancho_ctl=330, controles_pista_extra=None,
                  overlay_preview=None, carriles_extra=None, on_video_cargado=None,
@@ -102,13 +110,17 @@ class EditorMedios:
         # late. `clip` is the range of Fuente of a clip of Montaje, or None.
         self.angle_at = None
         self.angle_next = None
+        # Vista del dueño que ocupa el timeline mientras `vista.on` (el programa con sus cortes):
+        # pone los carriles y atiende primero comandos, menú y ratón, para que nada edite Fuente
+        # con segundos de otro reloj.
+        self.vista = None
 
         self.q: queue.Queue = queue.Queue()
         self._gen = 0                          # token de generación (cambio de video)
         self._program = None
         self.info: dict | None = None          # inspección del video actual
         self.fp: dict | None = None
-        self.repro = medios.reproductor()
+        self.repro = program_view.player()
         self._frame_pil = None                 # frame ACTUAL en PIL (se re-escala al resize)
         self._kept = None                      # the one of the previous camera, while the next has none
         self._frame_img = None                 # referencia viva del PhotoImage (si no, blanco)
@@ -377,6 +389,33 @@ class EditorMedios:
             return None, None
         return piece["source_t"], piece
 
+    def source_time(self, t=None):
+        """Segundo de Fuente de una posición (o del playhead), sea cual sea el reloj del
+        timeline. En un hueco, el del clip que sigue, y después del último, su final."""
+        t = self.t_play if t is None else t
+        src, _ = self._src_of(t)
+        if src is not None:
+            return src
+        following = self.mapa_tiempo.siguiente(t)
+        if following is not None:
+            return following["source_ini"]
+        pieces = self.mapa_tiempo.pieces
+        return pieces[-1]["source_fin"] if pieces else 0.0
+
+    def line_time(self, src):
+        """Posición del timeline que muestra un segundo de Fuente. Con cortes, lo quitado está
+        en su unión; en Montaje, None si ningún clip lo usa."""
+        mapa = self.mapa_tiempo
+        if mapa is None:
+            return src
+        if hasattr(mapa, "to_program"):
+            return mapa.to_program(src)
+        piece = next((p for p in mapa.pieces if p["source_ini"] <= src < p["source_fin"]), None)
+        return None if piece is None else mapa.from_source(src, piece)
+
+    def _vista_activa(self):
+        return self.vista if self.vista is not None and self.vista.on else None
+
     def geo(self):
         return self._geo()
 
@@ -445,6 +484,8 @@ class EditorMedios:
         self.mapa_tiempo = None
         self._piece = None
         self.loop = None
+        if self.vista is not None:
+            self.vista.reset()
         if self.reg is not None:       # la instancia es compartida: soltar la suscripción
             self.reg.desuscribir(self._on_reg_cambio)
         self.reg = None
@@ -557,10 +598,15 @@ class EditorMedios:
 
     def _shot_camera(self, piece, src):
         """Camera that the owner's shots give at `src`. A camera set in the clip has priority."""
-        if self.angle_at is None or src is None or (piece or {}).get("camera") is not None:
+        angle_at = self._director("angle_at")
+        if angle_at is None or src is None or (piece or {}).get("camera") is not None:
             return None
-        angle = self.angle_at(src, self._range(piece))
+        angle = angle_at(src, self._range(piece))
         return angle if angle is not None and 0 <= angle < len(self.info["videos"]) else None
+
+    def _director(self, name):
+        """`angle_at` or `angle_next` of the programme on screen, which may have its own shots."""
+        return getattr(getattr(self, "mapa_tiempo", None), name, None) or getattr(self, name)
 
     def _monitor_at(self, piece, src):
         """Camera and file the monitor needs at `src`, as a copy of `info`. None is `info` itself.
@@ -637,6 +683,10 @@ class EditorMedios:
         ready, self._vnext = self._vnext, None
         if ready and ready[2]:
             ready[2].parar()
+        waiting, self._ready, self._points = self._ready, (), None
+        for _, session in waiting:
+            if session:
+                session.parar()
 
     def _follow_monitor(self, src):
         """Give the monitor the camera and file of `src` without touching the sound or the clock.
@@ -675,8 +725,9 @@ class EditorMedios:
         piece = self._piece
         current = self._program or self.info
         times = [start for _, start, _ in media_sequence.spans(self._camera(current)["parts"]) if start > src]
-        if self.angle_next is not None and (piece or {}).get("camera") is None:
-            times.append(self.angle_next(src, self._range(piece)))
+        angle_next = self._director("angle_next")
+        if angle_next is not None and (piece or {}).get("camera") is None:
+            times.append(angle_next(src, self._range(piece)))
         change = min((t for t in times if t is not None), default=None)
         # A clip of the montage and a repeated range start another session at their end.
         limit = piece["source_fin"] - 0.02 if piece else self.loop[1] if self.loop else float("inf")
@@ -687,6 +738,91 @@ class EditorMedios:
                 self._vses is not None and monitor["video_path"] == current["video_path"]):
             return
         self._vnext = (change, monitor["video_path"], self._video_session(monitor, change))
+
+    # ---- tramos encadenados (vista con cortes y clips pegados del Montaje) ----
+    def _joined(self, piece):
+        """The stretch and those that follow it without a gap, or None if it plays alone.
+
+        They sound as one, so a union costs nothing. A gap still starts another session, because
+        there the clock is not the one of the sound."""
+        pieces = getattr(self.mapa_tiempo, "pieces", None)
+        if not pieces or piece is None or "index" not in piece:
+            return None
+        chain = pieces[piece["index"]:piece["index"] + 1]
+        for following in pieces[piece["index"] + 1:]:
+            if abs(following["seq_ini"] - chain[-1]["seq_fin"]) > 1e-3:
+                break
+            chain.append(following)
+        return chain if len(chain) > 1 else None
+
+    def _at_chain(self, line):
+        """(second of Fuente, stretch) of a position of the chain."""
+        i = max(0, min(len(self._chain) - 1, bisect_right(self._chain_starts, line) - 1))
+        piece = self._chain[i]
+        src = min(piece["source_fin"], piece["source_ini"] + max(0.0, line - piece["seq_ini"]))
+        return src, {**piece, "index": self._chain_first + i}
+
+    def _swap_points(self, line):
+        """(position, second of Fuente, monitor, recording) of each decoder needed from `line` on.
+
+        The first one is what should be on screen at `line`. A short cut on the same file needs no
+        other decoder, because the frames that were waiting already reach the other side."""
+        shown = end = None
+        skip = medios.VS_BUF_MAX / medios.VS_FPS * self.rate
+        for piece in self._chain[self._at_chain(line)[1]["index"] - self._chain_first:]:
+            src = piece["source_ini"] + max(0.0, line - piece["seq_ini"])
+            joined = end is not None and 0 <= src - end <= skip
+            while src is not None:
+                target = self._monitor_at(piece, src)
+                monitor = target or self.info
+                camera = self._camera(monitor)
+                recording = not camera or media_sequence.locate(camera, src) is not None
+                now = monitor.get("video_path"), recording
+                if now != shown or not joined:
+                    yield piece["seq_ini"] + src - piece["source_ini"], src, target, recording
+                shown, joined = now, True
+                times = [start for _, start, _ in media_sequence.spans(camera["parts"])] if camera else []
+                angle_next = self._director("angle_next")
+                if angle_next is not None and piece.get("camera") is None:
+                    times.append(angle_next(src, self._range(piece)))
+                src = min((t for t in times if t is not None and src < t < piece["source_fin"]), default=None)
+            end = piece["source_fin"]
+
+    def _follow_chain(self, line):
+        """Give the monitor the stretch and the camera of `line`, with every decoder opened ahead.
+
+        Short cuts can bring several changes in a couple of seconds, so more than one may wait. If
+        one is late, the last picture stays until it arrives."""
+        if self._points is None:
+            self._points, self._ready = self._swap_points(line), []
+            _, src, target, recording = next(self._points)
+            self._point = next(self._points, None)
+            path = (target or self.info).get("video_path")
+            if path != (self._program or self.info).get("video_path") or recording and self._vses is None:
+                self._show_point(src, target, recording, None)
+        while self._point is not None and len(self._ready) < CHAIN_AHEAD and \
+                self._point[0] <= line + SWAP_LEAD_S * self.rate:
+            _, src, target, recording = self._point
+            session = self._video_session(target or self.info, src) if recording else None
+            self._ready.append((self._point, session))
+            self._point = next(self._points, None)
+        while self._ready and self._ready[0][0][0] <= line:
+            (_, src, target, recording), session = self._ready.pop(0)
+            if self._ready and self._ready[0][0][0] <= line:
+                if session:                    # another change already passed too
+                    session.parar()
+                continue
+            self._show_point(src, target, recording, session)
+
+    def _show_point(self, src, target, recording, session):
+        old = self._vses
+        if (target or {}).get("video_path") != (self._program or {}).get("video_path"):
+            self._set_program(target)
+        self._vses = (session or self._video_session(target or self.info, src)) if recording else None
+        if not recording:
+            self._clear_picture()
+        if old is not None:
+            old.parar()
 
     def _picture_available(self, src):
         if not self.info or not self.info.get("video") or src is None:
@@ -769,16 +905,19 @@ class EditorMedios:
     # ---- menú contextual: todas las acciones, con su atajo ----
     def _acciones_disponibles(self) -> set:
         ids = set(self._handlers)
+        vista = self._vista_activa()
         if self.acciones_soportadas is not None:
             try:
                 ids |= set(self.acciones_soportadas())
             except Exception:
                 pass
-        return ids
+        return ids if vista is None else {i for i in ids if vista.allows(i)}
 
     def _construir_menu(self, e=None):
         import toolbar_ui
-        before = (lambda menu: self.menu_extra(e, menu)) if (self.menu_extra is not None and e is not None) else None
+        vista = self._vista_activa()
+        extra = self.menu_extra if vista is None else vista.menu
+        before = (lambda menu: extra(e, menu)) if (extra is not None and e is not None) else None
         return toolbar_ui.build_menu(self.tl, self._acciones_disponibles(), self.ejecutar, before=before)
 
     # ---- rango a repetir («limitador» en la regla; pedido de Gabriel 2026-09-07) ----
@@ -852,6 +991,11 @@ class EditorMedios:
                     self.tl.configure(cursor="sb_h_double_arrow" if state else "arrow")
                 except Exception:
                     pass
+        vista = self._vista_activa()
+        if vista is not None:
+            if e.y >= RULER_H:
+                vista.hover(e)
+            return "break"                     # los carriles de Fuente no están: su hover tampoco
 
     def _tl_press3(self, e):
         g = self._tl_geo()
@@ -1046,6 +1190,7 @@ class EditorMedios:
             self.lbl_t.configure(text=self._texto_reloj())
         self._video_clock = False
         self._gap_until = None
+        self._chain = self._chain_map = None
         self._anim_tok = getattr(self, "_anim_tok", 0) + 1   # mata tick + warm-up
         self._preview_epoch += 1               # invalida callbacks tardíos (r2.3)
         self._warmup = None
@@ -1114,11 +1259,11 @@ class EditorMedios:
         if not pistas and self._vses is not None:
             self.repro.stop()
             self._video_clock = True
-            self._ancla = (src if src is not None else self.t_play,time.monotonic())
+            self._ancla = (src if src is not None and not self._chain else self.t_play,time.monotonic())
             return
         self._video_clock = False
-        motivo = self.repro.play(self.info["path"], pistas, src if src is not None else self.t_play,
-                                 rate=self.rate) if pistas else "no hay pistas activas (todo muteado)"
+        motivo = self._sonar(pistas, src if src is not None else self.t_play) \
+            if pistas else "no hay pistas activas (todo muteado)"
         if motivo:
             self._stop_preview()
             self.btn_play.configure(text="▶")
@@ -1126,6 +1271,13 @@ class EditorMedios:
             return
         self._ancla = (self.t_play, time.monotonic())
         self._play_metrics = dict(start=self.t_play,rate=self.rate,audio_clock_ms=None)
+
+    def _sonar(self, pistas, src):
+        """Arranca el audio de la sesión: los tramos encadenados, con el reloj de la línea de
+        tiempo, o el medio desde `src`."""
+        if self._chain:
+            return self.repro.play_pieces(self.info["path"], pistas, self._chain, self.t_play, rate=self.rate)
+        return self.repro.play(self.info["path"], pistas, src, rate=self.rate)
 
     def _fcache_hit(self, t):
         """Frame prefeteado más cercano al playhead (±1 celda del grid) con las dims
@@ -1425,7 +1577,7 @@ class EditorMedios:
             if consumido:                      # el carril del dueño capturó el gesto
                 self._drag_extra = (hit[0]["gesto"], hit[1])
                 return
-        if self.clip_timing and e.y >= self._y0_pistas():
+        if self.clip_timing and self.mapa_tiempo is None and e.y >= self._y0_pistas():
             index = int((e.y-self._y0_pistas()) // self.lane_height)
             if self.clip_timing.press("audio", index, e, g):
                 self._drag_extra = (self.clip_timing.gesture, self._y0_pistas()+index*self.lane_height)
@@ -1637,6 +1789,8 @@ class EditorMedios:
 
     def ejecutar(self, action: str, e=None) -> bool:
         """Ejecuta una acción por id (teclas, menús, tests). True si alguien la atendió."""
+        if self.vista is not None and self.vista.action(action, e):
+            return True
         if self.acciones_extra:                # el dueño primero (items de capa seleccionados)
             try:
                 if self.acciones_extra(action, e):
@@ -1749,6 +1903,9 @@ class EditorMedios:
 
     # ---- alturas: carriles extra del dueño entre MARCAS y las pistas ----
     def _carriles(self) -> list[dict]:
+        vista = self._vista_activa()
+        if vista is not None:
+            return vista.lanes()
         if not self.carriles_extra:
             return []
         try:
@@ -1764,7 +1921,8 @@ class EditorMedios:
 
     def _alto_total(self) -> int:
         n = max(len(self.info["pistas"]), 1) if self.info else 1
-        return self._y0_pistas() + self.lane_height * n
+        vista = self._vista_activa()
+        return max(self._y0_pistas() + self.lane_height * n, vista.room if vista is not None else 0)
 
     HEIGHTS = (36, 46, 68, 92, 124, 160)
 
@@ -1903,7 +2061,7 @@ class EditorMedios:
         # ---- overlays: marcas + IN pendiente + playhead ----
         if self._marks_height:
             self._dibujar_marcas(g, alto)
-        if self._pend_in is not None and t0 <= self._pend_in <= t0 + span:
+        if self._pend_in is not None and self.mapa_tiempo is None and t0 <= self._pend_in <= t0 + span:
             x = self._t2x(self._pend_in, g)
             tl.create_line(x, RULER_H, x, alto, fill="#e8b34b", dash=(5, 3))
             tl.create_text(x + 3, RULER_H + 2, text="IN", anchor="nw",
@@ -1938,7 +2096,7 @@ class EditorMedios:
         if not env:
             return None
         clave = (round(self.view[0], 4), round(self.view[1], 4), ancho,
-                 self._tiles_ver, pista["idx"], id(self.mapa_tiempo),self._audio_clock(fila))
+                 self._tiles_ver, pista["idx"], self.mapa_tiempo,self._audio_clock(fila))
         if self._wave_keys.get(fila) == clave:
             return self._wave_imgs.get(fila)
         if clave in self._wave_view_cache:
@@ -1990,7 +2148,7 @@ class EditorMedios:
         dens = float(2 ** nivel)               # buckets/s de los tiles
         dens_g = len(env) / dur if dur else 0  # buckets/s de la global
         mapa = self.mapa_tiempo
-        usar_tiles = dens > dens_g * 1.5 and mapa is None   # en Montaje, la global basta
+        usar_tiles = dens > dens_g * 1.5
         dur_tile = TILE_B / dens
         out = []
         for px in range(ancho):
@@ -2037,11 +2195,20 @@ class EditorMedios:
             out.extend(tile[max(0, b0):max(b0 + 1, min(b1, len(tile)))])
         return out or None
 
+    def _fuente_visible(self):
+        """[(inicio, fin)] de Fuente que se ve: el viewport o, con otro reloj, sus tramos."""
+        t0, span = self.view
+        if self.mapa_tiempo is None:
+            return [(t0, t0 + span)]
+        return [(p["source_ini"] + max(0.0, t0 - p["seq_ini"]),
+                 p["source_ini"] + min(p["seq_fin"], t0 + span) - p["seq_ini"])
+                for p in self.mapa_tiempo.pieces if p["seq_ini"] < t0 + span and p["seq_fin"] > t0]
+
     def _pedir_tiles(self, ancho):
         """Encola los tiles VISIBLES que faltan (latest-wins: el pedido nuevo reemplaza
         al pendiente; el worker es único y cancelable — consenso q.5)."""
-        if not self.info or self.mapa_tiempo is not None:
-            return                             # en Montaje se dibuja con la envolvente global
+        if not self.info:
+            return
         nivel = self._nivel_zoom(ancho)
         dens = float(2 ** nivel)
         dur = self.info["duracion"]
@@ -2049,26 +2216,27 @@ class EditorMedios:
         if env0 and dens <= (len(env0) / dur) * 1.5:
             return                             # la global ya alcanza a este zoom
         dur_tile = TILE_B / dens
-        t0, span = self.view
-        faltan = []
+        faltan = {}
         for pista in self.info["pistas"]:
             idx = pista["idx"]
             if idx not in self._envs:
                 continue                       # la global primero (sigue cargando)
             offset,scale,length=self._audio_clock(idx)
-            local_start=max(0.,(t0-offset)/scale)
-            local_end=min(length,(t0+span-offset)/scale)
-            if local_end<=local_start:
-                continue
-            for ti in range(int(local_start/dur_tile), int(local_end/dur_tile)+1):
-                clave = (idx, nivel, ti)
-                if clave in self._tiles:
-                    self._tiles.move_to_end(clave)      # LRU touch
-                elif ti * dur_tile < length:
-                    faltan.append(clave)
+            for a, b in self._fuente_visible():
+                local_start=max(0.,(a-offset)/scale)
+                local_end=min(length,(b-offset)/scale)
+                if local_end<=local_start:
+                    continue
+                for ti in range(int(local_start/dur_tile), int(local_end/dur_tile)+1):
+                    clave = (idx, nivel, ti)
+                    if clave in self._tiles:
+                        self._tiles.move_to_end(clave)  # LRU touch
+                    elif ti * dur_tile < length:
+                        faltan[clave] = None
         if faltan:
+            # Muchos clips sueltos piden más tiles de los que caben: el resto usa la global.
             with self._tile_cond:
-                self._tile_req = (self._gen, faltan, self.info, self._cancel_medios)
+                self._tile_req = (self._gen, list(faltan)[:TILES_LRU // 2], self.info, self._cancel_medios)
                 self._tile_cond.notify()
 
     def _tile_loop(self):
@@ -2355,7 +2523,7 @@ class EditorMedios:
             ta = time.monotonic()
             pistas = self._activas()           # mute/solo DURANTE el warm-up vale (r3.5)
             self._video_clock = not pistas and self._vses is not None
-            motivo = self.repro.play(self.info["path"], pistas, t0, rate=self.rate) \
+            motivo = self._sonar(pistas, t0) \
                 if pistas else (None if self._video_clock else "no hay pistas activas (todo muteado)")
             if motivo:
                 self._stop_preview()
@@ -2363,7 +2531,7 @@ class EditorMedios:
                 self.status(f"⚠ No puedo reproducir: {motivo}")
                 return
             audio_ms = (time.monotonic() - ta) * 1000
-            self._ancla = (t0, time.monotonic())
+            self._ancla = (self.t_play if self._chain else t0, time.monotonic())
             pf = self._vses.primer_frame_s() if self._vses else None
             self._play_metrics = dict(start=t0,rate=self.rate,
                                       first_frame_ms=round(pf*1000,1) if pf else None,
@@ -2383,8 +2551,8 @@ class EditorMedios:
             self._set_playhead(self.t_play, frame=True)   # frame EXACTO de pausa
             self._refrescar_status()           # vuelve el estado del archivo al status
             return
-        clock_position = (self._ancla[0]+(time.monotonic()-self._ancla[1])*self.rate
-                          if self._video_clock else self.repro.position())
+        clock_position = (self._ancla[0]+(time.monotonic()-self._ancla[1])*self.rate if self._video_clock
+                          else self.repro.line() if self._chain else self.repro.position())
         if clock_position is None:
             if time.monotonic()-self._ancla[1] > 10:
                 error=self.repro.error_tail
@@ -2394,11 +2562,18 @@ class EditorMedios:
                 return
             self.f.after(30,self._anim_tick,tok)
             return
+        line = clock_position if self._chain else None
+        if line is not None:
+            if self.mapa_tiempo is not self._chain_map:
+                self._play(reiniciar=True, desde=self.t_play)  # cambiaron los tramos que sonaban
+                return
+            clock_position, self._piece = self._at_chain(line)
         if self._piece is not None and self.mapa_tiempo is not None:
             # modo Montaje: el reloj corre en tiempo FUENTE dentro del tramo; al llegar a
             # su fin, re-sesión desde el tramo siguiente (mismo coste que un seek) o fin
             piece = self._piece
-            if clock_position >= piece["source_fin"] - 0.02:
+            last = line is None or piece["seq_ini"] >= self._chain_starts[-1]
+            if last and clock_position >= piece["source_fin"] - 0.02:
                 following = self.mapa_tiempo.siguiente(piece)
                 if self.loop and piece["seq_ini"] < self.loop[1] <= piece["seq_fin"]:
                     self._play(reiniciar=True, desde=self.loop[0])
@@ -2440,8 +2615,14 @@ class EditorMedios:
             self._mover_linea_playhead()
         if tok != self._anim_tok:
             return                             # the owner jumped (skipped cut): that session has its own cycle
-        src = self._monitor_t = max(self._monitor_t, clock_position)
-        self._follow_monitor(src)
+        self._monitor_t = max(self._monitor_t, clock_position if line is None else line)
+        if line is None:
+            src = self._monitor_t
+            self._follow_monitor(src)
+        else:
+            src, _ = self._at_chain(self._monitor_t)
+            if self.info.get("video"):
+                self._follow_chain(self._monitor_t)
         if self._vses is not None and not self._picture_available(src):
             self._clear_picture()
         elif self._vses is not None:
@@ -2556,6 +2737,9 @@ class EditorMedios:
         tok = self._anim_tok
         self.t_play = t
         self._piece = piece
+        self._chain, self._chain_map = self._joined(piece), self.mapa_tiempo
+        if self._chain:
+            self._chain_first, self._chain_starts = piece["index"], [p["seq_ini"] for p in self._chain]
         self._program_camera(piece, src)
         monitor = self._program or self.info
         if not self._picture_available(src):

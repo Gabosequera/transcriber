@@ -312,6 +312,53 @@ class RenderTests(unittest.TestCase):
                                        shots=changes((0, 0), (5, 1), end=12), **options)
             self.assertNotIn(other, (plain, directed))
 
+    def test_the_sound_of_the_cameras_never_leaves(self):
+        """It is a guide for the sync. Only the tracks of the sequence reach a timeline or a render."""
+        import editorial_trims
+
+        def run(*args):
+            subprocess.run(["ffmpeg", "-v", "error", *args], check=True, **medios.flags_subprocess())
+
+        def tone(frequency):
+            return ["-f", "lavfi", "-i", f"sine=frequency={frequency}:sample_rate=48000:duration=4"]
+
+        files = [self.root / "red.mov", self.root / "blue.mov", self.root / "Mic.wav"]
+        for file in files[:2]:
+            run("-f", "lavfi", "-i", f"color={file.stem}:size=64x48:rate=25:d=4", *tone(1500), "-c:v", "mpeg4",
+                "-c:a", "pcm_s16le", str(file))
+        run(*tone(300), str(files[2]))
+        path, info = sequence.publish(sequence.collect(files), self.root, "Guías")
+        master = self.root / "master.json"
+        master.write_text(json.dumps({
+            "schema": "editorial-master/1", "project": {"name": "demo"}, "tracks": {},
+            "media": {"duration": info["duracion"], "fingerprint": info["sequence_fp"]},
+            "conversation": {"utterances": [], "clean_utterance_ids": []}}))
+        cuts = editorial_trims.new_document(info["sequence_fp"], info["duracion"])
+        editorial_trims.add_cut(cuts, 1, 2)
+        doc, _ = montage.add_clip(montage.new_document(info["sequence_fp"], info["duracion"]), 2, 3.5)
+        shots = changes((0, 0), (2.5, 1), end=4)
+
+        for suffix in (".xml", ".fcpxml"):
+            xml.write(self.root / ("solo" + suffix), info, cuts=cuts, shots=shots)
+        xml.write_many(self.root / "varias.xml", info, [{"name": "S", "document": doc, "shots": shots, "marks": []}] * 2)
+        for name in ("solo", "varias"):
+            clips = ET.parse(self.root / (name + ".xml")).findall(".//media/audio/track/clipitem")
+            self.assertEqual({c.findtext("name") for c in clips}, {"Mic"})
+        self.assertEqual({(c.get("name"), c.get("srcEnable")) for c in ET.parse(self.root / "solo.fcpxml").iter("asset-clip")},
+                         {("red", "video"), ("blue", "video"), ("Mic", "audio")})
+
+        options = dict(fmt="prores", shots=shots)
+        for folder in (export.export_plan(master, None, path, self.root / "out", trims=cuts, **options),
+                       export.export_montage(master, doc, path, self.root / "out", **options)):
+            (movie,) = folder.glob("*.mov")
+            self.assertEqual(len(medios.inspeccionar(movie)["pistas"]), 1)
+            heard = [subprocess.run(["ffmpeg", "-v", "info", "-i", str(movie), "-af", f"{band},volumedetect", "-f", "null",
+                                     "-"], capture_output=True, text=True, check=True, **medios.flags_subprocess()).stderr
+                     for band in ("bandpass=f=300:w=60", "bandpass=f=1500:w=60")]
+            mic, camera = (float(text.split("mean_volume:")[1].split()[0]) for text in heard)
+            self.assertGreater(mic, -30)
+            self.assertLess(camera, mic - 25)
+
     def test_blocks_start_on_their_own_clock(self):
         from test_podcast import plan_for
 
