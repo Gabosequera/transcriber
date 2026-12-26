@@ -255,6 +255,27 @@ class Evidence(unittest.TestCase):
             right += people._verdict(found)[0] == ["A", "B", "C"]
         self.assertGreater(right, 36)
 
+    def test_who_speaks_little_and_listens_still_is_not_a_frozen_picture(self):
+        """Three voices, and the one in frame only moves in a third of the stretches."""
+        rng, windows = np.random.default_rng(11), [0] * 72
+        looked = [((t - 1, t + 1, voice, None), grid * (1.0 if voice == "A" else 0.02), None)
+                  for t, voice, grid in self.rows(rng, {}, 24, "ABC")]
+        names = {"A": "Ana", "B": "Bruno", "C": "Carla"}
+        _, doubts = people._judge("la cámara 2", windows, looked, names, False)
+        self.assertFalse([d for d in doubts if "fija o en negro" in d], doubts)
+        still = [(w, grid * 0.02, mouth) for w, grid, mouth in looked]
+        _, doubts = people._judge("la cámara 2", windows, still, names, False)
+        self.assertIn("fija o en negro", doubts[0])
+
+    def test_a_tiny_movement_does_not_shrink_the_margin(self):
+        def response(score, gain):
+            return people.Response(score, 0.8, 0.68, (score,) * 4, gain, 0.5, (0.1,) * 16)
+
+        found = {"A": response(0.99, 1.4), "B": response(0.99, 0.018)}
+        self.assertEqual(people._verdict(found)[:2], (["A"], []))
+        self.assertGreaterEqual(people._margin(found, ["A"]), people.MARGIN)
+        self.assertEqual(people._margin({**found, "B": response(0.95, 0.5)}, ["A"]), 0.04)
+
     def test_the_mouth_decides_and_the_picture_must_not_deny_it(self):
         rng, windows = np.random.default_rng(5), [0] * 48
         both, one = {"A": (4, 3, 2), "B": (4, 12, 2)}, {"A": (4, 3, 2)}

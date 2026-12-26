@@ -372,13 +372,21 @@ def _verdict(found):
             close = True
         else:
             seen.append(v)
-    doubtful = [v for v, r in found.items() if v not in seen and r.score >= r.ignored and r.gain >= 0.15 * max(1.0, top)]
+    doubtful = [v for v, r in found.items() if v not in seen and r.score >= r.ignored and r.gain >= _faint(top)]
     return [v for v in found if v in seen], doubtful, close
 
 
+def _faint(top):
+    """Movement too small to be a person, however often it repeats."""
+    return 0.15 * max(1.0, top)
+
+
 def _margin(found, seen):
-    rest = [r.score for v, r in found.items() if v not in seen]
-    return round(min(found[v].score for v in seen) - max(rest, default=0.5), 3) if seen else 0.0
+    if not seen:
+        return 0.0
+    least = _faint(max(found[v].gain for v in seen))
+    rest = [r.score for v, r in found.items() if v not in seen and r.gain >= least]
+    return round(min(found[v].score for v in seen) - max(rest, default=0.5), 3)
 
 
 # ---- decision ----
@@ -472,7 +480,10 @@ def _judge(name, windows, looked, names, late):
         return {}, [f"{title} no tiene imagen mientras alguien habla solo."]
     if not signals[use]:
         return {}, [f"{title} no se puede leer." if not late else f"No ha dado tiempo a mirar {name}."]
-    if np.median([_blur(grid) for _, _, grid in signals[0] or signals[use]], axis=0).max() < STILL:
+    # Voice by voice: who listens still for most of the episode does not make a frozen picture.
+    moving = signals[0] or signals[use]
+    if max(np.median([_blur(grid) for _, who, grid in moving if who == v], axis=0).max()
+           for v in {who for _, who, _ in moving}) < STILL:
         return {}, [f"{title} tiene la imagen fija o en negro."]
     answers, doubts = [], []
     for rows in signals if use else signals[:1]:
