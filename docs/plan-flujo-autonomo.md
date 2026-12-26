@@ -20,6 +20,11 @@ después los contratos. Los contratos mandan. Quien necesite cambiar uno lo anot
 | 3 | Ensayo de principio a fin | Pendiente |
 | 4 | Revisores independientes | Pendiente |
 | 5 | Episodio real en copia aislada, guía y README | Pendiente |
+| 6 | Primera versión: commit, push y release | Pendiente |
+| 7 | MCP, avisos y agente orquestador | Diseño en curso |
+| 8 | Whisper en la GPU del Mac y optimización | Diseño en curso |
+| 9 | Interfaz ordenada y auditoría de toda la app | Pendiente |
+| 10 | Versión final: commit, push y release | Pendiente |
 
 ## Reglas para todos
 
@@ -242,6 +247,27 @@ Archivos: `shorts_ui.py` (nuevo) y sus pruebas.
 - Avisa si el episodio cambió y ofrece actualizar.
 - Exporta a `Exports/Shorts/`: un `.xml` con una secuencia por short, un `.json` de subtítulos por short y el
   `podcast-shorts/1`.
+
+## Segunda parte del encargo: la app dirigida por un agente
+
+Empieza cuando la primera parte esté terminada y publicada. El diseño se adelanta mientras tanto.
+
+Qué debe quedar:
+
+1. **Servidor MCP de la app.** Herramientas propias para moverse por todo el timeline y usar los botones
+   importantes. Al abrir la app se le puede pedir el trabajo completo a un agente de IA.
+2. **Agente orquestador.** Dirige el flujo entero: importa, transcribe, manda a otros agentes a analizar el
+   timeline y proponer cortes, revisa lo que entregan, pide correcciones y no sigue hasta estar satisfecho.
+   Después pide los shorts, los lee y los audita. Termina al exportar a Premiere los timelines correctos.
+3. **Avisos.** El orquestador no espera ocupado. Lanza un trabajo largo y termina su turno. Cuando Whisper, el
+   análisis, la propuesta, la revisión o los shorts acaban, fallan o se cancelan, la app lo despierta con un
+   aviso y él continúa, hasta el final del flujo.
+4. **Silencios.** El corte de partes en silencio también es una tarea de agente: decide, revisa y corrige.
+5. **Exigencia.** El orquestador trabaja con criterios de aceptación escritos y deja constancia de por qué
+   aceptó o devolvió cada entrega. Las rondas tienen un máximo, y si no llega al nivel lo dice.
+6. **Whisper en la GPU.** CTranslate2 no usa la GPU de Apple, así que en el Mac hace falta otro motor. Mismos
+   archivos de salida y mismos índices de palabra. La CPU queda como respaldo y la app dice cuál usa.
+7. **Cierre.** Interfaz, botones y flujo ordenados, y auditoría de toda la app de principio a fin.
 
 ## Decisiones tomadas
 
