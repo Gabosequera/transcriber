@@ -194,6 +194,55 @@ Archivos: `camera_people.py` y `camera_people_ui.py` (nuevos), y sus pruebas.
   Devuelve `[[id de voz…]…]` o `None` si se cierra.
 - Las imágenes se leen en segundo plano y no salen del Mac.
 
+## Contratos de la fase 2
+
+### F · Flujo automático
+Archivos: `episode_flow.py` y `episode_flow_ui.py` (nuevos), `automatico_ui.py`, `project_ui.py`,
+`project_store.py`, `sequence_retime.py`, `workspace_controls.py`, `keymap.py`, `voice_ui.py`, y sus pruebas.
+
+- `w.flow = Flow(w)`. Botón «Preparar episodio» en la barra del proyecto. Con el proyecto vacío, primero
+  pide los archivos. Con pistas ya importadas o ya transcritas, sigue desde lo que falte.
+- Pasos: `import`, `sync`, `voices` (quién habla), `transcript`, `pauses`, `proposal`, `cameras`, `review`.
+  `voices` y `transcript` son la misma corrida de `editorial_pipeline.run`, y se distinguen por sus eventos.
+- Estado en `<proyecto>/AI/flujo.json` (`episode-flow/1`): qué pasos terminaron, con qué huella, opciones,
+  archivos apartados y la pregunta pendiente. Al reabrir el proyecto, ofrece «Continuar».
+- `Flow.start(files=None)`, `cancel()`, `resume()`, `retry()`, `skip_ai()`, `state`, `event(event)`,
+  `reset()` y `load()` al cambiar de proyecto.
+- Una franja fina bajo la barra del proyecto enseña los pasos, el actual y qué hacer si algo falla.
+- Conecta `w.program` (E), `w.shorts` (S), el conmutador Original / Con cortes y la exportación.
+- `project_ui.export_timeline`: con un borrador en revisión, ofrece aplicarlo y exportar lo que se ve.
+- `sequence_retime.publish_edits` lleva también `draft-edits.json` y `shorts.json` a la sesión nueva.
+
+### G · Revisión
+Archivos: `codex_ui.py`, `codex_review_ui.py`, `codex_lane.py`, `voice_review_ui.py`, `angles_control.py`,
+`angles_window.py`, `angles_lane.py`, `editorial_layers_ui.py`, `inspector/`, `review_list.py` (nuevo), y sus
+pruebas.
+
+- `w.codex.propose(options, *, agent, model, effort, pauses=None, instruction="", on_done)`: pide una propuesta
+  sin abrir la ventana, por el mismo camino que `send`. `on_done(draft | None, error | None)` en Tk.
+  `w.codex.recheck(draft, on_done)` repite solo la revisión de continuidad.
+- `w.codex.review.proposal`: el documento de cortes con el borrador y los ajustes, o `None`.
+  `w.codex.review.report`: el `PodcastPlan` vigente. `set_range(key, a, b)`, `set_keep(key, keep)`,
+  `restore_piece(key)`: ajustan una pieza, con historial (`draft`). `accept(ask=True) -> bool`.
+- El carril del borrador pinta cada pieza por separado. Se arrastran sus bordes y se conservan o se quitan.
+  Las pausas conservadas se ven y dicen su motivo.
+- `review_list.py`: lista **Por revisar** (voces que se pisan o dudosas, cortes propuestos, pausas, cambios de
+  cámara). Un clic lleva al punto. Se puede marcar como visto y recorrer con anterior y siguiente.
+- Los planos usan `w.program.cuts`. Cada cambio de cortes, borrador, ajustes, voces o cámaras llama a
+  `w.program.changed()`.
+
+### S · Ventana de shorts
+Archivos: `shorts_ui.py` (nuevo) y sus pruebas.
+
+- `w.shorts = Shorts(w)`: `open()`, `close()`, `reset()`, `load()`, `event(event)`, `available`, `document`.
+- Pide los shorts sobre el programa aplicado (`trims.json`). Si hay un borrador sin aplicar, lo dice.
+- Elegir agente, modelo y razonamiento, con Opus 5.6 `high` por defecto solo aquí.
+- Lista de shorts con título, tono, duración y motivo. Abrir uno lo arma en el timeline con
+  `w.montage.open_document`. Aceptar, descartar y ajustar, con historial (`shorts`).
+- Avisa si el episodio cambió y ofrece actualizar.
+- Exporta a `Exports/Shorts/`: un `.xml` con una secuencia por short, un `.json` de subtítulos por short y el
+  `podcast-shorts/1`.
+
 ## Decisiones tomadas
 
 1. Los ajustes sobre un corte propuesto van en un documento aparte (`draft-edits.json`). El borrador de la IA
