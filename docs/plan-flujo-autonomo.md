@@ -20,11 +20,11 @@ después los contratos. Los contratos mandan. Quien necesite cambiar uno lo anot
 | 2 | S · Ventana de shorts | Hecho |
 | 2 | Cierre: 773 pruebas y seis ensayos de la app con todo unido | Hecho |
 | 3 | Ensayo de principio a fin (`tools/smoke_episode_ui.py`, `tools/fake_ai.py`) | En curso |
-| 4 | Revisores independientes | Pendiente |
+| 4 | Revisores independientes, ronda 1: tiempos, shorts, datos y uso real | En curso |
 | 5 | Episodio real en copia aislada, guía y README | Pendiente |
 | 6 | Primera versión: commit, push y release | Pendiente |
 | 7 | MCP, avisos y agente orquestador | Diseño en curso |
-| 8 | Whisper en la GPU del Mac y optimización | Diseño en curso |
+| 8 | Whisper en la GPU del Mac y optimización, en un clon aparte | En curso |
 | 9 | Interfaz ordenada y auditoría de toda la app | Pendiente |
 | 10 | Versión final: commit, push y release | Pendiente |
 
@@ -279,7 +279,10 @@ Qué debe quedar:
    ya tenía la app de recordar «esto no se toca».
 3. La deducción de cámaras no descarga modelos. Con el movimiento basta en muchos casos y, si no, pregunta.
 4. Un short abierto se edita con el Montaje de siempre sobre un documento prestado.
-5. Whisper en la GPU del Mac: se instala MLX. El modelo solo se descarga si no se puede aprovechar el que ya hay.
+5. Whisper en la GPU del Mac, sin MLX ni descargas. Un motor Metal con el PyTorch ya instalado carga el modelo que ya hay
+   y ocupa el lugar de CTranslate2 dentro de faster-whisper. En el prototipo, 626 s de audio tardan 28 s, frente a 181 s
+   con la CPU limitada a 4 hilos. `mlx-whisper` no tiene búsqueda por haces y cambiaría el texto. El motor nunca entra en la
+   huella de un paso, para no repetir lo ya transcrito.
 6. Con «Preparar episodio» decide siempre la persona. Si le pide el episodio completo a un agente, él aplica los
    cortes para poder exportar, y todo lo que haga se puede deshacer.
 
