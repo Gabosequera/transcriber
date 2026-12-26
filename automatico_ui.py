@@ -234,6 +234,7 @@ class AutomaticWorkspace:
         self.fingerprint = None
         self.track_widgets: list[dict] = []
         self.events: queue.Queue = queue.Queue()
+        self.listeners = {}       # prefijo de «tipo» («flow:», «shorts:») → quien atiende sus eventos
         self.cancel = threading.Event()
         self.worker: threading.Thread | None = None
         self.result: dict | None = None
@@ -924,7 +925,9 @@ class AutomaticWorkspace:
             for _ in range(200):
                 event = self.events.get_nowait()
                 kind = event.get("tipo")
-                if kind in ("codex_models", "codex_progress", "codex_done"):
+                if (prefix := kind.partition(":")[0]) in self.listeners:
+                    self.listeners[prefix](event)
+                elif kind in ("codex_models", "codex_progress", "codex_done"):
                     self.codex.event(event)
                 elif kind == "log":
                     self._append_log(event.get("message", ""))

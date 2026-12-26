@@ -30,6 +30,8 @@ EDIT_FILES = (
     "editorial/views/lanes.json",
     "editorial/views/montaje.json",
     "editorial/views/angles.json",
+    "editorial/views/draft-edits.json",
+    "editorial/views/shorts.json",
 )
 
 

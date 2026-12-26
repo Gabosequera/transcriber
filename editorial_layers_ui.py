@@ -161,14 +161,21 @@ class LayersController:
         self.selection = []   # [(layer_id, item_id, segment)] ordenada por tiempo, un carril
         self.on_tool_change = None
         self.lane_order = []      # views/lanes.json (solo presentación, reconstruible)
+        self.documents = {}       # doc_id → (leer, restaurar) de los módulos con documento propio
         self._lane_y = {}
         self._hover_state = None
         self._cursor = None
 
     # ---- documentos: snapshot / revisión / restauración (diseño §4) ----
     # doc_id ∈ {"autor", "trims", "plan", "layer:<id>"} (Fase 7 añade "lanes").
+    def register(self, doc, read, restore):
+        """Un módulo con documento propio entra en el historial. `restore` lo guarda por su camino."""
+        self.documents[doc] = read, restore
+
     def _doc_snapshot(self, doc):
         w = self.w
+        if doc in self.documents:
+            return copy.deepcopy(self.documents[doc][0]())
         if doc == "autor":
             reg = w.editor.reg
             return copy.deepcopy(reg.marcas) if reg is not None else None
@@ -207,7 +214,9 @@ class LayersController:
         """Restaura un documento POR SU CAMINO DE GUARDADO (nunca escribiendo archivos
         a mano): la revisión sube y las protecciones siguen valiendo."""
         w = self.w
-        if doc == "voices":
+        if doc in self.documents:
+            self.documents[doc][1](copy.deepcopy(snapshot))
+        elif doc == "voices":
             w.voices.restore(snapshot)
         elif doc == "autor":
             w.editor.reg.reemplazar(snapshot or [])

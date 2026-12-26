@@ -1,0 +1,208 @@
+# Plan · Del material en bruto al episodio y los shorts
+
+Documento de trabajo. Si se corta la sesión, otra puede seguir desde aquí: primero la tabla de estado,
+después los contratos. Los contratos mandan. Quien necesite cambiar uno lo anota en «Cambios de contrato».
+
+## Estado
+
+| Fase | Parte | Estado |
+|---|---|---|
+| 0 | Puntos de extensión: historial, eventos y archivos del proyecto | Hecho |
+| 1 | A · Importación y sincronía | En curso |
+| 1 | B · Pausas | En curso |
+| 1 | C · IA de Podcast | En curso |
+| 1 | D · Motor de shorts | En curso |
+| 1 | E · Vista con cortes y exportación | En curso |
+| 1 | H · Quién sale en cada cámara | En curso |
+| 2 | F · Flujo automático | Pendiente |
+| 2 | G · Revisión | Pendiente |
+| 2 | S · Ventana de shorts | Pendiente |
+| 3 | Ensayo de principio a fin | Pendiente |
+| 4 | Revisores independientes | Pendiente |
+| 5 | Episodio real en copia aislada, guía y README | Pendiente |
+
+## Reglas para todos
+
+- **Tiempos en segundos de Fuente**, salvo que el nombre diga «programa». El programa es lo que queda
+  al quitar los cortes, pegado.
+- `views/trims.json` es la única lista de cortes aplicados. La vista con cortes, las cámaras, el XML y los
+  shorts se calculan desde ahí. Nada automático lo escribe: solo una acción del usuario.
+- Un borrador pendiente es una propuesta. El **programa en revisión** es `trims.json` con el borrador y los
+  ajustes del usuario encima. Es lo que muestran «Con cortes» y las cámaras mientras hay borrador.
+- La IA nunca escribe segundos. Señala palabras, pausas (`P014`) o tramos, y la app calcula.
+- Mandan siempre las zonas protegidas, los cortes a mano y los desactivados.
+- Los índices de palabra son la posición, desde 1, en `premiere_json.words(master)`. Ese orden no cambia.
+- Los proyectos y borradores anteriores se abren y se aplican igual que antes.
+- Sin nombres, textos ni datos de ningún episodio real en código, pruebas, documentos o commits.
+- La interfaz y sus mensajes van en español, breves, y dicen qué hacer. No se rediseña nada de lo que hay.
+- Ritmo: `calm`, `balanced`, `lively` (Tranquilo, Normal, Ágil), los mismos nombres que en las cámaras.
+- Cada agente escribe solo en sus archivos. Si necesita algo de otro, lo dice en su informe.
+- Los agentes no hacen commits, ni `git stash`, `checkout` o `reset`. Los commits los hace la orquestadora.
+
+## Puntos de extensión (fase 0)
+
+- `LayersController.register(doc_id, read, restore)`: un documento propio entra en deshacer y rehacer.
+  `transact(label, [doc_id], fn)` registra el cambio. Documentos nuevos: `draft`, `shorts`.
+- `workspace.listeners[prefijo] = función`: atiende en Tk los eventos cuyo `tipo` empieza por `prefijo:`.
+  Prefijos nuevos: `flow`, `shorts`, `cameras`.
+- `project_store.EDIT_FILES` incluye `views/draft-edits.json` y `views/shorts.json`.
+- Atributos nuevos del workspace (los crea F): `w.program` (E), `w.shorts` (S), `w.flow` (F).
+
+## Contratos de la fase 1
+
+### A · Importación y sincronía
+Archivos: `sequence_ui.py`, `cameras_ui.py`, `media_sequence.py`, `voice_sync.py`, y sus pruebas.
+
+- `media_sequence.collect(paths, existing=(), kind=None, cancel=None, *, guides=True)`. Si hay audio en un
+  archivo sin video, el sonido de los archivos con video es solo guía: no se añade como pista. Sin audios
+  sueltos se comporta como antes. Los micros quedan con `voice=True`, y con `focus=True` si hay dos o más.
+- `voice_sync.align_episode(rows, *, report=None, cancel=None, log=...) -> (rows, outsiders)`. Ancla en los
+  micros antes de transcribir. El primer micro queda en offset 0 y escala 1. Otro micro del mismo reloj no
+  se mueve. Uno de otra grabadora, con un desfase medido y seguro, se coloca con su offset y sin cambiar de
+  velocidad. Las cámaras se ajustan a los micros y pueden empezar en negativo. `outsiders` son
+  `{path, label, reason}` y no vuelven en `rows`. Los micros nunca se apartan.
+- `Sources.import_episode(files)`: una sola operación que recoge, sincroniza, une las cámaras partidas,
+  aparta lo ajeno y publica la secuencia, con `program` igual a la duración de los micros.
+  `state["operation"] == "episode"`, `state["sync"]`, `state["outsiders"]`. Sirve en un proyecto vacío y
+  también con pistas ya importadas y sin transcribir.
+- `Sources.on_ready = None | función(state)`, llamada al terminar `finish()`.
+- `media_sequence` y `Sources` no abren diálogos en esta operación, salvo elegir la carpeta del proyecto.
+
+### B · Pausas
+Archivos: `pause_analysis.py` (nuevo), `editorial_trims.py`, y sus pruebas.
+
+- `measure(master, audio, *, pace="balanced", cancel=None, progress=None, log=None) -> dict`.
+  `audio` es `{track_id: ruta}` de `tracks/<id>/audio.flac`, el original de cada micro.
+- Devuelve JSON puro:
+
+```
+{"schema": "editorial-pauses/1", "pace": "balanced", "measured_at": …,
+ "tracks": {"A": {"floor_dbfs": …, "threshold_dbfs": …}},
+ "pauses": [{
+   "id": "P014", "after": 120, "before": 121,      # palabras vecinas. after=0 al inicio, before=n+1 al final
+   "t_ini": …, "t_fin": …, "seconds": 2.8,          # silencio comprobado, sin la cola de la voz
+   "kind": "dead" | "doubtful" | "protected",       # aire muerto, dudosa, protegida
+   "why": "…",                                      # por qué se clasifica así, en español
+   "suggest": "remove" | "tighten" | "keep",
+   "cut": {"remove": [a, b] | null, "tighten": [a, b] | null},   # lo que se quitaría en Fuente
+   "context": {"previous_voice", "next_voice", "same_voice", "after_question", "after_laugh",
+               "before_laugh", "typical_gap", "words_per_second"},
+   "sound": {…}}],                                  # picos medidos por micro
+ "stats": {"dead": n, "doubtful": n, "protected": n, "seconds": {"dead": …}, "gain": {"calm": …, "balanced": …, "lively": …}}}
+```
+- `retime(analysis, pace) -> dict`: la misma medición con otro ritmo, sin volver a leer el audio.
+- `decide(analysis, answers) -> {id: {"action", "reason", "by": "ai" | "app"}}`. Si la IA no menciona una,
+  el aire muerto sigue `suggest` y el resto se conserva. Ignora con aviso los ids desconocidos o repetidos.
+- `resolve(pause, action) -> [a, b] | None`. Nunca toca una palabra, una risa ni un sonido medido.
+- `key(pause) -> "p120-121"`: identidad estable entre mediciones.
+- `load(path, master)` y `save(path, analysis)` en `editorial/views/pauses.json`. Se reutiliza si no han
+  cambiado las palabras, las risas ni los audios.
+- `editorial_trims.analyze_silences` usa la misma medición de picos y finales de palabra corregidos, sin
+  cambiar su contrato.
+
+### C · IA de Podcast
+Archivos: `codex_editor.py`, `codex_podcast.py`, `codex_revision.py`, `codex_continuity.py`,
+`draft_edits.py` (nuevo), `skills/recortes-podcast/`, y sus pruebas.
+
+- `Request(..., pauses=analysis | None)`. Con pausas, la transcripción las intercala como
+  `[P014 2,8 s · dudosa]` y la respuesta añade `pauses: [{id, action, reason}]`. El borrador guarda la
+  medición en `draft["pauses"]` y la respuesta en `draft["result"]["pauses"]`. Sin pausas, todo sigue igual.
+- `podcast_plan(…, items, *, pauses=None, answers=None, edits=None) -> PodcastPlan`, con dos campos nuevos:
+  - `pieces`: los cortes propuestos, uno por uno, ordenados.
+    `{"key", "type": "content" | "pause", "numbers", "pause", "title", "reason", "action", "kind", "by",
+    "t_ini", "t_fin", "enabled", "edited", "limits": [mín, máx]}`.
+    `key` es `w<first>-<last>` o el de la pausa. `limits` es hasta dónde puede arrastrarse sin pisar una
+    zona protegida o un corte desactivado.
+  - `pauses`: todas, también las conservadas:
+    `{"id", "key", "t_ini", "t_fin", "kind", "action", "reason", "by", "seconds", "left"}`.
+- `inspect_draft(master, timeline, cuts, draft, edits=None)`.
+- `draft_edits.py`: ajustes del usuario sobre la propuesta, en `editorial/views/draft-edits.json`.
+  `{"schema": "editorial-draft-edits/1", "speech": huella, "revision", "edits": {key: {"t_ini"?, "t_fin"?, "keep"?}}}`.
+  Funciones: `new(speech)`, `load(path, speech)`, `save(path, doc)`, `with_range(doc, key, a, b)`,
+  `with_keep(doc, key, keep)`, `without(doc, key)`. Valen entre versiones del mismo borrador porque la clave
+  no depende del número. Un borde movido a mano no se valida contra risas o palabras, solo contra `limits`.
+- Al aplicar: un corte ajustado queda `edited=True`. Uno que el usuario quiso conservar queda como corte
+  desactivado, y así protege ese tramo de propuestas futuras. Los cortes de pausa llevan
+  `pause={"id", "kind", "action"}` y `editorial_pass` igual que el resto.
+- La revisión de continuidad solo recibe empalmes de contenido. Las pausas no se envían como cortes.
+- Límite de 1000 recortes activos: primero contenido y decisiones anteriores, después las pausas que más
+  tiempo ganan. Lo que no cabe se conserva y se avisa.
+- Mínimo de duración: primero contenido. Las pausas que lo romperían se conservan y se avisa.
+
+### D · Motor de shorts
+Archivos: `editorial_shorts.py` y `shorts_director.py` (nuevos), `premiere_json.py`, `claude_local.py`,
+`skills/recortes-shorts/`, y sus pruebas.
+
+- `editorial_shorts.py`, documento `editorial/views/shorts.json`:
+
+```
+{"schema": "editorial-shorts/1", "media": identidad, "duration": …, "revision": n, "next_id": n,
+ "program": {"digest", "created_at", "cuts": [[a, b]…], "seconds"},   # copia fija del episodio cortado
+ "limits": {"min_seconds", "max_seconds", "minimum", "maximum"}, "vertical": false,
+ "request": {"agent", "model", "effort", "instruction"}, "summary": "…", "shortfall": "…",
+ "shorts": [{"short_id", "title", "reason", "hook", "tone": "gracioso" | "interesante" | "picante",
+             "critique": "…", "score": 0-100, "state": "proposed" | "accepted" | "disabled", "edited",
+             "segments": [{"t_ini", "t_fin", "role"}]}]}       # en orden de reproducción
+```
+- `new_document`, `validate`, `load`, `save` (revisión +1, atómico), `freeze(cuts, duration) -> program`,
+  `stale(doc, cuts) -> bool`, `refresh(doc, cuts)` (los shorts tocados quedan avisados, no perdidos).
+- `resolve(short, program) -> [(a, b, role)]`: divide en tramos y nunca recupera lo eliminado.
+- `montage(short, doc, fingerprint) -> documento editorial-montaje/1` con los tramos seguidos desde cero, y
+  `from_montage(short, montage_doc, program) -> short` para guardar lo ajustado en el timeline.
+- `shorts_director.DEFAULTS = {"agent": "claude", "model": "claude-opus-5-6", "effort": "high"}`.
+- `shorts_director.Request(master, program, zones, limits, instruction, choice).run(ask, cancel, progress)
+  -> documento`. Recibe la transcripción del **programa cortado**, numerada de nuevo desde 1, sin nada de lo
+  eliminado. Pasadas: explorar muchos candidatos, criticar cada uno a ciegas leyendo solo su texto, corregir
+  o descartar, volver a criticar lo corregido, y elegir entre 10 y 15 distintos. Si no hay 10, menos y
+  `shortfall` lo explica. `ask(prompt, schema) -> dict` se inyecta, y las pruebas lo simulan.
+- `shorts_director.check_choice(catalog, choice) -> (ok, mensaje)`. Si la cuenta no tiene el modelo, lo dice.
+- `premiere_json.short_captions(master, short, program) -> dict`, esquema `shorts-captions/1` con los campos
+  de siempre y, además, por palabra `short_start` y `short_end`, en segundos del short final.
+- `premiere_json.shorts_from(master, document) -> podcast-shorts/1`, válido para el panel actual.
+
+### E · Vista con cortes y exportación
+Archivos: `program_view.py` (nuevo), `editor_medios.py`, `editorial_montaje.py`, `editorial_montaje_ui.py`,
+`timeline_exchange.py`, `podcast_export.py`, y sus pruebas.
+
+- `program_view.ProgramView(workspace)`:
+  - `document`: `w.codex.review.proposal` si hay borrador en revisión, o `w.trims`.
+  - `cuts`: tupla de intervalos activos unidos de ese documento. La misma tupla mientras no cambie.
+  - `on`, `set(on)`, `toggle()`: alterna al instante y sin perder el punto del episodio.
+  - `to_program(t)`, `to_source(t)`, `changed()` (rehace el mapa si está activa), `lanes()`, `gesture`.
+  - `build(parent)`: el conmutador **Original | Con cortes**.
+  - `w.montage.mode` sigue en `source` mientras está activa. Se proyecta con `editor.mapa_tiempo`. Las piezas
+    llevan `"program": True`, y el monitor usa en ellas los planos del director igual que el XML.
+  - No escribe `montaje.json` ni toca el Montaje del usuario.
+- `EditorMedios.source_time(t=None)`: segundo de Fuente de la posición, en cualquier vista.
+- `MontageController.open_document(doc, *, key, title, save, history)` y `close_document()`: edita otro
+  documento de montaje (un short) con las mismas herramientas, sin tocar el del usuario. `save(doc)` lo
+  guarda su dueño e `history` es el documento del historial. `external` es la clave abierta o `None`.
+- `timeline_exchange.write_many(path, info, sequences, *, vertical=False, cancel=None)`, con
+  `sequences = [{"name", "document", "shots", "marks"}]`: un XML con una secuencia por entrada. Con
+  `vertical`, la secuencia es 9:16 y cada clip de video se escala para llenar el alto, centrado.
+- `timeline_exchange.write(..., cuts=…)` no cambia para lo que ya existe.
+
+### H · Quién sale en cada cámara
+Archivos: `camera_people.py` y `camera_people_ui.py` (nuevos), y sus pruebas.
+
+- `deduce(info, master, *, cancel=None, progress=None, log=None) -> dict`:
+  `{"cameras": [[id de voz…]…], "sure": bool, "why": "…", "evidence": [{"camera", "scores": {voz: …}, "margin"}]}`.
+  Compara en el Mac el movimiento de la imagen con quién habla, en ratos donde habla una sola persona.
+  Usa la boca con `cara.py` si su modelo ya está en el equipo y, si no, el movimiento por zonas. No descarga
+  nada. `sure` exige un margen claro y repetido. En la duda, `sure=False`.
+- `CameraQuestion(parent, info, voices, guess, on_answer)`: una sola pregunta con una imagen de cada cámara.
+  Devuelve `[[id de voz…]…]` o `None` si se cierra.
+- Las imágenes se leen en segundo plano y no salen del Mac.
+
+## Decisiones tomadas
+
+1. Los ajustes sobre un corte propuesto van en un documento aparte (`draft-edits.json`). El borrador de la IA
+   no se reescribe y las versiones anteriores siguen siendo válidas.
+2. Un corte propuesto que el usuario conserva se guarda, al aplicar, como corte desactivado. Es la forma que
+   ya tenía la app de recordar «esto no se toca».
+3. La deducción de cámaras no descarga modelos. Con el movimiento basta en muchos casos y, si no, pregunta.
+4. Un short abierto se edita con el Montaje de siempre sobre un documento prestado.
+
+## Cambios de contrato
+
+Ninguno todavía.
