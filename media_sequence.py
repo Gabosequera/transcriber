@@ -442,8 +442,11 @@ def mix(path, active, t, speed):
     return cmd + ["-f", "wav", "-"]
 
 
-def export_inputs(info, start, duration, script=None, *, cameras=None):
-    """Build a synchronized window before splitting into the exported cuts."""
+def export_inputs(info, start, duration, script=None, *, cameras=None, hold=False):
+    """Build a synchronized window before splitting into the exported cuts.
+
+    `hold` keeps the last picture of a file for an instant, so that leaving a camera right when its
+    recording ends does not show a black frame."""
     doc = info["sequence"]
     sound = [r for r in doc["tracks"] if r["kind"] == "audio"]
     rows, angles, reframe = [], [], bool(cameras)
@@ -470,7 +473,7 @@ def export_inputs(info, start, duration, script=None, *, cameras=None):
     for idx, window in enumerate(angles):
         tag = f"linked{idx}"
         graph = graph.replace(f"[0:v:{idx}]", f"[{tag}]")
-        prefix += _picture_filters(info, window, pending, tag, start, duration, reframe)
+        prefix += _picture_filters(info, window, pending, tag, start, duration, reframe, hold)
     for idx, (row, stream) in enumerate(zip(sound, streams[pictures:])):
         tag = f"linked{len(angles) + idx}"
         graph = graph.replace(f"[0:a:{idx}]", f"[{tag}]")
@@ -479,7 +482,7 @@ def export_inputs(info, start, duration, script=None, *, cameras=None):
     return args
 
 
-def _picture_filters(info, window, streams, tag, start, duration, reframe):
+def _picture_filters(info, window, streams, tag, start, duration, reframe, hold=False):
     """Filters that fill [start, start + duration) with one camera, joining the files of a split take."""
     target = info["video"]
     rate = info.get("frame_rate") or target.get("fps") or 25
@@ -504,8 +507,8 @@ def _picture_filters(info, window, streams, tag, start, duration, reframe):
             if reframe:
                 filters += (f",scale={width}:{height}:force_original_aspect_ratio=decrease,"
                             f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1")
-            held = end - part["offset"] - part["duration"]
-            if held > 1e-6:
+            held = max(0.0, end - part["offset"] - part["duration"])
+            if hold or held > 1e-6:
                 filters += f",tpad=stop_mode=clone:stop_duration={held + HOLD:.8f}"
             filters += f",tpad=start_duration={delay:.8f}:stop_duration={length:.8f},trim=duration={length:.8f}"
         result.append(f"{filters}[{tag}{f'p{n}' if split else ''}]")

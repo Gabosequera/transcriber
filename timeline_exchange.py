@@ -9,6 +9,7 @@ from fractions import Fraction
 from functools import lru_cache
 from pathlib import Path
 
+import editorial_angles
 import editorial_montaje as montage
 import editorial_trims as trims
 import media_sequence as seq
@@ -29,25 +30,65 @@ def frames(seconds, fps):
     return round(Fraction(str(seconds)) * fps)
 
 
-def spans(info, document=None, cuts=None):
+def spans(info, document=None, cuts=None, *, shots=()):
+    """(program start, source start, source end, angles, label) of every stretch.
+
+    `angles` is [(source start, source end, camera)]. A clip with its own camera keeps it, the rest
+    follow the shots. None stands for the camera of the monitor."""
     if document:
         clips = {c["clip_id"]: c for c in document["clips"]}
         for p in montage.program(document):
             clip = clips[p["clip_id"]]
-            yield (
-                p["seq_ini"],
-                p["source_ini"],
-                p["source_fin"],
-                clip.get("camera"),
-                clip.get("label"),
-            )
+            a, b, own = p["source_ini"], p["source_fin"], clip.get("camera")
+            angles = [(a, b, own)] if own is not None else \
+                editorial_angles.split(shots, a, b, shortest=editorial_angles.EDGE)
+            yield p["seq_ini"], a, b, angles, clip.get("label")
     else:
         cursor = 0.0
         for a, b in trims.kept_segments(
             trims.enabled_intervals(cuts), 0, info["duracion"], min_keep=0
         ):
-            yield cursor, a, b, None, None
+            yield cursor, a, b, editorial_angles.split(shots, a, b), None
             cursor += b - a
+
+
+def visible(angles, pictures, default):
+    """[(start, end, camera)] in frames, with one camera on each frame and no useless changes.
+
+    `angles` are the chosen cameras in order and `pictures` the ranges where each one has picture.
+    A camera without picture gives way to its neighbours first, so that a frame of difference
+    between a shot and its file is not seen as a flash of a third camera."""
+    first, last = angles[0][0], angles[-1][1]
+    ends = [start for start, *_ in angles[1:]] + [last]
+    # What is left of a shot next to a cut can be a single frame. The shot beside it takes it.
+    angles = [(a, b, n) for (a, _, n), b in zip(angles, ends) if b - a > 1] or [(first, last, angles[0][2])]
+    result = []
+    for i, (start, _, camera) in enumerate(angles):
+        start, end = start if i else first, angles[i + 1][0] if i + 1 < len(angles) else last
+        near = [n for *_, n in angles[i + 1:i + 2]] + [default, *range(len(pictures))]
+        edges = {t for ranges in pictures for pair in ranges for t in pair if start < t < end}
+        points = [start, *sorted(edges), end] if end > start else []
+        for a, b in zip(points, points[1:]):
+            options = [camera, *(n for *_, n in result[-1:]), *near]
+            chosen = next((n for n in options if any(x <= a and b <= y for x, y in pictures[n])), camera)
+            if result and result[-1][2] == chosen:
+                a = result.pop()[0]
+            result.append((a, b, chosen))
+    return result
+
+
+def _states(start, end, shown):
+    """(start, end, enabled) of a clip that is on screen only in some ranges."""
+    for a, b in shown:
+        a, b = max(a, start), min(b, end)
+        if b <= a:
+            continue
+        if a > start:
+            yield start, a, False
+        yield a, b, True
+        start = b
+    if end > start:
+        yield start, end, False
 
 
 def _check_cancel(cancel):
@@ -55,7 +96,9 @@ def _check_cancel(cancel):
         raise InterruptedError("Exportación de timeline cancelada.")
 
 
-def plan(info, document=None, cuts=None, marks=(), *, cancel=None):
+def plan(info, document=None, cuts=None, marks=(), *, shots=(), cancel=None):
+    """Clips of every track in frames of the sequence. `shots` choose the camera on screen, and the
+    rest stay in place but disabled, so any change can still be corrected by hand in the editor."""
     fps = rate(info.get("frame_rate") or (info.get("video") or {}).get("fps"))
     camera = info.get("sequence", {}).get("camera", 0)
     rows = seq.tracks(info)
@@ -102,15 +145,16 @@ def plan(info, document=None, cuts=None, marks=(), *, cancel=None):
     index = EventIndex(events)
     markers = []
     end = 0
-    for at, a, b, angle, label in spans(info, document, cuts):
+    for at, a, b, angles, label in spans(info, document, cuts, shots=shots):
         _check_cancel(cancel)
-        angle = camera if angle is None else angle
-        if videos and not 0 <= angle < len(videos):
+        angles = [(frame(at + x - a), frame(at + y - a), camera if n is None else n) for x, y, n in angles]
+        if videos and not all(0 <= n < len(videos) for *_, n in angles):
             raise ValueError("El montaje usa una cámara ausente.")
         end = max(end, frame(at + b - a))
         for mark in index.between(a, b, points=True):
             x, y = max(mark["t_ini"], a), min(mark["t_fin"], b)
             markers.append((frame(at + x - a), frame(at + y - a), mark["name"]))
+        placed = []
         for lane in lanes:
             for row in lane["clips"]:
                 left, right = max(a, row["start"]), min(b, row["stop"])
@@ -118,9 +162,24 @@ def plan(info, document=None, cuts=None, marks=(), *, cancel=None):
                     continue
                 start = frame(at + left - a)
                 stop = frame(at + right - a)
-                if stop <= start:
-                    continue
-                offset, scale = seq.timing(row)
+                if stop > start:
+                    placed.append((lane, row, start, stop))
+        if shots and videos:
+            pictures = [[] for _ in videos]
+            for lane, _, start, stop in placed:
+                if lane["kind"] == "video":
+                    ranges = pictures[lane["number"]]
+                    if ranges and 0 < start - ranges[-1][1] < fps:
+                        # Between two files, another camera for an instant would be a flash. It stays a second.
+                        start = min(stop, start + round(fps))
+                    ranges.append((start, stop))
+            angles = visible(angles, pictures, camera)
+        for lane, row, first, last in placed:
+            offset, scale = seq.timing(row)
+            # Only the picture is divided. The sound keeps one clip per stretch.
+            shown = [(first, last)] if lane["kind"] == "audio" else [
+                (x, y) for x, y, n in angles if n == lane["number"]]
+            for start, stop, enabled in _states(first, last, shown):
                 # Every track reads the same instant on the same frame, so rounding does not separate them.
                 moment = float((frame(a) + start - frame(at)) / fps)
                 src = max(0, (moment - offset) / scale)
@@ -133,7 +192,7 @@ def plan(info, document=None, cuts=None, marks=(), *, cancel=None):
                         # Each cut starts in sync. Premiere starts a retimed clip one frame late, so a
                         # retime is only worth it if the clip drifts more than that.
                         "scale": scale if drift >= float(1 / fps) else 1.0,
-                        "enabled": lane["kind"] == "audio" or lane["number"] == angle,
+                        "enabled": enabled,
                         "name": label or row["label"],
                         "path": row["path"],
                         "stream": row["stream"],
@@ -416,13 +475,13 @@ def fcpxml(data, name):
     return serialize(root)
 
 
-def write(path, info, document=None, cuts=None, marks=(), *, cancel=None):
+def write(path, info, document=None, cuts=None, marks=(), *, shots=(), cancel=None):
     path = Path(path)
     writer = {".xml": xmeml, ".fcpxml": fcpxml}.get(path.suffix.lower())
     if not writer:
         raise ValueError("Elige .xml o .fcpxml.")
     _check_cancel(cancel)
-    data = plan(info, document, cuts, marks, cancel=cancel)
+    data = plan(info, document, cuts, marks, shots=shots, cancel=cancel)
     text = writer(data, path.stem)
     _check_cancel(cancel)
     return atomic_write_text(path, text)

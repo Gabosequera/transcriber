@@ -8,6 +8,7 @@ from pathlib import Path
 import editorial_montaje as montage
 import medios
 import timeline_exchange as xml
+from editorial_angles import Shot
 
 
 def fixture(fps):
@@ -253,3 +254,31 @@ class Exchange(unittest.TestCase):
         root = ET.fromstring(xml.xmeml(xml.plan(info), "Deriva"))
         self.assertEqual(len(root.findall(".//video/track[1]//filter")), 1)
         self.assertFalse(root.findall(".//audio//filter"))
+
+    def test_shots_enable_cameras_and_leave_the_microphones_alone(self):
+        shots = [Shot(0, 300, 0, "voice"), Shot(300, 1700, 1, "voice"), Shot(1700, 2500, 0, "hold"),
+                 Shot(2500, 4000, 1, "voice")]
+        cuts = {"cuts": [{"enabled": True, "t_ini": a, "t_fin": b} for a, b in ((0, 192.2), (1900.013, 2100.4))]}
+        plain, plan = xml.plan(self.episode(), cuts=cuts), xml.plan(self.episode(), cuts=cuts, shots=shots)
+        self.assertEqual(plain["tracks"][2:], plan["tracks"][2:])
+        self.assertEqual((plain["duration"], plain["markers"]), (plan["duration"], plan["markers"]))
+        a, b = plan["tracks"][:2]
+        self.assertEqual([p["enabled"] for p in a["pieces"]], [True, False, True, True, False])
+        # The second camera changes file at 1672, in the middle of its shot.
+        self.assertEqual([(p["name"], p["enabled"]) for p in b["pieces"]],
+                         [("B1", False), ("B1", True), ("B2", True), ("B2", False), ("B2", False), ("B2", True)])
+        for lane in (a, b):
+            self.assertEqual(lane["pieces"][0]["start"], 0)
+            self.assertEqual(lane["pieces"][-1]["end"], plan["duration"])
+            for one, two in zip(lane["pieces"], lane["pieces"][1:]):
+                self.assertEqual(one["end"], two["start"])
+
+    def test_a_shot_too_short_to_drift_keeps_its_speed(self):
+        info = self.episode()
+        info["sequence"]["tracks"][0]["scale"] = 1.0005
+        plan = xml.plan(info, shots=[Shot(0, 3000, 1, "voice"), Shot(3000, 3010, 0, "voice"),
+                                     Shot(3010, 4000, 1, "voice")])
+        # Each piece starts in sync, so only the long ones need to correct the clock.
+        self.assertEqual([p["scale"] for p in plan["tracks"][0]["pieces"]], [1.0005, 1.0, 1.0005])
+        with self.assertRaisesRegex(ValueError, "cámara ausente"):
+            xml.plan(info, shots=[Shot(0, 4000, 2, "voice")])
