@@ -12,11 +12,11 @@ después los contratos. Los contratos mandan. Quien necesite cambiar uno lo anot
 | 1 | B · Pausas | Hecho |
 | 1 | C · IA de Podcast | Hecho |
 | 1 | D · Motor de shorts | Hecho |
-| 1 | E · Vista con cortes y exportación | En curso |
+| 1 | E · Vista con cortes y exportación | Hecho |
 | 1 | H · Quién sale en cada cámara | Hecho |
-| 2 | F · Flujo automático | Pendiente |
-| 2 | G · Revisión | Pendiente |
-| 2 | S · Ventana de shorts | Pendiente |
+| 2 | F · Flujo automático | En curso |
+| 2 | G · Revisión | En curso |
+| 2 | S · Ventana de shorts | En curso |
 | 3 | Ensayo de principio a fin | Pendiente |
 | 4 | Revisores independientes | Pendiente |
 | 5 | Episodio real en copia aislada, guía y README | Pendiente |
@@ -282,6 +282,21 @@ Qué debe quedar:
    cortes para poder exportar, y todo lo que haga se puede deshacer.
 
 ## Cambios de contrato
+
+**E · Vista con cortes y exportación**
+- Fuera del contrato inicial: `EditorMedios.vista` y `line_time(src)` (de Fuente a la línea que se ve),
+  `ProgramView.captured()`, `set(on, *, at=None)`, `camera(t)` y `next_change(t)`, `MontageController.own` (siempre el Montaje
+  del usuario, mientras que `doc` es el que se ve), `captured()` y `refresh_document(doc)`, y `editorial_montaje.stamp`.
+- El dueño de un documento prestado llama a `refresh_document(doc)` desde su `restore`.
+- **F, obligatorio:** en `automatico_ui._on_playhead`, «saltar recortes» no actúa si `self.montage.mode == "montage"` o si
+  `self.editor.mapa_tiempo is not None`. Si actúa, la vista salta y reinicia el audio.
+- **F, obligatorio:** al preparar e importar un montaje se usa `self.montage.own`, no `self.montage.doc`. Si no, un short
+  abierto se mezcla con el Montaje del usuario.
+- **G:** `t_play` y `loop` están en el reloj que se ve. Para segundos de Fuente se usa `editor.source_time()`, y para ir a un
+  punto de Fuente, `editor.line_time(t)`. Revisar `codex_ui.py`, `voice_review_ui.py` e `inspector/editing.py`.
+- **G:** `test_angles_lane` falla porque su simulador no tiene `w.layers.draft`.
+- Con la vista activa, las órdenes de edición responden «Vuelve a Original para editar».
+- Con un short abierto, pasar a Fuente lo deja en espera. Solo `close_document()` devuelve el Montaje del usuario.
 
 **C · IA de Podcast**
 - `codex_editor.Material(master)`: palabras, índice y risas reutilizables. Con el mismo `material`, soltar un borde
