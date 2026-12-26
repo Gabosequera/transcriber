@@ -277,6 +277,9 @@ Qué debe quedar:
    ya tenía la app de recordar «esto no se toca».
 3. La deducción de cámaras no descarga modelos. Con el movimiento basta en muchos casos y, si no, pregunta.
 4. Un short abierto se edita con el Montaje de siempre sobre un documento prestado.
+5. Whisper en la GPU del Mac: se instala MLX. El modelo solo se descarga si no se puede aprovechar el que ya hay.
+6. Con «Preparar episodio» decide siempre la persona. Si le pide el episodio completo a un agente, él aplica los
+   cortes para poder exportar, y todo lo que haga se puede deshacer.
 
 ## Cambios de contrato
 
