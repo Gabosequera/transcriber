@@ -14,10 +14,11 @@ después los contratos. Los contratos mandan. Quien necesite cambiar uno lo anot
 | 1 | D · Motor de shorts | Hecho |
 | 1 | E · Vista con cortes y exportación | Hecho |
 | 1 | H · Quién sale en cada cámara | Hecho |
+| 1 | Cierre: 701 pruebas y seis ensayos de la app, en una copia limpia | Hecho |
 | 2 | F · Flujo automático | En curso |
 | 2 | G · Revisión | En curso |
 | 2 | S · Ventana de shorts | En curso |
-| 3 | Ensayo de principio a fin | Pendiente |
+| 3 | Ensayo de principio a fin (`tools/smoke_episode_ui.py`, `tools/fake_ai.py`) | En curso |
 | 4 | Revisores independientes | Pendiente |
 | 5 | Episodio real en copia aislada, guía y README | Pendiente |
 | 6 | Primera versión: commit, push y release | Pendiente |
