@@ -13,6 +13,8 @@ import editorial_trims as trims
 # MMS puede estirar una palabra sobre el silencio de su micro, por ejemplo un «sí» de 17 s
 # mientras habla la otra voz. Su inicio ordena la conversación, pero su final no es fiable.
 MAX_WORD_SECONDS = 1.5
+VOICED = 0.8  # s. Lo que dura como mucho la voz de una palabra. El resto suele ser pausa.
+MIN_WORD = 0.04  # s. El alineador deja palabras sin duración y un subtítulo ocupa al menos un fotograma.
 
 
 def words(master):
@@ -99,6 +101,25 @@ class WordIndex:
 
 def inside(source, a, b):
     return [w for w in source if a <= w["t_ini"] and w["t_fin"] <= b]
+
+
+def heard(index, pieces):
+    """[palabras] de cada tramo (a, b, …), recortadas a lo que suena. Una partida cuenta si se oye la mayor parte."""
+    groups, said = [], set()
+    for a, b, *_ in pieces:
+        rows = []
+        for w in index.rows[bisect_left(index.starts, a - MAX_WORD_SECONDS):bisect_left(index.starts, b)]:
+            text = " ".join(w["text"].translate({60: None, 62: None}).split())
+            end = max(w["t_fin"], w["t_ini"] + MIN_WORD)
+            start, stop, length = max(a, w["t_ini"]), min(b, end), end - w["t_ini"]
+            # Con el arranque basta oír media palabra. Su final puede estar estirado sobre una pausa.
+            enough = (stop - start >= min(length, VOICED) / 2 - 1e-9 if w["t_ini"] >= a
+                      else stop - start > length / 2 and w.get("word_id") not in said)
+            if text and stop > start and enough:
+                rows.append({**w, "text": text, "t_ini": start, "t_fin": stop})
+        said.update(w.get("word_id") for w in rows)
+        groups.append(rows)
+    return groups
 
 
 def _phrase(rows):
@@ -281,3 +302,73 @@ def shorts(master, layer, limits, *, allow_empty=False):
     if len(clips) > 100 or not clips and not allow_empty:
         raise ValueError("Selecciona entre 1 y 100 shorts activos.")
     return _finish(dict(base, source_version="fuente", clips=clips, **limits))
+
+
+def short_captions(master, short, program, *, index=None):
+    """Subtítulos de un short sobre lo que suena de verdad, con cada palabra también en segundos del short."""
+    import editorial_shorts
+
+    pieces = editorial_shorts.resolve(short, program)
+    if not pieces:
+        raise ValueError(f"«{short['title']}» ya no está en el episodio. Desactívalo o deshaz el corte.")
+    segments, cursor = [], 0.0
+    for a, b, role in pieces:
+        segments.append(dict(start=round(cursor, 3), end=round(cursor + b - a, 3),
+                             source_start=a, source_end=b, role=role))
+        cursor += b - a
+    groups = heard(index or WordIndex(words(master)), pieces)
+    if any(groups):
+        result = captions([(dict(start=a, end=b), rows) for (a, b, _), rows in zip(pieces, groups)])
+    else:
+        # Un short puede quedarse en una risa. No hay nada que subtitular y el resto se exporta igual.
+        result = dict(schema="shorts-captions/1", time_unit="seconds", timing="editorial",
+                      end_policy="next-block-start", style={"id": "vertical-center-white/1"}, blocks=[])
+    for block in result["blocks"]:
+        segment = segments[block["segment_index"] - 1]
+        for word in block["words"]:
+            for key in ("start", "end"):
+                word["short_" + key] = round(segment["start"] + word[key] - segment["source_start"], 3)
+    return dict(result, short_id=short["short_id"], title=short["title"],
+                duration_seconds=round(cursor, 3), segments=segments)
+
+
+def shorts_from(master, document):
+    """Los shorts activos para el panel. Lo ajustado a mano manda sobre los límites con los que se buscaron."""
+    base = _base(master, "shorts")
+    index, clips, seen, lengths = WordIndex(words(master)), [], {}, []
+    for short in document["shorts"]:
+        if short["state"] == "disabled":
+            continue
+        title = _text(short["title"], 300)
+        caption = short_captions(master, short, document["program"], index=index)
+        parts = []
+        for segment, rows in zip(caption["segments"], heard(index, [
+                (s["source_start"], s["source_end"]) for s in caption["segments"]])):
+            _check(segment["source_start"], segment["source_end"], base["source_duration_seconds"])
+            parts.append(dict(
+                start=segment["source_start"], end=segment["source_end"], role=segment["role"],
+                first_utterance_id=rows[0].get("ref") if rows else None,
+                last_utterance_id=rows[-1].get("ref") if rows else None,
+                speaker_ids=sorted({w["speaker_id"] for w in rows if w.get("speaker_id")})))
+        spans = [(p["start"], p["end"]) for p in parts]
+        if len(spans) > 200:
+            raise ValueError(f"«{title}» tiene {len(spans)} tramos y el panel admite 200.")
+        if any(b > c for (_, b), (c, _) in zip(sorted(spans), sorted(spans)[1:])):
+            raise ValueError(f"«{title}» repite un fragmento y el panel no lo admite. Quita la repetición o usa el XML.")
+        key = tuple(trims.merge_intervals(spans)) if spans == sorted(spans) else tuple(spans)
+        if key in seen:
+            raise ValueError(f"«{title}» y «{seen[key]}» son el mismo montaje. Desactiva uno.")
+        seen[key] = title
+        lengths.append(caption["duration_seconds"])
+        clips.append(dict(
+            id=short["short_id"], revision="v" + str(document.get("revision") or 1), title=title,
+            reason=short.get("reason") or "",
+            reorder_reason=(short.get("reorder_reason") or "Orden elegido en el timeline.") if spans != sorted(spans) else None,
+            hook_quote=_phrase([w for b in caption["blocks"] for w in b["words"]][:14]),
+            segments=parts, captions=caption if caption["blocks"] else None))
+    if not 1 <= len(clips) <= 100:
+        raise ValueError("Selecciona entre 1 y 100 shorts activos.")
+    limits = document["limits"]
+    return _finish(dict(base, source_version="fuente", clips=clips, minimum_clips=limits["minimum"],
+                        min_clip_seconds=min(limits["min_seconds"], *lengths),
+                        max_clip_seconds=max(limits["max_seconds"], *lengths)))

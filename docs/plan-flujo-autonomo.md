@@ -11,7 +11,7 @@ después los contratos. Los contratos mandan. Quien necesite cambiar uno lo anot
 | 1 | A · Importación y sincronía | Hecho |
 | 1 | B · Pausas | Hecho |
 | 1 | C · IA de Podcast | En curso |
-| 1 | D · Motor de shorts | En curso |
+| 1 | D · Motor de shorts | Hecho |
 | 1 | E · Vista con cortes y exportación | En curso |
 | 1 | H · Quién sale en cada cámara | Hecho |
 | 2 | F · Flujo automático | Pendiente |
@@ -282,6 +282,20 @@ Qué debe quedar:
    cortes para poder exportar, y todo lo que haga se puede deshacer.
 
 ## Cambios de contrato
+
+**D · Motor de shorts**
+- Campos nuevos: `angle`, `reorder_reason` y `notice` en cada short, `camera` opcional en cada tramo y `notice`
+  en el documento. De fábrica, 20–75 s y entre 10 y 15 shorts.
+- `Request(..., resume=None, previous=None).run(ask, cancel, progress, checkpoint=None)`. Se guarda cada
+  `checkpoint` dentro del proyecto, porque lleva texto del episodio, y se pasa como `resume`. `previous=doc` conserva
+  lo aceptado, editado o desactivado. Como mucho 20 consultas.
+- Antes de empezar: `check_choice(catalog, choice)` y `resolve_choice(catalog, choice)`, que da el nombre exacto del
+  modelo en la cuenta.
+- `freeze`, `stale` y `refresh` aceptan los intervalos activos o el documento de recortes.
+- Ayudas: `by_id`, `with_short`, `with_state`, `decided`, `seconds`, `check_limits`.
+- `from_montage` devuelve el mismo short si nada cambió. El montaje de un short lleva `short_id` y `keep_gaps=False`.
+- Si cambian las pistas, hay que actualizar `media` y `duration` del documento, como en `trims`.
+- El panel de Premiere no admite repetir un fragmento dentro de un short. `shorts_from` lo explica y propone el XML.
 
 **H · Quién sale en cada cámara**
 - `evidence[i]["moments"] = [[segundo de Fuente, id de voz], …]`: los usa la pregunta para elegir imágenes.

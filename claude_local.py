@@ -123,9 +123,19 @@ def _catalog(rows):
         # «default» y «opus» suelen ser el mismo modelo. El identificador completo queda en cada versión.
         model = row.get("resolvedModel") or row["value"]
         if model != "default":
-            levels = row.get("supportedEffortLevels") or [NO_EFFORT]
-            result.setdefault(model, sorted(levels, key=lambda level: level != DEFAULT_EFFORT))
-    return result
+            # Dos filas del mismo modelo pueden traer niveles distintos, o una de ellas ninguno.
+            levels = result.setdefault(model, [])
+            levels += [v for v in row.get("supportedEffortLevels") or () if v not in levels]
+    return {model: sorted(levels, key=lambda level: level != DEFAULT_EFFORT) or [NO_EFFORT]
+            for model, levels in result.items()}
+
+
+def variant(catalog, model):
+    """El nombre con el que la cuenta ofrece ese mismo modelo, que puede llevar fecha o [1m]. None si no lo tiene."""
+    def base(name):
+        return re.sub(r"(-20\d{6})?(\[1m\])?$", "", name)
+
+    return model if model in catalog else next((m for m in catalog if base(m) == base(model)), None)
 
 
 def models():

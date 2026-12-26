@@ -211,6 +211,20 @@ class ClaudeTests(unittest.TestCase):
         self.ask('finish(structured_output={"title": "Listo"})', model="claude-haiku-5-5", effort="auto")
         self.assertNotIn("--effort", self.launched[-1][0])
 
+    def test_catalog_joins_the_levels_of_the_same_model_and_finds_its_variants(self):
+        catalog = claude_local._catalog([
+            {"value": "default", "resolvedModel": "claude-opus-5-6[1m]"},
+            {"value": "opus[1m]", "resolvedModel": "claude-opus-5-6[1m]", "supportedEffortLevels": ["low", "medium", "high"]},
+            {"value": "haiku", "resolvedModel": "claude-haiku-5-5-20260301"},
+        ])
+        self.assertEqual(catalog, {"claude-opus-5-6[1m]": ["medium", "low", "high"], "claude-haiku-5-5-20260301": ["auto"]})
+        self.assertEqual(claude_local.variant(catalog, "claude-opus-5-6"), "claude-opus-5-6[1m]")
+        self.assertEqual(claude_local.variant(catalog, "claude-haiku-5-5"), "claude-haiku-5-5-20260301")
+        self.assertIsNone(claude_local.variant(catalog, "claude-opus-5"))
+        self.ask('finish(structured_output={"title": "Listo"})', model="claude-opus-5-6[1m]")
+        args = self.launched[-1][0]
+        self.assertEqual((args[args.index("--model") + 1], args[args.index("--effort") + 1]), ("claude-opus-5-6[1m]", "high"))
+
     def test_outdated_cli_asks_for_an_update(self):
         for script in ("sys.exit(1)", 'emit("control_response", response={"subtype": "error"})', "print('hola')"):
             with self.subTest(script=script), self.assertRaisesRegex(ValueError, "Actualiza"):
