@@ -128,9 +128,16 @@ class Angles:
 
     # ---- shots ----
     @property
+    def program(self):
+        """The view with the cuts made. It is missing only while the window is being built."""
+        return getattr(self.w, "program", None)
+
+    @property
     def cuts(self):
-        """What the program on screen leaves out: the active trims or, in Montaje, all that no clip uses."""
-        return self.unused(self.w.montage.doc) if self.w.montage.mode == "montage" else self.w._skip_intervals
+        """What the program on screen leaves out: the cuts under review or, in Montaje, all that no clip uses."""
+        if self.w.montage.mode == "montage":
+            return self.unused(self.w.montage.doc)
+        return self.program.cuts if self.program else self.w._skip_intervals
 
     def unused(self, montage):
         key = montage, (montage or {}).get("revision")
@@ -194,7 +201,9 @@ class Angles:
         return result
 
     def frozen(self, cuts=None):
-        """Copy for a background export. `cuts` is what that export leaves out, if it is not what is on screen."""
+        """Copy for a background export. `cuts` is what that export leaves out, if it is not what is on screen.
+
+        With a draft under review the screen shows its cuts, so whoever exports the applied ones must pass them."""
         if cuts is None or self.doc is None or "sequence" not in (self.w.info or {}):
             return list(self.track.shots)
         return self.shots(self.doc, cuts)
@@ -244,7 +253,11 @@ class Angles:
             window.destroy()
 
     def edited(self):
-        """The cuts, the voices or the decisions changed, and with them the shots."""
+        """The cuts, the draft, the voices or the decisions changed, and with them the shots."""
+        review = self.w.codex.review
+        review.follow()  # First, because the shots are those of the draft while it is under review.
+        if self.program:
+            self.program.changed()
         if self.pinned is not None and not self.active:
             self.pinned = None
         self.w.editor.angles_changed()
@@ -252,6 +265,7 @@ class Angles:
             self.window.refresh()
         self.show_button()
         self.w.inspector.export.show_view()
+        self.w.review_list.refresh()
 
     def show_button(self):
         """The toolbar only offers what this project can use."""

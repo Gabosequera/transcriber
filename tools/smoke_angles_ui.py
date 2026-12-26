@@ -20,6 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import customtkinter as ctk
 
 import editorial_angles as angles
+from editor_medios import EditorMedios
 from editorial_angles import Shot
 
 FP = {"size": 1, "hash_muestreado": "a", "inventario_sha256": "b"}
@@ -111,6 +112,8 @@ class Layers:
 
 
 class Editor:
+    line_time = EditorMedios.line_time
+
     def __init__(self, w):
         self.w, self.mapa_tiempo, self.t_play, self.said = w, None, 30.0, []
 
@@ -141,6 +144,8 @@ class Workspace:
         self.inspector = types.SimpleNamespace(export=types.SimpleNamespace(show_view=lambda: None))
         self._skip_intervals = [(50.0, 62.0), (120.0, 141.5)]
         self.voices = types.SimpleNamespace(master=conversation(people))
+        self.codex = types.SimpleNamespace(review=types.SimpleNamespace(follow=lambda: None))
+        self.review_list = types.SimpleNamespace(refresh=lambda: None)
         self.editor, self.layers = Editor(self), Layers(self)
         self.exported = []
         self.projects = types.SimpleNamespace(export_timeline=self.exported.append)
@@ -410,7 +415,7 @@ def two_people(hand, folder):
     hand.settle(0.05)
     assert abs(win.program.at(w.editor.t_play) - win.program.total / 2) < 0.5
     w.editor.mapa_tiempo = types.SimpleNamespace(
-        pieces=[{"source_ini": 0.0, "seq_ini": 100.0, "seq_fin": 110.0}],
+        pieces=[{"source_ini": 0.0, "source_fin": 10.0, "seq_ini": 100.0, "seq_fin": 110.0}],
         from_source=lambda t, piece: piece["seq_ini"] + t - piece["source_ini"])
     win.strip.event_generate("<Button-1>", x=2, y=30)
     assert 100 <= w.editor.t_play < 102

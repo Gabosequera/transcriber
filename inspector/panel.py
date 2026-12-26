@@ -5,6 +5,7 @@ import tkinter as tk
 import customtkinter as ctk
 
 import hardware
+from review_list import ReviewList
 
 from .ai import AIView
 from .audio import AudioView
@@ -60,18 +61,19 @@ class Inspector:
         self._build_sash()
         head = ctk.CTkFrame(self.frame, fg_color="transparent")
         head.grid(row=0, column=0, sticky="ew", padx=6, pady=6)
-        head.grid_columnconfigure((0, 1, 2, 3), weight=1, uniform="tabs")
+        head.grid_columnconfigure((0, 1, 2, 3, 4), weight=1)
         self.tabs = {}
         self.pages = {}
         self.active = None
-        for i, title in enumerate(("Audio", "Edición", "IA", "Salida")):
+        w.review_list = ReviewList(w)
+        for i, title in enumerate(("Audio", "Edición", "IA", "Salida", "Revisar")):
             tab = button(head, title, lambda name=title: self.select(name))
             tab.configure(
                 font=ctk.CTkFont(size=13, weight="bold"), fg_color="transparent", text_color=MUTED
             )
             tab.grid(row=0, column=i, sticky="ew", padx=1)
             self.tabs[title] = tab
-            self.pages[title] = Page(self.frame)
+            self.pages[title] = w.review_list.build(self.frame) if title == "Revisar" else Page(self.frame)
         self.audio = AudioView(w, self.pages["Audio"])
         self.editing = EditingView(w, self.pages["Edición"].content)
         self.ai = AIView(w, self.pages["IA"].content)
@@ -85,6 +87,7 @@ class Inspector:
         self.ai.refresh(state)
         self.export.refresh(state)
         self.editing.refresh_selection()
+        self.w.review_list.refresh()
         enabled(self.w.view_button, state.review)
         enabled(self.w.chunks_button, state.review and state.plan)
         enabled(self.w.silence_button, state.review)

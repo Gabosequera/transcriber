@@ -21,6 +21,8 @@ OPERATIONS = {
     "import:timeline-ai": "Importando respuesta de IA…",
     "load:project": "Cargando proyecto editorial…",
     "review": "Abriendo bloques…",
+    "shorts": "Buscando shorts…",
+    "export:shorts": "Exportando shorts…",
 }
 # These operations pass the cancellation event to their worker.
 CANCELLABLE = {
@@ -34,6 +36,8 @@ CANCELLABLE = {
     "export:trims",
     "export:montage",
     "export:timeline-ai",
+    "shorts",
+    "export:shorts",
 }
 
 
@@ -90,7 +94,9 @@ class Activity:
         label = w._worker_label
         self.percent.grid_forget()
         w.progress.grid_forget()
-        grid_when(self.codex, busy and label == "codex" and w.codex.busy, row=0, column=1, padx=4)
+        # Un pedido sin ventana cuenta su avance en la propia barra.
+        watching = busy and label == "codex" and w.codex.busy and w.codex.win
+        grid_when(self.codex, watching, row=0, column=1, padx=4)
         grid_when(self.cancel, busy and label in CANCELLABLE, row=0, column=3, padx=4)
         if busy:
             w.progress.set(0)

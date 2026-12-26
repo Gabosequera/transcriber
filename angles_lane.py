@@ -277,9 +277,9 @@ class AnglesLane:
             self.editor.tl.delete(TOOLTIP)
             self.a.w.layers._set_cursor("arrow")
 
-    def _select(self, t):
+    def select(self, t):
         w = self.a.w
-        if w.layers.selected or w.voices.selection:
+        if w.layers.selected or w.voices.selection or w.layers.draft.selected:
             w.layers.clear_selection()
         self.selected = t
         self.editor._dibujar_timeline()
@@ -309,7 +309,7 @@ class AnglesLane:
             self.editor.tl.bind("<Escape>", lambda _: "break" if self.cancel() else None, add=True)
 
     def _pick(self, event, g):
-        self._select(self.editor._x2t(event.x, g))
+        self.select(self.editor._x2t(event.x, g))
         self.editor._scrub(event, g)
         self.editor.status("Clic derecho para usar otra cámara en este plano · Arrastra un borde para mover el "
                            "cambio · Doble clic para elegir quién sale en cada cámara")
@@ -374,12 +374,12 @@ class AnglesLane:
             return False
         t = self.editor._x2t(event.x, g)
         shot = self.a.track.at(t)
-        self._select(t)
+        self.select(t)
         menu.add_command(label=f"Plano · {clock(shot.t_ini)} – {clock(shot.t_fin)}", state="disabled")
-        self._choices(menu, shot.t_ini, shot.t_fin, shot.camera)
+        self.choices(menu, shot.t_ini, shot.t_fin, shot.camera)
         if self.editor.loop:
             choices = tk.Menu(menu, tearoff=False)
-            self._choices(choices, *self.editor.loop)
+            self.choices(choices, *self.editor.loop)
             menu.add_cascade(label="Usar en el rango marcado", menu=choices)
         menu.add_separator()
         menu.add_command(label="Cámaras y voces…", command=self.a.open)
@@ -387,7 +387,7 @@ class AnglesLane:
                          command=lambda: self.a.set_follow(not self.a.follow))
         return True
 
-    def _choices(self, menu, start, end, current=None):
+    def choices(self, menu, start, end, current=None):
         for i in range(len(self.a.cameras)):
             menu.add_command(label=f"{'✓ ' if i == current else ''}Usar V{i + 1} · {self.name(i)}",
                              command=lambda i=i: self._fix([(start, end, i)], f"usar V{i + 1}"))

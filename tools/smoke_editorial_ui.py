@@ -125,7 +125,7 @@ def run_smoke(args, root):
             with (
                 mock.patch("codex_ui.settings", return_value=root / "preferencias.json"),
                 mock.patch("codex_local.ask", return_value={"summary": "Listo", "items": []}) as ask,
-                mock.patch.object(studio, "_commit_cuts") as commit,
+                mock.patch.object(studio, "write_cuts") as commit,
             ):
                 select("IA")
                 next(btn for btn in workspace.direct_buttons if btn.cget("text") == "Podcast").invoke()
@@ -328,6 +328,9 @@ def run_smoke(args, root):
                 workspace.layers.undo()
                 studio.versions.invoke()
                 assert review.pending and review.accept_btn and review.current["parent"] == parent["id"]
+                # Deshacer también reabre la versión que se había aplicado.
+                assert studio.archive().load(parent["id"])["status"] == "warning"
+                discarded = review.current["id"]
                 review.dismiss()
                 studio.send_btn.invoke()
                 spin(lambda: not studio.busy)
@@ -337,7 +340,9 @@ def run_smoke(args, root):
                 assert review.current["status"] == "approved" and ask.call_count == 7
                 assert "issues" in ask.call_args.args[2]["required"]
                 latest = review.current
-                review.show(version=parent["id"])
+                # Cerrar una versión archivada devuelve la última al timeline.
+                review.show(version=discarded)
+                assert not review.pending
                 review.hide()
                 assert review.current == latest and review.pending
                 studio.versions.invoke()

@@ -182,6 +182,12 @@ class EditingView:
             track = w.voices.master["tracks"][tid]["label"]
             times = editorial_layers.ranges_summary([row])
             return f"{_preview(who)} · {_preview(track)}\n{times}\n{_preview(row['text'])}", "Corregir voz…"
+        proposed = w.codex.review.lane.detail()
+        if proposed:
+            item = proposed[1]
+            text = f"{_preview(item['label'])} · {item['state'].capitalize()}"
+            times = editorial_layers.ranges_summary(item["ranges"])
+            return f"{text}\n{times}\n{_preview(item['comment'])}", "Revisar el borrador…"
         if len(w.layers.selection) > 1:
             return f"{len(w.layers.selection)} elementos seleccionados.", None
         selected = w.layers.selected

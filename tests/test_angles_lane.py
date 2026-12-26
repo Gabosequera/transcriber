@@ -45,7 +45,8 @@ class LaneTests(unittest.TestCase):
         editor._tl_geo.return_value = G
         editor._carril_en.side_effect = lambda y: ({"nombre": "angles"}, 20) if y >= 20 else ({"nombre": "autor"}, 0)
         editor.tl.bbox.return_value, editor.tl.winfo_width.return_value = (10, 10, 60, 30), 1008
-        layers = SimpleNamespace(selected=None, clear_selection=Mock(), leave=Mock(), _set_cursor=Mock())
+        layers = SimpleNamespace(selected=None, clear_selection=Mock(), leave=Mock(), _set_cursor=Mock(),
+                                 draft=SimpleNamespace(selected=None))
         self.a = SimpleNamespace(
             w=SimpleNamespace(editor=editor, layers=layers, voices=SimpleNamespace(selection=None)),
             track=Track([Shot(0, 20, 0, "voice"), Shot(20, 50, 1, "voice"), Shot(50, 60, 2, "together"),

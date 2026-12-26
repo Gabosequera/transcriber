@@ -141,6 +141,7 @@ class VoiceLanes:
             return False
         tid, row = found
         who = row["voice"]
+        self.w.layers.draft.leave()  # Ese carril no se entera de que el puntero salió hacia aquí.
         badge = (
             "descartado"
             if who == REJECT
@@ -165,8 +166,8 @@ class VoiceLanes:
         self.w.editor.tl.configure(cursor="hand2")
         return True
 
-    def _select(self, tid, row):
-        if self.w.layers.selected:
+    def select(self, tid, row):
+        if self.w.layers.selected or self.w.layers.draft.selected:
             self.w.layers.clear_selection()
         self.selection = row
         self.selected_track = tid
@@ -178,7 +179,7 @@ class VoiceLanes:
         editor = self.w.editor
         t = editor._x2t(event.x, g)
         row = self.review.lanes[tid].at(t)
-        self._select(tid, row)
+        self.select(tid, row)
         if phase == "doble" and row:
             self.dialog(tid, row)
         else:
@@ -196,7 +197,7 @@ class VoiceLanes:
         if not found:
             return False
         tid, row = found
-        self._select(tid, row)
+        self.select(tid, row)
         self.w.editor._dibujar_timeline()
         menu.add_command(label="Corregir voz…", command=lambda: self.dialog(tid, row))
         menu.add_command(label="Escuchar en bucle", command=lambda: self.listen(row))
@@ -216,8 +217,13 @@ class VoiceLanes:
 
     def listen(self, row):
         editor = self.w.editor
-        editor._set_loop(row["t_ini"], row["t_fin"])
-        editor._play(reiniciar=True, desde=row["t_ini"])
+        start, end = editor.line_time(row["t_ini"]), editor.line_time(row["t_fin"])
+        if end - start < 0.05:
+            editor.status("Este tramo está recortado. Vuelve a Original para escucharlo.")
+            return False
+        editor._set_loop(start, end)
+        editor._play(reiniciar=True, desde=start)
+        return True
 
     def restore(self, edits):
         self.review.save(edits)
@@ -374,9 +380,10 @@ class VoiceLanes:
 
         def listen():
             if self.preview is None:
-                self.preview = (self.w.editor.info, self.w.editor.loop)
-                self.listen(row)
-                play.configure(text="Detener")
+                before = self.w.editor.info, self.w.editor.loop
+                if self.listen(row):
+                    self.preview = before
+                    play.configure(text="Detener")
             else:
                 self.stop_preview()
                 play.configure(text="Escuchar en bucle")

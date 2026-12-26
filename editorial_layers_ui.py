@@ -32,11 +32,11 @@ def _rounded(canvas, x1, y1, x2, y2, radius, *, fill, outline):
     radius = min(radius, (x2 - x1) / 2, (y2 - y1) / 2)
     d = 2 * radius
     corners = ((x1, y1, 90), (x2 - d, y1, 0), (x2 - d, y2 - d, 270), (x1, y2 - d, 180))
-    canvas.create_rectangle(x1 + radius, y1, x2 - radius, y2, fill=fill, width=0)
-    canvas.create_rectangle(x1, y1 + radius, x2, y2 - radius, fill=fill, width=0)
+    canvas.create_rectangle(x1 + radius, y1, x2 - radius, y2, fill=fill, outline="", width=0)
+    canvas.create_rectangle(x1, y1 + radius, x2, y2 - radius, fill=fill, outline="", width=0)
     for cx, cy, start in corners:
         canvas.create_arc(cx, cy, cx + d, cy + d, start=start, extent=90, style="pieslice",
-                          fill=fill, width=0)
+                          fill=fill, outline="", width=0)
     for cx, cy, start in corners:
         canvas.create_arc(cx, cy, cx + d, cy + d, start=start, extent=90, style="arc",
                           outline=outline)
@@ -123,7 +123,8 @@ class LayerDetailBar:
         x = self._text(x, cy, layers.ranges_summary(item["ranges"]), self.f_text,
                        colors["muted"], width * .3) + 12
         right = width - 12
-        hint = "Doble clic para corregir · Clic derecho para escuchar" if item.get("voice") else self.HINT
+        hint = "Doble clic para corregir · Clic derecho para escuchar" if item.get("voice") else (
+            item.get("hint") or self.HINT)
         hint_width = self.f_small.measure(hint)
         if right - x > hint_width + 180:
             canvas.create_text(right, cy, text=hint, anchor="e", fill=colors["muted"],
@@ -156,6 +157,7 @@ class LayersController:
         self._draw_indexes = {}
         # deshacer/rehacer (diseño §4): pila de operaciones por medio cargado
         self.history = editorial_history.HistoryStack()
+        self.undoing = False      # si el último cambio fue deshacer, se recupera rehaciendo
         # herramientas de mouse y selección múltiple (diseño §7/§8)
         self.tool = "select"
         self.selection = []   # [(layer_id, item_id, segment)] ordenada por tiempo, un carril
@@ -261,6 +263,7 @@ class LayersController:
         """Ejecuta `fn()` (que escribe por los caminos de siempre) y registra la
         operación en el historial con los snapshots de antes y después de los
         documentos `doc_ids`. Si `fn` falla no se registra nada."""
+        self.undoing = False
         doc_ids = list(dict.fromkeys(doc_ids))
         before = {doc: self._doc_snapshot(doc) for doc in doc_ids}
         result = fn()
@@ -331,6 +334,7 @@ class LayersController:
         except editorial_history.Stale as error:
             editor.status(f"⚠ no se puede {verb} {error}; la entrada se descarta")
             return True
+        self.undoing = not redo
         snapshots = entry.after if redo else entry.before
         try:
             for doc, snapshot in snapshots.items():
@@ -560,8 +564,14 @@ class LayersController:
         self.selected = (lid, None, 0) if lid else None
         self._selection_changed()
 
+    @property
+    def draft(self):
+        """El carril del borrador. No es una capa, pero comparte la selección, las teclas y el menú."""
+        return self.w.codex.review.lane
+
     def _selection_changed(self):
         self.w.voices.selection = None
+        self.draft.selected = None
         self.w.inspector.editing.refresh_selection()
 
     def is_selected(self, lid, item_id):
@@ -715,21 +725,27 @@ class LayersController:
                 new = edits.trim_range(part, d["mode"], t)
             except ValueError:
                 new = part
-            canvas.create_rectangle(editor._t2x(new["t_ini"], g), y + 10,
-                                    editor._t2x(new["t_fin"], g), y + 33,
-                                    outline="white", dash=(3, 2), tags="layer-drag")
-            old = part["t_ini" if d["mode"] == "start" else "t_fin"]
-            new_t = new["t_ini" if d["mode"] == "start" else "t_fin"]
-            text = f"{format_time(old)[3:-1]} → {format_time(new_t)[3:-1]} · {new_t - old:+.1f} s"
-            x = max(4, min(e.x + 8, canvas.winfo_width() - 150))
-            label = canvas.create_text(x, y - 2, text=text, anchor="sw", fill="white",
-                                       font=("TkDefaultFont", 8), tags="layer-drag")
-            bbox = canvas.bbox(label)
-            if bbox:
-                bg = canvas.create_rectangle(bbox[0] - 3, bbox[1] - 2, bbox[2] + 3, bbox[3] + 2,
-                                             fill="#252d28", outline="#637368", tags="layer-drag")
-                canvas.tag_lower(bg, label)
+            self.draw_trim(g, y + 10, 23, part, new, d["mode"], e.x)
         return True
+
+    def draw_trim(self, g, y, height, part, new, mode, x):
+        """El borde que se arrastra, igual en un recorte aplicado y en uno del borrador."""
+        editor = self.w.editor
+        canvas = editor.tl
+        canvas.delete("layer-drag")
+        canvas.create_rectangle(editor._t2x(new["t_ini"], g), y, editor._t2x(new["t_fin"], g), y + height,
+                                outline="white", dash=(3, 2), tags="layer-drag")
+        side = "t_ini" if mode == "start" else "t_fin"
+        text = (f"{format_time(part[side])[3:-1]} → {format_time(new[side])[3:-1]} · "
+                f"{new[side] - part[side]:+.1f} s")
+        x = max(4, min(x + 8, canvas.winfo_width() - 150))
+        label = canvas.create_text(x, y - 12, text=text, anchor="sw", fill="white",
+                                   font=("TkDefaultFont", 8), tags="layer-drag")
+        bbox = canvas.bbox(label)
+        if bbox:
+            bg = canvas.create_rectangle(bbox[0] - 3, bbox[1] - 2, bbox[2] + 3, bbox[3] + 2,
+                                         fill="#252d28", outline="#637368", tags="layer-drag")
+            canvas.tag_lower(bg, label)
 
     def _release(self, e, g):
         d, self.drag = self.drag, None
@@ -1455,6 +1471,9 @@ class LayersController:
 
     def selected_range(self):
         """[inicio, fin] del item seleccionado (todos sus tramos), o None."""
+        proposed = self.draft.chosen()
+        if proposed:
+            return proposed["t_ini"], proposed["t_fin"]
         if not self.selected or not self.selected[1]:
             return None
         try:
@@ -1481,6 +1500,8 @@ class LayersController:
         if not self.store:
             return False
         editor = self.w.editor
+        if self.draft.action(action):
+            return True
         if action == "edit.undo":
             return self.undo()
         if action == "edit.redo":
@@ -1594,6 +1615,7 @@ class LayersController:
         toca el status del pie: su wrap cambiaba la altura y movía todo el layout."""
         if self.detail is None:
             return
+        hovered = hovered or self.draft.detail()
         if hovered is None and self.store and self.selected and self.selected[1]:
             try:
                 layer, item = self.find(*self.selected[:2])
@@ -1610,6 +1632,7 @@ class LayersController:
     def leave(self, _e=None):
         self.w.editor.tl.delete("layer-tooltip")
         self.w.editor.tl.delete("layer-edge")
+        self.draft.leave()
         self._hover_state = None
         self._set_cursor("arrow")
         self.sync_detail()
@@ -1623,6 +1646,9 @@ class LayersController:
         editor = self.w.editor
         canvas = editor.tl
         canvas.delete("layer-tooltip")
+        if self.draft.hover(e):
+            self._hover_state = None
+            return
         hit = editor._carril_en(e.y)
         g = editor._tl_geo()
         hovered = None
@@ -1696,6 +1722,8 @@ class LayersController:
         g = editor._tl_geo()
         if not hit or not g or not self.store:
             return False
+        if self.draft.menu(e, menu):
+            return True
         lid = hit[0]["nombre"]
         if not any(layer["layer_id"] == lid for layer in self.all()):
             return False

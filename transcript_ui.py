@@ -305,7 +305,8 @@ class Transcript:
             return
         if self.w.montage.mode != "source":
             self.w.set_mode("source")
-        self.w.editor._mover_playhead(start)
+        editor = self.w.editor
+        editor._mover_playhead(editor.line_time(start))
 
     def mark(self, codex=False):
         def position(pos):
@@ -324,6 +325,7 @@ class Transcript:
                 text="Selecciona palabras de la transcripción para marcar el rango."
             )
             return
+        self.w.program.set(False)  # The range is in seconds of Fuente, also what a cut takes away.
         self.jump(span[0])
         self.w.editor._set_loop(*span)
         self.hint.configure(

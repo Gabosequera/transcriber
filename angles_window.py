@@ -1032,14 +1032,11 @@ class AnglesWindow(ctk.CTkToplevel):
     def _seek(self, e):
         """The editor counts in Fuente, or in the sequence while Montaje is open."""
         self._peek(e)
-        t, editor = self._moment(e), self.controller.w.editor
-        if editor.mapa_tiempo is not None:
-            piece = next((p for p in editor.mapa_tiempo.pieces
-                          if 0 <= t - p["source_ini"] < p["seq_fin"] - p["seq_ini"]), None)
-            if piece is None:
-                self._say("Ese momento no está en el montaje.", warning=True)
-                return
-            t = editor.mapa_tiempo.from_source(t, piece)
+        editor = self.controller.w.editor
+        t = editor.line_time(self._moment(e))
+        if t is None:
+            self._say("Ese momento no está en el montaje.", warning=True)
+            return
         self._say()
         editor._set_playhead(t)
 
