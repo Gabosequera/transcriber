@@ -64,6 +64,7 @@ WARMUP_MAX_S = 10.0                            # al vencer se detiene; nunca aud
 RADIO_PUNTO = 2.0                              # s — al convertir punto→región (regla `x`)
 SPEEDS = (1.0, 2.0, 3.0, 4.0, 8.0)             # velocidades de reproducción (diseño §1)
 RATE_DEBOUNCE_MS = 150                         # pulsar L tres veces seguidas = UNA re-sesión
+SWAP_LEAD_S = 2.0                              # wall seconds a decoder gets before its camera change
 
 
 class EditorMedios:
@@ -95,6 +96,12 @@ class EditorMedios:
         # `extent` → largo de la secuencia. None = modo Fuente (identidad).
         self.mapa_tiempo = None
         self._piece = None                     # tramo del montaje que reproduce la sesión
+        # Camera director of the owner. `angle_at(src, clip)` gives the camera of a time of Fuente,
+        # or None to leave the one of the sequence. `angle_next(src, clip)` gives the time of the
+        # next change of camera, or None: without it the change is not prepared and arrives a bit
+        # late. `clip` is the range of Fuente of a clip of Montaje, or None.
+        self.angle_at = None
+        self.angle_next = None
 
         self.q: queue.Queue = queue.Queue()
         self._gen = 0                          # token de generación (cambio de video)
@@ -103,6 +110,7 @@ class EditorMedios:
         self.fp: dict | None = None
         self.repro = medios.reproductor()
         self._frame_pil = None                 # frame ACTUAL en PIL (se re-escala al resize)
+        self._kept = None                      # the one of the previous camera, while the next has none
         self._frame_img = None                 # referencia viva del PhotoImage (si no, blanco)
         self.t_play = 0.0                      # el PLAYHEAD: un solo tiempo para audio+video
         self.rate = 1.0                        # velocidad de reproducción (SPEEDS)
@@ -131,6 +139,8 @@ class EditorMedios:
         self._gap_until = None
         self._reverse = None
         self._vses: medios.SesionVideo | None = None   # sesión de STREAMING del play
+        self._vnext = None                     # (time, file, session) waiting for the next camera change
+        self._monitor_t = 0.0                  # the audio clock may step back a few ms; the monitor does not
         self._warmup = None                    # (t, reloj): esperando 1er frame
         self._frame_rev = 0                    # clave del cache de resize (r1.9, no id())
         self._canvas_img = None                # item persistente de imagen del preview
@@ -541,45 +551,142 @@ class EditorMedios:
         found = media_sequence.locate(self._camera(info), 0.0)
         return found and (found[0]["path"], found[1])
 
-    def _program_camera(self, piece, src=None):
-        """Keep the program monitor independent from the source and its audio mix.
+    @staticmethod
+    def _range(piece):
+        return (piece["source_ini"], piece["source_fin"]) if piece else None
+
+    def _shot_camera(self, piece, src):
+        """Camera that the owner's shots give at `src`. A camera set in the clip has priority."""
+        if self.angle_at is None or src is None or (piece or {}).get("camera") is not None:
+            return None
+        angle = self.angle_at(src, self._range(piece))
+        return angle if angle is not None and 0 <= angle < len(self.info["videos"]) else None
+
+    def _monitor_at(self, piece, src):
+        """Camera and file the monitor needs at `src`, as a copy of `info`. None is `info` itself.
 
         A camera split across files shows the one that was recording at `src`."""
+        videos = self.info.get("videos")
+        if not videos:
+            return None
+        default = self.info["sequence"]["camera"]
         angle = (piece or {}).get("camera")
-        target = None
-        if self.info.get("videos"):
-            default = self.info["sequence"]["camera"]
-            if angle is not None and angle >= len(self.info["videos"]):
-                self.status("Cámara ausente. Revisa la selección del clip.")
-                angle = None
-            angle = default if angle is None else angle
-            video = self.info["videos"][angle]
-            found = media_sequence.locate(video, src) if src is not None else None
-            part = found[0] if found else video
-            if angle != default or part["path"] != self.info.get("video_path"):
-                target = dict(self.info, video=part["video"], video_path=part["path"],
-                              sequence=dict(self.info["sequence"], camera=angle))
+        if angle is None:
+            angle = self._shot_camera(piece, src)
+        if angle is None or angle >= len(videos):
+            angle = default
+        video = videos[angle]
+        found = media_sequence.locate(video, src) if src is not None else None
+        part = found[0] if found else video
+        if angle == default and part["path"] == self.info.get("video_path"):
+            return None
+        return dict(self.info, video=part["video"], video_path=part["path"],
+                    sequence=dict(self.info["sequence"], camera=angle))
+
+    def _program_camera(self, piece, src=None):
+        """Keep the program monitor independent from the source and its audio mix."""
+        videos = self.info.get("videos")
+        if videos and ((piece or {}).get("camera") or 0) >= len(videos):
+            self.status("Cámara ausente. Revisa la selección del clip.")
+        target = self._monitor_at(piece, src)
         if (target or {}).get("video_path") == (self._program or {}).get("video_path"):
             return
+        self._set_program(target)
+        if self._shot_camera(piece, src) is None:
+            self._clear_picture()
+        # Between shots the last frame stays until the new one arrives, or scrubbing would flash.
+
+    def _set_program(self, target):
         self._program = target
+        self._kept = self._frame_pil           # stays until the new camera gives its first picture
         self._preview_epoch += 1
         self._frames.cancelar()
         self._prefetch.parar()
         self._fcache.clear()
         self._fcache_bytes = 0
         self._exact_frames.clear()
-        self._clear_picture()
 
-    def _local_frame_time(self, src):
-        camera = self._camera(self._program or self.info)
+    def angles_changed(self):
+        """The shots, or whether the monitor follows them, changed. Playback goes on: each tick
+        asks for its camera."""
+        self._drop_next()
+        if not self.info or not self.info.get("video") or self._playback_activo():
+            return
+        src, piece = self._src_of(self.t_play)
+        before = self._program
+        self._program_camera(piece, src)
+        if self._program is not before:
+            self._show_still(src)
+
+    def _local_frame_time(self, src, monitor=None):
+        camera = self._camera(monitor or self._program or self.info)
         found = media_sequence.locate(camera, src) if camera else None
         return found[1] if found else (src - camera.get("offset",0.0)) / camera.get("scale",1.0)
 
-    def _next_file(self, src):
-        """Whether playback has reached the next file of a split camera."""
-        monitor = self._program or self.info
-        found = media_sequence.locate(self._camera(monitor), src) if monitor.get("videos") else None
-        return bool(found and found[0]["path"] != monitor["video_path"])
+    # ---- change of camera, or of file, while playing ----
+    def _video_session(self, monitor, src):
+        W, H = self._dims_preview(monitor)
+        try:
+            return medios.SesionVideo(monitor.get("video_path") or monitor["path"],
+                                      max(0., self._local_frame_time(src, monitor)), W, H,
+                                      info=monitor, log=self.status, rate=self.rate)
+        except ValueError:
+            return None
+
+    def _drop_next(self):
+        ready, self._vnext = self._vnext, None
+        if ready and ready[2]:
+            ready[2].parar()
+
+    def _follow_monitor(self, src):
+        """Give the monitor the camera and file of `src` without touching the sound or the clock.
+
+        The next decoder is opened ahead and waits with its first frames. If it is late, the
+        last picture stays until it arrives."""
+        if not self.info.get("videos"):
+            return
+        target = self._monitor_at(self._piece, src)
+        monitor, current = target or self.info, self._program or self.info
+        recording = media_sequence.locate(self._camera(monitor), src) is not None
+        if monitor["sequence"]["camera"] != current["sequence"]["camera"] or recording and (
+                self._vses is None or monitor["video_path"] != current["video_path"]):
+            self._swap_video(target, src, recording)
+        elif self._vnext is None:
+            self._prepare_video(src)
+
+    def _swap_video(self, target, src, recording):
+        monitor, old = target or self.info, self._vses
+        ready, self._vnext = self._vnext, None
+        if ready and not (recording and ready[0] <= src and ready[1] == monitor["video_path"]):
+            if ready[2]:
+                ready[2].parar()
+            ready = None
+        self._set_program(target)
+        self._vses = None
+        if recording:
+            self._vses = ready and ready[2] or self._video_session(monitor, src)
+        else:
+            self._clear_picture()
+        if old is not None:
+            old.parar()
+
+    def _prepare_video(self, src):
+        """Open the decoder of the next change when it is near and known."""
+        piece = self._piece
+        current = self._program or self.info
+        times = [start for _, start, _ in media_sequence.spans(self._camera(current)["parts"]) if start > src]
+        if self.angle_next is not None and (piece or {}).get("camera") is None:
+            times.append(self.angle_next(src, self._range(piece)))
+        change = min((t for t in times if t is not None), default=None)
+        # A clip of the montage and a repeated range start another session at their end.
+        limit = piece["source_fin"] - 0.02 if piece else self.loop[1] if self.loop else float("inf")
+        if change is None or not src < change < min(limit, src + SWAP_LEAD_S * self.rate):
+            return
+        monitor = self._monitor_at(piece, change) or self.info
+        if media_sequence.locate(self._camera(monitor), change) is None or (
+                self._vses is not None and monitor["video_path"] == current["video_path"]):
+            return
+        self._vnext = (change, monitor["video_path"], self._video_session(monitor, change))
 
     def _picture_available(self, src):
         if not self.info or not self.info.get("video") or src is None:
@@ -588,8 +695,17 @@ class EditorMedios:
             return True
         return media_sequence.locate(self._camera(self._program or self.info), src) is not None
 
+    def _drop_kept(self):
+        """The camera on the monitor cannot give a picture, so that of the previous one goes away."""
+        if self._kept is not None and self._frame_pil is self._kept:
+            self._blank()
+
     def _clear_picture(self):
         self._t_pedido = None
+        self._blank()
+
+    def _blank(self):
+        self._kept = None
         if self._frame_pil is not None:
             self._frame_pil = None
             self._frame_rev += 1
@@ -617,29 +733,29 @@ class EditorMedios:
         if frame and self.info and self.info.get("video") and not self._playback_activo():
             src, piece = self._src_of(self.t_play)
             self._program_camera(piece, src)
-            if src is None:
-                self._clear_picture()
-                return
-            if not self._picture_available(src):
-                self._clear_picture()
-                return
-            src = self._local_frame_time(src)
-            self._t_pedido = src
-            W,_ = self._dims_preview()
-            video = (self._program or self.info)["video"]
-            width = min(max(480, W), video.get("display_width", video["width"]))
-            exact=self._exact_frames.get(src,width)
-            if exact is not None:
-                self._mostrar_frame(exact)
-                return
-            hit = self._fcache_hit(src)
-            if hit is not None:
-                self._frame_pil = hit
-                self._frame_rev += 1
-                self._redibujar()              # aproximado YA; el exacto llega y pisa
-            self._t_pedido = src
-            self.f.after(120, self._pedir_frame, src)
-            self._reapuntar_prefetch()
+            self._show_still(src)
+
+    def _show_still(self, src):
+        """Frame of the paused monitor at a time of Fuente. None is a gap of the montage."""
+        if not self._picture_available(src):
+            self._clear_picture()
+            return
+        src = self._local_frame_time(src)
+        self._t_pedido = src
+        W,_ = self._dims_preview()
+        video = (self._program or self.info)["video"]
+        width = min(max(480, W), video.get("display_width", video["width"]))
+        exact=self._exact_frames.get(src,width)
+        if exact is not None:
+            self._mostrar_frame(exact)
+            return
+        hit = self._fcache_hit(src)
+        if hit is not None:
+            self._frame_pil = hit
+            self._frame_rev += 1
+            self._redibujar()                  # aproximado YA; el exacto llega y pisa
+        self.f.after(120, self._pedir_frame, src)
+        self._reapuntar_prefetch()
 
     def _texto_reloj(self) -> str:
         """«0:12.3», y «0:12.3 ×2» cuando la velocidad no es la normal (diseño §1).
@@ -916,7 +1032,7 @@ class EditorMedios:
     # ---- reproductor de video real: sesión, apagado único y prefetch ----
     # (diseño three-brain-out/2026-07-20-reproductor-optimizacion/, v2 + addendum v3)
     def _playback_activo(self) -> bool:
-        return (self._reverse is not None or self._vses is not None or self.repro.playing()
+        return (self._reverse is not None or self._vses is not None or self._video_clock or self.repro.playing()
                 or self._warmup is not None or self._gap_until is not None)
 
     def _stop_preview(self, audio=True):
@@ -939,6 +1055,8 @@ class EditorMedios:
         if self._vses is not None:
             self._vses.parar()
             self._vses = None
+        self._drop_next()
+        self._monitor_t = 0.0
         self._prefetch.parar()
         if self._prefetch_after:
             try:
@@ -949,11 +1067,11 @@ class EditorMedios:
         if audio:
             self.repro.stop()
 
-    def _dims_preview(self):
+    def _dims_preview(self, monitor=None):
         """(W,H) objetivo del preview = rect del letterbox EXACTO en pares (r2.8), con
         solo un MÁXIMO de 1440. Fallback 960×540 si el canvas aún no midió (sin mapear
         winfo_width da 1 y _geo lo clampea a ~50 — umbral 100 lo cubre)."""
-        g = self._geo()
+        g = self._geo(monitor)
         if not g or g[2] < 100:
             return 960, 540
         _, _, iw, ih = g
@@ -2320,15 +2438,18 @@ class EditorMedios:
             self._dibujar_timeline()           # salto de página del viewport
         else:
             self._mover_linea_playhead()
-        if self._next_file(clock_position):
-            self._play(reiniciar=True, desde=self.t_play)
-            return
-        if self._vses is not None and not self._picture_available(clock_position):
+        if tok != self._anim_tok:
+            return                             # the owner jumped (skipped cut): that session has its own cycle
+        src = self._monitor_t = max(self._monitor_t, clock_position)
+        self._follow_monitor(src)
+        if self._vses is not None and not self._picture_available(src):
             self._clear_picture()
         elif self._vses is not None:
-            img = self._vses.frame_para(self._local_frame_time(clock_position))
+            img = self._vses.frame_para(self._local_frame_time(src))
             if img is not None:
                 self._mostrar_frame(img)
+            elif self._vses.sin_imagen():
+                self._drop_kept()
             if self._vses.fallida:
                 self._stop_preview()
                 self.btn_play.configure(text="▶")
@@ -2441,24 +2562,17 @@ class EditorMedios:
             self._clear_picture()
         # Prepare a delayed camera at frame zero, but display it only at its start.
         if self.info.get("video") and (self._picture_available(src) or self._local_frame_time(src)<0):
-            W, H = self._dims_preview()
-            try:
-                self._vses = medios.SesionVideo(monitor.get("video_path") or monitor["path"],
-                                                max(0.,self._local_frame_time(src)), W, H,
-                                                info=monitor, log=self.status,
-                                                rate=self.rate)
-            except ValueError:
-                self._vses = None
+            self._vses = self._video_session(monitor, src)
         self._warmup = (src, time.monotonic()) # las pistas se leen AL arrancar el
         self.btn_play.configure(text="⏹")      # audio (r3.5: mute durante el warm-up)
         self.f.after(30, self._anim_tick, tok)
 
     # ---- lienzo del preview: geometría + redibujo (el dueño superpone con su hook) --
-    def _geo(self):
+    def _geo(self, monitor=None):
         """Escala y offsets del frame dentro del canvas (letterbox). Trabaja en dims de
         DISPLAY (post-rotación) — el mismo espacio del preview y del crop de cara
         (ffmpeg autorrota antes de los filtros), así los rects caen donde se ven."""
-        v = (self._program or self.info or {}).get("video") or {}
+        v = (monitor or self._program or self.info or {}).get("video") or {}
         w = v.get("display_width") or v.get("width")
         h = v.get("display_height") or v.get("height")
         if not w:
@@ -2574,10 +2688,14 @@ class EditorMedios:
                     self._reapuntar_prefetch()         # ventana inicial desde t=0
                 elif k == "frame":
                     _, tok, t_req, img, costo = m
-                    if tok != (self._gen, self._preview_epoch) or img is None:
+                    if tok != (self._gen, self._preview_epoch):
                         continue                       # video O sesión de preview viejos (r2.3)
                     if self._playback_activo():
                         continue                       # durante play alimenta el STREAM (r1.3)
+                    if img is None:
+                        if t_req is not None and t_req == self._t_pedido:
+                            self._drop_kept()
+                        continue
                     # descartar un frame VIEJO que llegó tarde (h.6): solo entra el del
                     # último pedido (t_req=None = frame inicial de la carga)
                     if t_req is None and self.t_play > 0:

@@ -464,17 +464,20 @@ class FrameWorker:
     q.7): un slot de tamaño 1 — el pedido nuevo PISA al pendiente y TERMINA el ffmpeg
     activo (un scrub rápido no encola decodificaciones muertas). El resultado vuelve por
     callback `cb(token, t, img, costo_s)` DESDE EL HILO DEL WORKER (el caller re-postea
-    a su cola de UI; acá no se toca Tk)."""
+    a su cola de UI; acá no se toca Tk). `img` es None si el archivo no tiene ese frame;
+    un pedido anulado no llama a nadie."""
 
     def __init__(self):
         self._cond = threading.Condition()
         self._pedido = None
+        self._anulado = False                  # el pedido en curso ya no le importa a nadie
         self._proc: subprocess.Popen | None = None
         threading.Thread(target=self._loop, daemon=True, name="frames").start()
 
     def pedir(self, video, t: float, info: dict | None, token, cb, max_w: int = 1024):
         with self._cond:
             self._pedido = (str(video), float(t), info, token, cb, int(max_w))
+            self._anulado = True
             p = self._proc
             self._cond.notify()
         if p is not None and p.poll() is None:
@@ -489,6 +492,7 @@ class FrameWorker:
         decodificando hasta 60s)."""
         with self._cond:
             self._pedido = None
+            self._anulado = True
             p = self._proc
         if p is not None and p.poll() is None:
             try:
@@ -504,7 +508,7 @@ class FrameWorker:
                 while self._pedido is None:
                     self._cond.wait()
                 video, t, info, token, cb, max_w = self._pedido
-                self._pedido = None
+                self._pedido, self._anulado = None, False
             t0 = time.monotonic()
             img = None
             try:
@@ -539,6 +543,9 @@ class FrameWorker:
                         self._proc.kill()
                         self._proc.wait()
                     self._proc = None
+                    anulado = self._anulado
+            if img is None and anulado:
+                continue
             try:
                 cb(token, t, img, time.monotonic() - t0)
             except Exception:
@@ -793,6 +800,11 @@ class SesionVideo:
 
     def primer_frame_s(self):
         return self._stream.primer_frame_s
+
+    def sin_imagen(self) -> bool:
+        """El archivo terminó o falló sin entregar ni un frame."""
+        return self._stream.primer_frame_s is None and (
+            self.fallida or self._stream.estado() in (VideoStream.EOF, VideoStream.FAILED))
 
     def frame_para(self, t: float):
         """El frame a mostrar para el reloj `t` (o None: conservar el último mostrado).
