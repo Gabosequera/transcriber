@@ -10,7 +10,7 @@ después los contratos. Los contratos mandan. Quien necesite cambiar uno lo anot
 | 0 | Puntos de extensión: historial, eventos y archivos del proyecto | Hecho |
 | 1 | A · Importación y sincronía | Hecho |
 | 1 | B · Pausas | Hecho |
-| 1 | C · IA de Podcast | En curso |
+| 1 | C · IA de Podcast | Hecho |
 | 1 | D · Motor de shorts | Hecho |
 | 1 | E · Vista con cortes y exportación | En curso |
 | 1 | H · Quién sale en cada cámara | Hecho |
@@ -282,6 +282,27 @@ Qué debe quedar:
    cortes para poder exportar, y todo lo que haga se puede deshacer.
 
 ## Cambios de contrato
+
+**C · IA de Podcast**
+- `codex_editor.Material(master)`: palabras, índice y risas reutilizables. Con el mismo `material`, soltar un borde
+  cuesta unos 45 ms. Se crea otro cuando cambian la transcripción o las voces.
+- `codex_editor.tally(report) -> {"content", "pauses", "kept", "pause_seconds"}`, con lo decidido. `report.intervals`
+  ahora incluye pausas y ya no sirve para contar recortes.
+- `pieces[i]["kept"]`: con `enabled=False`, `True` es que lo conservó el usuario y `False` que está apartado por un
+  conflicto. `pauses[i]["covered"]`: otro corte ya se lleva esa pausa y no se cuenta.
+- `trims.json` puede llevar `document["pauses"] = {"pace", "kept": [...]}` con el motivo de cada pausa conservada. Incluye
+  las breves naturales, que «Por revisar» debe filtrar.
+- Contenido conservado: corte desactivado con `kept="content"`. Pausa conservada: corte desactivado con
+  `pause.action="keep"`.
+- `Request(..., pauses=None, edits=None)`: `pauses` solo en una propuesta nueva y `edits` solo con `parent`. El ritmo va en
+  `options["pauses"]`: se ponen los dos o ninguno.
+- El borrador añade `pauses`, `edits` y `pause_changes: [{"id","key","t_ini","t_fin","previous","action","reason"}]`.
+- `inspect_draft(..., edits=None)` usa los ajustes guardados en el borrador. `{}` significa ninguno.
+- `with_range` con `None` deja ese borde donde lo puso la propuesta. `with_keep`: `True` conserva, `False` quita, `None` borra
+  la decisión.
+- Una pausa protegida no se quita, solo se acorta. Sus bordes sí se pueden arrastrar.
+- Nombrar `P014` en una petición la pone en juego en cualquier alcance.
+- Al aplicar o descartar un borrador hay que vaciar `draft-edits.json`.
 
 **D · Motor de shorts**
 - Campos nuevos: `angle`, `reorder_reason` y `notice` en cada short, `camera` opcional en cada tramo y `notice`

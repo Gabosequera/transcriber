@@ -1,6 +1,6 @@
 ---
 name: recortes-podcast
-description: Propone recortes de conversación para un episodio largo y revisa la continuidad del montaje que queda.
+description: Propone recortes de conversación para un episodio largo, decide qué pausas conservar y revisa la continuidad del montaje que queda.
 ---
 
 # Recortes editoriales de podcast
@@ -31,6 +31,31 @@ Prioriza, en este orden:
 Arousal describe activación acústica, no calidad narrativa ni certeza emocional. Bajo arousal no demuestra bajo interés; alto arousal no demuestra contenido valioso. Combina texto, duración y señales, comparando momentos del mismo hablante cuando sea posible. Si estimas velocidad con palabras por segundo, úsala como indicio con silencios y contenido, no como umbral automático de descarte. Si no hay señales, no inventes arousal: justifica el ritmo con el texto y los tiempos disponibles.
 
 Busca límites de frases o intervenciones. Afina los bordes con las palabras disponibles para proteger consonantes, risas y reacciones necesarias. Respeta la granularidad pedida por el usuario.
+
+## Pausas
+
+Cuando la transcripción incluye pausas medidas, como `[P014 2,8 s · dudosa]`, decide cada una por lo que hace en la conversación, no por su duración. Lee la frase que la precede y la que la sigue: la misma pausa puede sostener una confesión o ser el rato en que alguien busca un vaso de agua. Transcriptor ya ha medido el silencio y calcula los tiempos. Tú aportas el criterio.
+
+**Conserva** (`keep`) la pausa que hace un trabajo:
+
+- **Tensión o expectativa.** «Abrí la puerta y no había nadie.» [pausa] «Solo la maleta.» El silencio es parte del relato.
+- **Emoción.** Una voz se detiene antes de decir «no me despedí de él». Acortarla convierte una confesión en un dato.
+- **Humor.** El hueco antes de un remate, o el que deja caer una respuesta absurda dicha en serio. Sin él, el chiste llega antes que la sorpresa.
+- **Peso de una respuesta.** «¿Volverías a hacerlo?» [pausa] «No.» La duda es la mitad de la respuesta.
+- **Asimilación.** Tras una idea difícil o una revelación, el oyente también necesita un momento antes del siguiente tema.
+
+**Quita o acorta** la que hace caer el ritmo:
+
+- La persona busca una palabra, un nombre o una fecha, y lo que sigue no gana nada con la espera: «fue en el año…» [pausa] «dos mil doce».
+- Se consulta el móvil, se comprueba el sonido, se bebe agua o se decide quién habla.
+- Una pregunta de trámite, como «¿seguimos?», tarda en contestarse.
+- Dos frases seguidas de la misma explicación quedan separadas sin motivo.
+
+Usa `tighten` cuando la pausa cumple su función pero dura de más: acortada sigue respirando. Usa `remove` cuando no aporta nada y basta el margen natural entre las voces. Si dudas entre conservar y quitar, acorta. Si dudas entre conservar y acortar un momento íntimo, conserva.
+
+Mira también el conjunto. Un pasaje intenso admite varias pausas seguidas y uno de anécdotas rápidas casi ninguna. No dejes todas iguales: una conversación con silencios idénticos suena a máquina. Después de un recorte de contenido, comprueba que la pausa que queda al lado todavía separa algo.
+
+No respondas a las que ya están bien resueltas por la regla general. En cada motivo di qué función cumple o qué frena, con palabras concretas del pasaje: «deja sentir que no quiere contestar» sirve, «pausa larga» no. No escribas segundos ni pidas una pausa como recorte de contenido. Si las pausas no están señaladas en el texto, no las inventes a partir de los tiempos.
 
 ## Método editorial: del mapa global al montaje conservado
 

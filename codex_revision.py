@@ -7,8 +7,9 @@ que sirven tanto al editor como al modelo. Los tiempos los resuelve codex_editor
 
 from __future__ import annotations
 
+import re
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import codex_editor as edit
 import editorial_trims as trims
@@ -22,6 +23,7 @@ _LONG_CUT = 1200  # De un recorte mayor se envían los dos bordes. El interior s
 _TEXT_LIMIT = 6000
 _READ_LIMIT = 2500
 _SAME_PASSAGE = 2.0  # Segundos. Dos recortes casi pegados se replantean juntos.
+_PAUSE_ID = re.compile(r"\bP\d{3,}\b")
 
 SCHEMA = edit.obj(
     reply=edit.TEXT,
@@ -34,11 +36,17 @@ SCHEMA = edit.obj(
 )
 
 
+def schema(*, pauses=False):
+    return edit.obj(**SCHEMA["properties"], pauses=edit.PAUSES) if pauses else SCHEMA
+
+
 @dataclass(frozen=True)
 class Scope:
     editable: frozenset
     goals: tuple
     text: frozenset
+    pauses: frozenset = frozenset()  # Identificadores que se pueden cambiar.
+    settled: frozenset = frozenset()  # Números de recorte y pausas que ya decidió el editor.
 
 
 @dataclass
@@ -49,6 +57,12 @@ class Outcome:
     changes: list
     rejected: list
     read: list
+    pauses: list | None = None  # Las respuestas sobre pausas, ya actualizadas.
+    pause_changes: list = field(default_factory=list)
+
+    @property
+    def changed(self):
+        return bool(self.changes or self.pause_changes)
 
 
 def _located(item, size):
@@ -81,8 +95,9 @@ def _visible(source, windows, region, limit):
     return found
 
 
-def scope(source, items, report, issues, target, *, index=0, area=None, region=None):
-    """Qué puede cambiar y qué texto hace falta leer para decidirlo."""
+def scope(source, items, report, issues, target, *, index=0, area=None, region=None, edits=None, pauses=None,
+          feedback=""):
+    """Qué puede cambiar y qué texto hace falta leer para decidirlo. Lo que ajustó el editor nunca está en juego."""
     places = [_located(item, len(source)) for item in items]
     everything = set(range(1, len(items) + 1))
     if target == "issue":
@@ -129,8 +144,26 @@ def scope(source, items, report, issues, target, *, index=0, area=None, region=N
         windows.extend(_around(inside[0] if inside else near, inside[-1] if inside else near, _CONTEXT))
     if free:
         windows.extend(w for p in places if p for w in _around(*p, _GLANCE))
-    return Scope(frozenset(everything if free else main), tuple(goals),
-                 frozenset(_visible(source, windows, region, _TEXT_LIMIT)))
+    edits = edits or {}
+    settled = {n for n, p in enumerate(places, 1) if p and edits.get(f"w{p[0]}-{p[1]}")}
+    open_ = {row["id"]: row for row in report.pauses if not row["covered"]}
+    spot = {p["id"]: p["before"] for p in (pauses or {}).get("pauses", ())}
+    # Nombrar una pausa en la petición la pone en juego, sea cual sea el alcance elegido.
+    named = set(_PAUSE_ID.findall(feedback.upper())) & open_.keys()
+    for i in sorted(named):
+        windows.extend(_around(spot[i], spot[i], 2 * _GLANCE))
+    if free:
+        windows.extend(w for i in open_ for w in _around(spot[i], spot[i], _GLANCE // 2))
+    text = _visible(source, windows, region, _TEXT_LIMIT)
+    if free:
+        touched = set(open_)
+    elif target == "range":
+        touched = {i for i, row in open_.items() if row["t_ini"] < area[1] and row["t_fin"] > area[0]}
+    else:
+        touched = {i for i in open_ if text & {spot[i] - 1, spot[i]}}
+    decided = {i for i, row in open_.items() if edits.get(row["key"])}
+    return Scope(frozenset((everything if free else main) - settled), tuple(goals), frozenset(text),
+                 frozenset((touched | named) - decided), frozenset(settled | decided))
 
 
 def reading(source, requested, region):
@@ -139,26 +172,30 @@ def reading(source, requested, region):
     return frozenset(_visible(source, windows, region, _READ_LIMIT))
 
 
-def _passages(source, visible, items):
+def _passages(source, visible, items, marks=None):
     opens, closes, places = defaultdict(list), defaultdict(list), {}
     for n, item in enumerate(items, 1):
         if place := _located(item, len(source)):
             places[n] = place
             opens[place[0]].append(n)
             closes[place[1]].append(n)
-    lines, previous, voice = [], None, None
+    lines, previous, voice, marks = [], None, None, marks or {}
     for i in sorted(visible):
         w = source[i - 1]
         fresh = previous != i - 1
         if fresh:
             inside = "".join(f" ⟦{n}" for n, (a, b) in places.items() if a < i <= b)
             lines.append(f"\n\n— Tramo desde la palabra {i} —{inside}")
+        if i in marks:
+            lines.append("\n" + marks[i])
         if fresh or voice_key(w) != voice or (i - 1) % 8 == 0 or w["t_ini"] - source[i - 2]["t_fin"] > 0.8:
             voice = voice_key(w)
             lines.append(f"\n[{w['t_ini']}s {voice}]")
         lines.append("".join(f"⟦{n} " for n in opens[i]) + f"{i}:{w['text'].strip()}"
                      + "".join(f" {n}⟧" for n in closes[i]))
         previous = i
+    if previous == len(source) and previous + 1 in marks:
+        lines.append("\n" + marks[previous + 1])
     return " ".join(lines).strip()
 
 
@@ -195,8 +232,20 @@ Transcripción de los pasajes que afectan a la petición. [segundos voz] índice
 {text}"""
 
 
+_PAUSES = """
+LAS PAUSAS
+[P014 2,8 s · dudosa · se conserva] es una pausa medida en todos los micrófonos, en su sitio, con lo que hoy se hace
+con ella. aire muerto: nadie habla ni reacciona. dudosa: puede ser tensión, emoción o humor, o un hueco sin función.
+protegida: es natural o cumple una función, y como mucho se acorta. Si la petición habla de ritmo, silencios o pausas,
+resuélvela en pauses y no en changes. Escribe solo las que cambian y tienen editable=true, con su id, una action y un
+reason: keep la conserva entera, tighten la acorta y deja una respiración, remove deja solo el margen natural.
+Nunca escribas segundos, Transcriptor los calcula. Una pausa dentro de un recorte se va con él. Si no cambias ninguna,
+deja pauses vacío.
+"""
+
+
 def prompt(master, source, items, report, scope_, visible, *, feedback, options, thread, zones, cuts,
-           guide=None, calls_left=1):
+           guide=None, calls_left=1, edits=None, pauses=None):
     total = master["media"]["duration"]
     region = options.get("region")
     applied = trims.removed_seconds(report.intervals + trims.enabled_intervals(cuts), 0, total)
@@ -207,14 +256,20 @@ def prompt(master, source, items, report, scope_, visible, *, feedback, options,
                  for z in zones if z["state"] == "accepted" for r in z["ranges"]]
     protected += [{"tipo": "Recorte ya decidido" if c["enabled"] else "Contenido que el editor quiso conservar",
                    "segundos": [c["t_ini"], c["t_fin"]], "nota": c.get("title") or c["reason"]}
-                  for c in cuts["cuts"] if edit.preserve(c, options)]
-    rows = []
+                  for c in cuts["cuts"] if edit.preserve(c, options) and not c.get("pause")]
+    edits, rows = edits or {}, []
     for n, item in enumerate(items, 1):
         item = item if isinstance(item, dict) else {}
         row = {"n": n, "palabras": [item.get("first"), item.get("last")], "segundos": report.ranges.get(n),
                "titulo": item.get("title"), "motivo": item.get("reason"), "editable": n in scope_.editable}
         if n in report.affected:
             row["apartado"] = True
+        if n in scope_.settled:
+            saved = edits[f"w{item['first']}-{item['last']}"].get("keep")
+            row["decision_del_editor"] = "conservado" if saved else "ajustado"
+            if saved:
+                protected.append({"tipo": "Contenido que el editor quiso conservar", "segundos": report.ranges.get(n),
+                                  "nota": item.get("title") or ""})
         rows.append(row)
     heard = [source[i - 1] for i in sorted(visible)]
     context = {
@@ -231,13 +286,32 @@ def prompt(master, source, items, report, scope_, visible, *, feedback, options,
     }
     if region:
         context["rango_de_trabajo"] = region
+    marks = {}
+    if pauses is not None:
+        spot = {p["id"]: p for p in pauses["pauses"]}
+        shown = [row for row in report.pauses if not row["covered"]
+                 and (row["id"] in scope_.pauses or visible & {spot[row["id"]]["after"], spot[row["id"]]["before"]})]
+        states = {row["id"]: edit.PAUSE_ACTIONS[row["action"]] for row in shown}
+        marks = edit.pause_marks([spot[row["id"]] for row in shown], states)
+        context["pausas"] = [{
+            "id": row["id"], "tras_palabra": spot[row["id"]]["after"], "segundos": row["seconds"],
+            "tipo": edit.PAUSE_KINDS[row["kind"]], "estado": states[row["id"]], "editable": row["id"] in scope_.pauses,
+            # El motivo de la regla general solo ayuda en las dudosas. Con cientos de pausas, lo demás es ruido.
+            **({"motivo": row["reason"]} if row["by"] != "app" or row["kind"] == "doubtful" else {}),
+            **({"decision_del_editor": True} if row["id"] in scope_.settled else {}),
+        } for row in shown]
     calls = ("Es la última consulta de esta petición: no uses read." if calls_left <= 1
              else f"Quedan {calls_left} consultas para esta petición, contando esta.")
     pause = ("Pasada de silencios: cada recorte es una pausa entre dos palabras seguidas, first la anterior "
              "y last la siguiente. Solo se quita el hueco.\n" if name == "Silencios" else "")
+    if scope_.settled:
+        pause += ("Las filas con decision_del_editor ya las ajustó el editor a mano. No las cambies ni quites lo que "
+                  "conservó. Si crees que se equivoca, dilo en reply.\n")
+    if pauses is not None:
+        pause += _PAUSES
     guidance = f"\nCriterio editorial de la primera pasada · {guide.name}\n{guide.text}\nFin de la guía.\n" if guide else ""
     return _PROMPT.format(guide=guidance, calls=calls, pause=pause, context=edit.compact(context),
-                          text=_passages(source, visible, items))
+                          text=_passages(source, visible, items, marks))
 
 
 def retry(response, complaints):
@@ -269,6 +343,8 @@ def _objection(change, items, source, scope_, visible, used):
         return "Un cambio señala recortes que no existen en esta versión."
     if len(set(ids)) != len(ids) or used.intersection(ids):
         return f"{names(ids)} aparece en más de un cambio."
+    if decided := sorted(set(ids) & scope_.settled):
+        return f"{names(decided)} es una decisión del editor y se conserva igual."
     if outside := sorted(set(ids) - scope_.editable):
         return f"{names(outside)} está fuera del alcance elegido y se conserva igual."
     known = set(visible)
@@ -286,10 +362,35 @@ def _objection(change, items, source, scope_, visible, used):
     return None
 
 
-def interpret(response, source, items, scope_, visible):
-    """Aplica cada cambio válido por separado. Lo que no se nombra se conserva tal cual."""
+def _decide(rows, answers, report, scope_, rejected):
+    """Las respuestas sobre pausas con las nuevas encima, y solo lo que cambia de verdad."""
+    current, changes = {row["id"]: row for row in report.pauses}, {}
+    for row in rows:
+        name, action = row.get("id"), row.get("action")
+        if not isinstance(name, str) or name not in current:
+            rejected.append(f"La pausa {str(name)[:20]} no existe en esta versión.")
+        elif action not in edit.PAUSE_ACTIONS or name in changes:
+            rejected.append(f"{name} llegó repetida o sin una acción válida.")
+        elif name in scope_.settled:
+            rejected.append(f"{name} es una decisión del editor y se conserva igual.")
+        elif current[name]["covered"]:
+            rejected.append(f"{name} ya se va con otro recorte.")
+        elif name not in scope_.pauses:
+            rejected.append(f"{name} está fuera del alcance elegido y se conserva igual.")
+        elif action != current[name]["action"]:
+            changes[name] = {"id": name, "action": action, "reason": _spoken(row.get("reason"))}
+    kept = [row for row in answers or [] if not isinstance(row, dict) or row.get("id") not in changes]
+    return kept + list(changes.values()), list(changes.values())
+
+
+def interpret(response, source, items, scope_, visible, *, answers=None, report=None):
+    """Aplica cada cambio válido por separado. Lo que no se nombra se conserva tal cual.
+
+    Con `report`, el borrador mide pausas y `answers` son las decisiones que ya tenía sobre ellas.
+    """
     if (not isinstance(response, dict) or not isinstance(response.get("reply"), str)
-            or not _list(response.get("changes")) or not _list(response.get("read"))):
+            or not _list(response.get("changes")) or not _list(response.get("read"))
+            or report is not None and not _list(response.get("pauses"))):
         raise ValueError("La respuesta llegó en un formato que Transcriptor no reconoce.")
     used, rejected, accepted = set(), [], []
     for change in response["changes"]:
@@ -318,8 +419,9 @@ def interpret(response, source, items, scope_, visible):
                 slot = next((i for i, (_, row) in enumerate(rows) if (_located(row, len(source)) or (0,))[0] > cut["first"]),
                             len(rows))
                 rows.insert(slot, (None, cut))
+    pauses = _decide(response["pauses"], answers, report, scope_, rejected) if report is not None else (None, [])
     return Outcome(_spoken(response["reply"]), [row for _, row in rows], [n for n, _ in rows],
-                   accepted, rejected, response["read"])
+                   accepted, rejected, response["read"], *pauses)
 
 
 def describe(outcome, before, after):
@@ -333,11 +435,25 @@ def describe(outcome, before, after):
     } for change in outcome.changes]
 
 
+def describe_pauses(outcome, before, after):
+    """Qué pausas cambian y cuáles se pidieron sin que se puedan tocar, con el motivo."""
+    old, new = ({row["id"]: row for row in report.pauses} for report in (before, after))
+    done, missed = [], []
+    for change in outcome.pause_changes:
+        row = new[change["id"]]
+        if change["action"] != "keep" and row["action"] == "keep":
+            missed.append(f"{row['id']} se conserva. {row['reason']}")
+        else:
+            done.append({"id": row["id"], "key": row["key"], "t_ini": row["t_ini"], "t_fin": row["t_fin"],
+                         "previous": old[row["id"]]["action"], "action": row["action"], "reason": row["reason"]})
+    return done, missed
+
+
 def unresolved(outcome, scope_, before, after):
     """Lo que había que arreglar y sigue igual, o lo que esta corrección ha empeorado."""
     goals = [p for p in scope_.goals if "code" in p]
     known = {p["code"] for p in before.problems if not p["numbers"]} - {p["code"] for p in goals}
-    wanted = {n for p in goals for n in p["numbers"]}
+    wanted = {n for p in goals for n in p["numbers"]} - scope_.settled
     pending = []
     for p in after.problems:
         origins = {outcome.origins[n - 1] for n in p["numbers"]}

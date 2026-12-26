@@ -8,6 +8,7 @@ import ai_agents
 import codex_continuity as continuity
 import codex_editor as edit
 import codex_revision as revision
+import draft_edits
 import editorial_trims as trims
 import premiere_json as cep
 from agent_process import Update
@@ -33,20 +34,33 @@ def saved_result(draft):
     return result
 
 
-def diagnose(master, cuts, options, source, zones, result):
-    return edit.podcast_plan(master, cuts, options, source, zones, result.get("items"))
+def diagnose(master, cuts, options, source, zones, result, *, pauses=None, edits=None, material=None):
+    return edit.podcast_plan(master, cuts, options, source, zones, result.get("items"), pauses=pauses,
+                             answers=result.get("pauses"), edits=edits, material=material)
 
 
-def inspect_draft(master, timeline, cuts, draft):
-    """Vista derivada. No anotar el JSON verificado ni cambiar su revisión al abrir."""
-    source = cep.words(master)
-    options = draft["turn"]["options"]
-    report = diagnose(master, cuts, options, source, author_zones(timeline), saved_result(draft))
-    verify_document(draft, report)
-    index = cep.WordIndex(source)
+def inspect_draft(master, timeline, cuts, draft, edits=None, *, material=None):
+    """Vista derivada. No anotar el JSON verificado ni cambiar su revisión al abrir.
+
+    Sin `edits` valen los ajustes con los que se guardó. Con el mismo `material` entre llamadas, el montaje
+    guardado se comprueba una vez y no en cada borde que suelta el usuario.
+    """
+    material = material or edit.Material(master)
+    options, result, zones = draft["turn"]["options"], saved_result(draft), author_zones(timeline)
+    own = draft_edits.changes(draft.get("edits"))
+    wanted = own if edits is None else draft_edits.changes(edits)
+
+    def plan(touched):
+        return diagnose(master, cuts, options, material.source, zones, result, pauses=draft.get("pauses"),
+                        edits=touched, material=material)
+
+    report, stamp = plan(wanted), (draft.get("id"), draft.get("_digest"), cuts["revision"])
+    if stamp[0] is None or material.verified != stamp:
+        verify_document(draft, report if wanted == own else plan(own))
+        material.verified = stamp
     for p in report.problems:
         if p["start"] is not None:
-            left, right = index.borders(p["start"], p["end"])
+            left, right = material.index.borders(p["start"], p["end"])
             for key, words in (("left", left[-6:]), ("right", right[:6])):
                 p[key] = " ".join(w["text"].strip() for w in words if edit.contains(options.get("region"), w))
     return report
@@ -67,6 +81,11 @@ def verify_document(draft, report):
 
 def document_fields(report):
     return {"document": report.document, "intervals": report.intervals, "resolver": RESOLVER}
+
+
+def spoken(doc):
+    """Lo que se quita de la conversación, sin las pausas. Solo esto necesita una revisión de continuidad."""
+    return {(c["t_ini"], c["t_fin"]) for c in (doc or {}).get("cuts", []) if c["enabled"] and not c.get("pause")}
 
 
 def checkpoint(report, status):
@@ -99,9 +118,12 @@ def thread(archive, draft):
 
 
 def decisions(doc):
-    """Lo que decide un montaje, sin lo que cambia al guardar, deshacer o renombrar un carril."""
+    """Lo que decide un montaje, sin lo que cambia al guardar, deshacer o renombrar un carril.
+
+    El motivo de las pausas conservadas explica, no decide. Redactarlo mejor no invalida un borrador.
+    """
     return {
-        **{k: v for k, v in doc.items() if k not in {"revision", "next_id", "updated_at", "lanes"}},
+        **{k: v for k, v in doc.items() if k not in {"revision", "next_id", "updated_at", "lanes", "pauses"}},
         "cuts": [{k: v for k, v in cut.items() if k not in {"cut_id", "created_at"}} for cut in doc["cuts"]],
     }
 
@@ -190,7 +212,11 @@ def _persists(issue, goals, regions):
 
 @dataclass
 class Request:
-    """Una petición del editor. Sin parent propone, con recheck revisa y en otro caso conversa."""
+    """Una petición del editor. Sin parent propone, con recheck revisa y en otro caso conversa.
+
+    pauses es la medición para una propuesta nueva. Las siguientes versiones siguen con la del borrador.
+    edits son los ajustes del usuario sobre parent. La IA los recibe como decisiones que no puede tocar.
+    """
 
     archive: DraftStore
     metadata: dict
@@ -201,6 +227,8 @@ class Request:
     issue_index: int = 0
     area: tuple | None = None
     bases: frozenset = frozenset()
+    pauses: dict | None = None
+    edits: dict | None = None
 
     def run(self, store, timeline, cuts, history, folder, cancel, progress, guide=None):
         turn = self.metadata["turn"]
@@ -216,6 +244,8 @@ class Request:
         self.agent = ai_agents.name(turn)
         self.options, self.master, self.cuts = turn["options"], store.master, cuts
         self.zones = author_zones(timeline)
+        self.material, self.measured, self.touched = edit.Material(store.master), None, {}
+        self.source = self.material.source
         try:
             self.archive.prepare()
         except OSError as error:
@@ -226,25 +256,49 @@ class Request:
         if (parent != self.parent or parent["basis"] not in {self.metadata["basis"], *self.bases}
                 or parent["turn"]["options"] != self.options or parent["status"] in ARCHIVED):
             raise ValueError("Ha cambiado la propuesta o la fuente. Reabre el borrador.")
-        self.source = cep.words(self.master)
-        before = self._plan(saved_result(parent))
-        verify_document(parent, before)
+        self.measured, own = parent.get("pauses"), draft_edits.changes(parent.get("edits"))
+        self.touched = own if self.edits is None else draft_edits.changes(self.edits)
+        saved = self._plan(saved_result(parent), own)
+        verify_document(parent, saved)
+        before = saved if own == self.touched else self._plan(saved_result(parent))
+        # Lo que el usuario ha movido desde la última revisión también cambia los empalmes.
+        self.moved = spoken(saved.document) ^ spoken(before.document)
         return self._recheck(parent, before) if self.recheck else self._revise(parent, before)
 
-    def _plan(self, result):
-        return diagnose(self.master, self.cuts, self.options, self.source, self.zones, result)
+    def _plan(self, result, edits=None):
+        return diagnose(self.master, self.cuts, self.options, self.source, self.zones, result, pauses=self.measured,
+                        edits=self.touched if edits is None else edits, material=self.material)
+
+    @property
+    def _inputs(self):
+        """Lo que hace falta para volver a calcular esta versión, además de las decisiones."""
+        return {k: v for k, v in (("pauses", self.measured), ("edits", self.touched)) if v}
+
+    def _measure(self):
+        """El ritmo elegido y la medición viajan juntos. Sin medición, la propuesta no toca las pausas."""
+        pace, options = self.options.get("pauses"), {k: v for k, v in self.options.items() if k != "pauses"}
+        if self.pauses:
+            import pause_analysis
+
+            pace = pace or self.pauses["pace"]
+            self.measured = self.pauses if pace == self.pauses["pace"] else pause_analysis.retime(self.pauses, pace)
+            options["pauses"] = pace
+        self.options = options
+        self.metadata = {**self.metadata, "turn": {**self.metadata["turn"], "options": options}}
 
     def _propose(self, store, timeline, history):
+        self._measure()
         region = self.options.get("region")
-        prompt, self.source, zones, _ = edit.prepare(
+        prompt, _, zones, _ = edit.prepare(
             store, timeline, self.cuts, "Podcast", self.options, history,
-            self.metadata["turn"]["feedback"], guide=self.guide,
+            self.metadata["turn"]["feedback"], guide=self.guide, pauses=self.measured,
         )
         count = sum(edit.contains(region, word) for word in self.source)
-        self.progress(Update("context", f"Contexto preparado · {count} palabras · {len(zones)} zonas"))
+        measured = f" · {len(self.measured['pauses'])} pausas medidas" if self.measured else ""
+        self.progress(Update("context", f"Contexto preparado · {count} palabras · {len(zones)} zonas{measured}"))
         self.progress(Update("proposal", "Solicitando una propuesta de recortes"))
-        result = self.ask(prompt, edit.schema("Podcast"))
-        draft = self.archive.create({**self.metadata, "result": result, "status": "checking"})
+        result = self.ask(prompt, edit.schema("Podcast", pauses=bool(self.measured)))
+        draft = self.archive.create({**self.metadata, "result": result, "status": "checking", **self._inputs})
         self.progress(Update("validation", "Borrador guardado · Comprobando los límites de los recortes"))
         try:
             report = self._plan(saved_result(draft))
@@ -258,11 +312,18 @@ class Request:
         if self.cancel.is_set():
             return self.archive.update(draft, status="failed", note="Revisión cancelada. Borrador guardado.")
         if not result["items"]:
-            return self.archive.update(draft, status="approved", note="Sin recortes nuevos.")
+            # Acortar pausas no quita nada de lo que se dice. No hay continuidad que revisar.
+            return self.archive.update(draft, status="approved", note="Sin recortes nuevos." if not self.measured
+                                       else "Sin recortes de contenido. Solo se ajustan pausas.")
         return self._audit(draft)
 
     def _announce(self, report, draft):
-        self.progress(Update("draft", edit._draft_preview("Podcast", saved_result(draft))))
+        text = edit._draft_preview("Podcast", saved_result(draft))
+        if self.measured:
+            count = edit.tally(report)
+            text += (f"\nPausas · {count['pauses']} se acortan o se quitan ({edit.spoken_seconds(count['pause_seconds'])}) "
+                     f"y {count['kept']} se conservan")
+        self.progress(Update("draft", text))
         if report.affected:
             self.progress(Update("revision", f"Recortes apartados hasta decidir · {revision.names(sorted(report.affected))}"))
 
@@ -270,12 +331,13 @@ class Request:
         if not before.document:
             raise ValueError("Resuelve primero los problemas que impiden calcular el montaje.")
         fields = document_fields(before)
-        if (parent.get("document") and parent.get("resolver") == RESOLVER
+        if (parent.get("document") and parent.get("resolver") == RESOLVER and not self.moved
+                and self.touched == draft_edits.changes(parent.get("edits"))
                 and all(parent["document"].get(k) == before.document[k] for k in ("media", "duration"))):
             fields.update({k: parent[k] for k in ("document", "intervals", "regions", "goals") if k in parent})
         draft = self.archive.create({
             **self.metadata, "parent": parent["id"], "recheck": True, "status": "checking",
-            "result": saved_result(parent), "issues": parent.get("issues", []), **fields,
+            "result": saved_result(parent), "issues": parent.get("issues", []), **self._inputs, **fields,
         }, expected_parent=parent)
         return self._audit(draft)
 
@@ -286,21 +348,25 @@ class Request:
             raise ValueError("Esta versión no contiene una lista de recortes. Abre otra o pide una pasada nueva.")
         region = self.options.get("region")
         feedback = self.feedback or revision.DEFAULT_REQUEST
+        answers = saved_result(parent).get("pauses") if self.measured else None
+        shape = revision.schema(pauses=bool(self.measured))
         scope = revision.scope(self.source, items, before, open_issues(before, parent), self.target,
-                               index=self.issue_index, area=self.area, region=region)
+                               index=self.issue_index, area=self.area, region=region, edits=self.touched,
+                               pauses=self.measured, feedback=feedback)
         talk = thread(self.archive, parent)
         visible, complaints, response, best, note = set(scope.text), [], None, None, ""
         for left in range(revision.MAX_CALLS, 0, -1):
             text = revision.prompt(
                 self.master, self.source, items, before, scope, visible, feedback=feedback, options=self.options,
                 thread=talk, zones=self.zones, cuts=self.cuts, guide=self.guide, calls_left=left,
+                edits=self.touched, pauses=self.measured,
             )
             if complaints:
                 text += revision.retry(response, complaints)
             self.progress(Update("correction", f"{self.agent} estudia tu petición · {len(visible)} palabras de contexto · "
                                  f"consulta {revision.MAX_CALLS - left + 1} de {revision.MAX_CALLS} como máximo"))
             try:
-                response = self.ask(text, revision.SCHEMA)
+                response = self.ask(text, shape)
             except InterruptedError:
                 raise
             except (OSError, ValueError, RuntimeError) as error:
@@ -313,22 +379,23 @@ class Request:
                 raise InterruptedError("Corrección cancelada. Se conserva la versión anterior.")
             self.progress(Update("validation", "Comprobando la respuesta sobre el montaje completo"))
             try:
-                outcome = revision.interpret(response, self.source, items, scope, visible)
+                outcome = revision.interpret(response, self.source, items, scope, visible, answers=answers,
+                                             report=before if self.measured else None)
             except ValueError as error:
                 if best is None and left == 1:
                     raise
                 complaints = [str(error)]
                 continue
-            if outcome.read and not outcome.changes and not outcome.rejected and left > 1:
+            if outcome.read and not outcome.changed and not outcome.rejected and left > 1:
                 more = revision.reading(self.source, outcome.read, region) - visible
                 visible |= more
                 complaints = [] if more else ["El texto que pediste no existe o ya estaba incluido."]
                 self.progress(Update("context", f"{self.agent} pide leer más conversación · {len(more)} palabras"))
                 continue
-            after = self._plan({"items": outcome.items})
-            answered = not outcome.changes and not outcome.rejected
+            after = self._plan({"items": outcome.items, "pauses": outcome.pauses})
+            answered = not outcome.changed and not outcome.rejected
             complaints = [] if answered else outcome.rejected + revision.unresolved(outcome, scope, before, after)
-            if best is None or (not outcome.changes, len(complaints)) <= (not best[0].changes, len(best[2])):
+            if best is None or (not outcome.changed, len(complaints)) <= (not best[0].changed, len(best[2])):
                 best = outcome, after, complaints
             if not complaints:
                 break
@@ -337,20 +404,38 @@ class Request:
         draft = {
             **self.metadata, "parent": parent["id"], "result": {**saved_result(parent), "items": outcome.items},
             "instruction": feedback, "reply": outcome.reply, "rejected": outcome.rejected + ([note] if note else []),
+            **self._inputs,
         }
-        if not outcome.changes:
+        if self.measured:
+            draft["result"]["pauses"] = outcome.pauses
+        if not outcome.changed:
             # Una respuesta sin cambios conserva el estado, los avisos y el montaje de partida.
             keep = ("status", "document", "intervals", "resolver", "issues", "problems", "note", "regions", "goals")
             fields = {k: parent[k] for k in keep if k in parent}
             if before.document and not parent.get("document"):
                 fields = {**fields, **checkpoint(before, "pending")}
+            elif self.touched != draft_edits.changes(parent.get("edits")):
+                # El montaje guardado es el de la versión anterior, con los ajustes que tenía entonces.
+                draft = {k: v for k, v in draft.items() if k != "edits"}
+                fields.update({"edits": parent["edits"]} if "edits" in parent else {})
             return self.archive.create({**draft, **fields}, expected_parent=parent)
         audited = parent["status"] in {"approved", "warning"}
         fields = checkpoint(after, "checking" if audited else "pending")
-        draft["changes"] = revision.describe(outcome, before, after)
+        if outcome.changes:
+            draft["changes"] = revision.describe(outcome, before, after)
+        if outcome.pause_changes:
+            draft["pause_changes"], missed = revision.describe_pauses(outcome, before, after)
+            draft["rejected"] += missed
         if fields["status"] != "checking":
             return self.archive.create({**draft, **fields}, expected_parent=parent)
-        spans = [r for change in draft["changes"] for r in change["previous"] + change["ranges"] if r]
+        spans = [r for change in draft.get("changes", []) for r in change["previous"] + change["ranges"] if r]
+        spans += self.moved
+        if not spans and not outcome.changes:
+            # Solo han cambiado pausas. Lo que se dice sigue igual y su última revisión sigue valiendo.
+            fields.update({k: parent[k] for k in ("status", "note", "issues", "regions", "goals") if k in parent})
+            draft = self.archive.create({**draft, **fields}, expected_parent=parent)
+            self._announce(after, draft)
+            return draft
         spans += [(p["start"], p["end"]) for p in scope.goals if p["start"] is not None]
         fields.update(issues=parent.get("issues", []), goals=[p for p in scope.goals if "code" not in p],
                       regions=_regions(spans, self.options, fields["document"]["duration"]))
