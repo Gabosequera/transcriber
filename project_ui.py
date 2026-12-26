@@ -330,10 +330,11 @@ class Projects:
             return
         marks = w.editor.reg.marcas if w.editor.reg else []
         snapshot = deepcopy((w.info, document, w.trims, marks))
+        shots = w.angles.frozen()
         w.editor.status("Preparando el timeline…")
 
         def work():
-            result = timeline_exchange.write(filename, *snapshot, cancel=w.cancel)
+            result = timeline_exchange.write(filename, *snapshot, shots=shots, cancel=w.cancel)
             w.events.put({"tipo": "timeline_done", "path": result})
 
         w._background(work, label="export:timeline")

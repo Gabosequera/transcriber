@@ -29,7 +29,7 @@ def _render_action(parent, row, text, command, tip):
 
 class ExportView:
     def __init__(self, w, page):
-        self.w = w
+        self.w, self._view = w, None
         heading(page, "Secuencia editable").grid(row=0, column=0, sticky="ew", padx=INSET, pady=(12, 4))
         self.sequence = note(page, _EMPTY)
         self.sequence.grid(row=1, column=0, sticky="ew", padx=INSET, pady=(0, 4))
@@ -107,14 +107,15 @@ class ExportView:
         enabled(w.format_menu, not state.busy)
         grid_when(self.render, state.media, row=4, column=0, sticky="ew", padx=INSET, pady=(20, 16))
         if not state.media:
+            self._view = None
             _set_text(self.sequence, _EMPTY)
             return
 
         if state.montage_view:
-            view = "Montaje · Clips activos" if state.montage else "Montaje · Activa o añade clips"
+            self._view = "Montaje · Clips activos" if state.montage else "Montaje · Activa o añade clips"
         else:
-            view = "Fuente · Con recortes activos" if state.active_cuts else "Fuente completa"
-        _set_text(self.sequence, f"{view}. Se vinculan los medios originales.")
+            self._view = "Fuente · Con recortes activos" if state.active_cuts else "Fuente completa"
+        self.show_view()
         self._render_format(state)
 
         cuts = "Activa algún recorte en Fuente."
@@ -142,6 +143,12 @@ class ExportView:
                 self.blocks,
                 "Un archivo por bloque, sin recortes." if state.plan else "Se necesita un plan de bloques.",
             )
+
+    def show_view(self):
+        """What the timeline will hold. The camera director also calls it, because it changes the answer."""
+        if self._view:
+            shots = " Cada cámara sale activada en sus planos." if self.w.angles.active else ""
+            _set_text(self.sequence, f"{self._view}.{shots} Se vinculan los medios originales.")
 
     def _render_format(self, state: Availability):
         w = self.w

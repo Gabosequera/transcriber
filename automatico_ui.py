@@ -274,6 +274,8 @@ class AutomaticWorkspace:
         self.timing = TimelineSync(self)
         self._build_project_bar()
         self._build_workspace()
+        from angles_control import Angles
+        self.angles = Angles(self)
         from project_ui import Projects
         self.projects = Projects(self)
         self.activity = Activity(self, self.f.winfo_toplevel().activity_slot)
@@ -312,6 +314,8 @@ class AutomaticWorkspace:
             fg_color=SURFACE_RAISED, hover_color=BORDER,
             command=self.timing.auto, state="disabled")
         self.sync_button.grid(row=0, column=4, rowspan=2, padx=(0,6))
+        self.angles_button = ctk.CTkButton(bar, text="Cámaras", height=28, width=84,
+            fg_color=SURFACE_RAISED, hover_color=BORDER, command=lambda: self.angles.open())
         self.inspector_button = ctk.CTkButton(
             bar, text="Inspector", height=28, width=92, hover_color=BORDER,
             command=lambda: self.inspector.toggle())
@@ -333,6 +337,7 @@ class AutomaticWorkspace:
         toolbar_ui.Tooltip(self.mics.launcher, "Sincroniza archivos y elige qué voces aislar por pista.")
         toolbar_ui.Tooltip(self.inspector_button, lambda: keymap.tooltip_text("view.inspector"))
         toolbar_ui.Tooltip(self.live_button, "Dirige las cámaras en vivo con vMix.")
+        toolbar_ui.Tooltip(self.angles_button, "Elige qué voces salen en cada cámara. La app cambia de plano según quién habla.")
 
     def _build_workspace(self):
         from editorial_layers_ui import LayerDetailBar
@@ -448,6 +453,7 @@ class AutomaticWorkspace:
         summary = editorial_montaje.stats(doc) if doc else None
         self.inspector.editing.show_montage(doc, summary)
         self.inspector.refresh(self._availability(summary))
+        self.angles.edited()
 
     def _availability(self, summary):
         import media_sequence
@@ -481,26 +487,27 @@ class AutomaticWorkspace:
                 return True
             if self.montage.mode == "montage":
                 return False                  # transporte, zoom…: el editor
-        if self.timing.action(action):
+        if self.timing.action(action) or self.angles.lane.action(action):
             return True
         return self.layers.action(action, e)
 
     def _hover(self, e):
         if self.montage.mode == "montage":
             self.montage.hover(e)
-        elif not self.voices.hover(e):
+        elif not (self.angles.lane.hover(e) or self.voices.hover(e)):
             self.layers.hover(e)
 
     def _leave(self, e=None):
         if self.montage.mode == "montage":
             self.montage.leave(e)
         else:
+            self.angles.lane.leave()
             self.layers.leave(e)
 
     def _menu_items(self, e, menu):
         if self.montage.mode == "montage":
             return self.montage.menu_items(e, menu)
-        return self.voices.menu(e, menu) or self.layers.menu_items(e, menu)
+        return self.voices.menu(e, menu) or self.angles.lane.menu(e, menu) or self.layers.menu_items(e, menu)
 
     def _supported_actions(self):
         actions = self.montage.supported_actions() | {"view.transcript"}
@@ -699,6 +706,7 @@ class AutomaticWorkspace:
         self.codex.reset()
         self.voices.load(None)
         self.montage.reset()
+        self.angles.reset()
         self.mode_bar.set("Fuente")
         self.layers.store = None
         self.layers.clear_selection()
@@ -755,8 +763,13 @@ class AutomaticWorkspace:
                     self.trims_path = trims_path
                     self._reindex_trims()
                     self._refresh_trims_status()
-        except (ValueError, OSError) as error:
+        except (ValueError, OSError, KeyError, TypeError) as error:
             self._append_log(f"No se pudieron abrir las capas previas: {error}")
+        if info.get("sequence"):
+            try:
+                self.angles.load(default / "editorial", info)
+            except (ValueError, OSError) as error:
+                self._append_log(f"No se pudieron abrir las cámaras elegidas: {error}")
         self.editor.refrescar_layout()
         self.pipeline_title.configure(text=("Selecciona las pistas de voz" if info["pistas"]
                                            else "Añade audio para transcribir"))
@@ -1335,9 +1348,10 @@ class AutomaticWorkspace:
         if not output:
             return
         self.progress.set(0)
+        shots = self.angles.frozen(())  # The blocks keep everything, also what the trims remove.
         def work():
             with editorial_pipeline._RunLock(master.parent / ".work"):
-                destination = podcast_export.export_plan(master, plan, source, output, fmt=fmt,
+                destination = podcast_export.export_plan(master, plan, source, output, fmt=fmt, shots=shots,
                     cancel=self.cancel, progress_cb=lambda fraction: self.events.put(
                         {"tipo": "overall", "fraction": fraction}),
                     log_cb=lambda message: self.events.put({"tipo": "log", "message": message}))
@@ -1435,6 +1449,7 @@ class AutomaticWorkspace:
         self._trim_pme = prefix
         self._skip_intervals = editorial_trims.enabled_intervals(self.trims)
         self._last_skip = None
+        self.angles.edited()
 
     def _refresh_trims_status(self):
         self.inspector.editing.show_trims(editorial_trims.stats(self.trims), self._review_stale)
@@ -1585,6 +1600,7 @@ class AutomaticWorkspace:
         # remapeadas a su reloj; los recortes no (ya quedan aplicados)
         layers = self.layers.store.visible() if self.layers.store else None
         lane_order = list(self.layers.lane_order)
+        shots = self.angles.frozen(self._skip_intervals)
         self.progress.set(0)
         summary = editorial_trims.stats(trims)
         self._append_log(f"Cortando {summary['enabled']} recortes "
@@ -1596,7 +1612,7 @@ class AutomaticWorkspace:
             with editorial_pipeline._RunLock(master.parent / ".work"):
                 destination = podcast_export.export_plan(
                     master, plan, source, output, trims=trims, fmt=fmt, layers=layers,
-                    lane_order=lane_order, cancel=self.cancel,
+                    lane_order=lane_order, shots=shots, cancel=self.cancel,
                     progress_cb=lambda fraction: self.events.put({"tipo": "overall", "fraction": fraction}),
                     log_cb=lambda message: self.events.put({"tipo": "log", "message": message}))
             self.events.put({"tipo": "export_done", "path": str(destination), "trimmed": True})
@@ -1644,7 +1660,8 @@ class AutomaticWorkspace:
     def _cut_lanes(self):
         if self.montage.mode == "montage":
             return self.montage.lanes()
-        return self.codex.review.lane.lanes() + self.voices.lanes() + self.layers.lanes() + self.sources.lanes()
+        return (self.codex.review.lane.lanes() + self.voices.lanes() + self.layers.lanes()
+                + self.angles.lane.lanes() + self.sources.lanes())
 
     def _export_montage(self):
         """«Exportar montaje»: un solo video con los clips activos en su orden."""
@@ -1670,6 +1687,7 @@ class AutomaticWorkspace:
         layers = self.layers.store.visible() if self.layers.store else None
         lane_order = list(self.layers.lane_order)
         frozen = copy.deepcopy(doc)
+        shots = self.angles.frozen(self.angles.unused(doc))
         marks = copy.deepcopy(self.editor.reg.marcas) if self.editor.reg else []
         self.progress.set(0)
         summary = editorial_montaje.stats(doc)
@@ -1679,6 +1697,7 @@ class AutomaticWorkspace:
             with editorial_pipeline._RunLock(work_dir):
                 destination = podcast_export.export_montage(
                     master, frozen, source, output, fmt=fmt, layers=layers, lane_order=lane_order, marks=marks,
+                    shots=shots,
                     cancel=self.cancel,
                     progress_cb=lambda fraction: self.events.put({"tipo": "overall", "fraction": fraction}),
                     log_cb=lambda message: self.events.put({"tipo": "log", "message": message}))
@@ -1863,6 +1882,7 @@ class AutomaticWorkspace:
         de ms — es una ayuda de revisión, no el render)."""
         if self.transcript:
             self.transcript.update(t)
+        self.angles.on_playhead(t)
         if self._lines and not self.info.get("video"):
             if self._audio_index(t) != self._line_index:
                 self.editor._redibujar()

@@ -13,6 +13,8 @@ import editorial_trims
 import media_sequence as seq
 import medios
 import toolbar_ui
+from angles_control import color
+from angles_lane import shade
 from cameras_ui import Cameras
 from editorial_io import atomic_write_json
 
@@ -285,6 +287,7 @@ class Sources:
         info["_waveforms"] = w.info["_waveforms"]
         w.info = ed.info = info
         w.fingerprint = ed.fp = info["sequence_fp"]
+        ed._program = None  # It still holds the previous clocks.
         if ed.reg:
             ed.reg.fp, ed.reg.dur = ed.fp, info["duracion"]
         w.layers.store = editorial_layers.LayerStore(Path(info["path"]).parent / "editorial",
@@ -403,6 +406,8 @@ class Sources:
         if state["loop"] and state["loop"][1] <= end:
             w.editor._set_loop(*state["loop"])
         w.editor._set_playhead(state["position"])
+        if state.get("angles_lost"):
+            w._append_log("El archivo de cámaras elegidas está dañado y no pasa a esta versión. La anterior lo conserva.")
         if errors:
             messagebox.showwarning(
                 "Ediciones en la secuencia anterior",
@@ -482,9 +487,17 @@ class Sources:
         info = w.info
         if w.timing.busy() or not info or "sequence" not in info:
             return
+        v = info["videos"][index]
+        angles = getattr(w, "angles", None)
+        if angles is not None and angles.active:
+            angles.look(index)
+            w.editor.status(f"Monitor · V{index + 1} · {v['label']} · La exportación sigue los planos")
+            if self.dialog:
+                self.close()
+                self.manage()
+            return
         if index == info["sequence"]["camera"]:
             return
-        v = info["videos"][index]
         try:
             doc = dict(info["sequence"], camera=index)
             atomic_write_json(info["path"], doc)
@@ -515,6 +528,20 @@ class Sources:
             self.close()
             self.manage()
 
+    @property
+    def director(self):
+        """The camera director, while the monitor follows its shots."""
+        angles = getattr(self.w, "angles", None)
+        return angles if angles is not None and angles.active and angles.follow else None
+
+    @property
+    def monitor(self):
+        """Camera of the monitor. None while it follows the shots of the director."""
+        angles = getattr(self.w, "angles", None)
+        if angles is not None and angles.active:
+            return angles.pinned
+        return (self.w.info or {}).get("sequence", {}).get("camera", 0)
+
     def rail(self, spacer, lanes):
         """Mirror lane names on the fixed-width track header, including camera selectors."""
         import tkinter as tk
@@ -527,7 +554,8 @@ class Sources:
             panel.place(x=0, y=0, relwidth=1, relheight=1)
         names = {l["layer_id"]: l["name"] for l in w.layers.all()}
         videos = self.videos()
-        camera = (w.info or {}).get("sequence", {}).get("camera", 0)
+        # With the director on, the badge of the monitor belongs to its lane and to no camera.
+        directed, camera = self.director is not None, self.monitor
         signature = (tuple((l["nombre"], l["alto"], l.get("title"), l.get("swatch")) for l in lanes), tuple(names.items()), camera)
         if getattr(panel, "signature", None) == signature:
             return
@@ -575,6 +603,15 @@ class Sources:
                     220, center, text="×", fill="#b0b8c3", font=("TkDefaultFont", 16), tags=tag + "-remove"
                 )
                 command(tag + "-remove", lambda k=kind: self.reserve(k, True))
+            elif name == "angles":
+                panel.create_rectangle(1, y + 2, 234, y + h - 2, fill="#243e5c" if directed else "#242a33",
+                                       outline="", tags=name)
+                panel.create_rectangle(5, y + 6, 10, y + h - 6, fill=lane["swatch"], outline="", tags=name)
+                panel.create_text(17, center, anchor="w", text=lane["title"], font=("TkDefaultFont", 11, "bold"),
+                                  fill="#b2d4ff" if directed else "#a4b4c7", tags=name)
+                panel.create_text(225, center, anchor="e", text="●  Monitor" if directed else "Seguir planos",
+                                  font=("TkDefaultFont", 10), fill="#89bcfb", tags=name)
+                command(name, lambda: w.angles.set_follow(True))
             elif lane.get("swatch"):
                 panel.create_rectangle(5, y+5, 10, y+h-5, fill=lane["swatch"], outline="")
                 panel.create_text(17, center, anchor="w", text=lane["title"][:30],
@@ -682,7 +719,8 @@ class Sources:
     def draw(self, canvas, g, y, i, v):
         ed = self.w.editor
         left, width = g
-        selected = i == self.w.info.get("sequence", {}).get("camera", 0)
+        director = self.director
+        selected = i == self.monitor
         offset = self.w.timing.position("video", i, v.get("offset", 0.0))
         start = max(left, ed._t2x(offset, g))
         end = min(left + width, ed._t2x(offset + v["duration"], g))
@@ -702,6 +740,12 @@ class Sources:
             if selected
             else "#394e67",
         )
+        if director is not None:
+            for a, b in director.lane.on_air(i, g):
+                a, b = max(a, start + 2), min(b, end - 1)
+                if b > a:
+                    canvas.create_rectangle(a, y + 3, b, y + self.lane_height - 3, fill=shade(color(i), 0.6),
+                                            outline="", tags="on-air")
         for x in joins:
             if start < x < end:
                 canvas.create_line(x, y + 3, x, y + self.lane_height - 3, fill="#7fa3c9", dash=(2, 3))
@@ -714,7 +758,7 @@ class Sources:
                 y + self.lane_height / 2,
                 anchor="w",
                 text=label[: max(3, int((end - start - 14) / 7))],
-                fill="#e2edff" if selected else "#aabdd3",
+                fill="#e2edff" if selected or director is not None else "#aabdd3",
                 font=("TkDefaultFont", 11, "bold"),
             )
 
@@ -799,7 +843,7 @@ class Sources:
                                       height=24, fg_color="#39414c",
                                       command=lambda n=i: self.toggle(n, "linked")).pack(side="left", padx=3)
                 if kind == "video":
-                    on = pos == self.w.info.get("sequence", {}).get("camera", 0)
+                    on = pos == self.monitor
                     ctk.CTkButton(
                         line,
                         text="En monitor" if on else "Ver",

@@ -183,6 +183,8 @@ class LayersController:
         if doc == "montaje":
             montage = getattr(w, "montage", None)
             return copy.deepcopy(montage.doc) if montage is not None else None
+        if doc == "angles":
+            return copy.deepcopy(w.angles.doc)
         if doc.startswith("layer:"):
             layer = self.store.layers.get(doc[6:]) if self.store else None
             return copy.deepcopy(layer)
@@ -222,6 +224,8 @@ class LayersController:
             self._save_order(list(snapshot or []))
         elif doc == "montaje":
             w.montage.restore(snapshot)
+        elif doc == "angles":
+            w.angles.restore(snapshot)
         elif doc == "plan":
             if snapshot is None:
                 raise ValueError("el plan no existía; su importación no se deshace")
@@ -293,6 +297,9 @@ class LayersController:
         montage = getattr(self.w, "montage", None)
         if montage is not None:
             montage._after_write()             # el montaje también pudo restaurarse
+        angles = getattr(self.w, "angles", None)
+        if angles is not None:
+            angles.edited()                    # las cámaras siguen a los recortes y a las voces
         self.w.editor.refrescar_layout()
         self.sync_detail()
 

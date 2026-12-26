@@ -31,6 +31,7 @@ class VoiceLanes:
             if review.error:
                 self.w._append_log(review.error)
                 self.w.editor.status(review.error)
+            self.w.angles.follow_voices()
             self.refresh()
 
     @property
@@ -54,6 +55,7 @@ class VoiceLanes:
         w._line_index = None
         if w.transcript:
             w.transcript.reload()
+        w.angles.edited()
         w.editor._redibujar()
 
     def lanes(self):
@@ -219,6 +221,7 @@ class VoiceLanes:
 
     def restore(self, edits):
         self.review.save(edits)
+        self.w.angles.follow_voices(save=True)
         self.refresh()
 
     def rename(self, speaker):
@@ -248,7 +251,8 @@ class VoiceLanes:
         try:
             if edits == self.review.edits:
                 return True
-            w.layers.transact("corregir voz", ["voices"], lambda: self.restore(edits))
+            w.layers.transact("corregir voz", ["voices"] + ["angles"] * (w.angles.doc is not None),
+                              lambda: self.restore(edits))
             w.editor.refrescar_layout()
             w.layers.sync_detail()
             w.editor.status(

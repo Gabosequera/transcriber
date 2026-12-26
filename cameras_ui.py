@@ -102,6 +102,9 @@ class Cameras:
         ctk.CTkButton(foot, text="Listo", width=90, fg_color="#343d49", command=self.close).pack(side="right")
         self.export_button = ctk.CTkButton(foot, text="Exportar a Premiere (.xml)…", width=210, command=self.export)
         self.export_button.pack(side="right", padx=8)
+        if w.angles.available:
+            ctk.CTkButton(foot, text="Elegir quién sale en cada una…", width=210, fg_color="#343d49",
+                          command=self.assign).pack(side="right")
         if state.get("draft"):
             ctk.CTkButton(foot, text="Revisar borrador…", width=150, fg_color="#343d49",
                           command=self.review).pack(side="left")
@@ -123,6 +126,10 @@ class Cameras:
     def export(self):
         self.close()
         self.w.projects.export_timeline(".xml")
+
+    def assign(self):
+        self.close()
+        self.w.angles.open()
 
     def review(self):
         self.close()
