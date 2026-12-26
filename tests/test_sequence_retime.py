@@ -6,8 +6,10 @@ from pathlib import Path
 from test_projects import fixture
 
 import codex_podcast
+import draft_edits
 import editorial_layers
 import editorial_montaje
+import editorial_shorts
 import editorial_trims
 import sequence_retime
 import voice_review
@@ -152,6 +154,45 @@ class Reprojection(unittest.TestCase):
             self.assertNotIn("huella-antigua", codex_podcast.inherited(folder, "otra edición"))
             self.assertEqual(read_json(root / "Secuencia.marcas.json")["marcas"][0]["t_ini"], 3)
             self.assertEqual({p: p.read_bytes() for p in before}, before)
+
+    def test_adding_cameras_carries_the_draft_settings_and_the_shorts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for i, track in enumerate(self.old["pistas"]):
+                track.update(source_path=f"/tmp/mic{i}.wav", source_index=0, offset=0, scale=1)
+            self.master["media"]["duration"] = 24
+            self.old["videos"] = [{"path": "a.mov"}, {"path": "b.mov"}]
+            new = dict(copy.deepcopy(self.old), path=str(root / "Secuencia.tseq"), duracion=24,
+                       sequence_fp=dict(self.fp, hash_muestreado="con cámaras"),
+                       videos=[{"path": "c.mov"}, {"path": "a.mov"}],
+                       sequence={"program": 24, "tracks": [{"kind": "audio"}, {"kind": "audio"}, {"kind": "video"}]})
+            store = editorial_layers.LayerStore(root / "old", self.master)
+            views, moved = root / "old/views", root / "editorial/views"
+            speech = codex_podcast.speech(self.master)
+            draft_edits.save(views / "draft-edits.json", draft_edits.with_keep(draft_edits.new(speech), "w2-3", True))
+            shorts = editorial_shorts.new_document(self.fp, 24, [(1, 2)])
+            shorts["shorts"] = [{"short_id": "short-001", "title": "Uno", "segments": [
+                {"t_ini": 3, "t_fin": 6, "camera": 0}, {"t_ini": 8, "t_fin": 10, "camera": 1}, {"t_ini": 11, "t_fin": 13}]}]
+            editorial_shorts.save(views / "shorts.json", shorts)
+            before = {p: p.read_bytes() for p in views.iterdir()}
+            trims = editorial_trims.new_document(self.fp, 24)
+            basis = codex_podcast.basis(speech, [], trims, {})
+            state = {"processed": True, "marks": [], "trims": trims, "order": [], "drafts": (basis, {basis})}
+            sequence_retime.publish_edits(self.old, new, dict(state), store, None, None)
+            self.assertEqual(draft_edits.load(moved / "draft-edits.json", speech)["edits"], {"w2-3": {"keep": True}})
+            saved = editorial_shorts.load(moved / "shorts.json", fingerprint=new["sequence_fp"], duration=24)
+            self.assertEqual([s.get("camera") for s in saved["shorts"][0]["segments"]], [1, None, None])
+            self.assertFalse(editorial_shorts.stale(saved, [(1, 2)]))
+            self.assertEqual({p: p.read_bytes() for p in before}, before)
+
+            # Un archivo dañado no impide importar, y unas palabras movidas dejan sin valor los ajustes.
+            (views / "shorts.json").write_text('{"schema": "editorial-shorts/1"}')
+            new["path"], lost = str(root / "otra/Secuencia.tseq"), dict(state)
+            for track in new["pistas"]:
+                track["offset"] = 1.0
+            sequence_retime.publish_edits(self.old, new, lost, store, None, None)
+            self.assertEqual(lost["lost"], ["shorts"])
+            self.assertFalse(any((root / "otra/editorial/views" / n).exists() for n in ("shorts.json", "draft-edits.json")))
 
     def test_a_moved_voice_does_not_carry_drafts(self):
         self.assertTrue(sequence_retime.speech_moved(self.master, self.old, self.new))

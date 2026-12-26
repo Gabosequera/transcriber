@@ -21,7 +21,7 @@ NAME = "Proyecto.transcriptor"
 SCHEMA = "transcriptor-project/1"
 HISTORY = 12
 RECOVERY = "Actual.transcriptor"
-NAVIGATION = {"position", "view", "loop", "scroll", "mode", "other_view", "selection", "clips"}
+NAVIGATION = {"position", "view", "loop", "scroll", "mode", "other_view", "selection", "clips", "program"}
 EDIT_FILES = (
     "Secuencia.marcas.json",
     "editorial/views/trims.json",
@@ -127,6 +127,8 @@ def validate(data):
         "montage",
     ):
         raise ValueError("Estado del editor inválido.")
+    if type(ui.get("program", False)) is not bool:
+        raise ValueError("Vista del programa inválida.")
     _validate_view(ui)
     if "other_view" in ui:
         other = ui["other_view"]

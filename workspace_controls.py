@@ -83,7 +83,7 @@ def install_menus(app, w):
         if control is not None:
             mirrors[menu, menu.index("end")] = control
         if key:
-            if key != "view.inspector":
+            if key not in ("view.inspector", "view.program"):  # Ya los atiende la ventana o el editor.
                 shortcuts[key] = run
             accelerators[menu, menu.index("end")] = key
 
@@ -109,6 +109,7 @@ def install_menus(app, w):
     file = submenu("Archivo")
     project_commands(file, w.projects, command)
     file.add_separator()
+    command(file, "Preparar episodio…", control=w.prepare_button)
     command(file, "Importar y añadir…", key="project.import", control=w.import_button)
     command(file, "Abrir otra secuencia…", lambda: w.sources.pick(replace=True), control=w.import_button)
     command(file, "Abrir medio antiguo…", w.sources.open_legacy, control=w.import_button)
@@ -151,6 +152,14 @@ def install_menus(app, w):
 
         edit.add_command(label=label, command=send)
     tracks = submenu("Secuencia")
+    import episode_flow
+    pace = tk.StringVar(master=app, value=w.flow.pace)
+    paces = tk.Menu(tracks, tearoff=False, postcommand=lambda: pace.set(w.flow.pace))
+    for name, label in episode_flow.PACES.items():
+        paces.add_radiobutton(label=label, value=name, variable=pace,
+                              command=lambda n=name: w.flow.press(lambda: w.flow.set_pace(n)))
+    tracks.add_cascade(label="Ritmo de las pausas", menu=paces)
+    tracks.add_separator()
     command(tracks, "Añadir cámaras a este episodio…", w.sources.cameras.pick, control=w.import_button)
     command(tracks, "Cámaras y voces…", w.angles.open)
     tracks.add_separator()
@@ -173,6 +182,8 @@ def install_menus(app, w):
     command(tracks, "Crear montaje con recortes activos…", w.montage.build_from_cuts)
     command(tracks, "vMix en vivo…", w.mics.open_live)
     view = submenu("Vista")
+    command(view, "Original / Con cortes", w.program.toggle, "view.program")
+    command(view, "Por revisar…", lambda: w.review_list.open())
     command(view, "Mostrar u ocultar inspector", w.inspector.toggle, "view.inspector")
     command(view, "Registro de actividad…", w.activity.show)
     command(view, "Buscar en la transcripción…", control=w.view_button)
@@ -202,6 +213,7 @@ def install_menus(app, w):
     ai = submenu("IA")
     command(ai, "Enviar zonas…", control=w.zone_button)
     command(ai, "Edición y Premiere…", control=w.ai_button)
+    command(ai, "Shorts del episodio…", w.shorts.open)
     for btn in w.direct_buttons:
         command(ai, btn.cget("text") + "…", control=btn)
     for target in (file, view, ai, tracks):

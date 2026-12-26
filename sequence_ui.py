@@ -171,8 +171,10 @@ class Sources:
             except (ValueError, OSError) as error:
                 messagebox.showerror("Carpeta de proyecto", str(error))
                 return
-        if base and w.montage.mode == "montage":
-            w.set_mode("source")
+        if base:  # The position and the range that are kept are seconds of Fuente.
+            w.program.set(False)
+            if w.montage.mode == "montage":
+                w.set_mode("source")
         state = {}
         if base:
             state = {

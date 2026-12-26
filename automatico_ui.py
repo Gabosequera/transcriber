@@ -266,7 +266,7 @@ class AutomaticWorkspace:
 
         self.f = ctk.CTkFrame(parent, fg_color=BG, corner_radius=0)
         self.f.grid_columnconfigure(0, weight=1)
-        self.f.grid_rowconfigure(1, weight=1)
+        self.f.grid_rowconfigure(2, weight=1)  # La fila 1 es la franja de «Preparar episodio».
         from voice_ui import Microphones
         self.mics = Microphones(self)
         from sequence_ui import Sources
@@ -279,6 +279,10 @@ class AutomaticWorkspace:
         self.angles = Angles(self)
         from project_ui import Projects
         self.projects = Projects(self)
+        from shorts_ui import Shorts
+        self.shorts = Shorts(self)
+        from episode_flow_ui import Flow
+        self.flow = Flow(self)
         self.activity = Activity(self, self.f.winfo_toplevel().activity_slot)
         self._set_processing(False)
         self.editor.clip_timing = self.timing
@@ -293,17 +297,23 @@ class AutomaticWorkspace:
         bar = ctk.CTkFrame(self.f, fg_color="transparent")
         bar.grid(row=0, column=0, sticky="ew", padx=12, pady=(5, 6))
         bar.grid_columnconfigure(0, weight=1)
+        head = ctk.CTkFrame(bar, fg_color="transparent")
+        head.grid(row=0, column=0, rowspan=2, sticky="ew")
+        head.grid_columnconfigure(0, weight=1)
         from workspace_controls import popup_project_menu
         self.project_title = ctk.CTkButton(
-            bar, text="Nuevo proyecto  ▾", text_color=TEXT, anchor="w", width=0,
+            head, text="Nuevo proyecto  ▾", text_color=TEXT, anchor="w", width=0,
             fg_color="transparent", hover_color=SURFACE_RAISED, corner_radius=4,
             command=lambda: popup_project_menu(self),
             height=20, font=ctk.CTkFont(size=14, weight="bold"))
         self.project_title.grid(row=0, column=0, sticky="w")
         self.project_status = ctk.CTkLabel(
-            bar, text="EDICIÓN POR TRANSCRIPCIÓN", height=14, text_color=MUTED,
+            head, text="EDICIÓN POR TRANSCRIPCIÓN", height=14, text_color=MUTED,
             font=ctk.CTkFont(size=10, weight="bold"))
         self.project_status.grid(row=1, column=0, sticky="w", pady=(2, 0))
+        self.prepare_button = ctk.CTkButton(head, text="Preparar episodio", height=28, width=132,
+            fg_color=SURFACE_RAISED, hover_color=BORDER, command=lambda: self.flow.prepare())
+        self.prepare_button.grid(row=0, column=1, rowspan=2, padx=(8, 0))
         self.import_button = ctk.CTkButton(
             bar, text="＋ Importar", width=106, height=28, fg_color=ACCENT,
             hover_color=ACCENT_HOVER, command=self._pick_media)
@@ -330,6 +340,7 @@ class AutomaticWorkspace:
         import keymap
         import toolbar_ui
         toolbar_ui.Tooltip(self.project_title, "Crear, abrir, guardar o recuperar un proyecto.")
+        toolbar_ui.Tooltip(self.prepare_button, lambda: self.flow.explain())
         toolbar_ui.Tooltip(self.sync_button, lambda: "Alinea las cámaras por sonido con las voces transcritas, que no se mueven."
                            if self.sources.cameras.available else
                            "Alinea las pistas por sonido usando la cámara en monitor o el primer audio.")
@@ -343,7 +354,7 @@ class AutomaticWorkspace:
     def _build_workspace(self):
         from editorial_layers_ui import LayerDetailBar
         body = ctk.CTkFrame(self.f, fg_color="transparent")
-        body.grid(row=1, column=0, sticky="nsew", padx=7, pady=(0, 6))
+        body.grid(row=2, column=0, sticky="nsew", padx=7, pady=(0, 6))
         body.grid_columnconfigure(0, weight=1)
         body.grid_rowconfigure(0, weight=1)
         self.body = body
@@ -402,14 +413,19 @@ class AutomaticWorkspace:
             button.configure(fg_color=SURFACE_RAISED, hover_color=BORDER,corner_radius=4)
         self.editor.btn_play.configure(fg_color=ACCENT,hover_color=ACCENT_HOVER,corner_radius=4)
         self.editor.lbl_t.configure(text_color="#90beff",font=ctk.CTkFont(family="Menlo",size=13,weight="bold"))
-        # conmutador Fuente | Montaje (plan §7.2) en la columna libre del transporte
-        self.mode_bar = ctk.CTkSegmentedButton(self.editor.fr_transporte, values=["Fuente", "Montaje"],
+        # conmutadores Original | Con cortes y Fuente | Montaje en la columna libre del transporte
+        views = ctk.CTkFrame(self.editor.fr_transporte, fg_color="transparent")
+        views.grid(row=0, column=4, padx=(8, 4))
+        from program_view import ProgramView
+        self.program = ProgramView(self)
+        self.program.build(views).grid(row=0, column=0, padx=(0, 8))
+        self.mode_bar = ctk.CTkSegmentedButton(views, values=["Fuente", "Montaje"],
                                                height=28, font=ctk.CTkFont(size=11),
                                                command=self._mode_picked)
         self.mode_bar.configure(selected_color=ACCENT, selected_hover_color=ACCENT_HOVER,
                                 unselected_color=SURFACE_RAISED, unselected_hover_color=BORDER)
         self.mode_bar.set("Fuente")
-        self.mode_bar.grid(row=0, column=4, padx=(8, 4))
+        self.mode_bar.grid(row=0, column=1)
         toolbar_ui.Tooltip(self.mode_bar, lambda: "Fuente: el medio con sus capas y recortes. Montaje: la "
                            "secuencia de clips (V1 abajo, V2 encima). " + keymap.tooltip_text("view.mode_montage"))
         # el menú contextual del editor (click derecho y ⋮) muestra primero el item
@@ -511,7 +527,7 @@ class AutomaticWorkspace:
         return self.voices.menu(e, menu) or self.angles.lane.menu(e, menu) or self.layers.menu_items(e, menu)
 
     def _supported_actions(self):
-        actions = self.montage.supported_actions() | {"view.transcript"}
+        actions = self.montage.supported_actions() | {"view.transcript", "view.program"}
         if self.montage.mode == "montage":
             return actions
         return self.layers.supported_actions() | actions
@@ -564,7 +580,7 @@ class AutomaticWorkspace:
             self._append_log("Aviso: no hay capa «Temas y subtemas»; la AI trabajará solo con el transcript. "
                              "Lo ideal es pedir antes «Solo temas».")
         snapshot = self.layers.snapshot()
-        doc = copy.deepcopy(self.montage.doc) if self.montage.doc else None
+        doc = copy.deepcopy(self.montage.own)  # El del usuario, aunque se esté viendo un short.
         data = store.master
 
         def work():
@@ -586,7 +602,7 @@ class AutomaticWorkspace:
         store = self.layers.store
         topics = editorial_montaje.topics_layer_of(store.visible())
         before = {"montaje": self.layers._doc_snapshot("montaje")}
-        doc = copy.deepcopy(self.montage.doc) if self.montage.doc else None
+        doc = copy.deepcopy(self.montage.own)  # El del usuario, aunque se esté viendo un short.
         try:
             proposal = read_json(path)
         except (OSError, ValueError) as error:
@@ -705,6 +721,7 @@ class AutomaticWorkspace:
         if self.transcript:
             self.transcript.close()
         self.codex.reset()
+        self.shorts.reset()
         self.voices.load(None)
         self.montage.reset()
         self.angles.reset()
@@ -818,7 +835,7 @@ class AutomaticWorkspace:
             self.mics.close()
         enabled(self.output_entry, not (active or self.projects.current))
         self.output_button.configure(text="Guardar como…" if self.projects.current else "Elegir carpeta…")
-        for control in (self.import_button, self.tracks_button, *self.add_track_buttons,
+        for control in (self.prepare_button, self.import_button, self.tracks_button, *self.add_track_buttons,
                         self.mics.launcher, self.output_button, self.open_project_button,
                         self.model_menu, self.speaker_count_menu, *self.step_checks.values()):
             enabled(control, not active)
@@ -833,40 +850,47 @@ class AutomaticWorkspace:
         self._set_processing(False)
 
     def _process_tracks(self):
+        """«Procesar pistas»: pregunta lo que falte y lanza la transcripción."""
         if self.processing:
             return
+        try:
+            self._voices_to_process()
+            if not self.projects.current and not self.result:
+                self._pick_output()
+                if not getattr(self, "_legacy_chosen", False):
+                    return
+            done = editorial_pipeline.completed_work(self._session_dir()) if self._session_dir() else []
+            choice = ResumeDialog(self.f, done).ask() if done else "resume"
+            if choice:
+                self.process(rebuild=choice == "rebuild")
+        except ValueError as error:
+            messagebox.showwarning("Procesar pistas", str(error))
+
+    def _voices_to_process(self) -> list[dict]:
         if not self.info:
-            messagebox.showwarning("Falta el video", "Importa un video o audio primero.")
-            return
+            raise ValueError("Importa un video o audio primero.")
         if self.layers.store and self.layers.store.master.get("derivation"):
-            self._append_log("Proyecto derivado: la metadata ya está disponible. Usa Analizar silencios o Analizar temas.")
-            return
+            raise ValueError("Este video ya trae su transcripción. No hace falta procesar las pistas.")
         tracks = self._selected_tracks()
         if not tracks:
-            messagebox.showwarning("Faltan voces", "Marca al menos una pista como VOZ.")
-            return
+            raise ValueError("Marca al menos una pista como VOZ.")
         if any(t["focus"] for t in tracks) and len(tracks) < 2:
-            messagebox.showwarning("Micrófonos", "Marca dos o más pistas VOZ o desactiva el filtro de micrófonos.")
-            return
-        if self.projects.current:
-            if not self.projects.flush():
-                return
-        elif not self.result:
-            self._pick_output()
-            if not getattr(self, "_legacy_chosen", False):
-                return
+            raise ValueError("Marca dos o más pistas VOZ o desactiva el filtro de micrófonos.")
+        return tracks
+
+    def process(self, *, rebuild=False):
+        """Transcribe las pistas marcadas como VOZ, sin preguntar. Retoma lo hecho salvo con `rebuild`.
+
+        El final llega por `ui_done` o `ui_error`."""
+        if self.processing or (self.worker and self.worker.is_alive()):
+            raise ValueError("Espera a que termine la operación actual.")
+        tracks = self._voices_to_process()
+        self.projects.keep()
         project_dir = self._session_dir()
         if not project_dir:
-            messagebox.showwarning("Falta la salida", "Elige una carpeta para el proyecto.")
-            return
+            raise ValueError("Elige una carpeta para el proyecto.")
         options = self._run_options()
-        rebuild = False
         done = editorial_pipeline.completed_work(project_dir)
-        if done:
-            choice = ResumeDialog(self.f, done).ask()
-            if choice is None:
-                return
-            rebuild = choice == "rebuild"
         spec = {"source": self.info["path"], "project_dir": project_dir,
                 "project_name": (Path(self.result["master"]).name.removesuffix(".editorial.master.json")
                                  if self.result else Path(self.info["path"]).stem), "tracks": tracks,
@@ -933,6 +957,7 @@ class AutomaticWorkspace:
                     self._append_log(event.get("message", ""))
                 elif kind == "overall":
                     self.activity.update_progress(event.get("fraction", 0.0))
+                    self.flow.observe(event)
                 elif kind == "step":
                     step = event.get("step", "")
                     group = self._stage_group(step)
@@ -946,6 +971,7 @@ class AutomaticWorkspace:
                                     "skipped": ("Omitido", MUTED)}.get(
                                         status, (str(status).upper(), MUTED)))
                     self.stage_labels[group].configure(text=text, text_color=color)
+                    self.flow.observe(event)
                 elif kind == "already_synced":
                     self.sources.loading=False
                     self._set_processing(False)
@@ -971,6 +997,7 @@ class AutomaticWorkspace:
                     self._refresh_plan_buttons()
                     self._load_trims_async()
                     self._append_log(f"Listo: {self.result['master']}")
+                    self.flow.observe(event)
                 elif kind == "review_ready":
                     self._background_done()
                     self.review_dialog = ChunkReviewDialog(self.f, event["path"],
@@ -992,17 +1019,21 @@ class AutomaticWorkspace:
                         self._append_log("Recortes · " + event["error"])
                         self.projects.pending = None
                         self.editor.status("No se pudieron cargar las ediciones. Revisa el registro o recupera una versión.")
+                        self.flow.observe(event)
                 elif kind == "trims_loaded":
                     self._on_trims_loaded(event)
                     if event.get("quiet") and event.get("master") == str(self._master_path()):
                         self.projects.restore()
                         self.codex.review.restore()
+                        self.shorts.load()
                         self._refresh_plan_buttons()
+                        self.flow.observe(event)
                 elif kind == "layers_loaded":
                     if str(self._master_path()) == event["master"]:
                         if self.transcript:
                             self.transcript.close()
                         self.codex.reset()
+                        self.shorts.reset()
                         self.layers.store = event["store"]
                         if not self.projects.current:
                             self.mics.restore(self.layers.store)
@@ -1129,6 +1160,7 @@ class AutomaticWorkspace:
                     if not cancelled and str(self._worker_label or "").startswith("import"):
                         self._last_import_error = event["error"]
                     self._refresh_cycle_label()
+                    self.flow.observe(event)
         except queue.Empty:
             pass
         if self.codex.busy:
@@ -1452,7 +1484,7 @@ class AutomaticWorkspace:
         self._trim_pme = prefix
         self._skip_intervals = editorial_trims.enabled_intervals(self.trims)
         self._last_skip = None
-        self.angles.edited()
+        self.angles.edited()  # También rehace Con cortes y la lista «Por revisar».
 
     def _refresh_trims_status(self):
         self.inspector.editing.show_trims(editorial_trims.stats(self.trims), self._review_stale)
@@ -1768,7 +1800,7 @@ class AutomaticWorkspace:
                 return
             if not self.info:
                 heading = "Importa audio y video"
-                hint = "⌘ I   ·   Selecciona varios archivos o añádelos uno por uno."
+                hint = "Pulsa «Preparar episodio» y elige todos los archivos, o añádelos uno por uno con ⌘ I."
             else:
                 heading = "Audio listo para revisar"
                 hint = "Pulsa Espacio para escuchar o procesa las pistas para ver el texto."
@@ -1891,6 +1923,8 @@ class AutomaticWorkspace:
                 self.editor._redibujar()
         if not self._skip_intervals or not self.skip_check.get() or self.montage.mode == "montage":
             return
+        if self.editor.mapa_tiempo is not None:  # Con cortes ya no los reproduce, y `t` no es de Fuente.
+            return
         if self.editor._reverse or not self.editor._playback_activo() or self.editor._warmup is not None:
             return
         starts = [start for start, _ in self._skip_intervals]
@@ -1915,9 +1949,11 @@ class AutomaticWorkspace:
     def cerrar(self):
         self.f.after_cancel(self._pump_timer)
         self.f.after_cancel(self.projects.timer)
+        self.flow.close()
         self.projects.flush(automatic=True)
         self.cancel.set()
         self.codex.cancel_sign_in()
+        self.shorts.cancel_sign_in()
         self.mics.shutdown()
         self.editor.cerrar()
         if self.projects.current and not (self.worker and self.worker.is_alive()):

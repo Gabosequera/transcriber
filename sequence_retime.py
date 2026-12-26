@@ -6,11 +6,13 @@ import copy
 from pathlib import Path
 
 import codex_podcast
+import draft_edits
 import editorial_angles
 import editorial_chunks
 import editorial_layers
 import editorial_master
 import editorial_montaje
+import editorial_shorts
 import editorial_trims
 import marcas
 import media_sequence as seq
@@ -60,6 +62,43 @@ def remap_angles(montage, old, new):
             )
         clip["camera"] = cameras[path]
     return document
+
+
+def remap_shorts(document, old, new):
+    """The shorts keep their times. Only the cameras chosen by hand may have another number."""
+    document = copy.deepcopy(document)
+    cameras = {path: index for index, row in enumerate(new.get("videos", [])) for path in _files(row)}
+    for segment in (s for short in document["shorts"] for s in short["segments"] if s.get("camera") is not None):
+        before = old["videos"][segment["camera"]] if segment["camera"] < len(old.get("videos", [])) else {"path": None}
+        camera = next((cameras[p] for p in _files(before) if p in cameras), None)
+        if camera is None:
+            del segment["camera"]  # That camera is gone, so the director chooses again.
+        else:
+            segment["camera"] = camera
+    document.update(media=identity(new["sequence_fp"]), duration=round(new["duracion"], 3))
+    return document
+
+
+def _carry(state, name, copy_file):
+    """A damaged file must not lose the import. The previous session keeps it as it is."""
+    try:
+        copy_file()
+    except (ValueError, OSError, KeyError, TypeError, IndexError):
+        state.setdefault("lost", []).append(name)
+
+
+def carry_draft_edits(source, target, speech, spoken):
+    """The settings point at words, so they are worth the same while the words do not change."""
+    if source.is_file() and speech == spoken:
+        document = draft_edits.load(source, speech)
+        if document["edits"]:
+            draft_edits.save(target, document)
+
+
+def carry_shorts(source, target, old, new):
+    document = editorial_shorts.load(source)
+    if document:
+        editorial_shorts.save(target, remap_shorts(document, old, new))
 
 
 def reproject(master, old, new, digest):
@@ -135,6 +174,9 @@ def publish_edits(old, new, state, store, plan, montage):
         editorial_master.write_package(root, master)
         if state.get("drafts") and not state["speech_moved"]:
             codex_podcast.carry(store.root, root, *state["drafts"])
+            _carry(state, "ajustes del borrador", lambda: carry_draft_edits(
+                store.root / "views" / draft_edits.FILE, root / "views" / draft_edits.FILE,
+                codex_podcast.speech(store.master), codex_podcast.speech(master)))
         if (store.root / "views/voice-review.json").is_file():
             from voice_review import Review
             previous = Review(store.root, store.master)
@@ -166,6 +208,9 @@ def publish_edits(old, new, state, store, plan, montage):
         angles = editorial_angles.load_document(store.root / "views" / editorial_angles.FILE) if store else None
     except (ValueError, OSError):
         angles, state["angles_lost"] = None, True  # The previous session keeps the file as it is.
+    if store:
+        _carry(state, "shorts", lambda: carry_shorts(
+            store.root / "views" / editorial_shorts.FILE, root / "views" / editorial_shorts.FILE, old, new))
     if angles:
         angles = editorial_angles.remap(angles, old, new)
         if angles.get("transcript") == store.source_digest:
