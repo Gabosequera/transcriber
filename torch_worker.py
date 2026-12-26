@@ -1,19 +1,31 @@
-"""Run Torch inference in a fresh process, away from Whisper's cuDNN DLLs."""
+"""Run GPU inference in a fresh process.
+
+On Windows it keeps Torch away from Whisper's cuDNN DLLs. On the Mac it also runs Whisper: the memory Metal
+takes is only given back when the process ends, and the interface stays responsive meanwhile.
+"""
 from __future__ import annotations
 
+from contextlib import contextmanager
 import functools
 import importlib
 import inspect
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
-OPERATIONS = {"align.align_words", "diarization._community", "prosodia.extract_arousal", "laughter.detect"}
+OPERATIONS = {"core.run_whisper": "Whisper", "align.align_words": "Alineación MMS",
+              "diarization._community": "Diarización", "prosodia.extract_arousal": "Emoción",
+              "laughter.detect": "Risa"}
+CPU_ON_MAC = {"diarization._community"}            # sin medir en Metal: sigue como estaba
 DEVICE_ENV = "TRANSCRIPTOR_TORCH_WORKER_DEVICE"
+GPU = "mps" if sys.platform == "darwin" else "cuda"
+_TURN = threading.Lock()                           # un solo trabajo de GPU a la vez
 
 
 def child_environment(device):
@@ -26,79 +38,133 @@ def child_environment(device):
     return env
 
 
-def should_isolate():
+def should_isolate(operation=None):
     import hardware
-    return (os.name == "nt" and DEVICE_ENV not in os.environ and hardware.gpu_prefer()
-            and bool(hardware._gpu_nvidia_smi().get("name")))
+    if DEVICE_ENV in os.environ or not hardware.gpu_prefer():
+        return False
+    if sys.platform == "darwin":
+        return operation not in CPU_ON_MAC and hardware.mps_available()
+    return os.name == "nt" and bool(hardware._gpu_nvidia_smi().get("name"))
 
 
 def isolated(function):
+    operation = f"{function.__module__}.{function.__name__}"
+
     @functools.wraps(function)
     def wrapped(*args, **kwargs):
-        if not should_isolate():
+        if not should_isolate(operation):
             return function(*args, **kwargs)
         bound = inspect.signature(function).bind(*args, **kwargs)
         params = dict(bound.arguments)
         callbacks = {key: params.pop(key, None) for key in ("log_cb", "progress_cb", "cancel")}
-        return run(f"{function.__module__}.{function.__name__}", params, **callbacks)
+        return run(operation, params, **callbacks)
     return wrapped
 
 
+@contextmanager
+def _turn(cancel):
+    while not _TURN.acquire(timeout=0.25):
+        _check(cancel)
+    try:
+        yield
+    finally:
+        _TURN.release()
+
+
+def _check(cancel):
+    if cancel is not None and cancel.is_set():
+        raise InterruptedError("inferencia cancelada")
+
+
 def run(operation, params, *, log_cb=None, progress_cb=None, cancel=None):
+    """Hace el trabajo en la GPU y, si la GPU falla, lo repite entero en la CPU en otro proceso."""
+    import hardware
     if operation not in OPERATIONS and operation != "probe":
         raise ValueError("Operación Torch no permitida")
-    with tempfile.TemporaryDirectory(prefix="transcriptor-torch-") as directory:
+    label = OPERATIONS.get(operation, operation)
+    log = log_cb or (lambda *_: None)
+    reached = base = 0.0
+
+    def progress(fraction, *rest):
+        # Al repetir en la CPU, la barra sigue desde donde estaba. No vuelve atrás.
+        nonlocal reached
+        reached = max(reached, base + (1 - base) * fraction)
+        if progress_cb:
+            progress_cb(reached, *rest)
+
+    with _turn(cancel), tempfile.TemporaryDirectory(prefix="transcriptor-torch-") as directory:
         directory = Path(directory)
-        request, result, events = (directory / name for name in ("request.json", "result.json", "events.jsonl"))
+        request = directory / "request.json"
         request.write_text(json.dumps({"operation": operation, "params": params}, default=str), encoding="utf-8")
-        for device in ("cuda", "cpu"):
-            if cancel is not None and cancel.is_set():
-                raise InterruptedError("inferencia cancelada")
-            result.unlink(missing_ok=True)
-            events.write_text("", encoding="utf-8")
-            if log_cb:
-                log_cb(f"{operation}: {device.upper()} en proceso aislado")
-            with (directory / "diagnostics.log").open("w", encoding="utf-8") as diagnostics:
-                process = subprocess.Popen(
-                    [sys.executable, str(Path(__file__).resolve()), str(request), str(result), str(events)],
-                    env=child_environment(device), stdout=diagnostics, stderr=diagnostics,
-                    **({"creationflags": 0x08000000} if os.name == "nt" else {}))
-                try:
-                    with events.open(encoding="utf-8") as stream:
-                        while True:
-                            if cancel is not None and cancel.is_set():
-                                raise InterruptedError("inferencia cancelada")
-                            offset = stream.tell()
-                            line = stream.readline()
-                            if line and line.endswith("\n"):
-                                event = json.loads(line)
-                                if event["kind"] == "log" and log_cb:
-                                    log_cb(*event["args"])
-                                elif event["kind"] == "progress" and progress_cb:
-                                    progress_cb(*event["args"])
-                            else:
-                                stream.seek(offset)
-                                if process.poll() is not None:
-                                    break
-                                time.sleep(0.1)
-                    process.wait()
-                finally:
-                    if process.poll() is None:
-                        process.terminate()
-                        process.wait()
-            output = json.loads(result.read_text(encoding="utf-8")) if result.exists() else {}
-            if process.returncode == 0 and output.get("ok"):
+        for device in (GPU, "cpu"):
+            _check(cancel)
+            log(f"{label}: {hardware.device_name(device)}, en un proceso aparte.")
+            output = _launch(directory, request, device, log, progress, cancel)
+            if output.get("ok"):
                 return output["value"]
-            if device == "cuda" and (output.get("cuda_error") or not output):
-                if log_cb:
-                    log_cb("CUDA no pudo completar la etapa (memoria o runtime); reintentando en CPU en un proceso nuevo.")
+            if output.get("message"):
+                raise hardware.UserError(output["message"])
+            # En el Mac cualquier fallo se repite en la CPU: Metal no distingue los suyos con un tipo de error.
+            if device == "mps" or device == "cuda" and (output.get("cuda_error") or not output):
+                base = reached
+                log(f"⚠ {label}: la GPU falló ({output.get('error_type', 'proceso terminado')}). "
+                    "Se repite entero en la CPU, en un proceso nuevo.")
                 continue
             # No exception text: model libraries may include credentials in download errors.
-            raise RuntimeError(f"Falló {operation} en {device.upper()} ({output.get('error_type', 'proceso terminado')}).")
+            raise RuntimeError(f"Falló {label} en {hardware.device_name(device)} "
+                               f"({output.get('error_type', 'proceso terminado')}).")
+
+
+def _launch(directory, request, device, log, progress, cancel):
+    """Un intento. Devuelve lo que dejó escrito el proceso, o {} si murió antes de escribirlo."""
+    result, events = directory / "result.json", directory / "events.jsonl"
+    result.unlink(missing_ok=True)
+    events.write_text("", encoding="utf-8")
+    with (directory / "diagnostics.log").open("w", encoding="utf-8") as diagnostics:
+        process = subprocess.Popen(
+            [sys.executable, str(Path(__file__).resolve()), str(request), str(result), str(events)],
+            env=child_environment(device), stdout=diagnostics, stderr=diagnostics,
+            **({"creationflags": 0x08000000} if os.name == "nt" else {}))
+        try:
+            with events.open(encoding="utf-8") as stream:
+                while True:
+                    _check(cancel)
+                    ended = process.poll() is not None     # antes de leer, para no perder los últimos avisos
+                    offset = stream.tell()
+                    line = stream.readline()
+                    if line and line.endswith("\n"):
+                        event = json.loads(line)
+                        (log if event["kind"] == "log" else progress)(*event["args"])
+                    elif ended:
+                        break
+                    else:
+                        stream.seek(offset)
+                        time.sleep(0.1)
+            process.wait()
+        finally:
+            if process.poll() is None:
+                process.terminate()
+                process.wait()
+    return json.loads(result.read_text(encoding="utf-8")) if result.exists() else {}
+
+
+def _end_with_parent(directory):
+    """Si la app se cierra de golpe, este proceso no se queda trabajando solo."""
+    parent = os.getppid()
+
+    def watch():
+        while os.getppid() == parent:
+            time.sleep(1)
+        shutil.rmtree(directory, ignore_errors=True)
+        os._exit(1)
+
+    threading.Thread(target=watch, daemon=True).start()
 
 
 def main(request, result, events):
     import hardware  # loads app_paths and configures caches before importing Torch
+    _end_with_parent(Path(result).parent)
+
     def emit(kind, *args):
         with Path(events).open("a", encoding="utf-8") as stream:
             stream.write(json.dumps({"kind": kind, "args": args}, ensure_ascii=False) + "\n")
@@ -107,6 +173,8 @@ def main(request, result, events):
         device = os.environ[DEVICE_ENV]
         if device == "cuda" and not torch.cuda.is_available():
             raise RuntimeError("CUDA driver unavailable")
+        if device == "mps" and not torch.backends.mps.is_available():
+            raise RuntimeError("Metal unavailable")
         payload = json.loads(Path(request).read_text(encoding="utf-8"))
         operation = payload["operation"]
         if operation == "probe":
@@ -128,6 +196,8 @@ def main(request, result, events):
         code = 0
     except Exception as error:
         output = {"ok": False, "cuda_error": hardware.is_cuda_oom(error), "error_type": type(error).__name__}
+        if isinstance(error, hardware.UserError):
+            output["message"] = str(error)
         code = 1
     Path(result).write_text(json.dumps(output, ensure_ascii=False), encoding="utf-8")
     return code

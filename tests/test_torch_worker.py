@@ -40,7 +40,7 @@ class WorkerTests(unittest.TestCase):
                 return self.returncode
             def wait(self):
                 return self.returncode
-        with patch.object(torch_worker.subprocess, "Popen", Process):
+        with patch.object(torch_worker.subprocess, "Popen", Process), patch.object(torch_worker, "GPU", "cuda"):
             self.assertEqual(torch_worker.run("align.align_words", {"words": []}), ["complete"])
         self.assertEqual(devices, ["cuda", "cpu"])
 

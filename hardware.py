@@ -14,6 +14,7 @@ dinámica (no hay nada hardcodeado del equipo actual), y el usuario puede forzar
 «usar todos los hilos» y «preferir GPU para todo lo posible». En la PC actual
 (torch instalado en versión +cpu) la preferencia de GPU cae sola a CPU sin romper
 nada; en una PC con torch+CUDA se activa la GPU en todos los módulos que la soporten.
+En un Mac con Apple Silicon la GPU se usa por Metal («mps»), siempre desde torch_worker.
 
 NOTA: los módulos cachean sus modelos por proceso, así que un cambio de
 dispositivo (GPU↔CPU) se aplica del todo al reiniciar la app. Los hilos de CPU sí
@@ -23,8 +24,10 @@ from __future__ import annotations
 
 import json
 import os
+import platform
 import subprocess
 import sys
+from importlib.util import find_spec
 from pathlib import Path
 
 import app_paths
@@ -56,7 +59,7 @@ _prepend_bundled_to_path()
 _DEFAULTS = {
     "cpu_max": True,        # usar todos los hilos lógicos de la CPU
     "cpu_threads": 0,       # nº explícito de hilos si cpu_max=False (0 = todos)
-    "gpu_prefer": True,     # preferir GPU para todo lo que se pueda (carril CUDA: whisper + torch)
+    "gpu_prefer": True,     # preferir GPU para todo lo que se pueda (CUDA, o Metal en el Mac)
     "llama_device": "auto",  # GPU del LALM (carril Vulkan): "auto" | "VulkanN" | "cpu"
     "gpu_torch_windows": False,  # experimental: forzar torch-GPU en Windows (choca cuDNN con Whisper)
     # modelo de Whisper por defecto en TODAS las pestañas (Transcribir, Automático, wizard).
@@ -138,17 +141,17 @@ def ram_gb() -> tuple[float, float]:
 
 # ================================================================= detección GPU --
 def mps_available() -> bool:
-    if sys.platform != "darwin":
-        return False
-    try:
-        import torch
-        return torch.backends.mps.is_available()
-    except (ImportError, AttributeError, RuntimeError, OSError):
-        return False
+    """¿Tiene este Mac una GPU que torch pueda usar? Responde sin cargar torch: el proceso que
+    va a usarla lo comprueba de verdad y, si no puede, el trabajo se hace en la CPU."""
+    return (sys.platform == "darwin" and platform.machine() == "arm64"
+            and int(platform.mac_ver()[0].split(".")[0] or 0) >= 14   # lo que pide torch 2.8
+            and find_spec("torch") is not None)
 
 
 def torch_cuda_available() -> bool:
     """¿La build de torch instalada ve una GPU CUDA? (torch+cpu → False)."""
+    if sys.platform == "darwin":
+        return False                       # no hay CUDA en el Mac: no cargar torch para saberlo
     try:
         import torch
         return bool(torch.cuda.is_available())
@@ -158,6 +161,8 @@ def torch_cuda_available() -> bool:
 
 def ct2_cuda_count() -> int:
     """Nº de GPUs que CTranslate2 (faster-whisper) puede usar (0 = solo CPU)."""
+    if sys.platform == "darwin":
+        return 0
     try:
         import ctranslate2
         return int(ctranslate2.get_cuda_device_count())
@@ -433,14 +438,26 @@ def use_gpu_torch() -> bool:
 
 
 def torch_device() -> str:
-    """'cuda' o 'cpu' para los módulos que corren con torch (align/metadata/…)."""
+    """'cuda', 'mps' o 'cpu' para los módulos que corren con torch (align/metadata/…).
+    'mps' (la GPU del Mac) solo dentro de un proceso de torch_worker."""
+    if os.environ.get("TRANSCRIPTOR_TORCH_WORKER_DEVICE") == "mps":
+        return "mps"
     return "cuda" if use_gpu_torch() else "cpu"
 
 
 def whisper_auto_device() -> str:
-    """Device para faster-whisper cuando se pide 'auto': 'cuda' si el usuario prefiere
-    GPU y CTranslate2 la ve, si no 'cpu'."""
-    return "cuda" if (gpu_prefer() and ct2_cuda_count() > 0) else "cpu"
+    """Device para Whisper cuando se pide 'auto': la GPU si el usuario la prefiere y este
+    equipo la tiene ('mps' en el Mac, 'cuda' si CTranslate2 la ve), si no 'cpu'."""
+    if not gpu_prefer():
+        return "cpu"
+    if mps_available():
+        return "mps"
+    return "cuda" if ct2_cuda_count() > 0 else "cpu"
+
+
+def device_name(device: str) -> str:
+    """Nombre del device para el registro y la interfaz."""
+    return "GPU (Metal)" if device == "mps" else device.upper()
 
 
 def llama_device() -> str:
@@ -477,6 +494,8 @@ def hardware_whisper_suggestion() -> str:
     solo con nvidia-smi (name/vram). ct2_cuda_count() importaba ctranslate2→torch,
     ~3 s de arranque (medido 2026-07-20); el device real se resuelve al transcribir
     (resolve_device → whisper_auto_device), que sí hace el chequeo caro."""
+    if gpu_prefer() and mps_available():
+        return DEFAULT_WHISPER_MODEL
     g = _gpu_nvidia_smi()
     if gpu_prefer() and g["name"]:
         vram = g["vram_gb"] or 0
@@ -496,6 +515,11 @@ def hardware_whisper_suggestion() -> str:
 
 
 # ====================================================== fallback de dispositivo --
+class UserError(RuntimeError):
+    """Error con un mensaje nuestro, escrito para el usuario. torch_worker lo devuelve tal cual
+    al proceso principal y no repite el trabajo en la CPU: no es un fallo de la GPU."""
+
+
 def is_cuda_oom(err: BaseException) -> bool:
     """Heurística: ¿el error es por falta de memoria/GPU CUDA (recuperable cayendo a CPU)?"""
     m = str(err).lower()
@@ -513,7 +537,7 @@ def load_model_safe(build, *, log=None):
     try:
         return build(dev), dev
     except Exception as e:                       # noqa: BLE001
-        if os.environ.get("TRANSCRIPTOR_TORCH_WORKER_DEVICE") == "cuda":
+        if os.environ.get("TRANSCRIPTOR_TORCH_WORKER_DEVICE") in ("cuda", "mps"):
             raise  # parent restarts the entire operation in a clean CPU process
         if dev == "cuda" and is_cuda_oom(e):
             if log:
@@ -534,7 +558,7 @@ def summary() -> str:
     g = gpu_info()
     gpu = g["name"] or "sin GPU"
     return (f"CPU {cpu_physical()}c/{cpu_logical()}h · RAM {tot:g} GB · "
-            f"GPU {gpu} · usando {cpu_threads()} hilos · device={torch_device()}")
+            f"GPU {gpu} · usando {cpu_threads()} hilos · Whisper en {device_name(whisper_auto_device())}")
 
 
 if __name__ == "__main__":

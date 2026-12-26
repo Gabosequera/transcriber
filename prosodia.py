@@ -168,7 +168,7 @@ def extract_arousal(audio: str | Path, *, window_seconds: float = 4.0,
     processor, model = _load_model()
     device = next(model.parameters()).device
     if log_cb:
-        log_cb(f"Arousal acústico · {device.type.upper()} · ventanas de "
+        log_cb(f"Arousal acústico · {hardware.device_name(device.type)} · ventanas de "
                f"{window_seconds:g}s/{hop_seconds:g}s")
 
     events: list[dict] = []
@@ -188,6 +188,8 @@ def extract_arousal(audio: str | Path, *, window_seconds: float = 4.0,
                            return_tensors="pt")["input_values"].to(device)
         with torch.inference_mode():
             logits = model(inputs).detach().cpu().numpy()
+        if device.type == "mps" and not np.isfinite(logits).all():
+            raise FloatingPointError("el modelo de emoción devolvió valores no válidos")
         for offset, valid_length, values, chunk in zip(offsets, valid_lengths, logits, chunks):
             end = min(duration, (offset + valid_length) / SAMPLE_RATE)
             if end <= offset / SAMPLE_RATE:

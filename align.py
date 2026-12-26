@@ -7,7 +7,7 @@ varias palabras + silencio + respiración en una sola "palabra" de varios
 segundos). Eso rompe la detección de respiraciones (el respiro queda "dentro" de
 una palabra en vez de en un hueco). Este módulo re-alinea el texto de whisper
 contra el audio a nivel acústico usando el modelo MMS de torchaudio (multilingüe,
-soporta español, corre en CPU) → bordes de palabra precisos (~20 ms).
+soporta español, corre en CPU o en la GPU) → bordes de palabra precisos (~20 ms).
 
 Beneficio doble: además de arreglar la detección de respiraciones, deja los
 timestamps precisos para sincronizar motion-graphics.
@@ -51,16 +51,9 @@ def _load():
 
         import hardware
         if not hasattr(torchaudio.pipelines, "MMS_FA") or not hasattr(torchaudio.functional, "forced_align"):
-            raise RuntimeError("MMS necesita torch/torchaudio 2.8.0; repara la instalación.")
+            raise hardware.UserError("MMS necesita torch/torchaudio 2.8.0; repara la instalación.")
         b = torchaudio.pipelines.MMS_FA
-        if hardware.gpu_prefer() and hardware.mps_available():
-            model = b.get_model()
-            try:
-                model.to("mps")
-            except RuntimeError:
-                model.to("cpu")
-        else:
-            model, _dev = hardware.load_model_safe(lambda d: b.get_model().to(d))
+        model, _dev = hardware.load_model_safe(lambda d: b.get_model().to(d))
         _MODEL, _TOK, _ALN = model, b.get_tokenizer(), b.get_aligner()
     return _MODEL, _TOK, _ALN
 
@@ -70,6 +63,26 @@ def _norm(word: str) -> str:
     w = unicodedata.normalize("NFKD", word)
     w = "".join(c for c in w if not unicodedata.combining(c))
     return "".join(c for c in w.lower() if ("a" <= c <= "z") or c == "'")
+
+
+WINDOW = 32                                         # segundos que puede abarcar un lote
+
+
+def _emission(model, seg, dev):
+    """Probabilidades del modelo para un lote de audio [1, muestras]."""
+    import torch
+    import torch.nn.functional as F
+
+    if dev.type != "mps":
+        return model(seg.to(dev))[0].cpu()
+    # Metal guarda memoria por cada longitud distinta y no la suelta: con una hora de audio eran 13 GB. Todos los
+    # lotes miden lo mismo y el modelo ignora el relleno. La normalización se hace antes, solo con el audio.
+    padded = F.pad(F.layer_norm(seg, seg.shape), (0, WINDOW * 16000 - seg.shape[1]))
+    logits, frames = model.model(padded.to(dev), torch.tensor([seg.shape[1]], device=dev))
+    emission = logits.cpu()[:, :int(frames[0])].log_softmax(-1)
+    if not torch.isfinite(emission).all():
+        raise FloatingPointError("Metal devolvió valores no válidos")
+    return F.pad(emission, (0, 1))                  # la columna «cualquier cosa» que añade torchaudio
 
 
 @isolated
@@ -93,7 +106,8 @@ def align_words(audio, words, *, batch=120, margin=0.5, log_cb=None,
     model, tok, aln = _load()
     dev = next(model.parameters()).device
     if log_cb:
-        log_cb(f"Alineador MMS en {dev.type.upper()} · usando {torch.get_num_threads()} hilos.")
+        extra = f" · usando {torch.get_num_threads()} hilos" if dev.type == "cpu" else ""
+        log_cb(f"Alineador MMS en {hardware.device_name(dev.type)}{extra}.")
     from speech_windows import samples
     with samples(audio) as wav:
         return _align(wav, words, model, tok, aln, dev, batch, margin, log_cb, progress_cb, cancel)
@@ -129,25 +143,17 @@ def _align(wav, words, model, tok, aln, dev, batch, margin, log_cb, progress_cb,
 
         t0 = max(0.0, grp[0]["start"] - margin)
         t1 = min(total, grp[-1]["end"] + margin)
-        if t1 - t0 > 32.0:
-            raise RuntimeError(f"Palabra con duración anómala en {t0:.3f}s; revisa la transcripción.")
+        if t1 - t0 > WINDOW:
+            raise hardware.UserError(f"Palabra con duración anómala en {t0:.3f}s; revisa la transcripción.")
         seg = torch.tensor(wav[int(t0 * 16000):int(t1 * 16000)]).unsqueeze(0)
         trans = [norms[k] for k in idxs]
 
         newtimes: dict[int, tuple] = {}
+        heard = False                               # ¿dio el modelo un resultado válido?
         try:
             with torch.inference_mode():
-                try:
-                    emission = model(seg.to(dev))[0].cpu()
-                except RuntimeError:
-                    if dev.type != "mps":
-                        raise
-                    if log_cb:
-                        log_cb("MMS no pudo completar el lote en Metal. Reintentando en CPU.")
-                    model.cpu()
-                    dev = torch.device("cpu")
-                    torch.mps.empty_cache()
-                    emission = model(seg)[0]
+                emission = _emission(model, seg, dev)
+            heard = True
             spans = aln(emission[0], tok(trans))
             ratio = seg.size(1) / emission.size(1) / 16000.0
             for j, k in enumerate(idxs):
@@ -157,6 +163,8 @@ def _align(wav, words, model, tok, aln, dev, batch, margin, log_cb, progress_cb,
         except Exception as e:
             if dev.type == "cuda" and hardware.is_cuda_oom(e):
                 raise
+            if dev.type == "mps" and not heard:
+                raise                           # falló la GPU: torch_worker repite la pista en la CPU
             if log_cb:
                 log_cb(f"(lote {i}: alineación falló, conservo tiempos de whisper — {e})")
 

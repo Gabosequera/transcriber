@@ -126,7 +126,7 @@ def detect(audio, *, threshold=0.5, amplitude_boost=True, min_dur=0.2, merge_gap
 
     model = _load()
     dev = next(model.parameters()).device
-    log(f"Cargando modelo de risa (omine)… · {dev.type.upper()} · {torch.get_num_threads()} hilos CPU")
+    log(f"Cargando modelo de risa (omine)… · {hardware.device_name(dev.type)} · {torch.get_num_threads()} hilos CPU")
     sr = 16000
     import audiocache
     wav = audiocache.load(audio, sr=sr, mono=True)   # caché compartida (evita re-decodificar)
@@ -163,6 +163,8 @@ def detect(audio, *, threshold=0.5, amplitude_boost=True, min_dur=0.2, merge_gap
         with torch.no_grad():
             logits = model(input_values=inp)[1]
         probs = torch.sigmoid(logits.float()).cpu().numpy()   # [B, frames]
+        if dev.type == "mps" and not np.isfinite(probs).all():
+            raise FloatingPointError("el modelo de risa devolvió valores no válidos")
 
         if timeline is None:
             fcount = probs.shape[1]
