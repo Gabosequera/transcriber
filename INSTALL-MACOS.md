@@ -64,8 +64,9 @@ Para editar con Codex, comenta las regiones de interés. Sigue la [guía de Zona
 Con audio, el visor muestra la conversación al mover el cursor o reproducir.
 **Manual → Transcribir** exporta los JSON, subtítulos y notas sin crear un proyecto.
 
-Whisper funciona en CPU int8. MMS usa Metal cuando está disponible, con reintento
-en CPU si falla. Puedes desactivarlo en **Ajustes**. El motor de voces predeterminado
+Whisper, la alineación MMS, la emoción y la risa usan la GPU del Mac (Metal), cada paso
+en un proceso aparte. Si la GPU falla, el paso se repite entero en la CPU y el registro
+lo dice. Puedes desactivarla en **Ajustes**. El motor de voces predeterminado
 es [Sherpa ONNX](https://github.com/k2-fsa/sherpa-onnx/blob/master/python-api-examples/offline-speaker-diarization.py)
 con segmentación pyannote 3.0 y vectores 3D-Speaker. Sus dos modelos se instalan
 en `models/sherpa/`. Community-1 sigue disponible con acceso de Hugging Face.

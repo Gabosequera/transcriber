@@ -20,7 +20,8 @@ gate de bordes, render y revisión del rough cut), `consolidar.py`, `ava.py`, `c
 
 ## Transcribir
 
-1. Si aparece el selector de **dispositivo**, elige GPU o CPU. En Mac, Whisper usa CPU.
+1. Si aparece el selector de **dispositivo**, elige GPU o CPU. En Mac lo
+   decide **Ajustes → GPU**.
 2. **Importar audio** (wav, mp3, flac, m4a, mp4…).
 3. **Modelo** (`tiny` → `large-v3-turbo`; por defecto el elegido en Ajustes) e **idioma**.
 4. Marca las **salidas** que quieras (`words.json` siempre sale).
@@ -28,7 +29,7 @@ gate de bordes, render y revisión del rough cut), `consolidar.py`, `ava.py`, `c
    segundo modelo (MMS) realinea las palabras al audio. Whisper transcribe bien pero sus
    tiempos de palabra son flojos (a veces pega palabra + silencio + respiración en una sola
    de varios segundos); MMS lo corrige, y la corrección se aplica a todas las salidas.
-   En Mac puedes usar Metal para MMS. El primer uso descarga el modelo de unos 1,2 GB.
+   El primer uso descarga el modelo de unos 1,2 GB.
 6. **Carpeta de destino** (por defecto, la del audio) y **Transcribir**: barra de progreso,
    tiempo estimado y log en vivo.
 
@@ -51,6 +52,8 @@ Notas:
 - **GPU:** detecta la NVIDIA automáticamente. `large-v3-turbo` tiene calidad de `large`,
   es mucho más rápido y cabe en 4 GB con int8. Si la GPU se queda sin memoria, la app avisa
   y se puede bajar de modelo (Ajustes) o pasar a CPU.
+- **GPU del Mac:** Whisper, MMS, emoción y risa van por Metal con el mismo modelo que en la CPU.
+  Si la GPU falla, el paso se repite entero en la CPU y el registro lo dice.
 - **CPU:** usa int8. Los modelos grandes serán lentos.
 - El primer uso de cada modelo lo descarga una sola vez. En Windows administrado los cachés
   viven en `shared\cache`; en desarrollo se respetan los cachés del perfil.
