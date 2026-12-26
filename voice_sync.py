@@ -14,6 +14,7 @@ from scipy import signal
 from media_sequence import drift_filters
 
 RATE = 16000
+MOVED = 0.04  # s. A shorter lag between two microphones is the air between them, not another start.
 
 
 @dataclass(frozen=True)
@@ -57,15 +58,18 @@ class AudioWindows:
             raise ValueError("Se necesita un intervalo de audio continuo.")
         return np.fromfile(self.path, dtype="<f4", count=max(0, end - start), offset=start * 4)
 
+    def energy(self):
+        block = RATE * 60
+        energy = np.empty(len(self) // 320, dtype=np.float32)
+        for start in range(0, len(self), block):
+            chunk = _energy(self[start : start + block])
+            i = start // 320
+            energy[i : i + len(chunk)] = chunk
+        return energy
+
     def levels(self):
         if self.envelope is None:
-            block = RATE * 60
-            energy = np.empty(len(self) // 320, dtype=np.float32)
-            for start in range(0, len(self), block):
-                chunk = _energy(self[start : start + block])
-                i = start // 320
-                energy[i : i + len(chunk)] = chunk
-            self.envelope = _normalize(energy)
+            self.envelope = _normalize(self.energy())
         return self.envelope
 
 
@@ -85,15 +89,40 @@ def _peak(ref, sample):
     return j, float(corr[j] / max(1e-8, np.sqrt(np.mean(corr * corr))))
 
 
+def _windows(size):
+    """Places of the common sound where the delay is measured."""
+    return min(31, max(7, int(size / 4)))
+
+
 def estimate(reference, source):
     """Envelope offset, then independent sample-level delay estimates and robust drift fit."""
     size = min(len(reference), len(source)) / RATE
     if size < 2:
         raise ValueError("Se necesitan al menos dos segundos de sonido común.")
     a, b = _envelope(reference), _envelope(source)
+    try:
+        return _refine(reference, source, size, _coarse(a, b))
+    except ValueError as error:
+        # Two microphones are loud in turns, so their levels look opposed. Their syllables still agree.
+        lag = _coarse(_syllables(a), _syllables(b))
+        try:
+            return _refine(reference, source, size, lag)
+        except ValueError:
+            raise error from None
+
+
+def _coarse(a, b):
     curve = signal.correlate(a, b, mode="full", method="fft")
-    lag = int(curve.argmax()) - len(b) + 1
-    coarse = lag * 0.02
+    return (int(curve.argmax()) - len(b) + 1) * 0.02
+
+
+def _syllables(levels):
+    """Quick changes of level, without who is the louder one."""
+    window = min(50, len(levels))
+    return levels - np.convolve(levels, np.ones(window) / window, mode="same")
+
+
+def _refine(reference, source, size, coarse):
     start = max(0.0, -coarse)
     stop = min(len(source) / RATE, len(reference) / RATE - coarse)
     width = min(4.0, (stop - start) / 5)
@@ -101,7 +130,7 @@ def estimate(reference, source):
         raise ValueError("Sin suficiente audio común para sincronizar.")
     radius = min(5.0, 0.45 + size * 0.0005)
     points = []
-    for t in np.linspace(start, stop - width, min(31, max(7, int(size / 4)))):
+    for t in np.linspace(start, stop - width, _windows(size)):
         i = round(t * RATE)
         j = max(0, round((t + coarse - radius) * RATE))
         k = min(len(reference), round((t + coarse + width + radius) * RATE))
@@ -112,7 +141,7 @@ def estimate(reference, source):
         if z > 7:
             points.append((t + width / 2, (pos + j - i) / RATE))
     if len(points) < 3:
-        raise ValueError("No se detectó una referencia acústica común fiable.")
+        raise ValueError("No comparte sonido con el resto de la grabación.")
     time, lag = np.array(points).T
     choices = [(0.0, np.median(lag))]
     for i in range(len(time)):
@@ -128,7 +157,7 @@ def estimate(reference, source):
     model = min(choices, key=lambda m: np.minimum(residual(m), 0.014).sum())
     good = residual(model) < 0.014
     if good.sum() < max(3, len(time) * 0.55) or np.ptp(time[good]) < (stop - start) * 0.28:
-        raise ValueError("Los desfases no concuerdan. Comprueba que sea la misma toma sin cortes.")
+        raise ValueError("Su sonido no encaja de forma continua con el resto. Comprueba que sea la misma toma, sin cortes.")
     slope, offset = np.polyfit(time[good], lag[good], 1)
     if abs(slope) * (stop - start) < 0.008:
         slope, offset = 0.0, np.median(lag[good])
@@ -287,6 +316,23 @@ def assemble(inputs, destination, *, video=None, cancel=None, log=lambda text: N
     return clocks
 
 
+def audible(path, target, streams=None, cancel=None):
+    """(sound, delay, stream) of the first track of a file that is not silent."""
+    from medios import inspeccionar
+
+    info = inspeccionar(path)
+    if not info["pistas"]:
+        raise ValueError("No grabó audio.")
+    for idx in range(len(info["pistas"])) if streams is None else streams:
+        target.unlink(missing_ok=True)
+        _ffmpeg(["-i", path, "-map", f"0:a:{idx}", "-ac", 1, "-ar", RATE, "-f", "f32le", target], cancel)
+        if target.stat().st_size >= 2 * RATE * 4:
+            sound = AudioWindows(target, cancel)
+            if np.max(_envelope(sound)) >= 0.01:
+                return sound, info["pistas"][idx]["delta"], idx
+    raise ValueError("No tiene sonido o dura menos de dos segundos.")
+
+
 def align_tracks(rows, camera=0, *, fixed=(), only=None, keep_origin=False, report=None,
                  cancel=None, log=lambda text: None):
     """Match original recorder clocks, even when only the picture is on the timeline.
@@ -320,27 +366,9 @@ def align_tracks(rows, camera=0, *, fixed=(), only=None, keep_origin=False, repo
 
         def decode(path, name):
             check(cancel)
-            info = inspeccionar(path)
-            if not info["pistas"]:
-                raise ValueError("sin audio de cámara")
             # A camera retains its guide track even after importing only its picture.
-            streams = (
-                range(len(info["pistas"]))
-                if any(r["kind"] == "video" for r in files[path])
-                else [r["stream"] for r in files[path]]
-            )
-            target = Path(tmp, name)
-            for idx in streams:
-                target.unlink(missing_ok=True)
-                _ffmpeg(
-                    ["-i", path, "-map", f"0:a:{idx}", "-ac", 1, "-ar", RATE, "-f", "f32le", target], cancel
-                )
-                if target.stat().st_size >= 2 * RATE * 4:
-                    sound = AudioWindows(target, cancel)
-                    if np.max(_envelope(sound)) >= 0.01:
-                        return sound, info["pistas"][idx]["delta"]
-                    del sound
-            raise ValueError("se necesitan al menos dos segundos de audio con variación")
+            picture = any(r["kind"] == "video" for r in files[path])
+            return audible(path, Path(tmp, name), None if picture else [r["stream"] for r in files[path]], cancel)[:2]
 
         for anchor in candidates:
             reference = anchor["path"]
@@ -381,7 +409,7 @@ def align_tracks(rows, camera=0, *, fixed=(), only=None, keep_origin=False, repo
                     if max(abs(start - offset), abs(start - offset + length * (speed - scale))) > 0.04:
                         skipped.append(name)
                         report.append(dict(path=path, label=name, status="mismatch", offset=offset - start))
-                        log(f"{name} · No se mueve porque ya está transcrito · difiere {offset - start:+.3f} s")
+                        log(f"{name} · No se mueve porque marca el tiempo del episodio · difiere {offset - start:+.3f} s")
                     continue
                 clocks[path] = Clock(offset, scale, clock.matches, clock.error_ms)
                 report.append(dict(path=path, label=name, status="ok", offset=offset, scale=scale,
@@ -411,3 +439,133 @@ def align_tracks(rows, camera=0, *, fixed=(), only=None, keep_origin=False, repo
         if c and r["path"] not in fixed:
             retime(r, c.offset + lead, c.scale)
     return aligned, skipped
+
+
+def _place_microphones(files, voices, tmp, report, cancel, log):
+    """Microphones of one recorder share its clock and stay together. Only a clear lag, repeated along
+    the take, places another recorder. Returns the ones with sound, to compare the cameras with them."""
+    from media_sequence import retime, timing
+
+    origin, base, heard = timing(files[voices[0]][0])[0], None, []
+    for path in voices:
+        check(cancel)
+        group = files[path]
+        for row in group:
+            retime(row, timing(row)[0] - origin, 1.0)
+        start, label = timing(group[0])[0], group[0]["label"]
+        entry = dict(path=path, label=label, role="mic", status="same", offset=start)
+        report.append(entry)
+        try:
+            sound, delta, _ = audible(path, Path(tmp, "mic" if base else "reference"),
+                                      [r["stream"] for r in group], cancel)
+        except ValueError as error:
+            entry.update(status="silent", reason=str(error))
+            log(f"{label} · Se conserva sin comparar · {error}")
+            continue
+        heard.append(path)
+        if base is None:
+            base = sound, start + delta
+            entry["status"] = "reference"
+            log(f"Referencia · {label}")
+            continue
+        reference, zero = base
+        length = len(sound) / RATE
+        try:
+            clock = estimate(reference, sound)
+        except ValueError as error:
+            if abs(len(sound) - len(reference)) > RATE // 100:  # One recorder closes all its files at once.
+                entry.update(status="unplaced", reason=str(error))
+                log(f"{label} · Se queda en su sitio · {error}")
+            continue
+        # Its speed stays, so a small drift is shared between the beginning and the end.
+        offset = zero + clock.at(length / 2) - length / 2 - delta
+        entry.update(matches=clock.matches, error_ms=clock.error_ms)
+        drift = abs(clock.scale - 1) * length
+        if drift > 2 * MOVED:
+            entry["drift"] = round(drift, 3)
+        if abs(offset - start) < MOVED:
+            log(f"{label} · Mismo reloj que {files[heard[0]][0]['label']}")
+        elif clock.matches >= max(5, 0.4 * _windows(min(length, len(reference) / RATE))):
+            for row in group:
+                retime(row, timing(row)[0] + offset - start, 1.0)
+            entry.update(status="moved", offset=round(offset, 6))
+            log(f"{label} · Otra grabadora · {offset:+.4f} s · {clock.matches} coincidencias")
+        else:
+            entry.update(status="unplaced", reason=f"Su desfase de {offset:+.3f} s no es seguro.")
+            log(f"{label} · Se queda en su sitio · {entry['reason']}")
+    return heard
+
+
+def _clearest_camera(files, pictures, tmp, report, cancel, log):
+    """The camera to follow when there are no microphones: as long as any other, with the widest dynamics."""
+    from media_sequence import retime
+
+    heard = []
+    for path in pictures:
+        check(cancel)
+        try:
+            sound, _, stream = audible(path, Path(tmp, "camera"), None, cancel)
+        except ValueError:
+            continue
+        low, high = np.percentile(np.maximum(sound.energy(), -70), (10, 95))
+        heard.append((len(sound), high - low, path, stream))
+    if not heard:
+        raise ValueError("Ningún archivo tiene sonido. Añade los micros o una cámara que grabara audio.")
+    longest = max(heard)[0]
+    _, _, path, stream = max((h for h in heard if h[0] >= 0.95 * longest), key=lambda h: h[1])
+    for row in files[path]:
+        retime(row, 0.0, 1.0)
+    label = files[path][0]["label"]
+    report.append(dict(path=path, label=label, status="reference", stream=stream, offset=0.0))
+    log(f"Referencia · {label}")
+    return [path]
+
+
+def align_episode(rows, *, report=None, cancel=None, log=lambda text: None):
+    """Place a whole recording before it is transcribed. Microphones hold the clock, cameras follow them.
+
+    Returns the rows of the episode and the files that do not belong to it, with the reason. Without
+    microphones, the camera with the clearest sound takes their place. `report` receives each measurement."""
+    import copy
+
+    from media_sequence import microphones, retime
+
+    rows = copy.deepcopy(rows)
+    report = [] if report is None else report
+    files = {}
+    for row in rows:
+        files.setdefault(row["path"], []).append(row)
+    mics = microphones(rows)
+    voices, pending = [p for p in files if p in mics], [p for p in files if p not in mics]
+    with tempfile.TemporaryDirectory(prefix="transcriptor-audio-") as tmp:
+        place = _place_microphones if voices else _clearest_camera
+        references = place(files, voices or pending, Path(tmp), report, cancel, log)
+    pending = [p for p in pending if p not in references]
+    failed = {}
+    for reference in references:  # A camera that no microphone hears well may match another one.
+        if not pending:
+            break
+        found = []
+        try:
+            align_tracks([row for path in (reference, *pending) for row in files[path]], fixed={reference},
+                         only=set(pending), keep_origin=True, report=found, cancel=cancel, log=log)
+        except ValueError:
+            pass  # None of them matched, and `found` says why.
+        for entry in found:
+            path = entry["path"]
+            if path == reference:
+                continue
+            if entry["status"] != "ok":
+                failed.setdefault(path, entry)
+                continue
+            for row in files[path]:
+                retime(row, entry["offset"], entry["scale"])
+            pending.remove(path)
+            report.append(entry)
+            if not voices:
+                references.append(path)  # Files of a split camera only overlap with the other cameras.
+    report += [failed[p] for p in pending if p in failed]
+    outsiders = [dict(path=p, label=files[p][0]["label"],
+                      reason=failed[p]["reason"] if p in failed else "Los micros no tienen sonido con el que compararlo.")
+                 for p in pending]
+    return [r for r in rows if r["path"] not in pending], outsiders

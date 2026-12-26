@@ -8,7 +8,7 @@ después los contratos. Los contratos mandan. Quien necesite cambiar uno lo anot
 | Fase | Parte | Estado |
 |---|---|---|
 | 0 | Puntos de extensión: historial, eventos y archivos del proyecto | Hecho |
-| 1 | A · Importación y sincronía | En curso |
+| 1 | A · Importación y sincronía | Hecho |
 | 1 | B · Pausas | Hecho |
 | 1 | C · IA de Podcast | En curso |
 | 1 | D · Motor de shorts | En curso |
@@ -282,6 +282,19 @@ Qué debe quedar:
    cortes para poder exportar, y todo lo que haga se puede deshacer.
 
 ## Cambios de contrato
+
+**A · Importación y sincronía**
+- `collect(..., rejected=None)`: con una lista, los archivos inservibles van ahí en vez de parar el lote.
+- `import_episode(files=()) -> bool`: `True` si el trabajo arrancó. Sin archivos, sincroniza lo que ya hay.
+- `on_ready(state)` se llama tras cualquier `finish()`, también al abrir un proyecto (con `{}`). Hay que mirar
+  `state.get("operation") == "episode"`. Un fallo o una cancelación llega por `ui_error`.
+- `state` añade `ignored`, `program`, `cameras` y `voices`, todo en JSON. No se guarda en disco: quien quiera el
+  resumen tras reabrir la app debe guardarlo.
+- Los micros aparecen en `sync` con `role="mic"` y `status` `reference`, `same`, `moved`, `unplaced` o `silent`.
+- La ventana de cámaras no se abre sola en `episode`. Se abre con `w.sources.cameras.show(state)`.
+- «＋ Audio» sobre un video sigue trayendo su sonido, porque es una petición explícita.
+- Límite conocido: una sola cámara partida y sin micros no tiene con qué compararse. Se conserva un archivo y el
+  resto se aparta con aviso.
 
 **B · Pausas**
 - Un sonido en medio de un hueco lo divide en varias pausas. La segunda lleva `part: 2` y clave

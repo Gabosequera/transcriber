@@ -15,6 +15,8 @@ EXT = ".tseq"
 SCHEMA = "transcriptor-sequence/1"
 JOIN_GAP = 1.0  # s. Hueco máximo entre dos archivos de una misma toma partida por la cámara.
 HOLD = 0.05  # s. Hueco que se cubre con la imagen anterior, poco más de un fotograma.
+SOUND = (".wav", ".flac", ".aif", ".aiff", ".m4a", ".mp3", ".ogg", ".opus", ".mka", ".aac", ".caf", ".wma")
+PICTURE = (".mp4", ".mov", ".mkv", ".mxf", ".webm", ".avi", ".m4v", ".mts", ".m2ts")
 
 
 def is_sequence(path):
@@ -60,6 +62,38 @@ def cameras(rows):
 def camera_index(rows, path):
     """Camera that shows a file, or the first one if the file is not on the timeline."""
     return next((n for n, group in enumerate(cameras(rows)) if any(rows[i]["path"] == path for i in group)), 0)
+
+
+def _loose(source):
+    """A recording of sound alone. The cover of an audio file does not make it a camera."""
+    return bool(source["pistas"]) and (not source["video"] or Path(source["path"]).suffix.lower() in SOUND)
+
+
+def microphones(rows):
+    """Files that are on the timeline only for their sound."""
+    pictures = {r["path"] for r in rows if r["kind"] == "video"}
+    return {r["path"] for r in rows if r["kind"] == "audio"} - pictures
+
+
+def without_guides(rows):
+    """With microphones around, the sound of a camera only helps to place it and stops being a track."""
+    mics = microphones(rows)
+    return [r for r in rows if r["kind"] == "video" or r["path"] in mics] if mics else rows
+
+
+def lead_voice(rows, path, stream):
+    """Without microphones, the sound of one camera is the voice, along every file of its take.
+
+    The episode starts with it. More than one voice was a choice of the editor and stays."""
+    files = {rows[i]["path"] for i in cameras(rows)[camera_index(rows, path)]}
+    sound = [r for r in rows if r["kind"] == "audio"]
+    if sum(bool(r.get("voice")) for r in sound) < 2:
+        for row in sound:
+            row["voice"] = row["path"] in files and row["stream"] == stream
+    start = min(timing(r)[0] for r in rows if r["path"] in files)
+    for row in rows:
+        retime(row, timing(row)[0] - start, timing(row)[1])
+    return rows
 
 
 def spans(parts, hold=HOLD):
@@ -211,32 +245,79 @@ def validate_document(doc):
     return doc
 
 
-def collect(paths, existing=(), kind=None, cancel=None):
-    """Append unseen streams in selection order. Validate the entire batch before publishing."""
+def sift(paths, cancel=None):
+    """(recordings, the rest). Notes, covers and hidden files come along when a whole folder is selected."""
     import medios
 
-    result = copy.deepcopy(list(existing))
-    seen = {key(row) for row in result}
+    media, ignored = [], []
+    for path in map(Path, paths):
+        if cancel and cancel.is_set():
+            raise InterruptedError("Importación cancelada.")
+        valid = not path.name.startswith(".")
+        if valid and path.suffix.lower() not in (*SOUND, *PICTURE, EXT):
+            try:
+                valid = bool(medios.inspeccionar(path)["pistas"])
+            except (RuntimeError, OSError, ValueError):
+                valid = False
+        (media if valid else ignored).append(path)
+    return media, ignored
+
+
+def collect(paths, existing=(), kind=None, cancel=None, *, guides=True, rejected=None):
+    """Append unseen streams in selection order. Validate the entire batch before publishing.
+
+    Next to a loose recording, the sound of a camera is only a guide and brings no track.
+    `rejected`, if given, receives the files that cannot be used instead of stopping at the first."""
+    import medios
+
+    result, batch = copy.deepcopy(list(existing)), []
     for path in paths:
         if cancel and cancel.is_set():
             raise InterruptedError("Importación cancelada.")
         path = Path(path).resolve()
-        if is_sequence(path):
-            raise ValueError("Usa Abrir secuencia para cargar un archivo .tseq por separado.")
-        source = medios.inspeccionar(path)
+        try:
+            if is_sequence(path):
+                raise ValueError("Usa Abrir secuencia para cargar un archivo .tseq por separado.")
+            source = medios.inspeccionar(path)
+            if source["duracion"] <= 0 or not any(not kind or r["kind"] == kind for r in tracks(source)):
+                raise ValueError(f"{path.name} no contiene una pista de {kind or 'audio o video'} válida.")
+        except (RuntimeError, OSError, ValueError) as error:
+            if rejected is None:
+                raise
+            reason = str(error) if isinstance(error, ValueError) else "No se puede leer. Comprueba que esté completo."
+            rejected.append({"path": str(path), "label": path.stem, "reason": reason})
+            continue
+        batch.append(source)
+    loose = guides and kind != "video" and (
+        any(map(_loose, batch)) or any(_loose(medios.inspeccionar(p)) for p in microphones(result)))
+    seen = {key(row) for row in result}
+    added = []
+    for source in batch:
         additions = [r for r in tracks(source) if not kind or r["kind"] == kind]
-        if not additions or source["duracion"] <= 0:
-            raise ValueError(f"{path.name} no contiene una pista de {kind or 'audio o video'} válida.")
+        if loose:
+            unwanted = "video" if _loose(source) else "audio"
+            additions = [r for r in additions if r["kind"] != unwanted]
+            if not additions:
+                raise ValueError(f"El sonido de {Path(source['path']).name} solo sirve de guía junto a los micros.")
         for row in additions:
             identifier = key(row)
             if identifier in seen:
                 continue
             seen.add(identifier)
             if row["kind"] == "audio":
-                row["voice"] = not source["video"] or not any(r["kind"] == "audio" for r in result)
+                row["voice"] = loose or not source["video"] or not any(r["kind"] == "audio" for r in result)
             result.append(row)
-    if len(result) == len(existing):
+            added.append(row)
+    if not added and rejected is None:
         raise ValueError("Esas pistas ya están en la secuencia.")
+    if loose:
+        # One microphone per person: each one is compared with the rest. The choice made for two or more stays.
+        paths = microphones(result)
+        mics = [r for r in result if r["kind"] == "audio" and r["path"] in paths]
+        fresh = [r for r in added if r["kind"] == "audio"]
+        if len(mics) > 1:
+            for row in fresh if len(mics) - len(fresh) > 1 else mics:
+                row["focus"] = True
     return result
 
 

@@ -1,4 +1,4 @@
-"""Add cameras to an episode that is already transcribed, and explain how each one fits."""
+"""Add cameras to an episode that is already transcribed, and explain how each recording fits."""
 
 from __future__ import annotations
 
@@ -24,13 +24,16 @@ def coverage(camera, end):
 
 
 def describe(info, state):
-    """One entry per camera, then the files that could not be placed."""
+    """One entry per camera, then the microphones to check and the files that could not be placed."""
     report = {entry["path"]: entry for entry in state.get("sync", ())}
+    outsiders = state.get("outsiders", ())
+    outside = {entry["path"] for entry in outsiders}
     entries = []
     for n, camera in enumerate(info["videos"], 1):
         parts = camera["parts"]
         measured = [report[p["path"]] for p in parts if report.get(p["path"], {}).get("status") == "ok"]
-        if not measured:
+        leads = any(report.get(p["path"], {}).get("status") == "reference" for p in parts)
+        if not measured and not leads:
             continue
         start = parts[0]["offset"]
         lines = [f"Empieza {abs(start):.3f} s {'antes' if start < 0 else 'después'} del episodio"
@@ -41,21 +44,57 @@ def describe(info, state):
         lines.append("Cubre todo el episodio" if not gaps else
                      "Sin imagen en " + ", ".join(f"{clock(a)} – {clock(b)}" for a, b in gaps[:3])
                      + (f" y {len(gaps) - 3} tramos más" if len(gaps) > 3 else ""))
-        lines.append(f"Sincronía por sonido  ·  {min(m['matches'] for m in measured)} coincidencias"
-                     f"{' o más' if len(measured) > 1 else ''}"
-                     f"  ·  error máximo {max(m['error_ms'] for m in measured):.1f} ms")
+        if leads:
+            lines.append("Su sonido es la voz del episodio")
+        if measured:
+            lines.append(f"Sincronía por sonido  ·  {min(m['matches'] for m in measured)} coincidencias"
+                         f"{' o más' if len(measured) > 1 else ''}"
+                         f"  ·  error máximo {max(m['error_ms'] for m in measured):.1f} ms")
         entries.append({"title": f"V{n}   " + "  +  ".join(p["label"] for p in parts), "lines": lines,
                         "warning": bool(gaps)})
+    by_hand = "Si quieres usarlo, añádelo con Secuencia → Añadir pistas de video y colócalo a mano."
     for entry in report.values():
-        if entry["status"] == "failed":
+        if entry.get("role") == "mic":
+            lines = _microphone(entry)
+            if lines:
+                entries.append({"title": entry["label"], "lines": lines, "warning": entry["status"] != "moved"
+                                or "drift" in entry})
+        elif entry["status"] == "failed" and entry["path"] not in outside:
             entries.append({"title": entry["label"], "warning": True, "lines": [
-                "No se ha añadido. " + entry["reason"],
-                "Si quieres usarlo, añádelo con Secuencia → Añadir pistas de video y colócalo a mano."]})
+                "No se ha añadido. " + entry["reason"], by_hand]})
         elif entry["status"] == "mismatch":
             entries.append({"title": entry["label"], "warning": True, "lines": [
                 f"El sonido sitúa este micrófono a {entry['offset']:+.3f} s de su posición actual.",
                 "No se ha movido porque ya está transcrito. Comprueba su sincronía de oído."]})
+    for entry in outsiders:
+        # A file that was never compared is unreadable, and placing it by hand would not help.
+        entries.append({"title": entry["label"], "warning": True, "lines": [
+            "Apartado del episodio. " + entry["reason"],
+            by_hand if entry["path"] in report else "Comprueba que se abre en otro programa y vuelve a importarlo."]})
     return entries
+
+
+def _microphone(entry):
+    """What to say about a microphone. Nothing when it simply shares the clock of the others."""
+    lines = {"moved": [f"Micrófono de otra grabadora. Colocado a {entry['offset']:+.3f} s por su sonido."],
+             "unplaced": ["No se ha movido. " + entry.get("reason", ""),
+                          "Comprueba de oído que va a la vez que los demás."],
+             "silent": ["Sigue en el episodio sin comparar. " + entry.get("reason", ""),
+                        "Comprueba que es la grabación correcta."]}.get(entry["status"], [])
+    if "drift" in entry:
+        lines.append(f"Su reloj se separa {entry['drift']:.2f} s a lo largo de la toma. Revisa el principio y el final.")
+    return lines
+
+
+def _explain(state):
+    """Where the sound comes from, and whether earlier work moved."""
+    if state.get("operation") == "episode":
+        leads = any(e["status"] == "reference" and e.get("role") != "mic" for e in state.get("sync", ()))
+        return ("No hay micros sueltos, así que la voz sale de la cámara con mejor sonido." if leads else
+                "Se usa el audio de los micrófonos; el de cámara solo ha servido para sincronizar.")
+    kept = state.get("reused") and not state.get("speech_moved")
+    return (("La transcripción, los recortes, las zonas y las marcas siguen en su sitio. " if kept else "")
+            + "Se usa el audio de los micrófonos; el de cámara solo ha servido para sincronizar. ⌘Z quita las cámaras.")
 
 
 class Cameras:
@@ -91,12 +130,8 @@ class Cameras:
         entries = describe(w.info, state)
         ctk.CTkLabel(win, text="Cámaras del episodio", font=ctk.CTkFont(size=17, weight="bold")).pack(
             anchor="w", padx=16, pady=(14, 2))
-        kept = state.get("reused") and not state.get("speech_moved")
-        ctk.CTkLabel(
-            win, text_color=MUTED, anchor="w", justify="left", wraplength=715,
-            text=("La transcripción, los recortes, las zonas y las marcas siguen en su sitio. " if kept else "")
-            + "Se usa el audio de los micrófonos; el de cámara solo ha servido para sincronizar. ⌘Z quita las cámaras.",
-        ).pack(fill="x", padx=16, pady=(0, 8))
+        ctk.CTkLabel(win, text=_explain(state), text_color=MUTED, anchor="w", justify="left", wraplength=715).pack(
+            fill="x", padx=16, pady=(0, 8))
         foot = ctk.CTkFrame(win, fg_color="transparent")
         foot.pack(side="bottom", fill="x", padx=16, pady=12)
         ctk.CTkButton(foot, text="Listo", width=90, fg_color="#343d49", command=self.close).pack(side="right")
