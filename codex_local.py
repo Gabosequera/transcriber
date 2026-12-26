@@ -81,7 +81,7 @@ def models():
                 raise ValueError("Codex no devolvió el catálogo. Actualiza el CLI y vuelve a conectar.")
 
         try:
-            call("initialize", {"clientInfo": {"name": "transcriptor", "version": "0.5.0"}}, 1)
+            call("initialize", {"clientInfo": {"name": "transcriptor", "version": "0.6.0"}}, 1)
             call("initialized", {})
             result = {}
             cursor = None
