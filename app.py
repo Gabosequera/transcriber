@@ -76,8 +76,10 @@ import diarization
 import gate
 import hardware
 import jobs
+import medios  # noqa: F401 · antes de abrir Tk: quita el `fork` de los procesos que se lanzan en el Mac
 import models
 import presets
+from editorial_io import explain
 
 CRASH_LOG = app_paths.LOGS_DIR / "crash.log"
 
@@ -112,7 +114,7 @@ NO_PRESET = "— presets —"
 class App(ctk.CTk):
     def __init__(self):
         super().__init__()
-        self.report_callback_exception = log_crash   # captura errores de callbacks de Tk
+        self.report_callback_exception = self._callback_error   # captura errores de callbacks de Tk
         self.title("Transcriptor")
         self.geometry("1180x780")
         self.minsize(1020, 670)
@@ -368,11 +370,17 @@ class App(ctk.CTk):
         except Exception:
             pass
 
+    def _callback_error(self, exc_type, exc, tb):
+        log_crash(exc_type, exc, tb)
+        if isinstance(exc, OSError):   # un cambio que no se pudo escribir se dice, no solo se registra
+            self.automatico.editor.status(f"No se ha guardado el cambio · {explain(exc)}")
+
     def _cerrar(self):
         """Cierre limpio: corta la audición de wizard Y Marcar, y pide cancelar un run
         activo (el estado queda committeado — se retoma al reabrir)."""
         projects = self.automatico.projects
-        if projects.current and not self.automatico.sources.loading and not projects.pending and not projects.flush():
+        if (projects.current and not self.automatico.sources.loading and not projects.pending
+                and not projects.flush(leave="Cerrar sin guardar")):
             return
         for comp in (getattr(self, "automatico", None), getattr(self, "wizard", None),
                      getattr(self, "marcar", None)):

@@ -5,9 +5,13 @@ from __future__ import annotations
 from dataclasses import dataclass
 import json
 import os
+import queue
 import signal
 import threading
 import time
+
+
+LEFTOVER = 5  # s. Lo que se espera a que suelte la salida algo que el CLI dejó en marcha al acabar.
 
 
 @dataclass(frozen=True)
@@ -43,53 +47,68 @@ def environment(*own):
     return {k: os.environ[k] for k in names if k in os.environ}
 
 
+def kill_group(p):
+    """El proceso y lo que haya lanzado, aunque él ya haya acabado."""
+    try:
+        if os.name == "posix":
+            os.killpg(p.pid, signal.SIGKILL)
+        else:
+            p.kill()
+    except (ProcessLookupError, PermissionError):  # macOS responde lo segundo si acaba de terminar.
+        pass
+
+
 def stop(p):
     if p.poll() is None:
-        try:
-            if os.name == "posix":
-                os.killpg(p.pid, signal.SIGKILL)
-            else:
-                p.kill()
-        except ProcessLookupError:
-            pass
+        kill_group(p)
 
 
 def follow(p, prompt, cancel, timeout, handle, *, name):
     """Drain JSONL while sending a potentially large prompt, even if the CLI pauses."""
-    finished = threading.Event()
-    deadline = time.monotonic() + timeout
+    # Only the threads wait for the pipes, and each one closes its own. A process that the CLI leaves behind may keep
+    # them open, even outside its group, and then neither its end nor cancelling would be noticed.
+    source, target, p.stdout, p.stdin = p.stdout, p.stdin, None, None
+    lines = queue.SimpleQueue()
 
     def send():
         try:
-            with p.stdin:
-                p.stdin.write(prompt.encode("utf-8"))
+            with target:
+                target.write(prompt.encode("utf-8"))
         except BrokenPipeError:
             # The CLI may report an error before consuming the input.
             pass
 
-    def watch():
-        # readline and wait can both block without any more stdout to wake us.
-        while not finished.wait(0.15):
-            if cancel.is_set() or time.monotonic() >= deadline:
-                stop(p)
-                return
+    def read():
+        try:
+            with source:
+                for line in source:
+                    lines.put(line)
+        finally:
+            lines.put(None)
 
     writer = threading.Thread(target=send, daemon=True)
-    watchdog = threading.Thread(target=watch, daemon=True)
     writer.start()
-    watchdog.start()
+    threading.Thread(target=read, daemon=True).start()
+    limit = deadline = time.monotonic() + timeout
+    reading = True
     try:
-        for line in p.stdout:
-            if cancel.is_set() or time.monotonic() >= deadline:
-                break
-            if line.strip():
+        while not cancel.is_set() and time.monotonic() < deadline and (reading or p.poll() is None):
+            if p.poll() is not None:
+                limit = min(limit, time.monotonic() + LEFTOVER)
+            try:
+                line = lines.get(timeout=0.15)
+            except queue.Empty:
+                if time.monotonic() >= limit:
+                    kill_group(p)
+                    break
+                continue
+            reading = line is not None
+            if line and line.strip():
                 handle(json.loads(line))
-        p.wait()
     finally:
-        finished.set()
-        watchdog.join()
         stop(p)
-        writer.join()
+        writer.join(1)
+        p.wait()
     if cancel.is_set():
         raise InterruptedError("Cancelado")
     if time.monotonic() >= deadline:

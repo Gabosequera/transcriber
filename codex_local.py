@@ -6,14 +6,17 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import subprocess
 import sys
 import tempfile
 import threading
+import time
 
-from agent_process import Update, brief, environment, follow, stop
+from agent_process import LoginRequired, Update, brief, environment, follow, kill_group, stop
 
+LOGIN_TIMEOUT = 300
 TURN_TIMEOUT = 3600
 
 
@@ -27,7 +30,7 @@ def binary():
     for path in paths:
         if path and Path(path).is_file() and os.access(path, os.X_OK):
             return str(Path(path).absolute())
-    raise ValueError("Instala Codex CLI o ChatGPT y ejecuta codex login con ChatGPT.")
+    raise ValueError("Instala Codex CLI o la app de ChatGPT para usar Codex.")
 
 
 def _env():
@@ -46,8 +49,33 @@ def _check_login():
         errors="replace",
     )
     if r.returncode or "chatgpt" not in (r.stdout + r.stderr).lower():
-        raise ValueError("Se necesita la sesión de ChatGPT en Codex. Ejecuta codex login en Terminal.")
+        raise LoginRequired("Inicia sesión en ChatGPT para usar Codex desde Transcriptor.")
     return exe
+
+
+def login(cancel):
+    """Codex abre el navegador y guarda la sesión. La app nunca ve la contraseña ni el acceso."""
+    exe = binary()
+    deadline = time.monotonic() + LOGIN_TIMEOUT
+    with subprocess.Popen(
+        [exe, "login"],
+        cwd=tempfile.gettempdir(),
+        env=_env(),
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    ) as p:
+        try:
+            while p.poll() is None:
+                if cancel.wait(0.15):
+                    raise LoginRequired("Inicio de sesión cancelado.")
+                if time.monotonic() >= deadline:
+                    raise LoginRequired("El navegador no confirmó el acceso a tiempo. Vuelve a intentarlo.")
+        finally:
+            stop(p)
+    if p.returncode:
+        raise LoginRequired(f"ChatGPT no confirmó el acceso. Prueba en Terminal con {shlex.quote(exe)} login")
 
 
 def models():
@@ -63,7 +91,7 @@ def models():
         text=True,
         start_new_session=True,
     ) as p:
-        timer = threading.Timer(20, stop, args=(p,))
+        timer = threading.Timer(20, kill_group, args=(p,))
         timer.start()
 
         def call(method, params, i=None):

@@ -11,6 +11,7 @@ from textwrap import dedent
 from unittest.mock import patch
 
 import codex_local
+from agent_process import LoginRequired
 
 _CLI = """
 import json
@@ -123,6 +124,34 @@ class TransportTests(unittest.TestCase):
             prompt="voz á" * 75_000,
         )
         self.assertEqual(result, {"title": "RESULTADO"})
+
+    def test_sign_in_waits_for_the_browser(self):
+        popen = subprocess.Popen
+
+        def sign_in(script):
+            def launch(args, **options):
+                self.assertEqual(args, ["fake-codex", "login"])
+                return popen([sys.executable, "-IBc", "import sys, time; " + script], **options)
+
+            with (patch.object(codex_local, "binary", return_value="fake-codex"),
+                  patch.object(subprocess, "Popen", side_effect=launch)):
+                codex_local.login(self.cancel)
+
+        sign_in("time.sleep(0.3)")
+        with self.assertRaisesRegex(LoginRequired, "Terminal"):
+            sign_in("sys.exit(1)")
+        with patch.object(codex_local, "LOGIN_TIMEOUT", 0.2), self.assertRaisesRegex(LoginRequired, "a tiempo"):
+            sign_in("time.sleep(3)")
+        self.cancel.set()
+        with self.assertRaisesRegex(LoginRequired, "cancelado"):
+            sign_in("time.sleep(3)")
+
+    def test_without_a_session_the_app_can_offer_the_sign_in(self):
+        for code, text in ((1, "Not logged in"), (0, "Logged in using an API key")):
+            status = subprocess.CompletedProcess([], code, stdout=text, stderr="")
+            with (patch.object(codex_local, "binary", return_value="fake-codex"),
+                  patch.object(subprocess, "run", return_value=status), self.assertRaises(LoginRequired)):
+                codex_local.models()
 
     def test_retry_does_not_expose_network_details_or_imply_failure(self):
         updates = []

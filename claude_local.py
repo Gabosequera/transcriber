@@ -15,7 +15,7 @@ import tempfile
 import threading
 import time
 
-from agent_process import LoginRequired, Update, brief, environment, follow, stop
+from agent_process import LoginRequired, Update, brief, environment, follow, kill_group, stop
 
 TURN_TIMEOUT = 3600
 LOGIN_TIMEOUT = 300
@@ -153,7 +153,7 @@ def models():
         encoding="utf-8",
         start_new_session=True,
     ) as p:
-        timer = threading.Timer(20, stop, args=(p,))
+        timer = threading.Timer(20, kill_group, args=(p,))
         timer.start()
         try:
             print(json.dumps(hello), file=p.stdin, flush=True)
