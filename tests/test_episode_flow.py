@@ -855,6 +855,7 @@ class FlowTests(unittest.TestCase):
         w.media(program=3600.0)
         w.sources.on_ready({"operation": "cameras", "sync": w.report(["e.mov"])})
         self.assertEqual(w.flow.late, ["a", "b"])
+        self.assertEqual([Path(path).name for path in w.flow.arrived], w.sound)
         w.sources.cameras.available = True  # Con transcripción, lo que se añade se sincroniza solo.
         self.assertEqual(w.flow.late, [])
         w.sources.cameras.available = False

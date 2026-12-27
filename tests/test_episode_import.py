@@ -514,6 +514,26 @@ class ImportTests(EpisodeCase):
         self.assertAlmostEqual(w.editor._set_loop.call_args.args[1], 13 + lead, delta=0.001)
         self.assertEqual((mark["t"], zone["items"][0]["ranges"][0]["t_ini"]), (11, 11))
 
+    def test_an_earlier_microphone_put_first_before_syncing_also_takes_the_marks_along(self):
+        late = self.sound("Tarde", self.host, START + 9, STOP, self.folder())
+        self.sources.import_episode([late, self.wide])
+        self.drain()
+        w = self.w
+        self.sources.add([str(self.mic_b)], "audio")
+        self.drain()
+        rows = self.sources.snapshot()
+        rows.sort(key=lambda row: row["path"] != str(self.mic_b))
+        self.sources.add([], rows=rows, operation="order")
+        self.drain()
+        self.assertEqual([sequence.timing(r)[0] for r in rows if r["kind"] == "audio"][:2], [0, 0])
+        w.editor.reg = mock.Mock(marcas=[{"id": "m0001", "tipo": "punto", "t": 11.0, "decision": None}])
+        w.flow.arrived = {str(self.mic_b): "Micro 2"}
+        self.assertTrue(self.sources.import_episode())
+        self.drain()
+        self.assertAlmostEqual({p["titulo"]: p["offset"] for p in w.info["pistas"]}["Tarde"], 9, delta=0.01)
+        saved = json.loads((Path(w.info["path"]).parent / "Secuencia.marcas.json").read_text())["marcas"]
+        self.assertAlmostEqual(saved[0]["t"], 20, delta=0.01)
+
     def test_only_cameras_keep_the_sound_of_one(self):
         self.sources.import_episode([*self.parts, self.wide])
         self.drain()

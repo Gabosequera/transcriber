@@ -222,6 +222,7 @@ class Sources:
                 "draft": w.codex.review.current if w.codex.review.pending else None,
             }
         state["adrift"] = list(w.flow.adrift) if w.flow.doc else []
+        state["arrived"] = list(w.flow.arrived) if w.flow.doc else []
         store, plan, montage = w.layers.store, w.plan, w.montage.doc
         fast = bool(operation and rows and self.light(rows))
         if operation:
@@ -424,8 +425,10 @@ class Sources:
         if lead:
             seq.lead_voice(rows, lead["path"], lead["stream"])
         # A voice that started earlier pushes the others, and what somebody placed on the timeline goes along.
-        starts = {seq.key(row): seq.timing(row)[0] for row in existing
-                  if row["kind"] == "audio" and row["path"] not in state["adrift"]}
+        # One that waited at the beginning for its place, wherever it is in the list, does not tell how far.
+        settled = [row for row in existing if row["kind"] == "audio" and row["path"] not in state["adrift"]]
+        starts = {seq.key(row): seq.timing(row)[0] for row in
+                  [row for row in settled if row["path"] not in state["arrived"]] or settled}
         moves = [seq.timing(row)[0] - starts[seq.key(row)] for row in rows if seq.key(row) in starts]
         moved = moves[0] if moves else 0.0
         if moved < 0:  # Without the voice that started earlier, the others go back to the beginning.

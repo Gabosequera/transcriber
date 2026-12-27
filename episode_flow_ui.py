@@ -517,16 +517,21 @@ class Flow:
 
     @property
     def late(self):
-        """Los que llegaron después de la última sincronía y siguen al principio, donde caen todos: nadie los ha colocado.
+        return list(self.arrived.values())
+
+    @property
+    def arrived(self):
+        """{archivo: nombre} de los que llegaron después de la última sincronía y siguen al principio, donde caen todos:
+        nadie los ha colocado.
 
         En un episodio ya transcrito no hay ninguno: allí lo que se añade se sincroniza solo."""
         w, known, here = self.w, self.doc and self.doc["synced"], {}
         if known is None or "sequence" not in (w.info or {}) or w.sources.cameras.available:
-            return []
+            return {}
         for row in seq.tracks(w.info):
             here.setdefault(row["path"], []).append(row)
-        return [rows[0].get("label") or Path(path).stem for path, rows in here.items() if len(here) > 1
-                and self._mark(path) not in known and all(seq.timing(row) == (0, 1) for row in rows)]
+        return {path: rows[0].get("label") or Path(path).stem for path, rows in here.items() if len(here) > 1
+                and self._mark(path) not in known and all(seq.timing(row) == (0, 1) for row in rows)}
 
     @property
     def mixed(self):
