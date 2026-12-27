@@ -83,6 +83,8 @@ class Workspace(Episode):
         editor = Editor(info)
         editor.reg, editor.timeline_view, editor._refresh_view = None, Mock(), Mock()
         editor.tl.winfo_width.return_value, editor.tl.bbox.return_value = 1008, (10, 10, 60, 30)
+        editor.tl.winfo_y.return_value, view = 6, editor.timeline_view
+        view.canvasy.return_value, view.winfo_height.return_value = 0, 400
         editor._redibujar = Mock()
         w = self.w = SimpleNamespace(
             editor=editor, info=info, plan=None, trims=copy.deepcopy(self.cuts), trims_path=self.root / "views/trims.json",
@@ -1299,6 +1301,26 @@ class ReviewListTests(Workspace):
             self.assertEqual(rows.mark("cut:w3-5", seen)["seen"], seen)
             self.assertEqual(ReviewList(self.w).find("cut:w3-5")["seen"], seen)
         self.assertTrue(rows.find("pause:p20-21")["seen"])
+
+    def test_the_lane_of_the_chosen_row_comes_into_sight(self):
+        self.propose()
+        ed, rows, view = self.w.editor, self.w.review_list, self.w.editor.timeline_view
+        ed.carriles_extra = lambda: [{"nombre": name, "alto": high} for name, high in (
+            ("codex:draft", 60), ("voice:A", 30), ("voice:B", 30), ("autor", 34), ("angles", 32), ("camera-0", 46))]
+        total, view.winfo_height.return_value = ed._alto_total() + 12, 170
+
+        def moved(kind, top):
+            """A dónde baja el timeline, en píxeles, si lo que se ve empieza en `top`."""
+            view.canvasy.return_value = top
+            view.yview_moveto.reset_mock()
+            rows.go(next(item["id"] for item in found if item["type"] == kind))
+            return [round(call.args[0] * total) for call in view.yview_moveto.call_args_list]
+
+        found = [*rows.items(), review_list._item("camera", "10000-0", 10, 20, "V1", "Motivo", "doubt")]
+        with patch.object(rows, "items", return_value=found):
+            self.assertEqual([moved("camera", top) for top in (0, 42, 200)], [[42], [], [42]])
+            self.assertEqual([moved("voice", top) for top in (0, 130)], [[], [0]])
+            self.assertEqual([moved("cut", top) for top in (0, 42)], [[], [0]])
 
     def test_doubtful_shots(self):
         shot = editorial_angles.Shot

@@ -1985,6 +1985,19 @@ class EditorMedios:
         viewport.itemconfigure(self.timeline_window, width=width, height=height)
         viewport.configure(scrollregion=(0,0,width,height))
 
+    def ver_carril(self, *nombres):
+        """Desplaza las pistas lo justo para que se vea entero el primer carril con uno de esos nombres."""
+        y = self.tl.winfo_y() + RULER_H + self._marks_height
+        for carril in self._carriles():
+            fin = y + int(carril["alto"])
+            if carril["nombre"] in nombres:
+                view = self.timeline_view
+                top, high = view.canvasy(0), view.winfo_height()
+                if y < top or fin > top + high:  # Si cabe sin bajar, vuelve arriba, donde está la regla.
+                    view.yview_moveto(max(0, fin - high) / max(self._alto_total() + 12, high))
+                return
+            y = fin
+
     def _ajustar_altura(self):
         """La ALTURA del canvas se fija acá (una vez por video / cambio de carriles),
         no en cada redibujo — setearla dentro de _dibujar_timeline realimentaba
