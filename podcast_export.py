@@ -33,6 +33,11 @@ FORMATS = {
                  audio=_AAC,
                  help="Recodifica en H.264 CRF 20 + AAC: se abre en cualquier lado y "
                       "corta en el tiempo exacto."),
+    "share": dict(label="H.264 (para compartir)", container="mp4",
+                  video=["-c:v", "libx264", "-preset", "fast", "-crf", "20", "-pix_fmt", "yuv420p"],
+                  audio=_AAC, mix=True,
+                  help="Como H.264, con todas las voces juntas en una sola pista. Es un archivo final: no crea un "
+                       "proyecto para seguir editándolo."),
     "hevc": dict(label="HEVC (más pequeño)", container="mp4",
                  video=["-c:v", "libx265", "-preset", "fast", "-crf", "22", "-pix_fmt", "yuv420p",
                         "-tag:v", "hvc1"],
@@ -274,6 +279,15 @@ def filter_script(kept, n_audio: int, has_video: bool, *, cameras=None, clock=No
     return ";\n".join(lines) + "\n"
 
 
+def _mixed(graph, count) -> str:
+    """El mismo grafo con las pistas sumadas en una, al volumen de cada micro. El limitador evita que saturen a la vez."""
+    # Una pista de un archivo suelto puede empezar más tarde, y `amix` no mira los tiempos.
+    lines = [f"[ac{i}]aresample=48000:async=1:first_pts=0,aformat=channel_layouts=stereo[in{i}]" for i in range(count)]
+    lines.append("".join(f"[in{i}]" for i in range(count))
+                 + f"amix=inputs={count}:normalize=0,alimiter=limit=0.9:level=disabled[mix]")
+    return graph.rstrip("\n") + ";\n" + ";\n".join(lines) + "\n"
+
+
 @functools.lru_cache(maxsize=1)
 def filter_script_option() -> str:
     """Cómo pasar un grafo de filtros por ARCHIVO a este ffmpeg: FFmpeg ≥ 7 acepta
@@ -379,6 +393,8 @@ def export_plan(master_path, document, source, output_dir, *, trims=None, fmt=DE
     origin = 0.0 if linked else info["t0"] - float(_container_start(source))
     has_video = bool(info.get("video"))
     n_audio = len(info["pistas"])
+    mixed = bool(spec.get("mix")) and n_audio > 1
+    sounds = ["[mix]"] if mixed else [f"[ac{i}]" for i in range(n_audio)]
     frame = 1.0 / ((info.get("video") or {}).get("fps") or 25) if has_video else 0.03
     extension = output_container(spec, source, has_video)
     blocks = [(float(chunk["t_ini"]), float(chunk["t_fin"])) for chunk in plan["chunks"]]
@@ -420,13 +436,13 @@ def export_plan(master_path, document, source, output_dir, *, trims=None, fmt=DE
             command = ["ffmpeg", "-hide_banner", "-nostdin", "-n",
                        "-ss", f"{origin + block[0]:.6f}"]
             script = None
-            if trimmed or (linked and not copy_mode):
+            if trimmed or mixed or (linked and not copy_mode):
                 script = stage / f"{index + 1:03d}.filters.txt"
                 relative = [(start - block[0], end - block[0]) for start, end in kept]
                 clock = (info.get("frame_rate") or (info.get("video") or {}).get("fps") or 25) if linked else None
                 picture = _picture(info, relative, shots, clock, origin=block[0]) if shots else None
-                script.write_text(filter_script(relative, n_audio, has_video, clock=clock, picture=picture),
-                                  encoding="utf-8")
+                graph = filter_script(relative, n_audio, has_video, clock=clock, picture=picture)
+                script.write_text(_mixed(graph, n_audio) if mixed else graph, encoding="utf-8")
                 # `-t` de ENTRADA: solo se lee el bloque; el script evita el límite de
                 # longitud de la línea de comandos de Windows con cientos de segmentos.
                 if linked:
@@ -438,7 +454,7 @@ def export_plan(master_path, document, source, output_dir, *, trims=None, fmt=DE
                 command += [filter_script_option(), str(script)]
                 if has_video:
                     command += ["-map", "[vout]"]
-                command += [item for i in range(n_audio) for item in ("-map", f"[ac{i}]")]
+                command += [item for sound in sounds for item in ("-map", sound)]
                 command += ["-map_metadata", "0", "-map_chapters", "-1"]
             elif linked:
                 command = command[:-2] + media_sequence.export_inputs(
@@ -478,7 +494,7 @@ def export_plan(master_path, document, source, output_dir, *, trims=None, fmt=DE
             actual = medios.inspeccionar(target)
             tolerance = (max(0.15, 2 * frame) + (len(kept) * frame if trimmed and not linked else 0.0)
                          + (2 * frame if copy_mode else 0.0))   # copia: corte a paquete entero
-            if abs(actual["duracion"] - expected) > tolerance or len(actual["pistas"]) != n_audio:
+            if abs(actual["duracion"] - expected) > tolerance or len(actual["pistas"]) != len(sounds):
                 raise RuntimeError(f"Duración o pistas incorrectas en {filename}; no se publicó la exportación.")
             if bool(actual.get("video")) != has_video:
                 raise RuntimeError(f"Falta el video en {filename}.")
@@ -489,12 +505,13 @@ def export_plan(master_path, document, source, output_dir, *, trims=None, fmt=DE
                             "segments": [[start, end] for start, end in kept]})
             if copy_mode:
                 results[-1].update(requested_t_ini=chunk["t_ini"], shift_seconds=round(shift, 3))
-            import editorial_projects
-            child_root = stage / "projects" / target.stem / "editorial"
-            child = editorial_projects.publish_child(
-                child_root, master, target, kept, parent_path=Path(master_path).resolve(),
-                final_media=destination / filename, layers=layers, lane_order=lane_order)
-            results[-1]["project_master"] = child.relative_to(stage).as_posix()
+            if not mixed:  # Un proyecto necesita la pista de cada voz.
+                import editorial_projects
+                child_root = stage / "projects" / target.stem / "editorial"
+                child = editorial_projects.publish_child(
+                    child_root, master, target, kept, parent_path=Path(master_path).resolve(),
+                    final_media=destination / filename, layers=layers, lane_order=lane_order)
+                results[-1]["project_master"] = child.relative_to(stage).as_posix()
             results[-1]["fingerprint"] = medios.fingerprint(target, actual)
         atomic_write_json(stage / "accepted-plan.json", plan)
         if trims is not None:
@@ -594,6 +611,8 @@ def export_montage(master_path, montage, source, output_dir, *, fmt=DEFAULT_FORM
     cancel = cancel or threading.Event()
     has_video = bool(info.get("video"))
     n_audio = len(info["pistas"])
+    mixed = bool(spec.get("mix")) and n_audio > 1
+    sounds = ["[mix]"] if mixed else [f"[ac{i}]" for i in range(n_audio)]
     frame = 1.0 / ((info.get("video") or {}).get("fps") or 25) if has_video else 0.03
     extension = output_container(spec, source, has_video)
     if log_cb:
@@ -604,15 +623,16 @@ def export_montage(master_path, montage, source, output_dir, *, fmt=DEFAULT_FORM
         filename = f"montaje.{extension}"
         target = stage / filename
         script = stage / "montaje.filters.txt"
-        script.write_text(filter_script(segments, n_audio, has_video, cameras=cameras, clock=clock,
-                                        positions=positions, picture=picture), encoding="utf-8")
+        graph = filter_script(segments, n_audio, has_video, cameras=cameras, clock=clock,
+                              positions=positions, picture=picture)
+        script.write_text(_mixed(graph, n_audio) if mixed else graph, encoding="utf-8")
         command = ["ffmpeg", "-hide_banner", "-nostdin", "-n"]
         command += media_sequence.export_inputs(info, 0.0, duration, script, hold=True,
                                                 cameras=[run[3] for run in picture] if picture else cameras)
         command += [filter_script_option(), str(script)]
         if has_video:
             command += ["-map", "[vout]"]
-        command += [item for i in range(n_audio) for item in ("-map", f"[ac{i}]")]
+        command += [item for sound in sounds for item in ("-map", sound)]
         command += ["-map_metadata", "0", "-map_chapters", "-1"]
         if has_video:
             command += spec["video"]
@@ -627,12 +647,12 @@ def export_montage(master_path, montage, source, output_dir, *, fmt=DEFAULT_FORM
         script.unlink(missing_ok=True)
         actual = medios.inspeccionar(target)
         tolerance = max(0.15, 2 * frame)
-        if abs(actual["duracion"] - expected) > tolerance or len(actual["pistas"]) != n_audio:
+        if abs(actual["duracion"] - expected) > tolerance or len(actual["pistas"]) != len(sounds):
             raise RuntimeError(f"Duración o pistas incorrectas en {filename}; no se publicó el montaje.")
         if bool(actual.get("video")) != has_video:
             raise RuntimeError(f"Falta el video en {filename}.")
         child = None
-        if master is not None:
+        if master is not None and not mixed:
             import editorial_projects
             child_root = stage / "projects" / "montaje" / "editorial"
             child = editorial_projects.publish_child(

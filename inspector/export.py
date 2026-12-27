@@ -176,8 +176,9 @@ class ExportView:
                 help_text = (
                     "Solo bloques. Conserva el códec y ajusta cada inicio al fotograma clave anterior."
                 )
-        elif not w.info.get("video"):
+        elif not w.info.get("video") and not spec.get("mix"):
             help_text = "Solo audio · AAC en M4A con cualquier formato de recodificación."
-        if not state.copy and len(w.info["pistas"]) > 1:
-            help_text += " Cada micro va en su pista. Fuera de la app suele sonar solo la primera: mézclalas antes de compartirlo."
+        if not (state.copy or spec.get("mix")) and len(w.info["pistas"]) > 1:
+            help_text += (" Cada micro va en su pista y fuera de la app suele sonar solo la primera. "
+                          f"Para compartirlo, elige «{podcast_export.FORMATS['share']['label']}».")
         _set_text(w.format_help, help_text)

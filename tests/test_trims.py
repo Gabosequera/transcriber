@@ -398,6 +398,34 @@ class TrimExportTests(unittest.TestCase):
             self.assertFalse(list(output.glob("*.filters.txt")))
             self.assertTrue(any("segmentos" in line for line in logs))
 
+    def test_a_file_to_share_has_every_voice_in_its_only_track(self):
+        """Fuera de la app solo suena la primera pista. La segunda empieza 0,4 s más tarde y no se adelanta."""
+        import editorial_montaje
+        import numpy as np
+
+        def tones(file, start, end):
+            raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(file), "-map", "0:a:0", "-ac", "1", "-ar", "8000",
+                                  "-f", "f32le", "-"], capture_output=True, check=True, **medios.flags_subprocess()).stdout
+            sound = np.frombuffer(raw, "<f4")[round(start * 8000):round(end * 8000)]
+            at = np.arange(len(sound)) / 8000
+            return [abs((sound * np.exp(-2j * np.pi * hertz * at)).mean()) > 0.01 for hertz in (440, 880)]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source, info, master_path, master = self.synthetic(root)
+            trims = editorial_trims.new_document(master["media"]["fingerprint"], info["duracion"])
+            editorial_trims.add_cut(trims, 1.0, 2.0)
+            montage, _ = editorial_montaje.add_clip(
+                editorial_montaje.new_document(master["media"]["fingerprint"], info["duracion"]), 0.0, 3.0)
+            for output, name in ((podcast_export.export_plan(master_path, None, source, root / "out", trims=trims,
+                                                             fmt="share"), "001.mp4"),
+                                 (podcast_export.export_montage(master_path, montage, source, root / "out",
+                                                                fmt="share"), "montaje.mp4")):
+                self.assertEqual(len(medios.inspeccionar(output / name)["pistas"]), 1)
+                self.assertEqual((tones(output / name, 0.05, 0.35), tones(output / name, 0.6, 2)),
+                                 ([True, False], [True, True]))
+                self.assertIsNone(editorial_io.read_json(output / "exports.json")["files"][0].get("project_master"))
+
     def test_cut_across_block_boundary_and_plain_export_stays_untouched(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

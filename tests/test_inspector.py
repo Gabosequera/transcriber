@@ -81,10 +81,10 @@ class InspectorTests(unittest.TestCase):
         view = ExportView.__new__(ExportView)
         w = view.w = MagicMock()
         view.destination = MagicMock()
-        for fmt in ("h264", "hevc", "prores"):
+        for fmt in ("h264", "share", "hevc", "prores"):
             for video in ({}, None):
                 w._export_format.return_value = fmt
-                for count, expected in ((1, False), (3, True)):
+                for count, expected in ((1, False), (3, fmt != "share")):
                     w.info = {"path": "Episodio.tseq", "video": video and {"codec": "h264"}, "pistas": [{}] * count}
                     w.format_help.cget.return_value = ""
                     view._render_format(self.ready)
