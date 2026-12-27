@@ -325,6 +325,17 @@ class DecisionTests(Studio):
         bad = pauses.decide(self.analysis, [{"id": dead, "action": "borrar", "reason": ""}], log=notes.append)
         self.assertEqual(bad[dead]["by"], "app")
 
+    def test_a_pause_without_room_says_why_it_stays_and_not_why_the_ai_would_cut_it(self):
+        for kind, reason in (("protected", self.by_kind["protected"]["why"]),
+                             ("doubtful", "Ya dura casi lo mismo que quedaría al acortarla.")):
+            for action in ("tighten", "remove"):
+                with self.subTest(kind=kind, action=action):
+                    p, notes = {**self.by_kind[kind], "cut": {"tighten": None, "remove": None}}, []
+                    said = [{"id": p["id"], "action": action, "reason": "Sobra aire aquí."}]
+                    result = pauses.decide({**self.analysis, "pauses": [p]}, said, log=notes.append)
+                    self.assertEqual(result[p["id"]], {"action": "keep", "reason": reason, "by": "ai"})
+                    self.assertIn("Se conserva", notes[-1])
+
     def test_a_tampered_cut_never_leaves_the_silence(self):
         p = copy.deepcopy(self.by_kind["dead"])
         p["cut"]["remove"] = [p["t_ini"] - 1, p["t_fin"]]
