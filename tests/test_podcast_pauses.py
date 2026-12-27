@@ -353,6 +353,17 @@ class ApplyTests(Episode):
         self.assertEqual(again.intervals, first.intervals)
         self.assertEqual((self.row(again, "P001")["action"], self.row(again, "P004")["action"]), ("remove", "keep"))
 
+    def test_a_stretched_pause_stops_at_what_was_kept_in_an_applied_proposal(self):
+        empty = self.cuts
+        for (first, last), end, stop in (((14, 16), self.end(24), self.start(14)), ((8, 13), self.end(11), self.end(11))):
+            with self.subTest(first=first):
+                self.cuts = empty
+                self.cuts = self.apply(self.plan([item(first, last)], edits={f"w{first}-{last}": {"keep": True}}))
+                report = self.plan(edits={"p10-11": {"t_fin": end}})
+                self.assertEqual(report.intervals[0], [5.3, stop])
+                self.assertGreaterEqual(self.piece(report, "p10-11")["limits"][1], stop)
+        self.assertEqual([c["kept"] for c in self.cuts["cuts"] if not c["enabled"]], ["content"])
+
     def test_a_content_only_proposal_keeps_the_pauses_already_removed(self):
         self.cuts = self.apply(self.plan())
         plain = {k: v for k, v in self.options.items() if k != "pauses"}

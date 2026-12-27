@@ -936,7 +936,9 @@ def podcast_plan(master, cuts, options, source, zones, items, *, pauses=None, an
             hand=trims.merge_intervals((c["t_ini"], c["t_fin"]) for c in kept
                                        if c["enabled"] and not index.inside(c["t_ini"], c["t_fin"])),
             # Conservar una conversación no obliga a conservar sus huecos.
-            barriers=[row for row in barriers if row[2].get("kept") != "content"], spared=spared if shelter else None,
+            barriers=[row for row in barriers if row[2].get("kept") != "content"],
+            spared=[*spared, *((r["t_ini"], r["t_fin"]) for *_, r in barriers if r.get("kept") == "content")]
+            if shelter else None,
             room=max(0, _MAX_CUTS - sum(c["enabled"] for c in doc["cuts"])),
             budget=total - math.fsum(b - a for a, b in taken) - target if timed else math.inf,
         )
