@@ -609,7 +609,7 @@ class ShortsTests(unittest.TestCase):
 
     def test_a_session_that_expires_in_the_middle_offers_to_sign_in(self):
         def expired(_):
-            raise LoginRequired("Inicia sesión.")
+            raise LoginRequired("La sesión de Claude ya no es válida. Vuelve a iniciar sesión para continuar.")
 
         entered, allow = threading.Event(), threading.Event()
 
@@ -631,6 +631,9 @@ class ShortsTests(unittest.TestCase):
         allow.set()
         self.account()
         self.assertEqual([action for _, action in self.notices()], ["Continuar"])
+        said = shorts_ui.notices(self.s)[0][0]  # Ya ha entrado, así que no se le vuelve a pedir.
+        self.assertIn("se cerró la sesión de la cuenta", said)
+        self.assertNotIn("iniciar sesión", said)
         self.agent.answers = {}
         self.s.resume()
         self.w.pump()

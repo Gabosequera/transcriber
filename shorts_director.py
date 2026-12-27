@@ -424,7 +424,8 @@ class Request:
                 raise
             except (OSError, ValueError, RuntimeError) as error:
                 self.signed_out = isinstance(error, LoginRequired)
-                raise _Halt(str(error).rstrip(".")) from error
+                # Este aviso se guarda y se sigue leyendo cuando la persona ya ha vuelto a entrar.
+                raise _Halt("se cerró la sesión de la cuenta" if self.signed_out else str(error).rstrip(".")) from error
             try:
                 _shape(answer, schema)
                 result = check(answer)

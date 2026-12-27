@@ -268,7 +268,7 @@ class FakeTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Límite de uso"):
                 self.request()
         self.fake.fail("shorts_blind", LoginRequired("La sesión de Claude ya no es válida."))
-        self.assertIn("La sesión de Claude ya no es válida", self.search()["notice"])
+        self.assertIn("se cerró la sesión", self.search()["notice"])
         for reason, text in (("overloaded", fake_ai.BUSY["claude"]), ("model_not_found", fake_ai.NO_MODEL["claude"])):
             self.assertEqual(str(claude_local._failure({}, reason, {})), text)
         with self.assertRaisesRegex(ValueError, "shorts_explore"):
