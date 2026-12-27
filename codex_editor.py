@@ -866,12 +866,6 @@ def podcast_plan(master, cuts, options, source, zones, items, *, pauses=None, an
                           "Escucha este empalme.", [n])
         left = [w for w in source[first - 1:last] if over and not free
                 and min(_voiced(w), end) - max(w["t_ini"], start) < (_voiced(w) - w["t_ini"]) / 2]
-        if exact and not free:
-            tail = [source[i] for i in range(bisect_left(index.starts, start - cep.MAX_WORD_SECONDS),
-                                             bisect_left(index.starts, end))
-                    if not gone[i] and min(source[i]["t_fin"], end) - max(_voiced(source[i]), start) > 0.1]
-            if tail:
-                report.adjust("timing", f"Puede cortar el final de {_quote(tail)}. Escucha este empalme.", [n])
         if left:
             report.adjust("voices", f"Se sigue oyendo {_quote(left)}, porque suena a la vez que {_quote(over)}, "
                           "que se queda.", [n])
@@ -899,6 +893,19 @@ def podcast_plan(master, cuts, options, source, zones, items, *, pauses=None, an
             return any(not gone[i] and _voiced(source[i]) > a + _TOLERANCE for i in range(
                 bisect_left(index.starts, a - cep.VOICED), bisect_left(index.starts, b - _TOLERANCE)))
 
+        def clipped(a, b):
+            """Segundos de [a, b] que se van con un corte. Lo que el usuario conserva se queda."""
+            return math.fsum(y - x for x, y in trims.kept_segments(_near(saved, a, b), a, b, min_keep=0))
+
+        for n in ready:
+            if pieces[keys[n]]["edited"]:
+                continue
+            start, end = report.ranges[n]
+            tail = [source[i] for i in range(bisect_left(index.starts, start - cep.MAX_WORD_SECONDS),
+                                             bisect_left(index.starts, end))
+                    if not gone[i] and clipped(max(_voiced(source[i]), start), min(source[i]["t_fin"], end)) > 0.1]
+            if tail:
+                report.adjust("timing", f"Puede cortar el final de {_quote(tail)}. Escucha este empalme.", [n])
         out = trims.merge_intervals([*removed, *(report.ranges[n] for n in ready)])
         outside = [(0, region[0]), (region[1], total)] if region else []
         _join(report, ready, pieces, keys, edits, pauses, removed, heard, (laughs, walls, saved, outside),

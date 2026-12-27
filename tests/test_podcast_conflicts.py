@@ -267,6 +267,14 @@ class TwoVoicesTests(unittest.TestCase):
                 self.assertEqual((report.intervals, report.problems), ([[min(end, 1.8), 3]], []))
                 self.assertEqual([p["note"] for p in report.notices], notes)
 
+    def test_an_end_that_the_user_kept_is_not_announced_as_lost(self):
+        rows = (("A", 1, 1.4), ("A", 1.5, 2.7), ("A", 2.8, 3.2), ("A", 3.3, 3.7))
+        for kept, other, cut, notes in (((1, 2), (2, 4), [[2.7, 3.7]], []),
+                                        ((1, 3), (2, 3), [], ["Conservaste este contenido en otro recorte."])):
+            with self.subTest(kept=kept):
+                report = self.plan(rows, kept, other, edits={f"w{kept[0]}-{kept[1]}": {"keep": True}})
+                self.assertEqual((report.intervals, [p["note"] for p in report.notices]), (cut, notes))
+
     def test_only_a_breath_between_neighbours_goes_with_them(self):
         rows = (("A", 1, 1.4), ("A", 1.5, 2), ("A", 2.6, 3), ("A", 3.1, 3.5), ("A", 4.6, 5), ("A", 5.1, 5.5))
 
