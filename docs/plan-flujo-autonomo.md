@@ -21,8 +21,8 @@ después los contratos. Los contratos mandan. Quien necesite cambiar uno lo anot
 | 2 | Cierre: 773 pruebas y seis ensayos de la app con todo unido | Hecho |
 | 3 | Ensayo de principio a fin (`tools/smoke_episode_ui.py`, `tools/fake_ai.py`) | Hecho |
 | 4 | Revisores independientes, ronda 1: tiempos, shorts, datos y uso real | Hecha: más de 40 fallos |
-| 4 | Correcciones de la ronda 1, en ocho áreas con dueño único por archivo y otro agente que repite cada fallo | Hecho |
-| 4 | Ronda 2 sobre el resultado, y las que hagan falta hasta que una salga limpia | En curso, sobre 5ca994d |
+| 4 | Correcciones de la ronda 1, en ocho áreas con dueño único por archivo y otro agente que repite cada fallo. Cierre sobre 5ca994d: 951 pruebas, seis ensayos y el episodio entero con 1231 comprobaciones | Hecho |
+| 4 | Ronda 2 sobre el resultado, y las que hagan falta hasta que una salga limpia | Parada al empezar por el límite de uso. Hay que relanzarla sobre 5ca994d |
 | 5 | Episodio real en copia aislada, guía y README | Pendiente |
 | 6 | Primera versión: commit, push y release | Pendiente |
 | 7 | MCP, avisos y agente orquestador | Contrato cerrado. Servidor, encargo y puertas en curso, en un clon aparte. Interfaz y herramientas, tras la primera versión |
