@@ -7,6 +7,7 @@ import json
 import os
 import random
 import tempfile
+import tkinter as tk
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -769,6 +770,36 @@ class NoteTests(unittest.TestCase):
         self.assertEqual((ed.sel_marca, self.text, one.get("prompt")), (one, "quita esto", None))
         ed._marca_prompt()
         self.assertEqual(one["prompt"], "quita esto")
+
+    def test_the_hint_of_a_field_that_was_locked_is_not_taken_for_a_note(self):
+        """El foco vuelve al campo mientras cambian las pistas, por ejemplo al cerrar el selector de archivos."""
+        import customtkinter as ctk
+
+        try:
+            app = ctk.CTk()
+        except tk.TclError as error:
+            self.skipTest(f"No hay pantalla: {error}")
+        app.withdraw()
+        self.addCleanup(app.destroy)
+        ed, (one, _) = self.ed, self.zones
+        field = ed.e_prompt = ctk.CTkEntry(app, placeholder_text="Prompt para la AI")
+        ed._seleccionar(one)
+        for back in (True, False):  # Con el foco otra vez dentro, o no.
+            field._entry_focus_out()  # Lo que hace CTkEntry al salir y al volver.
+            ed.bloquear_nota(True)
+            if back:
+                field._entry_focus_in()
+            ed._marca_prompt()
+            ed.bloquear_nota(False)
+            ed._marca_prompt()
+            self.assertIsNone(one.get("prompt"))
+            field.insert("end", "quita esto")
+            ed.bloquear_nota(True)
+            ed.bloquear_nota(False)
+            ed._marca_prompt()
+            self.assertEqual(one["prompt"], "quita esto")
+            field.delete(0, "end")
+            ed._marca_prompt()
 
     def test_a_mark_that_is_not_accepted_now_is_said_and_changes_nothing(self):
         ed, (one, two) = self.ed, self.zones

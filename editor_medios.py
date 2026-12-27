@@ -2398,7 +2398,14 @@ class EditorMedios:
             self.e_prompt.focus_set()
 
     def _nota_escrita(self):
-        return self.e_prompt.get().strip() or None
+        text = self.e_prompt.get()
+        # Si recibe el foco bloqueado, el campo no puede quitar su texto de ayuda y lo da por escrito.
+        return None if text == self.e_prompt.cget("placeholder_text") else text.strip() or None
+
+    def bloquear_nota(self, locked):
+        self.e_prompt.configure(state="disabled" if locked else "normal")
+        if not locked and self._nota_escrita() is None:
+            self.e_prompt.delete(0, "end")     # si no, se mezclaría con lo que se escriba ahora
 
     def _cargar_nota(self):
         state = self.e_prompt.cget("state")    # con el campo bloqueado, Tk tampoco deja cambiarlo desde aquí
