@@ -79,8 +79,8 @@ class RegionTests(unittest.TestCase):
             self.assertIn("palabra5", text)
             self.assertNotIn("palabra2", text)
             self.assertNotIn("palabra9", text)
-        self.assertEqual(saved["document"]["cuts"][0]["t_ini"], 4)
-        self.assertEqual(saved["intervals"], [[4, 4.4]])
+        self.assertEqual(saved["document"]["cuts"][0]["t_ini"], 3.92)
+        self.assertEqual(saved["intervals"], [[3.92, 4.48]])
         self.assertEqual(self.doc["cuts"], [])
 
     def test_out_of_scope_proposal_is_saved_and_set_aside_without_retry(self):
@@ -106,7 +106,7 @@ class RegionTests(unittest.TestCase):
             cut = trims.add_cut(self.doc, a, b, origin="ai", enabled=enabled)
             cut.update(codex=True, editorial_pass=name)
         doc = self.apply(7, 7)
-        self.assertEqual([c["t_ini"] for c in doc["cuts"]], [1, 2, 4, 5, 7])
+        self.assertEqual([c["t_ini"] for c in doc["cuts"]], [1, 2, 4, 5, 6.92])
         self.assertAside(self.plan(2, 2), "region")
         self.assertAside(self.plan(8, 8), "region")
         self.assertAside(self.plan(4, 4), "fixed")
@@ -115,7 +115,7 @@ class RegionTests(unittest.TestCase):
 
     def test_a_long_word_before_the_range_does_not_block_it_but_a_zone_does(self):
         self.words[1]["t_fin"] = 3.2
-        self.assertEqual(self.plan(3, 4).intervals, [[3, 4.4]])
+        self.assertEqual(self.plan(3, 4).intervals, [[3, 4.48]])  # Sin salir del rango por la izquierda.
         zones = [{"state": "accepted", "ranges": [{"t_ini": 4, "t_fin": 5}]}]
         self.assertAside(self.plan(4, 4, zones), "zone")
 

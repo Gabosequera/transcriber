@@ -107,7 +107,7 @@ class RecoveryTests(Conversation):
         broken = self.save(status="warning", document={"cuts": [], "duration": 3600}, intervals=[], resolver=2)
         self.assertRaisesRegex(ValueError, "no coincide", self.inspect, broken)
         new = self.inspect(self.save(resolver=3))
-        self.assertEqual((new.ranges[6], new.ranges[7]), ((503.954, 504.774), (520.834, 522.901)))
+        self.assertEqual((new.ranges[6], new.ranges[7]), ((503.874, 504.774), (520.834, 522.981)))
 
     def test_result_without_summary_or_with_a_broken_cut_is_recovered(self):
         del self.result["summary"]

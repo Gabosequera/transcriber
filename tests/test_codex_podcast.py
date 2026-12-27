@@ -132,7 +132,7 @@ class PodcastTests(unittest.TestCase):
             self.assertEqual(checking["status"], "checking")
             self.assertEqual(checking["result"], proposal())
             self.assertTrue(podcast.can_apply(checking))
-            self.assertEqual(checking["intervals"], [[34, 37.5], [144, 148.5]])
+            self.assertEqual(checking["intervals"], [[33.92, 37.58], [143.92, 148.58]])
             self.assertNotIn("voz035", prompt)
             self.assertNotIn("voz196", prompt)
             self.assertIn("voz039", prompt)
@@ -142,7 +142,7 @@ class PodcastTests(unittest.TestCase):
         draft = self.request(reply)
         self.assertEqual(draft["status"], "approved")
         self.assertTrue(podcast.can_apply(draft))
-        self.assertEqual(podcast.duration(draft["document"]), 211.5)
+        self.assertAlmostEqual(podcast.duration(draft["document"]), 211.18)
         self.assertEqual(self.ask.call_count, 2)
         self.assertEqual(len(self.archive.list_recent()), 1)
 
@@ -152,7 +152,7 @@ class PodcastTests(unittest.TestCase):
         self.assertEqual(draft["status"], "warning")
         self.assertTrue(podcast.can_apply(draft))
         self.assertEqual(draft["result"], proposal())
-        spans = [[34, 37.5], [144, 148.5]]
+        spans = [[33.92, 37.58], [143.92, 148.58]]
         self.assertEqual([[i["start"], i["end"]] for i in draft["issues"]], spans)
         self.assertEqual(draft["intervals"], spans)
         self.assertTrue(draft["document"]["cuts"][-1]["accepted"])
@@ -219,7 +219,7 @@ class PodcastTests(unittest.TestCase):
         draft = self.request([broken, approved()])
         self.assertEqual(self.ask.call_count, 2)
         self.assertEqual(draft["result"], broken)
-        self.assertEqual(draft["intervals"], [[34, 37.5]])
+        self.assertEqual(draft["intervals"], [[33.92, 37.58]])
         self.assertTrue(podcast.can_apply(draft))
         report = podcast.inspect_draft(self.store.master, [], self.cuts, draft)
         self.assertEqual([p["numbers"] for p in report.problems], [[2]])

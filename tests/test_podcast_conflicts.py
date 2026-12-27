@@ -2,6 +2,7 @@
 
 import unittest
 from copy import deepcopy
+from unittest.mock import patch
 
 from test_timeline_ai import make_store
 
@@ -70,7 +71,7 @@ class MisalignedWordTests(unittest.TestCase):
         self.assertEqual(report.problems, [])
         self.assertEqual(len(report.document["cuts"]), 63)
         # Termina donde empieza la primera palabra que se queda, no 16 s después.
-        self.assertEqual(report.ranges[6], (503.954, self.source[881]["t_ini"]))
+        self.assertEqual(report.ranges[6], (503.874, self.source[881]["t_ini"]))
         removed = {w["text"] for w in self.source if any(
             a <= w["t_ini"] and w["t_fin"] <= b for a, b in report.ranges.values())}
         self.assertFalse(removed & {f"palabra{i}" for i in range(884, 907)})
@@ -111,8 +112,8 @@ class ValidationTests(unittest.TestCase):
         self.assertEqual(report.problems, [])
         self.assertEqual(self.codes(report.notices), [("overlap", [6, 7])])
         self.assertEqual(len(report.document["cuts"]), 62)
-        joined = next(c for c in report.document["cuts"] if c["t_ini"] == 503.954)
-        self.assertEqual(joined["t_fin"], 522.901)
+        joined = next(c for c in report.document["cuts"] if c["t_ini"] == 503.874)
+        self.assertEqual(joined["t_fin"], 522.981)
         self.assertEqual(joined["title"], "Prueba de micro + Segunda toma")
         self.assertEqual(len(cep.podcast(self.store.master, report.document, 2700)["cuts"]), 62)
 
@@ -125,7 +126,7 @@ class ValidationTests(unittest.TestCase):
         items = [item(10, 100, "Largo"), item(11, 15, "Primero"), item(80, 104, "Segundo"), item(200, 201, "Aparte")]
         report = self.check_plan(items)
         self.assertEqual(self.codes(report.notices), [("overlap", [1, 2, 3])])
-        self.assertEqual(report.intervals, [[5.0, 52.25], [100.0, 100.75]])
+        self.assertEqual(report.intervals, [[5.0, 52.33], [100.0, 100.83]])
 
     def test_an_unusable_cut_is_set_aside_with_its_reason(self):
         trims.add_cut(self.cuts, 5, 6, enabled=False)
@@ -144,7 +145,7 @@ class ValidationTests(unittest.TestCase):
         fixed = trims.add_cut(self.cuts, 10, 12, accepted=True)
         report = self.check_plan([item(16, 30, "Alrededor"), item(21, 22, "Dentro")])
         self.assertEqual(self.codes(report.notices), [("overlap", [1, 2]), ("covered", [1, 2])])
-        self.assertEqual(report.intervals, [[8.0, 10.0], [12.0, 15.25]])
+        self.assertEqual(report.intervals, [[8.0, 10.0], [12.0, 15.33]])
         self.assertIn(fixed, report.document["cuts"])
         inside = self.check_plan([item(21, 22, "Dentro")])
         self.assertEqual((inside.problems, inside.intervals), ([], []))
@@ -175,7 +176,7 @@ class ValidationTests(unittest.TestCase):
         self.cuts["duration"] = 3599.8
         self.source[-1].update(t_ini=3599.5, t_fin=3599.95)
         report = self.check_plan([item(len(self.source), len(self.source), "Final")])
-        self.assertEqual(report.intervals, [[3599.5, 3599.8]])
+        self.assertEqual(report.intervals, [[3599.42, 3599.8]])
         self.source[-1].update(t_ini=3601, t_fin=3602)
         self.assertEqual(self.codes(self.check_plan([item(len(self.source), len(self.source), "Final")]).problems),
                          [("bounds", [1])])
@@ -184,7 +185,9 @@ class ValidationTests(unittest.TestCase):
 class TwoVoicesTests(unittest.TestCase):
     """Dos micros. Cada palabra es (micro, inicio, final) y su texto es su número."""
 
-    def plan(self, rows, *items, target=5, zones=(), laughs=(), **kwargs):
+    def plan(self, rows, *items, target=5, zones=(), laughs=(), rest=0, **kwargs):
+        # Lo que avanza un corte en el silencio tiene su propia prueba.
+        self.enterContext(patch.object(edit, "_REST", rest))
         tracks = {tid: {"words": [], "laughter": []} for tid in "AB"}
         for i, (tid, a, b) in enumerate(rows, 1):
             tracks[tid]["words"].append({"t_ini": a, "t_fin": b, "track_id": tid, "word_id": str(i), "text": str(i)})
@@ -296,6 +299,25 @@ class TwoVoicesTests(unittest.TestCase):
                                     ("w1-2", {"t_ini": 0.9}, [[0.9, 2.6], [2.6, 3.5]])):
             with self.subTest(key=key, move=move):
                 self.assertEqual(self.plan(rows, (1, 2), (3, 4), edits={key: move}).intervals, expected)
+
+    def test_a_cut_takes_the_tail_of_its_words_and_leaves_the_voices_that_stay(self):
+        def cut(before, after, *, rows=(), rest=edit._REST, **kwargs):
+            voices = sorted([("A", 1, before), ("A", 2, 2.4), ("A", after, 4), *rows], key=lambda row: row[1])
+            return self.plan(voices, (2, 2), rest=rest, **kwargs).intervals
+
+        self.assertEqual(cut(1.4, 3), [[1.92, 2.48]])
+        self.assertEqual(cut(1.4, 3, rest=0), [[2, 2.4]])
+        self.assertEqual(cut(1.4, 2.5), [[1.92, 2.42]])  # Deja libre la entrada de la palabra que se queda,
+        self.assertEqual(cut(1.4, 2.45), [[1.92, 2.4]])
+        self.assertEqual(cut(1.55, 3), [[1.95, 2.48]])  # y bastante más después de ella, que aún suena.
+        self.assertEqual(cut(1.9, 3), [[2, 2.48]])
+        self.assertEqual(cut(1.4, 3, rows=[("B", 2.47, 2.8)]), [[1.92, 2.4]])
+        self.assertEqual(cut(1.4, 3, laughs=[(2.7, 2.9)]), [[1.92, 2.45]])
+        self.assertEqual(cut(1.4, 3, zones=[(1.5, 1.97), (2.43, 2.9)]), [[1.97, 2.43]])
+        self.assertEqual(cut(1.4, 3, edits={"w2-2": {"t_fin": 2.41}}), [[1.92, 2.41]])
+        self.assertEqual(cut(1.4, 3, edits={"w2-2": {"t_ini": 1.99}}), [[1.99, 2.48]])
+        self.assertEqual(cut(1.4, 3, target=20 - 0.5), [[2, 2.4]])  # Cumple el mínimo de duración.
+        self.assertEqual(cut(1.4, 3, blocks=True), [[2, 2.4]])
 
 
 if __name__ == "__main__":

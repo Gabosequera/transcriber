@@ -469,6 +469,9 @@ Qué debe quedar:
 - **Un corte de contenido quita solo lo que señaló la IA.** Nunca se lleva voz de una frase que se queda, sea de la pista que sea. Donde
   las voces se pisan, el borde cede. Si así quedara menos de la mitad de lo pedido, no se corta y se avisa. `codex_podcast.RESOLVER` pasa a 3, y los
   borradores hechos con 1 y 2 se calculan como antes.
+- **Un corte de contenido llega hasta donde calla lo que quita.** El alineador da por acabadas muchas palabras que aún suenan. Con una pausa medida a
+  menos de 0,3 s, el borde llega justo hasta ella y la deja entera. Si no, avanza 80 ms. Antes de una palabra que se queda deja libres 80 ms, y después de
+  ella 400. No entra en risas, zonas, otros cortes ni fuera del rango, no mueve un borde que puso la persona y cede ante el mínimo de duración.
 - **Las palabras y las pausas que la persona conserva quedan enteras** ante otro corte superpuesto y ante una pausa estirada a mano por encima.
   Lo conservado en una propuesta ya aplicada también frena esa pausa, en los bordes que quedaron anotados.
   Una pausa dentro de un contenido conservado se sigue ajustando, y una dentro de un corte de contenido se va con él.
