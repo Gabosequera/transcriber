@@ -341,6 +341,16 @@ class Output(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Procesar pistas"):
                 automatico_ui.AutomaticWorkspace._load_project(w, path)
 
+    def test_a_microphone_left_alone_is_not_compared(self):
+        app, w = automatico_ui.AutomaticWorkspace, Mock(info={}, layers=Mock(store=None))
+        w.mics.options = lambda i: {"focus": True, "sample": None, "protected": []}  # Se activó al llegar el segundo.
+        w._selected_tracks = lambda: app._selected_tracks(w)
+        for voices, focus in (([True, True], [True, True]), ([True, False], [False]), ([True], [False])):
+            w.track_widgets = [{"idx": i, "selected": Mock(**{"get.return_value": on}),
+                                "label": Mock(**{"get.return_value": f"Mic {i}"})} for i, on in enumerate(voices)]
+            w.info = {"pistas": voices}
+            self.assertEqual([track["focus"] for track in app._voices_to_process(w)], focus)
+
     def test_a_change_of_tracks_keeps_its_own_message(self):
         said = "Cambio de pistas deshecho · se quita V3"
         with tempfile.TemporaryDirectory() as folder:

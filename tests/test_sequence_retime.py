@@ -226,6 +226,29 @@ class Reprojection(unittest.TestCase):
             self.assertEqual(moved["fixes"], [{"t_ini": 11, "t_fin": 14, "camera": 0}])
             self.assertEqual(moved["people"]["A"], {"source": [{"size": 1}, 0], "at": [[7, 8]]})
 
+    def test_without_the_first_voice_what_was_chosen_in_its_time_goes_and_the_rest_stays(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pictures = [{"path": "a.mov", "parts": [{"path": "a.mov", "offset": 0, "duration": 24}]}]
+            context = editorial_layers.media_context({"path": "Secuencia.tseq", "duracion": 24}, self.fp)
+            self.old["videos"], store = pictures, editorial_layers.LayerStore(root / "old", context)
+            new = dict(self.new, path=str(root / "Secuencia.tseq"), duracion=18, videos=pictures)
+            angles = editorial_angles.new_document(self.fp, 24, 1)
+            angles["fixes"] = [{"t_ini": a, "t_fin": b, "camera": 0} for a, b in ((1, 3), (4, 6.1), (6.5, 9), (12, 14))]
+            editorial_angles.save_document(root / "old/views/angles.json", angles)
+            shorts = editorial_shorts.new_document(self.fp, 24, [(1, 2), (8, 9)])
+            shorts["shorts"] = [{"short_id": f"short-00{n}", "title": str(n), "segments": [
+                {"t_ini": a, "t_fin": b} for a, b in rows]} for n, rows in enumerate((((2, 5),), ((3, 5), (10, 13))), 1)]
+            editorial_shorts.save(root / "old/views/shorts.json", shorts)
+            state = {"processed": False, "order": [], "marks": [], "trims": None, "lead": -6.0}
+            sequence_retime.publish_edits(self.old, new, state, store, None, None)
+            views = root / "editorial/views"
+            self.assertEqual([(f["t_ini"], f["t_fin"]) for f in read_json(views / "angles.json")["fixes"]], [(0.5, 3), (6, 8)])
+            saved = editorial_shorts.load(views / "shorts.json")
+            self.assertEqual([(s["title"], [(p["t_ini"], p["t_fin"]) for p in s["segments"]]) for s in saved["shorts"]],
+                             [("2", [(4, 7)])])
+            self.assertNotIn("lost", state)
+
     def test_a_transcribed_episode_goes_along_and_comes_back(self):
         lead, tracks = 11.695, [{"kind": "audio"}, {"kind": "audio"}, {"kind": "video"}]
         with tempfile.TemporaryDirectory() as tmp:
@@ -352,6 +375,11 @@ class Reprojection(unittest.TestCase):
         self.assertEqual(sequence_retime.make_room(rows, rows[2], report), 11.696)
         self.assertEqual([r["offset"] for r in rows], [11.696, 7.696, 0.0007, 14.196, 0.0, -8.304])
         self.assertEqual([e.get("offset") for e in report], [0.0007, None, 0.0])
+        # El que ya esperaba sitio sigue en 0 y avisando. El que lo acaba de encontrar va con los demás.
+        rows = [row("A", 0.0), row("C", -3.0), row("D", 2.0), row("G", 0.0)]
+        report = [dict(path=f"/{name}.wav", role="mic", status="moved", offset=at) for name, at in (("C", -3.0), ("D", 2.0))]
+        sequence_retime.make_room(rows, rows[1], report, {"/D.wav", "/G.wav"})
+        self.assertEqual([r["offset"] for r in rows], [3, 0, 5, 0])
 
     def test_what_would_be_left_with_nothing_is_noticed(self):
         zones = editorial_layers.new_layer(self.master, "Zonas")

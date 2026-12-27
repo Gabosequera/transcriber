@@ -159,6 +159,9 @@ def remap_angles(montage, old, new):
 def remap_shorts(document, old, new, lead=0.0):
     """The shorts keep their times. Only the cameras chosen by hand may have another number."""
     document = later(document, lead)
+    if lead < 0:  # What was said before the new start no longer exists.
+        document["shorts"] = [{**short, "segments": kept} for short in document["shorts"] if (kept := [
+            s for s in short["segments"] if s["t_fin"] - s["t_ini"] >= editorial_shorts.MIN_SEGMENT])]
     cameras = {path: index for index, row in enumerate(new.get("videos", [])) for path in _files(row)}
     for segment in (s for short in document["shorts"] for s in short["segments"] if s.get("camera") is not None):
         before = old["videos"][segment["camera"]] if segment["camera"] < len(old.get("videos", [])) else {"path": None}
@@ -358,7 +361,6 @@ def publish_edits(old, new, state, store, plan, montage):
         _carry(state, "shorts", lambda: carry_shorts(
             store.root / "views" / editorial_shorts.FILE, root / "views" / editorial_shorts.FILE, old, new, lead))
     if angles:
-        angles["fixes"] = [f for f in angles["fixes"] if f["t_fin"] + lead >= editorial_angles.MIN_FIX]
         angles = editorial_angles.remap(later(angles, lead), old, new)
         if angles.get("transcript") == store.source_digest:
             angles["transcript"] = target.source_digest

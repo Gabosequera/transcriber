@@ -690,7 +690,8 @@ class Sources:
             )
         elif state.get("removed_voice"):
             w._append_log("Se retiró una voz transcrita. La transcripción se conserva en la versión anterior. "
-                          "Procesa las voces restantes antes de pedir nuevas propuestas.")
+                          "Procesa las voces restantes antes de pedir nuevas propuestas. "
+                          "Para volver, usa Archivo → Recuperar versión.")
         elif not state.get("operation") and state.get("reused"):
             w._append_log("Se conserva la transcripción existente. Procesa las pistas para incluir voces nuevas.")
         elif not state.get("operation"):

@@ -889,8 +889,6 @@ class AutomaticWorkspace:
         tracks = self._selected_tracks()
         if not tracks:
             raise ValueError("Marca al menos una pista como VOZ.")
-        if any(t["focus"] for t in tracks) and len(tracks) < 2:
-            raise ValueError("Marca dos o más pistas VOZ o desactiva el filtro de micrófonos.")
         return tracks
 
     def process(self, *, rebuild=False):
