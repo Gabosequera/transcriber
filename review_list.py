@@ -27,8 +27,8 @@ SCHEMA = "editorial-review-seen/1"
 FILE = "revisado.json"
 KINDS = {"voice": "Voces", "cut": "Cortes", "pause": "Pausas", "camera": "Cámaras"}
 COLORS = {"voice": "#ffbe5b", "cut": CUT, "pause": PAUSE, "camera": SWATCH}
-STATES = {"cut": "Se quita", "kept": "Se queda", "aside": "Apartado", "doubt": "Por confirmar", "overlap": "A la vez",
-          "lost": "No se conservó"}
+STATES = {"cut": "Se quita", "shorter": "Se acorta", "kept": "Se queda", "aside": "Apartado", "doubt": "Por confirmar",
+          "overlap": "A la vez", "lost": "No se conservó"}
 ALL = "Todo"
 SHARED = 0.7  # s. Un «sí» o una risa encima de otra voz no es algo que revisar.
 BRIEF = "Pausa breve"  # Así empieza el motivo de las pausas naturales, que no se revisan.
@@ -80,7 +80,8 @@ def natural(measured):
 def draft_items(report, brief=()):
     """Cada corte propuesto y cada pausa que se decide."""
     result = [_item(("cut" if p["type"] == "content" else "pause"), p["key"], p["t_ini"], p["t_fin"], p["title"],
-                    p["reason"], "cut" if p["enabled"] else "kept" if p["kept"] else "aside") for p in report.pieces]
+                    p["reason"], ("shorter" if p["action"] == "tighten" else "cut") if p["enabled"] else
+                    "kept" if p["kept"] else "aside") for p in report.pieces]
     shown = {p["key"] for p in report.pieces}
     return result + kept_items((p for p in report.pauses if p["action"] == "keep" and not p["covered"]
                                 and p["key"] not in shown), brief)
@@ -157,7 +158,8 @@ class ReviewList:
     @staticmethod
     def _decision(item):
         """Lo que se guarda al verlo. Otra propuesta que decide lo contrario sobre ese corte vuelve a estar sin ver."""
-        return f"{item['id']}:{item['state']}" if item["type"] in ("cut", "pause") else item["id"]
+        state = "cut" if item["state"] == "shorter" else item["state"]  # Quitarla o acortarla se anota igual.
+        return f"{item['id']}:{state}" if item["type"] in ("cut", "pause") else item["id"]
 
     def _collect(self):
         w = self.w
@@ -459,7 +461,8 @@ class ReviewList:
         key = self.selected.partition(":")[2] if item else None
         proposed = bool(kind in ("cut", "pause") and review.pending and review.find(key))
         decidable = free and proposed
-        usable = {"keep": decidable and item["state"] != "kept", "remove": decidable and item["state"] != "cut",
+        usable = {"keep": decidable and item["state"] != "kept",
+                  "remove": decidable and item["state"] not in ("cut", "shorter"),
                   "restore": decidable and key in review.touched()}
         for name, (control, layout) in self.buttons.items():
             if layout["row"] == 1:

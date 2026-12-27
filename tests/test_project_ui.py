@@ -27,7 +27,7 @@ class Rescue(unittest.TestCase):
         w = SimpleNamespace(
             f=Mock(), info=None, listeners={}, flow=Mock(running=False), timing=Mock(busy=lambda: False),
             codex=Mock(busy=False), sources=Mock(loading=False), editor=Mock(status=self.said.append),
-            _append_log=self.said.append)
+            review_list=Mock(), _append_log=self.said.append)
         with patch("app_paths.STATE_DIR", self.root / "estado"):
             self.p = project_ui.Projects(w)
         self.p.activate(project)
@@ -142,6 +142,14 @@ class Rescue(unittest.TestCase):
             atomic_write_json(self.project.root / "AI/flujo.json", {})
         self.assertFalse(self.project.root.exists())
 
+    def test_another_project_starts_with_the_whole_review_list(self):
+        show = self.p.w.review_list.show
+        show.reset_mock()
+        self.p.activate(self.project)
+        show.assert_not_called()  # Volver a leer el mismo no toca lo que se estaba mirando.
+        self.p.activate(None)
+        show.assert_called_once_with()
+
     def test_what_is_saved_notes_the_originals_it_came_from(self):
         w, folder = MagicMock(), self.project.new_folder()
         w.info = {"path": str(folder / "Secuencia.tseq"), "sequence": {}, "_sources": {"/A.wav": (1.0, {"size": 5})}}
@@ -235,6 +243,20 @@ class Output(unittest.TestCase):
             p.export_timeline()
         self.assertEqual([c.kwargs["initialfile"] for c in ask.call_args_list],
                          ["02 ¿Pan sí o no.fcpxml", "Montaje.xml"])
+
+    def test_the_timeline_tells_which_originals_are_gone(self):
+        with tempfile.TemporaryDirectory() as folder:
+            here = Path(folder) / "a.wav"
+            here.touch()
+            rows = [{"path": path} for path in (str(here), f"{folder}/b.mov", f"{folder}/b.mov")]
+            w = MagicMock(info={"path": f"{folder}/Secuencia.tseq", "sequence": {"tracks": rows}}, trims=None,
+                          events=queue.Queue(), _skip_intervals=[])
+            w.timing.busy.return_value = w.codex.busy = w.codex.review.pending = False
+            w.editor.reg, w.angles.frozen.return_value = None, None
+            w._background = lambda work, label: work()
+            with patch("timeline_exchange.write", return_value=Path("/x/u9.xml")):
+                project_ui.Projects(w).write_timeline("/x/u9.xml")
+        self.assertEqual(w.events.get_nowait()["missing"], ["b.mov"])
 
     def test_the_draft_is_asked_before_rendering_with_trims(self):
         def cuts(*enabled):
@@ -360,6 +382,38 @@ class Output(unittest.TestCase):
             with self.subTest(said):
                 w = self.drain(event, trims=None)
                 self.assertTrue(w.editor.status.call_args.args[0].startswith(said), w.editor.status.call_args)
+
+    def test_a_timeline_with_originals_that_are_gone_says_which(self):
+        def say(*missing):
+            event = {"tipo": "timeline_done", "path": Path("/x/u9.xml"), "missing": list(missing)}
+            return self.drain(event).editor.status.call_args.args[0]
+
+        self.assertEqual(say(), "Timeline exportado · u9.xml")
+        self.assertEqual(say("a.mov"), "Timeline exportado · u9.xml. Falta el original «a.mov».")
+        self.assertEqual(say(*"abcde"), "Timeline exportado · u9.xml. Faltan los originales «a», «b», «c» y 2 más.")
+
+    def test_analyzing_silences_twice_is_one_step_of_the_history(self):
+        """Un doble clic. El segundo análisis empieza cuando el primero ya acabó."""
+        media = {"fingerprint": {"size": 1, "hash_muestreado": "m", "inventario_sha256": "i"}, "duration": 60.0}
+        with tempfile.TemporaryDirectory() as folder:
+            master = Path(folder) / "master.json"
+            atomic_write_json(master, {"media": media, "tracks": {}})
+            w = Mock(info={"path": "/x/a.mov"}, events=queue.Queue())
+            w._master_path = lambda: master
+            w._silence_params = lambda: {"min_gap": gap, "keep_before": .1, "keep_after": .1}
+            w.layers.all.return_value = []
+            w._background = lambda work, label: work()
+            found = {"version": 1, "analyzed_at": "", "tracks_measured": [], "stats": {}, "cuts": [
+                {"t_ini": 5.0, "t_fin": 9.0, "reason": "Silencio", "enabled": True}]}
+            changed = []
+            for gap in (1.0, 1.0, 2.0):
+                analysis = dict(found, params={"min_gap": gap, "min_cut": 0.1})
+                with patch.object(automatico_ui.editorial_trims, "analyze_silences", return_value=analysis), \
+                        patch.object(automatico_ui.editorial_trims, "BoundaryIndex"):
+                    automatico_ui.AutomaticWorkspace._analyze_silences(w)
+                event = w.events.get_nowait()
+                changed.append(event["trims_before"] != event["doc"])
+        self.assertEqual(changed, [True, False, True])
 
     def test_neither_the_title_nor_the_cycle_keep_an_earlier_result(self):
         w = self.drain({"tipo": "edits_load_failed", "master": "/x/m.json", "error": "No vale."})

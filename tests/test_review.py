@@ -925,6 +925,18 @@ class LaneTests(Workspace):
             self.assertIsNone(lane.selected)
             layers.detail.clear.assert_called()
 
+    def test_a_pause_that_stays_shorter_is_not_said_to_go(self):
+        self.propose()
+        badge = {key: self.review.lane._described(self.shown(key))[1]["state"] for key in ("w3-5", "p10-11")}
+        state = {i["id"]: review_list.STATES[i["state"]] for i in self.w.review_list.items()}
+        self.assertEqual((badge, state["cut:w3-5"], state["pause:p10-11"]),
+                         ({"w3-5": "SE QUITA", "p10-11": "SE ACORTA"}, "Se quita", "Se acorta"))
+        for key, said, why in (("p20-21", "Se quita", "La quitaste tú."), ("p30-31", "Se acorta", "La acortaste tú.")):
+            self.review.lane.select(key)
+            self.review.lane.remove()
+            self.assertEqual(self.w.editor.said[-1], said + " al aplicar · Deshacer lo recupera")
+            self.assertEqual(self.review.lane.chosen()["reason"], why)
+
     def test_a_thousand_pieces_draw_no_more_than_the_pixels(self):
         lane = self.review.lane
         pieces = [{"key": f"p{i}-{i + 1}", "type": "pause" if i % 3 else "content", "t_ini": i * 5.0, "t_fin": i * 5.0 + 2,

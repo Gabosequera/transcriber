@@ -34,6 +34,10 @@ def _state(row):
     return "cut" if row["enabled"] else "kept" if row["kept"] else "aside"
 
 
+def _loss(row):
+    return "Se acorta" if row.get("action") == "tighten" else "Se quita"
+
+
 class DraftLane:
     def __init__(self, studio):
         self.studio = studio
@@ -361,7 +365,7 @@ class DraftLane:
 
     def _described(self, row):
         state, pause = _state(row), row.get("type") == "pause" or "enabled" not in row
-        badge = {"cut": "SE QUITA", "kept": "LO CONSERVAS", "aside": "APARTADO", "still": "SE QUEDA"}[state]
+        badge = {"cut": _loss(row).upper(), "kept": "LO CONSERVAS", "aside": "APARTADO", "still": "SE QUEDA"}[state]
         hint = "Arrastra un borde · X conserva · P quita · Supr restaura" if state == "cut" else (
             "P la quita" if state == "still" else "P lo quita · Supr restaura")
         return ({"layer_id": NAME, "name": "Borrador", "color": PAUSE if pause else CUT},
@@ -391,7 +395,7 @@ class DraftLane:
             return True
         row = hit[0]
         w.layers.sync_detail(self._described(row))
-        state = {"cut": "Se quita", "kept": "Lo conservas tú", "aside": "Apartado hasta decidir",
+        state = {"cut": _loss(row), "kept": "Lo conservas tú", "aside": "Apartado hasta decidir",
                  "still": "Se queda"}[_state(row)]
         lines = [f"{self._title(row)} · {state}", f"{clock(row['t_ini'])} – {clock(row['t_fin'])}", row["reason"][:300]]
         if row.get("edited") and row["enabled"]:
@@ -411,11 +415,12 @@ class DraftLane:
             self.studio.w.layers._set_cursor("arrow")
 
     # ---- decisiones ----
-    def _run(self, change, done):
+    def _run(self, change, done=None):
         """Un gesto, una tecla o el menú. Lo que no se puede hacer se explica abajo y nada cambia."""
         before = self.review.edits
         try:
             self.studio.w.review_list.stay_seen(self.selected, change)
+            done = done or _loss(self.chosen()) + " al aplicar"  # Hay pausas que se acortan aunque se pida quitarlas.
             self.editor.status(done + " · Deshacer lo recupera" if self.review.edits is not before
                                else "Este corte ya estaba así.")
         except (OSError, ValueError) as error:
@@ -426,7 +431,7 @@ class DraftLane:
         self._run(lambda: self.review.set_keep(self.selected, True), "Se conserva")
 
     def remove(self):
-        self._run(lambda: self.review.set_keep(self.selected, False), "Se quita al aplicar")
+        self._run(lambda: self.review.set_keep(self.selected, False))
 
     def restore(self):
         self._run(lambda: self.review.restore_piece(self.selected), "Como lo propuso el agente")

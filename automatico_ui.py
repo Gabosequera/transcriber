@@ -1130,7 +1130,11 @@ class AutomaticWorkspace:
                     self._set_processing(False)
                     self.pipeline_title.configure(text="Secuencia editable exportada")
                     self._append_log(f"Timeline editable · {event['path']}")
-                    self.editor.status(f"Timeline exportado · {event['path'].name}")
+                    said, names = f"Timeline exportado · {event['path'].name}", [f"«{n}»" for n in event["missing"]]
+                    if names:  # El archivo vale: los enlaza donde estaban.
+                        said += (". Falta el original " if len(names) == 1 else ". Faltan los originales ") + ", ".join(
+                            names[:3]) + (f" y {len(names) - 3} más" if len(names) > 3 else "") + "."
+                    self.editor.status(said)
                 elif kind == "export_done":
                     self._background_done()
                     self.inspector.export.show_result(False)
@@ -1599,7 +1603,11 @@ class AutomaticWorkspace:
                 log_cb=lambda message: self.events.put({"tipo": "log", "message": message}))
             trims_before = copy.deepcopy(document)
             editorial_trims.apply_silence_analysis(document, analysis, protected)
-            editorial_trims.save_document(path, document)
+            known = trims_before.get("silence")
+            if known and known["params"] == document["silence"]["params"] and document["cuts"] == trims_before["cuts"]:
+                document = trims_before  # El mismo análisis otra vez, como con un doble clic. No hay nada que deshacer.
+            else:
+                editorial_trims.save_document(path, document)
             index = editorial_trims.BoundaryIndex(data)
             cuts = [cut for cut in document["cuts"] if cut["origin"] == "silence"]
             active = sum(cut["enabled"] for cut in cuts)

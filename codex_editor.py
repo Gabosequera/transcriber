@@ -655,7 +655,7 @@ def _settle_pauses(report, measured, answers, edits, material, *, cut, hand, bar
                 span = wide or pause_analysis.resolve(p, "tighten") or ((a, b) if ranged else None)
                 if span:
                     row.update(action="remove" if wide and not ranged else "tighten", by="user",
-                               reason="La ajustaste tú." if ranged else "La quitaste tú.")
+                               reason="La ajustaste tú." if ranged else "La quitaste tú." if wide else "La acortaste tú.")
                 else:
                     report.adjust("pauses", f"{p['id']} se conserva. {why}", at=(a, b))
             elif p["kind"] != "protected" and row["by"] == "app" and len(rest) == 1:

@@ -13,6 +13,7 @@ from tkinter import filedialog, messagebox
 import customtkinter as ctk
 
 import app_paths
+import media_sequence
 import project_store as storage
 import shorts_ui
 from editorial_io import atomic_write_json, explain, forget_project, read_json, watch_project
@@ -92,6 +93,7 @@ class Projects:
     def activate(self, project):
         changes = project is not self.current
         if changes:
+            self.w.review_list.show()  # El filtro de «Por revisar» era para el otro.
             self.w.flow.reset()  # Antes de soltar la carpeta: anota ahí lo que quede a medias.
             if self.current:
                 self.current.release()
@@ -581,7 +583,9 @@ class Projects:
 
         def work():
             result = timeline_exchange.write(filename, *snapshot, shots=shots, cancel=w.cancel)
-            w.events.put({"tipo": "timeline_done", "path": result})
+            paths = dict.fromkeys(Path(row["path"]) for row in media_sequence.tracks(snapshot[0]))
+            w.events.put({"tipo": "timeline_done", "path": result,
+                          "missing": [path.name for path in paths if not path.is_file()]})
 
         w._background(work, label="export:timeline")
 
