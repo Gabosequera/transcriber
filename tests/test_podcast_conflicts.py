@@ -319,6 +319,13 @@ class TwoVoicesTests(unittest.TestCase):
         self.assertEqual(cut(1.4, 3, target=20 - 0.5), [[2, 2.4]])  # Cumple el mínimo de duración.
         self.assertEqual(cut(1.4, 3, blocks=True), [[2, 2.4]])
 
+    def test_words_between_two_milliseconds_do_not_stop_the_cut(self):
+        """Otra sincronía las deja con seis decimales, y los bordes del corte se redondean a tres."""
+        for start, end in ((1.9996, 2.4004), (2.0004, 2.3996)):
+            with self.subTest(start=start):
+                self.assertEqual(self.plan([("A", 1, 1.4), ("A", start, end), ("A", 3, 4)], (2, 2), rest=edit._REST).intervals,
+                                 [[1.92, 2.48]])
+
 
 if __name__ == "__main__":
     unittest.main()

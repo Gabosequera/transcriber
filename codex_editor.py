@@ -529,7 +529,8 @@ def _hush(report, ready, pieces, keys, edits, material, gone, removed, calm, wal
         for x, y in _near(walls, a - _CALM, b + _CALM):
             low, high = max(low, y if x < a else 0.0), min(high, x if y > b else math.inf)
         for i in range(bisect_left(starts, a - _CALM - _DECAY - cep.MAX_WORD_SECONDS), bisect_left(starts, b + _CALM + _REST)):
-            x, y = source[i]["t_ini"], source[i]["t_fin"]
+            # Al milisegundo, como los bordes. Tras cambiar la sincronía las palabras llevan seis decimales.
+            x, y = round(source[i]["t_ini"], 3), round(source[i]["t_fin"], 3)
             if x < a:
                 low = max(low, y if gone[i] else y + _DECAY)
             if x >= b or y > b:
