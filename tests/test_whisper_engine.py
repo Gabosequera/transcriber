@@ -75,6 +75,7 @@ class EngineChoiceTests(unittest.TestCase):
             os.environ.pop(torch_worker.DEVICE_ENV, None)
             self.assertEqual(hardware.torch_device(), "cpu")
             self.assertTrue(torch_worker.should_isolate("laughter.detect"))
+            self.assertTrue(torch_worker.should_isolate("metadata.extract"))
             self.assertFalse(torch_worker.should_isolate("diarization._community"))
             os.environ[torch_worker.DEVICE_ENV] = "mps"
             self.assertEqual(hardware.torch_device(), "mps")

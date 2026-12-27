@@ -21,8 +21,9 @@ import time
 
 OPERATIONS = {"core.run_whisper": "Whisper", "align.align_words": "Alineación MMS",
               "diarization._community": "Diarización", "prosodia.extract_arousal": "Emoción",
-              "laughter.detect": "Risa"}
+              "metadata.extract": "Emoción", "laughter.detect": "Risa"}
 CPU_ON_MAC = {"diarization._community"}            # sin medir en Metal: sigue como estaba
+ONLY_ON_MAC = {"metadata.extract"}                 # sin medir con NVIDIA: sigue como estaba
 DEVICE_ENV = "TRANSCRIPTOR_TORCH_WORKER_DEVICE"
 GPU = "mps" if sys.platform == "darwin" else "cuda"
 _TURN = threading.Lock()                           # un solo trabajo de GPU a la vez
@@ -44,7 +45,7 @@ def should_isolate(operation=None):
         return False
     if sys.platform == "darwin":
         return operation not in CPU_ON_MAC and hardware.mps_available()
-    return os.name == "nt" and bool(hardware._gpu_nvidia_smi().get("name"))
+    return os.name == "nt" and operation not in ONLY_ON_MAC and bool(hardware._gpu_nvidia_smi().get("name"))
 
 
 def isolated(function):

@@ -620,7 +620,7 @@ def _disp_emocion(ctx):
 def _run_emocion(ctx, staging, log, prog):
     import metadata
     segs = _leer_json(ctx.alias("voz.segments.json"))
-    res = metadata.extract(str(ctx.pista_voz()), segs, log_cb=log,
+    res = metadata.extract(str(ctx.pista_voz()), segs, log_cb=log, cancel=ctx.cancel,
                            progress_cb=lambda f, eta=None: prog(f))
     (staging / "emocion.json").write_text(json.dumps(res, ensure_ascii=False), encoding="utf-8")
     return {"emocion.json": None}, {"n": res.get("n")}

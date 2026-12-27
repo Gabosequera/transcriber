@@ -19,7 +19,12 @@ Requiere (aparte del core): transformers (4.x), pysentimiento. `available()` che
 """
 from __future__ import annotations
 
+import sys
+from functools import partial
+
 import numpy as np
+
+from torch_worker import isolated
 
 AUDEERING = "audeering/wav2vec2-large-robust-12-ft-emotion-msp-dim"
 
@@ -72,8 +77,11 @@ def _emotion_class():
             self.classifier = RegressionHead(config)
             self.init_weights()
 
-        def forward(self, x):
-            h = torch.mean(self.wav2vec2(x)[0], dim=1)
+        def forward(self, x, samples):
+            """`samples`: lo que mide el audio en `x`. El resto es relleno y no cuenta."""
+            mask = (torch.arange(x.shape[1], device=x.device) < samples)[None] if samples < x.shape[1] else None
+            h = self.wav2vec2(x, attention_mask=mask)[0]
+            h = torch.mean(h[:, :int(self._get_feat_extract_output_lengths(samples))], dim=1)
             return h, self.classifier(h)
 
     return EmotionModel
@@ -84,9 +92,14 @@ def _load_audio():
     if _EMO is None:
         import hardware
         from transformers import Wav2Vec2Processor
-        proc = Wav2Vec2Processor.from_pretrained(AUDEERING)
         cls = _emotion_class()
-        model, _dev = hardware.load_model_safe(lambda d: cls.from_pretrained(AUDEERING).eval().to(d))
+
+        def read(kind):
+            with hardware.reading_model("de emoción", AUDEERING):
+                return kind.from_pretrained(AUDEERING)
+
+        proc = read(Wav2Vec2Processor)
+        model, _dev = hardware.load_model_safe(lambda d: read(cls).eval().to(d))
         _EMO = (proc, model)
     return _EMO
 
@@ -94,9 +107,18 @@ def _load_audio():
 def _load_text():
     global _SENT, _EMOT
     if _SENT is None:
-        from pysentimiento import create_analyzer
-        _SENT = create_analyzer(task="sentiment", lang="es")
-        _EMOT = create_analyzer(task="emotion", lang="es")
+        import hardware
+        from pysentimiento import analyzer, create_analyzer
+        from transformers import TrainingArguments
+        if sys.platform == "darwin" and hardware.torch_device() == "cpu":
+            # pysentimiento usa la GPU del Mac por su cuenta, sin mirar la preferencia.
+            analyzer.TrainingArguments = partial(TrainingArguments, use_cpu=True)
+
+        def read(task):
+            with hardware.reading_model("de emoción en el texto", f"pysentimiento/robertuito-{task}-analysis"):
+                return create_analyzer(task=task, lang="es")
+
+        _SENT, _EMOT = read("sentiment"), read("emotion")
     return _SENT, _EMOT
 
 
@@ -110,7 +132,11 @@ def _f0_std(chunk, sr=16000) -> float:
         return 0.0
 
 
-def extract(audio, segments, *, log_cb=None, progress_cb=None) -> dict:
+BLOCK = 2 * 16000              # en Metal los trozos se rellenan hasta un múltiplo de esto (ver align._emission)
+
+
+@isolated
+def extract(audio, segments, *, log_cb=None, progress_cb=None, cancel=None) -> dict:
     """Devuelve {"events":[...], "baseline":{...}, "n":N}. `segments` = lista de
     {start, end, text, words?} (el segments.json de la transcripción)."""
     import torch
@@ -124,7 +150,8 @@ def extract(audio, segments, *, log_cb=None, progress_cb=None) -> dict:
 
     proc, model = _load_audio()
     dev = next(model.parameters()).device
-    log(f"Cargando modelos de emoción (audio + texto)… · {dev.type.upper()} · {torch.get_num_threads()} hilos CPU")
+    log(f"Cargando modelos de emoción (audio + texto)… · {hardware.device_name(dev.type)} · "
+        f"{torch.get_num_threads()} hilos CPU")
     sent, emot = _load_text()
     import audiocache
     wav = audiocache.load(audio, sr=16000)          # caché compartida (evita re-decodificar)
@@ -132,6 +159,8 @@ def extract(audio, segments, *, log_cb=None, progress_cb=None) -> dict:
     events = []
     n = len(segments)
     for i, s in enumerate(segments):
+        if cancel is not None and cancel.is_set():
+            raise InterruptedError("emoción cancelada")
         t0, t1 = float(s["start"]), float(s["end"])
         dur = max(1e-3, t1 - t0)
         chunk = wav[int(t0 * 16000):int(t1 * 16000)]
@@ -139,9 +168,15 @@ def extract(audio, segments, *, log_cb=None, progress_cb=None) -> dict:
             continue
 
         y = proc(chunk, sampling_rate=16000)["input_values"][0]
+        x = torch.tensor(y).unsqueeze(0)
+        if dev.type == "mps":
+            x = torch.nn.functional.pad(x, (0, -len(y) % BLOCK))
         with torch.no_grad():
-            _, lg = model(torch.tensor(y).unsqueeze(0).to(dev))
-        arousal, dominance, valence_a = (round(float(x), 3) for x in lg[0].cpu().numpy())
+            _, lg = model(x.to(dev), len(y))
+        scores = lg[0].cpu().numpy()
+        if dev.type == "mps" and not np.isfinite(scores).all():
+            raise FloatingPointError("el modelo de emoción devolvió valores no válidos")
+        arousal, dominance, valence_a = (round(float(x), 3) for x in scores)
 
         text = (s.get("text") or "").strip()
         sr_ = sent.predict(text) if text else None
