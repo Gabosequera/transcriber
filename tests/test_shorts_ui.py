@@ -488,7 +488,7 @@ class ShortsTests(unittest.TestCase):
             self.assertEqual(title.text, "Shorts · " + said)
         for short in self.s.document["shorts"]:
             self.s.set_state(short["short_id"], "accepted")
-        for redo, said in ((False, "1 propuesta lista. Ábrelas en la ventana de shorts."),
+        for redo, said in ((False, "1 propuesta lista. Ábrela en la ventana de shorts."),
                            (True, "No queda ninguno por decidir.")):
             self.w.layers.undo(redo=redo)
             self.assertEqual(title.text, "Shorts · " + said)

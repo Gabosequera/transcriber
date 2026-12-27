@@ -791,7 +791,8 @@ class Shorts:
     @staticmethod
     def _ready(document):
         found = sum(s["state"] == "proposed" for s in document["shorts"])
-        return f"{_many(found, 'propuesta lista', 'propuestas listas')}. Ábrelas en la ventana de shorts." if found else ""
+        return (f"{_many(found, 'propuesta lista. Ábrela', 'propuestas listas. Ábrelas')} en la ventana de shorts."
+                if found else "")
 
     def _standing(self):
         """Lo que hay después de deshacer o rehacer."""
