@@ -1315,6 +1315,9 @@ recortes**.
   Si una cámara tiene otra resolución, sus clips llevan en **Movimiento → Escala** el ajuste al cuadro,
   igual que en el monitor. Si en Resolve salen pequeños, elige **Center crop with no resizing** en
   los ajustes del proyecto, dentro de **Image Scaling**, y vuelve a importar.
+  Cada voz va en su pista. Un micro estéreo o una pista de OBS llega a Premiere con sus dos canales, y una
+  grabadora con más de dos canales en la misma pista, con uno por carril. Si no hay micros sueltos, suena
+  el audio de todas las cámaras: silencia en tu editor las que sobren.
 - **Final Cut (.fcpxml)** genera FCPXML 1.9 con tiempos racionales. Es una vía
   experimental para Final Cut. Consulta la [referencia de Apple](https://developer.apple.com/documentation/professional-video-applications/creating-fcpxml-documents).
 - **CMX3600** se entrega junto al video de montaje. Es una lista básica de cortes

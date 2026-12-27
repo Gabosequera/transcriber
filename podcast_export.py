@@ -543,7 +543,8 @@ def export_plan(master_path, document, source, output_dir, *, trims=None, fmt=DE
             tolerance = (max(0.15, 2 * frame) + (len(kept) * frame if trimmed and not linked else 0.0)
                          + (2 * frame if copy_mode else 0.0))   # copia: corte a paquete entero
             if abs(actual["duracion"] - expected) > tolerance or len(actual["pistas"]) != len(sounds):
-                raise RuntimeError(f"Duración o pistas incorrectas en {filename}; no se publicó la exportación.")
+                raise RuntimeError(f"Duración o pistas incorrectas en {filename}; no se publicó la exportación."
+                                   + " Esta grabación no se puede copiar por bloques: elige otro formato." * bool(copy_mode))
             if bool(actual.get("video")) != has_video:
                 raise RuntimeError(f"Falta el video en {filename}.")
             results.append({"file": filename, "chunk_id": chunk["chunk_id"],

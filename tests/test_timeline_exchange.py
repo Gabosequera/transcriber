@@ -117,6 +117,28 @@ class Exchange(unittest.TestCase):
         self.assertEqual([a for a, b, title in result if title == "antes"], [150])
         self.assertNotIn("fin", [title for a, b, title in result])
 
+    def test_every_channel_of_every_track_reaches_premiere(self):
+        # Importado en Premiere 2027: el número cuenta canales del archivo. Con el de la pista, la segunda voz de un
+        # video de OBS salía como el canal derecho de la primera, y de un micro estéreo solo llegaba el izquierdo.
+        def audio(*files):
+            source = lambda widths: {"video": None, "duracion": 10, "pistas": [{"canales": n} for n in widths]}
+            lanes = [{"kind": "audio", "number": n, "pieces": [
+                {"source": source(widths), "stream": stream, "path": f"/{n}-{i}.wav", "name": "Voz", "start": i * 25, "end": i * 25 + 25,
+                 "in": 0, "scale": Fraction(1), "enabled": True} for i, (widths, stream) in enumerate(pieces)]} for n, pieces in enumerate(files)]
+            root = ET.fromstring(xml.xmeml({"fps": Fraction(25), "video": {}, "duration": 50, "markers": [], "tracks": lanes}, "x"))
+            ids = [c.get("id") for c in root.iter("clipitem")]
+            self.assertEqual(len(ids), len(set(ids)))
+            for file in (f for f in root.iter("file") if len(f)):  # De una pista más ancha, Premiere solo encuentra el primer canal.
+                self.assertLessEqual(max(int(n.text) for n in file.findall("media/audio/channelcount")), 2)
+            return [(t.get("currentExplodedTrackIndex"), [int(c.findtext("sourcetrack/trackindex")) for c in t.findall("clipitem")])
+                    for t in root.findall(".//audio/track")]
+
+        obs = [2, 2]
+        self.assertEqual(audio([(obs, 0)], [(obs, 1)]), [("0", [1]), ("1", [2]), ("0", [3]), ("1", [4])])
+        self.assertEqual(audio([([1, 1], 0)], [([1, 1], 1)]), [(None, [1]), (None, [2])])
+        self.assertEqual(audio([([4], 0)]), [(None, [1]), (None, [2]), (None, [3]), (None, [4])])
+        self.assertEqual(audio([([1], 0), ([2], 0)]), [(None, [1, 1]), (None, [2])])  # Un micro que cambia a estéreo.
+
     def test_cancel_does_not_replace_a_previous_delivery(self):
         cancel = threading.Event()
         cancel.set()

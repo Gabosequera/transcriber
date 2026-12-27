@@ -393,6 +393,19 @@ def xmeml(data, name):
     return serialize(root)
 
 
+def _width(piece, stream=None):
+    """How many channels that audio track of the file has."""
+    return max(1, piece["source"]["pistas"][piece["stream"] if stream is None else stream].get("canales") or 1)
+
+
+def _channels(rows):
+    """(track, channel, whether it is half of a stereo one): this format wants a track for each channel."""
+    for row in rows:
+        widths = {_width(p) for p in row["pieces"]} if row["kind"] == "audio" else {1}
+        for channel in range(max(widths, default=1)):
+            yield row, channel, widths == {2}
+
+
 def _sequence(parent, data, name, files, *, number=1, prefix="", frame=None):
     """One sequence under `parent`. `files` holds the media already defined in the document, and
     `frame` is another picture size, which every clip has to fill. Without it they fit the main camera."""
@@ -410,11 +423,15 @@ def _sequence(parent, data, name, files, *, number=1, prefix="", frame=None):
     sample = node(node(audio, "format"), "samplecharacteristics")
     node(sample, "depth", 24)
     node(sample, "samplerate", 48000)
-    for row in data["tracks"]:
+    for row, channel, stereo in _channels(data["tracks"]):
         is_video = row["kind"] == "video"
         track = node(video if is_video else audio, "track")
+        if stereo:  # Premiere joins the two halves in one stereo track. Other editors ignore this.
+            track.attrib.update(currentExplodedTrackIndex=str(channel), totalExplodedTrackCount="2", premiereTrackType="Stereo")
         for n, p in enumerate(row["pieces"], 1):
             source = p["source"]
+            if not is_video and channel >= _width(p):
+                continue
             path = Path(p["path"]).resolve()
             src_rate = rate(
                 source.get("frame_rate") or (source.get("video") or {}).get("fps") or fps
@@ -422,7 +439,9 @@ def _sequence(parent, data, name, files, *, number=1, prefix="", frame=None):
             # Premiere reads a clip's in and out on the clock of the sequence, whatever rate the
             # clip declares. On that same clock every editor agrees. Only the file keeps its own.
             total = math.ceil(Fraction(str(source["duracion"])) * fps)
-            item = node(track, "clipitem", id=f"{prefix}{row['kind']}-{row['number'] + 1}-{n}")
+            item = node(track, "clipitem", id=f"{prefix}{row['kind']}-{row['number'] + 1}-{n}" + f"-{channel + 1}" * bool(channel))
+            if stereo:
+                item.set("premiereChannelType", "stereo")
             node(item, "name", p["name"])
             node(item, "enabled", str(p["enabled"]).upper())
             node(item, "duration", total)
@@ -448,15 +467,20 @@ def _sequence(parent, data, name, files, *, number=1, prefix="", frame=None):
                 streams = node(file, "media")
                 if source["video"]:
                     picture(node(streams, "video"), source["video"], src_rate)
-                for i, stream in enumerate(source["pistas"], 1):
+                # Premiere only finds the first channel of a wider track unless each one is described apart.
+                sounds = [(stream, width) for stream in source["pistas"] for width in (
+                    [stream["canales"]] if stream["canales"] <= 2 else [1] * stream["canales"])]
+                for i, (stream, width) in enumerate(sounds, 1):
                     sound = node(streams, "audio")
                     if stream.get("sample_rate"):
                         node(node(sound, "samplecharacteristics"), "samplerate", stream["sample_rate"])
-                    node(sound, "channelcount", stream["canales"])
+                    node(sound, "channelcount", width)
                     node(sound, "trackindex", i)
             ref = node(item, "sourcetrack")
             node(ref, "mediatype", row["kind"])
-            node(ref, "trackindex", p["stream"] + 1)
+            # In a file with several tracks this counts channels, not tracks.
+            before = 0 if is_video else sum(_width(p, i) for i in range(p["stream"]))
+            node(ref, "trackindex", p["stream"] + 1 if is_video else before + channel + 1)
             if p["scale"] != 1:
                 effect = node(node(item, "filter"), "effect")
                 for tag, val in (

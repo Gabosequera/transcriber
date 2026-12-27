@@ -406,20 +406,21 @@ class Reprojection(unittest.TestCase):
                          [0, 25, 27])
         self.assertEqual(sequence_retime.held_end(episode(22, 30, 10), long, 25), 0)
 
-    def test_a_first_block_that_is_now_too_long_stays_behind(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            for i, track in enumerate(self.old["pistas"]):
-                track.update(source_path=f"/tmp/mic{i}.wav", source_index=0, offset=0, scale=1)
-            self.master["media"]["duration"] = 2900
-            new = dict(copy.deepcopy(self.old), path=str(Path(tmp, "Secuencia.tseq")), duracion=3100,
-                       sequence={"tracks": [{"kind": "audio"}] * 2})
-            for track in new["pistas"]:
-                track.update(offset=200.0, delta=200.0)
-            store = editorial_layers.LayerStore(Path(tmp, "old"), self.master)
-            plan = {"schema": "editorial-chunks/1", "chunks": [{"chunk_id": "a", "t_ini": 0.0, "t_fin": 2900.0}]}
-            state = {"processed": True, "marks": [], "trims": None, "order": [], "lead": 200.0}
-            sequence_retime.publish_edits(self.old, new, state, store, plan, None)
-            self.assertEqual((state["lost"], state["reused"]), (["bloques"], True))
+    def test_a_block_that_is_now_too_long_stays_behind(self):
+        for lead in (200.0, 0.0):  # Crece el primer bloque, o el último.
+            with self.subTest(lead=lead), tempfile.TemporaryDirectory() as tmp:
+                for i, track in enumerate(self.old["pistas"]):
+                    track.update(source_path=f"/tmp/mic{i}.wav", source_index=0, offset=0, scale=1)
+                self.master["media"]["duration"] = 2900
+                new = dict(copy.deepcopy(self.old), path=str(Path(tmp, "Secuencia.tseq")), duracion=3100,
+                           sequence={"tracks": [{"kind": "audio"}] * 2})
+                for track in new["pistas"]:
+                    track.update(offset=lead, delta=lead)
+                store = editorial_layers.LayerStore(Path(tmp, "old"), self.master)
+                plan = {"schema": "editorial-chunks/1", "chunks": [{"chunk_id": "a", "t_ini": 0.0, "t_fin": 2900.0}]}
+                state = {"processed": True, "marks": [], "trims": None, "order": [], "lead": lead}
+                sequence_retime.publish_edits(self.old, new, state, store, plan, None)
+                self.assertEqual((state["lost"], state["reused"]), (["bloques"], True))
 
     def test_the_program_reaches_the_last_thing_that_was_placed(self):
         store = editorial_layers.LayerStore(Path("nada"), self.master)

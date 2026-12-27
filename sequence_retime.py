@@ -506,8 +506,8 @@ def publish_edits(old, new, state, store, plan, montage):
             atomic_write_json(root / "views/chunks.json", normalized)
             editorial_chunks.materialize(root, master, normalized)
 
-        # The first block may no longer fit in its maximum. That is no reason to leave a voice out.
-        _carry(state, "bloques", carry_plan) if lead else carry_plan()
+        # The first or the last block may no longer fit in its maximum. That is no reason to leave a voice out.
+        _carry(state, "bloques", carry_plan) if lead or length > plan["chunks"][-1]["t_fin"] else carry_plan()
     if said := left_out(**gone):
         state["gone"] = said
     state.update(marks=[], layers=[], trims=None, reused=state["processed"])
