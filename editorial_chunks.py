@@ -11,8 +11,8 @@ from collections import Counter
 from pathlib import Path
 
 from editorial_io import (SCHEMA_CHUNKS, atomic_write_json, atomic_write_text,
-                          digest_json, finite_time, format_time, normalized_tokens,
-                          overlaps, read_json, slice_events)
+                          digest_json, finite_time, format_time, make_folder,
+                          normalized_tokens, overlaps, read_json, slice_events)
 
 
 STOPWORDS = {
@@ -423,7 +423,7 @@ def materialize(root: str | Path, master: dict, document: dict) -> None:
     for chunk in document["chunks"]:
         start, end = chunk["t_ini"], chunk["t_fin"]
         folder = root / "chunks" / chunk["chunk_id"]
-        folder.mkdir(parents=True, exist_ok=True)
+        make_folder(folder)
         atomic_write_text(folder / "transcript.md", _chunk_transcript(master, start, end))
         atomic_write_json(folder / "signals-summary.json", _signal_summary(master, start, end))
         laughter = {track_id: slice_events(track["laughter"], start, end)

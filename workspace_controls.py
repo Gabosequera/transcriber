@@ -213,7 +213,6 @@ def install_menus(app, w):
     ai = submenu("IA")
     command(ai, "Enviar zonas…", control=w.zone_button)
     command(ai, "Edición y Premiere…", control=w.ai_button)
-    command(ai, "Shorts del episodio…", w.shorts.open)
     for btn in w.direct_buttons:
         command(ai, btn.cget("text") + "…", control=btn)
     for target in (file, view, ai, tracks):

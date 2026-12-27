@@ -1,17 +1,33 @@
 """Deshacer/rehacer (editorial_history.py), aritmética de edición (editorial_edits.py),
-`accepted` en los recortes y `Registro.reemplazar` — todo sin Tk."""
+`accepted` en los recortes, `Registro.reemplazar` y los documentos de verdad que se
+deshacen — todo sin Tk."""
 import copy
+import errno
 import json
+import os
+import random
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import test_review
+from test_editorial_shorts import short
+from test_trims import FINGERPRINT, master_fixture, plan_fixture
 
 import editorial_edits as edits
 import editorial_history as history
 import editorial_layers as layers
+import editorial_montaje
+import editorial_shorts
 import editorial_trims
 import marcas
-from test_trims import FINGERPRINT, master_fixture, plan_fixture
+import podcast_export
+import shorts_ui
+from editorial_io import atomic_write_json, forget_project, read_json, watch_project
+from editorial_montaje_ui import MontageController
+from voice_review import REJECT, Review
 
 
 class HistoryStackTests(unittest.TestCase):
@@ -63,6 +79,363 @@ class HistoryStackTests(unittest.TestCase):
         self.assertEqual(stack.peek_undo().docs, ("trims", "lanes"))   # una sola entrada
         stack.discard(stack.peek_undo())
         self.assertEqual(len(stack), 0)
+
+    def test_a_restoration_that_failed_can_be_repeated(self):
+        stack = history.HistoryStack()
+        stack.record("uno", {"trims": 0}, {"trims": 1}, {"trims": 1})
+        stack.record("dos", {"trims": 1}, {"trims": 2}, {"trims": 2})
+        stack.give_back(stack.undo({"trims": 2}))
+        self.assertEqual((stack.peek_undo().label, stack.can_redo()), ("dos", False))
+        stack.settle(stack.undo({"trims": 2}), {"trims": 1})
+        stack.give_back(stack.redo({"trims": 1}))
+        self.assertEqual((stack.peek_undo().label, stack.peek_redo().label), ("uno", "dos"))
+
+
+class DocumentTests(test_review.Workspace):
+    """Lo que se deshace, sobre los documentos de verdad y en disco."""
+
+    FULL = "No se pudo deshacer «{}». No queda espacio en el disco. {}"
+
+    def setUp(self):
+        super().setUp()
+        w = self.w
+        w.listeners, w.montage_changed = {}, w.angles.edited
+        w.montage = MontageController(w)
+        w.montage.load(self.root / "master.json", w.layers.store.master)
+        w.set_mode = w.montage.set_mode
+        w.shorts = shorts_ui.Shorts(w)
+        document = editorial_shorts.new_document(self.cuts["media"], self.total, [], limits={
+            "min_seconds": 1, "max_seconds": 60, "minimum": 1})
+        document["shorts"] = [short((1, 9, "Gancho")), short((12, 20, "Cierre"), short_id="short-002")]
+        editorial_shorts.save(w.shorts.path or self.root / "views" / editorial_shorts.FILE, document)
+        w.shorts.load()
+        cameras = w.angles.ensure()
+        cameras["cameras"] = [["A1"], ["B1"]]
+        w.angles.save(cameras)
+
+    @property
+    def said(self):
+        return self.w.editor.said[-1]
+
+    def cut(self, a, b):
+        self.w.layers.persist("trims:main", {"item_id": "nuevo", "label": "x", "comment": "", "state": "proposed",
+                                             "ranges": [{"t_ini": a, "t_fin": b}]}, create=True)
+
+    def documents(self):
+        """Lo que se ve de cada documento. Comprueba que en disco está lo mismo."""
+        w, views = self.w, self.root / "views"
+        seen = {"trims": w.trims, "angles": w.angles.doc, "montaje": w.montage.own, "shorts": w.shorts.document,
+                "draft-edits": w.codex.review.edits}
+
+        def clean(doc):
+            if not doc or doc.get("clips") == []:  # Un montaje vacío es como no tenerlo.
+                return None
+            return {k: v for k, v in json.loads(json.dumps(doc)).items() if k not in ("revision", "updated_at")}
+
+        seen = {name: clean(doc) for name, doc in seen.items()}
+        for name, doc in seen.items():
+            path = views / f"{name}.json"
+            if path.is_file() or name not in ("trims", "draft-edits"):  # Estos dos no se escriben hasta que se tocan.
+                self.assertEqual(clean(read_json(path)) if path.is_file() else None, doc, name)
+        draft = w.codex.archive().active()
+        return {**seen, "voces": copy.deepcopy(w.voices.review.edits), "borrador": draft and draft["id"],
+                "capas": [(row["layer_id"], row["items"]) for row in copy.deepcopy(w.layers.all())]}
+
+    def full_disk(self, first, last=float("inf")):
+        """No queda espacio desde la escritura `first` hasta la `last`."""
+        count, replace = iter(range(1, 1000)), os.replace
+
+        def write(*args, **options):
+            if first <= next(count) <= last:
+                raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+            return replace(*args, **options)
+
+        return patch("os.replace", write)
+
+    def test_a_corrected_voice_and_a_shot_are_undone_one_by_one(self):
+        w, states = self.w, [self.documents()]
+        w.voices.change(["b1"], "A1")
+        states.append(self.documents())
+        w.angles.fix([(2.0, 6.0, 1)], "plano")
+        states.append(self.documents())
+        for redo, expected in ((False, states[1]), (False, states[0]), (True, states[1]), (True, states[2])):
+            w.layers.undo(redo=redo)
+            self.assertEqual(self.documents(), expected)
+
+    def test_cameras_keep_their_people_when_another_transcript_swaps_the_letters(self):
+        w, master = self.w, copy.deepcopy(self.w.layers.store.master)
+        w.info["pistas"] = [{"source_fp": {"size": n, "hash_muestreado": f"m{n}", "duracion": 1.0,
+                                           "inventario_sha256": f"i{n}"}, "source_index": 0} for n in range(2)]
+        for index, tid in enumerate("AB"):
+            master["tracks"][tid]["stream_index"] = index
+        again, other = copy.deepcopy(master), {"A": "B", "B": "A"}
+        again["tracks"] = {tid: copy.deepcopy(master["tracks"][other[tid]]) for tid in "AB"}
+        again["speakers"] = {tid + "1": {**master["speakers"][other[tid] + "1"], "speaker_id": tid + "1", "track_id": tid}
+                             for tid in "AB"}
+        for tid, track in again["tracks"].items():
+            for row in track["words"]:
+                row.update(track_id=tid, speaker_id=tid + "1")
+        for row in again["conversation"]["utterances"]:
+            tid = other[row["track_id"]]
+            row.update(track_id=tid, speaker_id=tid + "1")
+
+        def open_with(transcript):
+            w.layers.store = layers.LayerStore(self.root, transcript)
+            w.layers.history.clear()
+            w.angles.load(self.root, w.info)
+            w.voices.load(Review(self.root, transcript))
+
+        def people():
+            names = {row["id"]: row["label"] for row in w.angles.voices}
+            return [[names[voice] for voice in seen] for seen in w.angles.doc["cameras"]]
+
+        def shot():
+            w.angles.fix([(2.0, 6.0, 1)], "plano")
+            w.layers.undo()
+
+        for action in (shot, lambda: w.voices.change(["b1"], "B1"), lambda: w.voices.load(w.voices.review)):
+            open_with(master)
+            w.angles.save({**w.angles.ensure(), "cameras": [["A1"], ["B1"]]})
+            open_with(again)
+            action()
+            self.assertEqual((people(), w.angles.doc["cameras"]), ([["Ana"], ["Bruno"]], [["B1"], ["A1"]]))
+            open_with(again)
+            self.assertEqual(people(), [["Ana"], ["Bruno"]])
+
+    def test_export_follows_a_voice_that_hides_the_draft(self):
+        self.propose()
+        seen = []
+        self.w._refresh_plan_buttons = lambda: seen.append(self.review.pending)
+        self.w.voices.change(["7"], REJECT)
+        self.assertEqual((self.review.pending, seen[-1:]), (False, [False]))
+        self.w.layers.undo()
+        self.assertEqual((self.review.pending, seen[-1]), (True, True))
+
+    def test_an_undo_that_cannot_be_saved_leaves_everything_and_says_so(self):
+        draft, _ = self.propose()
+        self.review.set_keep("w24-26", True)
+        before = self.documents()
+        self.review.accept(ask=False)
+        label, after = self.w.layers.history.peek_undo().label, self.documents()
+        for write in (1, 2, 3):
+            with self.subTest(write=write), self.full_disk(write, write):
+                self.w.layers.undo()
+                self.assertIn(self.FULL.format(label, "Todo sigue como estaba."), self.said)
+                self.assertEqual(self.documents(), after)
+        self.w.layers.undo()
+        self.assertEqual(self.documents(), before)
+        with self.full_disk(1, 1):
+            self.w.layers.undo(redo=True)
+        self.assertEqual(self.documents(), before)
+        self.w.layers.undo(redo=True)
+        self.assertEqual(self.documents(), after)
+
+    def test_an_undo_half_done_is_finished_later(self):
+        self.propose()
+        self.review.set_keep("w24-26", True)
+        before = self.documents()
+        self.review.accept(ask=False)
+        label, after = self.w.layers.history.peek_undo().label, self.documents()
+        with self.full_disk(3):
+            self.w.layers.undo()
+            self.assertIn(self.FULL.format(label, "Quedó a medias"), self.said)
+        self.w.layers.undo()
+        self.assertEqual(self.documents(), before)
+        self.w.layers.undo(redo=True)
+        self.assertEqual(self.documents(), after)
+
+    def test_an_edit_that_cannot_be_saved_leaves_no_trace(self):
+        self.propose()
+        self.review.set_keep("w24-26", True)
+        before, steps = self.documents(), len(self.w.layers.history)
+        with self.full_disk(2, 2), self.assertRaises((OSError, ValueError)):
+            self.review.discard(ask=False)
+        self.assertEqual((self.documents(), len(self.w.layers.history)), (before, steps))
+        with patch.object(self.w.layers, "snapshot", side_effect=OSError(errno.ENOSPC, "")):  # Solo es la copia para la IA.
+            self.cut(1.0, 2.0)
+        self.assertEqual((len(self.w.trims["cuts"]), len(self.w.layers.history)), (1, steps + 1))
+
+    def test_a_full_disk_is_explained_the_same_in_every_gesture(self):
+        w = self.w
+        w.projects.flush = lambda: True
+        self.cut(1.0, 2.0)
+        w.layers.select([("trims:main", w.trims["cuts"][0]["cut_id"], 0)])
+        before, steps = self.documents(), len(w.layers.history)
+        for name, gesture in (("capas", lambda: w.layers.action("edit.accept")),
+                              ("planos", lambda: w.angles.lane._fix([(2.0, 6.0, 1)], "plano")),
+                              ("montaje", w.montage.build_from_cuts),
+                              ("voces", lambda: w.voices.change(["b1"], "A1"))):
+            with self.subTest(name), self.full_disk(1, 1):
+                w.editor.said.clear()
+                gesture()
+                self.assertRegex(self.said, "^([^/]* )?No queda espacio en el disco.$")
+                self.assertEqual((self.documents(), len(w.layers.history)), (before, steps))
+
+    def test_no_job_writes_where_a_moved_project_was(self):
+        w = self.w
+        project = self.root / "master.json"
+        watch_project(project)
+        self.addCleanup(forget_project, project)
+        moved, exports = self.root.with_name(self.root.name + "-movido"), self.root / "Exports"
+        master, document = w.layers.store.master, w.shorts.document
+        cuts = editorial_trims.new_document(self.cuts["media"], self.total)
+        editorial_trims.add_cut(cuts, 1.0, 3.0)
+        clips = editorial_montaje.from_cuts(editorial_montaje.new_document(self.cuts["media"], self.total), cuts)
+        w.sources = SimpleNamespace(loading=False)
+        atomic_write_json(project, {**master, "project": {"name": "Ensayo"}})
+        self.root.rename(moved)
+        self.addCleanup(lambda: moved.rename(self.root))
+        done = []
+
+        def propose():
+            w.codex.propose({"target_seconds": 5}, **test_review.CHOICE, on_done=lambda *result: done.append(result))
+            self.pump()
+            draft, error = done.pop()
+            self.assertIsNone(draft)
+            raise ValueError(error)
+
+        jobs = {
+            "recortes": lambda: podcast_export.export_plan(moved / "master.json", None, "x.tseq", exports, trims=cuts),
+            "montaje": lambda: podcast_export.export_montage(moved / "master.json", clips, "x.tseq", exports),
+            "shorts": lambda: shorts_ui.write_export(exports / "Shorts", document, master, w.info),
+            "búsqueda": lambda: w.shorts.request(choice=test_review.CHOICE, again=True),
+            "podcast": propose,
+        }
+        with patch("medios.inspeccionar", return_value={**w.info, "video": None}), \
+                patch("podcast_export.source_matches", return_value=True), patch("shorts_ui.exchange"):
+            for name, job in jobs.items():
+                with self.subTest(name):
+                    with self.assertRaisesRegex((OSError, ValueError), "No se encuentra la carpeta del proyecto"):
+                        job()
+                    self.assertFalse(self.root.exists())
+        self.ask.assert_not_called()
+
+    def test_an_edit_during_a_job_says_when_it_will_be_possible(self):
+        self.w.worker = SimpleNamespace(is_alive=lambda: True)
+        for phase in ("press", "motion", "release"):
+            self.assertTrue(self.w.layers.gesture("trims:main", phase, None, test_review.G, 0))
+        self.assertEqual(self.w.editor.said, ["Podrás editar cuando termine la operación en curso."])
+        with patch.object(self.w.layers, "_selected_item") as cut, self.assertRaisesRegex(ValueError, "espera"):
+            self.w.layers.split()  # Los bloques siguen a la vista mientras se procesan otra vez las pistas.
+        cut.assert_not_called()
+
+    def test_cameras_of_a_newer_version_are_kept_aside(self):
+        w, path = self.w, self.root / "views/angles.json"
+        newer = json.dumps({**read_json(path), "schema": "editorial-angles/9"})
+        path.write_text(newer, encoding="utf-8")
+        with self.assertRaises(ValueError):
+            w.angles.load(self.root, w.info)
+        self.assertEqual(path.read_text(encoding="utf-8"), newer)  # Abrir no cambia nada.
+        w.voices.load(w.voices.review)  # Con la transcripción abierta ya se puede decir.
+        self.assertIn("Si eliges otras, ese archivo se conserva aparte", self.later())
+        with patch("editorial_angles.save_document", side_effect=OSError(errno.ENOSPC, "x")), self.assertRaises(OSError):
+            w.angles.fix([(2.0, 6.0, 1)], "plano")
+        self.assertEqual((path.read_text(encoding="utf-8"), w.angles.damaged), (newer, True))  # Sigue en su sitio.
+        for number in (1, 2):
+            w.angles.fix([(2.0, 6.0, number % 2)], "plano")
+        kept, = path.parent.glob("angles-dañado-*.json")
+        self.assertEqual((kept.read_text(encoding="utf-8"), len(w.angles.doc["fixes"])), (newer, 1))
+        self.assertIn(f"se conserva aparte · {kept.name}", self.later())
+
+    def test_a_dialog_closed_without_changes_is_not_an_edit(self):
+        class Field:
+            """Un control de la ventana que recuerda lo que lleva escrito."""
+
+            def __init__(self, *_, values=(), **__):
+                self.text, self.values = "", values
+
+            def insert(self, _, text):
+                self.text = text
+
+            set = lambda self, text: self.insert(0, text)
+            get = lambda self, *_: self.text
+            cget = lambda self, _: self.values
+            pack = title = geometry = transient = lambda *_, **__: None
+
+        self.cut(1.0, 2.0)
+        cut, steps, w = copy.deepcopy(self.w.trims["cuts"][0]), len(self.w.layers.history), self.w
+        cut["edited"] = w.trims["cuts"][0]["edited"] = False  # Como los que propone la IA.
+        store = w.layers.store
+        zones = layers.new_layer(store.master, "Zonas", kind="ai", layer_id="codex-zonas", master_digest=store.source_digest)
+        zones["items"] = [{"item_id": "cx-1", "label": "Idea", "comment": "", "state": "proposed", "edited": False,
+                           "ranges": [{"t_ini": 1.123456, "t_fin": 2.654321}]}]  # Un micro movido deja más decimales.
+        store.save(zones)
+        with patch.multiple("editorial_layers_ui.ctk", CTkToplevel=Field, CTkLabel=Field, CTkEntry=Field,
+                            CTkTextbox=Field, CTkOptionMenu=Field), \
+                patch("toolbar_ui.edit_buttons"), patch("toolbar_ui.close_editor_dialog") as closed:
+            for lane, item in (("trims:main", cut["cut_id"]), ("codex-zonas", "cx-1")):
+                w.layers.select([(lane, item, 0)])
+                w.layers.edit_dialog()
+                w.layers._dialog_save()
+        self.assertEqual(closed.call_count, 2)
+        self.assertEqual((w.trims["cuts"], len(w.layers.history)), ([cut], steps))
+
+    def step(self, rnd):
+        """Una acción cualquiera de la persona."""
+        w = self.w
+        a = round(rnd.uniform(0, self.total - 4), 3)
+        b = round(a + rnd.uniform(0.3, 3), 3)
+        cuts = [(row["layer_id"], item) for row in w.layers.all() if row["kind"] == "recortes" for item in row["items"]]
+        piece = rnd.choice([*self.review.report.pieces, *self.review.report.pauses]) if self.review.pending else None
+        which = rnd.choice(w.shorts.document["shorts"])["short_id"]
+
+        def change(delete=False):
+            lane, row = rnd.choice(cuts)
+            w.layers.persist(lane, {**row, "state": "proposed" if row["state"] == "disabled" else "disabled"}, delete=delete)
+
+        def pace():
+            document = w.angles.ensure()
+            document["pace"] = rnd.choice(["calm", "balanced", "lively"])
+            w.angles.change("ritmo", document)
+
+        actions = [lambda: self.cut(a, b), lambda: self.cut(a, b), pace,
+                   lambda: w.voices.change([rnd.choice(["b0", "b1", "b2", "7", "30"])], rnd.choice([None, "A1", "B1"])),
+                   lambda: w.angles.fix([(a, b, rnd.choice([0, 1, None]))], "plano"),
+                   lambda: w.montage.add_range(a, b),
+                   lambda: w.shorts.set_state(which, rnd.choice(["accepted", "disabled", "proposed"])),
+                   lambda: w.shorts.set_segments(which, [{"t_ini": a, "t_fin": b}]),
+                   lambda: w.shorts.set_vertical(rnd.random() < 0.5),
+                   lambda: w.shorts.show(which), w.shorts.leave, w.shorts.update]
+        if cuts:
+            actions += [change, lambda: change(delete=True)]
+        if piece:
+            actions += [lambda: self.review.set_keep(piece["key"], rnd.choice([True, False, None])),
+                        lambda: self.review.set_range(piece["key"], piece["t_ini"] + rnd.uniform(-0.5, 0.5), piece["t_fin"]),
+                        lambda: self.review.accept(ask=False), lambda: self.review.discard(ask=False)]
+        rnd.choice(actions)()
+
+    def test_undo_and_redo_always_return_to_the_same_point(self):
+        self.propose()
+        for seed in (3, 11, 29):
+            with self.subTest(seed=seed):
+                self.sweep(random.Random(seed), 60)
+
+    def sweep(self, rnd, steps):
+        stack = self.w.layers.history
+        stack.clear()
+        seen, at = [self.documents()], 0
+        for number in range(steps):
+            top, roll = stack.peek_undo(), rnd.random()
+            if roll < 0.6:
+                try:
+                    self.step(rnd)
+                except ValueError:
+                    pass  # Lo que no se puede hacer tampoco deja nada.
+                if stack.peek_undo() is not top:
+                    at += 1
+                    seen[at:] = [self.documents()]
+            elif roll < 0.85 and at:
+                self.w.layers.undo()
+                at -= 1
+            elif at + 1 < len(seen):
+                self.w.layers.undo(redo=True)
+                at += 1
+            self.assertEqual(self.documents(), seen[at], number)
+        for redo, target in ((False, 0), (True, len(seen) - 1), (False, 0)):
+            while at != target:
+                self.w.layers.undo(redo=redo)
+                at += 1 if redo else -1
+                self.assertEqual(self.documents(), seen[at], self.said)
 
 
 class EditArithmeticTests(unittest.TestCase):

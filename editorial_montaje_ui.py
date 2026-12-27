@@ -17,7 +17,7 @@ from tkinter import messagebox
 
 import editorial_montaje as montaje
 import editorial_nav
-from editorial_io import format_time
+from editorial_io import format_time, keep_aside
 
 TOPICS_H = 16
 COL_ORIGIN = {"ai": "#9471bd", "user": "#c58e43"}
@@ -43,6 +43,7 @@ class MontageController:
         self.loan = None             # documento prestado, a la vista solo en modo Montaje
         self.own = None              # el Montaje del usuario
         self.path = None
+        self.damaged = False         # el archivo guardado no se pudo leer: se copia aparte antes de escribir otro
         self.mode = "source"
         self.snap, self.target = True, "V1"
         self.selection = []          # clip_ids, en orden de secuencia
@@ -149,6 +150,7 @@ class MontageController:
     def reset(self):
         self.loan = None
         self.own = self.path = None
+        self.damaged = False
         self.snap, self.target = True, "V1"
         self.selection, self.selected, self.drag = [], None, None
         self._map = self._map_key = None
@@ -159,8 +161,10 @@ class MontageController:
 
     def load(self, master_path, master):
         self.path = Path(master_path).parent / "views" / "montaje.json"
+        self.own, self.damaged = None, True
         self.own = montaje.load_document(self.path, fingerprint=master["media"].get("fingerprint"),
                                          duration=float(master["media"]["duration"]))
+        self.damaged = False
         self._map = self._map_key = None
 
     def ensure_doc(self):
@@ -194,8 +198,12 @@ class MontageController:
         if self.path is None:
             raise ValueError("no hay proyecto abierto")
         montaje.check_locks(self.own, doc)
+        kept = keep_aside(self.path) if self.damaged else ""
         montaje.save_document(self.path, doc)
-        self.own = doc
+        self.own, self.damaged = doc, False
+        if kept:                             # después del mensaje de la edición, que lo taparía
+            self.w.f.after(1, self.w.editor.status,
+                           f"No se pudo leer el montaje guardado. Ese archivo se conserva aparte · {kept}")
         self._map = self._map_key = None
 
     def restore(self, snapshot):
@@ -530,6 +538,8 @@ class MontageController:
     # ---- gestos ----
     def gesture(self, track, phase, e, g, y):
         if self.w.worker and self.w.worker.is_alive():
+            if phase == "press":
+                self.w.editor.status("Podrás editar cuando termine la operación en curso.")
             return True
         if phase == "doble":
             hit = self.hit(track, e.x, g)
@@ -731,7 +741,7 @@ class MontageController:
         return clip
 
     def set_gap_policy(self):
-        if not self.doc or not self.w.projects.ready():
+        if not self.doc or self.lent or not self.w.projects.ready():  # Un short se guarda siempre sin huecos.
             self.w.montage_changed()
             return
         value = bool(self.w.keep_gaps.get())

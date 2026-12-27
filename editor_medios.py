@@ -49,6 +49,7 @@ import marcas as marcas_mod
 import media_sequence
 import medios
 import program_view
+from editorial_io import explain
 
 PREVIEW_H = 240                                # altura INICIAL del preview (después es responsivo)
 RULER_H = 20                                   # altura del ruler del timeline
@@ -240,6 +241,8 @@ class EditorMedios:
         self.btn_menu = toolbar_ui.tool_button(self.fr_transporte, "⋮", "menu", lambda a: self._menu_contextual(),
                                                width=30, tooltip="Todas las acciones y sus atajos (también con click derecho en el timeline)")
         self.btn_menu.grid(row=0, column=6, padx=(0, 2))
+        self._transport_width = 0              # lo que pide la fila con todos sus botones
+        self.fr_transporte.bind("<Configure>", self._fit_transport)
         self.menu_contextual = True            # el dueño puede apagarlo si tiene el suyo
         self.menu_extra = None                 # hook: menu_extra(e, menu) → True si añadió entradas
         self.acciones_soportadas = None        # hook: () → ids que el dueño atiende
@@ -361,6 +364,17 @@ class EditorMedios:
                                          command=self._adoptar_click)
 
         self.f.after(80, self._pump)
+
+    def _fit_transport(self, _e=None):
+        """En una ventana estrecha, «−½» y «+½» dejan su sitio al reloj y a ⋮. Siguen en el menú y en su tecla."""
+        steps = [self.botones[action] for action in ("nav.step_prev", "nav.step_next")]
+        shown = bool(steps[0].winfo_manager())
+        if shown:
+            self._transport_width = self.fr_transporte.winfo_reqwidth()
+        fits = self.fr_transporte.winfo_width() >= self._transport_width
+        if fits != shown:
+            for button in steps:
+                button.grid() if fits else button.grid_remove()
 
     def _status_wrap(self, _e=None):
         w = max(200, self.lbl_status.winfo_width() - 8)
@@ -2451,7 +2465,7 @@ class EditorMedios:
         try:
             n = self.reg.adoptar(self.reg.conflicto_pendiente)
         except Exception as e:
-            self.status(f"✗ no pude adoptar las marcas de la copia: {e}")
+            self.status(f"✗ no pude adoptar las marcas de la copia: {explain(e)}")
             return
         self.btn_adoptar.grid_forget()
         self.status(f"✓ adoptadas las marcas de la copia divergente: {n} marca(s) "

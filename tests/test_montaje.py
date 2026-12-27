@@ -492,6 +492,35 @@ class LoanTests(unittest.TestCase):
         self.m.reset()
         self.assertEqual((self.m.external, self.m.own, self.m.mode, self.m.has_clips()), (None, None, "source", False))
 
+    def test_a_montage_of_a_newer_version_is_kept_aside(self):
+        newer = self.mine.replace(b'"editorial-montaje/1"', b'"editorial-montaje/9"')
+        self.assertNotEqual(newer, self.mine)
+        self.file.write_bytes(newer)
+        with self.assertRaises(ValueError):
+            self.m.load(self.file.parents[1] / "master.json", self.w.master())
+        self.assertEqual((self.m.own, self.file.read_bytes()), (None, newer))
+        self.m.add_range(10, 30)
+        self.m.add_range(40, 50)
+        kept, = self.file.parent.glob("montaje-dañado-*.json")
+        self.assertEqual((kept.read_bytes(), len(self.m.own["clips"])), (newer, 2))
+        told, = self.w.f.after.call_args_list
+        self.assertIn(kept.name, told.args[2])
+
+    def test_dragging_during_a_job_says_when_it_will_be_possible(self):
+        self.w.worker = Mock()
+        self.ed.status.reset_mock()
+        for phase in ("press", "motion", "release"):
+            self.assertTrue(self.m.gesture("V1", phase, None, (4, 1000), 0))
+        self.ed.status.assert_called_once_with("Podrás editar cuando termine la operación en curso.")
+
+    def test_gaps_are_not_kept_in_a_loan(self):
+        self.w.keep_gaps = Mock(get=lambda: 1)
+        self.shorts["S1"]["keep_gaps"] = False
+        self.open()
+        self.m.set_gap_policy()
+        self.assertEqual((self.saved, self.m.doc["keep_gaps"]), ([], False))
+        self.assertIs(self.w.shown[-1], self.m.doc, "La casilla vuelve a su sitio.")
+
     def test_a_failed_save_changes_nothing(self):
         def fail(doc):
             raise OSError("disco lleno")

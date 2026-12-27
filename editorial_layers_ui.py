@@ -14,7 +14,7 @@ import editorial_edits as edits
 import editorial_history
 import editorial_layers as layers
 import editorial_trims
-from editorial_io import digest_json, parse_time, format_time
+from editorial_io import digest_json, explain, parse_time, format_time
 
 
 def _font(size, **options):
@@ -204,7 +204,10 @@ class LayersController:
         digest del CONTENIDO del documento sin sus campos volátiles (`revision`,
         `updated_at`). Un número de revisión no sirve: deshacer la entrada N sube la
         revisión y dejaría inválida a la N−1, cuyo `after` es el mismo contenido."""
-        snapshot = self._doc_snapshot(doc)
+        return self._digest(self._doc_snapshot(doc))
+
+    @staticmethod
+    def _digest(snapshot):
         if snapshot is None:
             return None
         if isinstance(snapshot, dict):
@@ -262,14 +265,37 @@ class LayersController:
     def transact(self, label, doc_ids, fn):
         """Ejecuta `fn()` (que escribe por los caminos de siempre) y registra la
         operación en el historial con los snapshots de antes y después de los
-        documentos `doc_ids`. Si `fn` falla no se registra nada."""
+        documentos `doc_ids`. Si `fn` falla, lo que llegó a escribir vuelve a como estaba
+        y no se registra nada. Un error de disco sale ya explicado, para que lo enseñe quien llama."""
         self.undoing = False
-        doc_ids = list(dict.fromkeys(doc_ids))
-        before = {doc: self._doc_snapshot(doc) for doc in doc_ids}
-        result = fn()
-        after = {doc: self._doc_snapshot(doc) for doc in doc_ids}
-        self.history.record(label, before, after, {doc: self._doc_revision(doc) for doc in doc_ids})
+        before = {doc: self._doc_snapshot(doc) for doc in dict.fromkeys(doc_ids)}
+        try:
+            result = fn()
+        except Exception as error:
+            if not self._go_back(before):
+                self._record(label, before)    # quedó a medias: deshacer lo recupera cuando se pueda escribir
+            if isinstance(error, OSError):
+                raise type(error)(explain(error)) from error
+            raise
+        self._record(label, before)
         return result
+
+    def _record(self, label, before):
+        after = {doc: self._doc_snapshot(doc) for doc in before}
+        self.history.record(label, before, after, {doc: self._digest(value) for doc, value in after.items()})
+
+    def _go_back(self, snapshots):
+        """Una operación falló a medias: los documentos que cambió vuelven a como estaban.
+        False si alguno tampoco se pudo escribir."""
+        done = True
+        for doc, snapshot in snapshots.items():
+            try:
+                if self._doc_revision(doc) != self._digest(snapshot):
+                    self._doc_restore(doc, snapshot)
+            except Exception as error:
+                self.w._append_log(f"No se pudo recuperar «{doc}» · {explain(error)}")
+                done = False
+        return done
 
     def _lane_doc(self, lid):
         if lid.startswith("trims:"):
@@ -304,7 +330,10 @@ class LayersController:
                 self.selected = alive[-1] if alive else None
         # Never replace an existing AI request with a provisional pre-transcription context.
         if self.store.master.get("schema") != "editorial-layer-context/1":
-            self.snapshot()
+            try:
+                self.snapshot()
+            except OSError as error:           # es una copia derivada: la edición ya está guardada
+                self.w._append_log(f"No se pudo actualizar la copia de las capas para la IA · {explain(error)}")
         self.w._refresh_plan_buttons()
         montage = getattr(self.w, "montage", None)
         if montage is not None:
@@ -317,7 +346,8 @@ class LayersController:
 
     def undo(self, *, redo=False):
         """Ctrl+Z / Ctrl+R: restaura `before` (o `after`) por los caminos de guardado.
-        Si un documento cambió por fuera, la entrada se descarta con aviso."""
+        Si un documento cambió por fuera, la entrada se descarta con aviso. Si no se puede
+        escribir, todo queda como estaba y la entrada se conserva para repetirlo."""
         editor = self.w.editor
         if self.w.worker and self.w.worker.is_alive():
             editor.status("espera a que termine la operación del proyecto")
@@ -328,21 +358,33 @@ class LayersController:
         if entry is None:
             editor.status(f"nada que {verb}")
             return True
-        revisions = {doc: self._doc_revision(doc) for doc in entry.docs}
+        current = {doc: self._doc_snapshot(doc) for doc in entry.docs}
+        revisions = {doc: self._digest(value) for doc, value in current.items()}
         try:
             entry = stack.redo(revisions) if redo else stack.undo(revisions)
         except editorial_history.Stale as error:
             editor.status(f"⚠ no se puede {verb} {error}; la entrada se descarta")
             return True
-        self.undoing = not redo
-        snapshots = entry.after if redo else entry.before
+        previous, self.undoing = self.undoing, not redo
+        # Deshacer va al revés que la acción: si falla a mitad, lo principal es lo último que se toca.
+        order, snapshots = (entry.docs, entry.after) if redo else (reversed(entry.docs), entry.before)
         try:
-            for doc, snapshot in snapshots.items():
-                self._doc_restore(doc, snapshot)
+            for doc in order:
+                self._doc_restore(doc, snapshots[doc])
         except Exception as error:
-            stack.discard(entry)
-            self._after_write()
-            editor.status(f"✗ no se pudo {verb} «{entry.label}»: {error}")
+            self.undoing = previous
+            back = self._go_back(current)
+            if isinstance(error, OSError):     # con espacio o permiso, la misma entrada valdrá
+                stack.give_back(entry)
+                stack.settle(entry, {doc: self._doc_revision(doc) for doc in entry.docs})
+                rest = "Todo sigue como estaba." if back else "Quedó a medias: repítelo cuando se pueda guardar."
+            else:
+                stack.discard(entry)
+                rest = "Esa entrada se descarta."
+            try:
+                self._after_write()
+            finally:
+                editor.status(f"✗ No se pudo {verb} «{entry.label}». {explain(error).rstrip('.')}. {rest}")
             return True
         stack.settle(entry, {doc: self._doc_revision(doc) for doc in entry.docs})
         self._after_write()
@@ -606,7 +648,11 @@ class LayersController:
 
     # ---- gestos ----
     def gesture(self, lid, phase, e, g, y):
-        if not self.store or (self.w.worker and self.w.worker.is_alive()):
+        if not self.store:
+            return True
+        if self.w.worker and self.w.worker.is_alive():
+            if phase == "press":
+                self.w.editor.status("Podrás editar cuando termine la operación en curso.")
             return True
         if phase == "doble":
             hit = self.hit(lid, e.x, g)
@@ -1345,6 +1391,8 @@ class LayersController:
     def split(self):
         """S: divide el tramo del item seleccionado en el playhead (recortes: dos
         cortes; bloques: nuevo límite validado; marcas: dos regiones; capas: dos items)."""
+        if self.w.worker and self.w.worker.is_alive():
+            raise ValueError("espera a que termine la operación del proyecto")
         lid, layer, item, segment = self._selected_item()
         t = self.w.editor.t_play
         doc = self._lane_doc(lid)
@@ -1894,7 +1942,8 @@ class LayersController:
         ranges = ctk.CTkTextbox(win, height=95)
         ranges.pack(fill="x", padx=15)
         parts = sorted(item["ranges"], key=lambda r: r.get("order", 0)) if shorts else item["ranges"]
-        ranges.insert("1.0", "\n".join(f"{r['t_ini']:.3f} - {r['t_fin']:.3f}" for r in parts))
+        shown = [f"{r['t_ini']:.3f} - {r['t_fin']:.3f}" for r in parts]
+        ranges.insert("1.0", "\n".join(shown))
         ctk.CTkLabel(win, text="Comentario / pedido específico para la AI").pack(anchor="w", padx=15)
         comment = ctk.CTkTextbox(win, height=100)
         comment.pack(fill="x", padx=15)
@@ -1915,10 +1964,11 @@ class LayersController:
                                state=layers.STATES[state.cget("values").index(state.get())])
                 updated["ranges"] = []
                 for line in ranges.get("1.0", "end-1c").splitlines():
-                    a, b = line.replace("–", "-").split("-")
                     n = len(updated["ranges"])
                     part = dict(parts[n]) if n < len(parts) else {}
-                    part.update(t_ini=parse_time(a), t_fin=parse_time(b))
+                    if n >= len(parts) or line != shown[n]:  # Sin tocar, vale su tiempo exacto y no el que se ve.
+                        a, b = line.replace("–", "-").split("-")
+                        part.update(t_ini=parse_time(a), t_fin=parse_time(b))
                     if shorts:
                         part["order"] = n
                     updated["ranges"].append(part)
@@ -1926,7 +1976,7 @@ class LayersController:
                     updated["ranges"].sort(key=lambda r: r["t_ini"])
                     if [r["order"] for r in updated["ranges"]] != list(range(len(updated["ranges"]))):
                         updated["reorder_reason"] = item.get("reorder_reason") or "Orden indicado por el editor."
-                if updated != item:
+                if updated != {"parent_id": None, **item}:   # cerrar sin tocar nada no es editar
                     if self.store is not store or self.w.sources.loading:
                         raise ValueError("El proyecto cambió. Copia tu texto y pulsa Cancelar.")
                     if lid not in self.order_ids() or self.find(lid, iid)[1] != item:
@@ -2007,7 +2057,7 @@ class LayersController:
                 self.snapshot()
                 refresh(select=lid)
             except Exception as error:
-                messagebox.showerror("Capas", str(error), parent=win)
+                messagebox.showerror("Capas", explain(error), parent=win)
         row = ctk.CTkFrame(win, fg_color="transparent")
         row.pack(pady=4)
         for label, mode in (("▲ Subir", "up"), ("▼ Bajar", "down")):
