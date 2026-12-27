@@ -871,6 +871,35 @@ class FlowTests(unittest.TestCase):
                     w.sources.on_ready({"operation": "sync", "sync": w.report(["a.wav", "c.mov"]), "skipped": ["b"]})
                 self.assertEqual((w.flow.late, asked(w)[1]), (["b"], "Falta sincronizar 1 archivo"))
 
+    def test_a_file_that_is_taken_away_and_comes_back_has_to_be_synced_again(self):
+        """Vuelve al principio, aunque ya se hubiera sincronizado y las pistas sean otra vez las mismas."""
+        for transcribed in (False, True):
+            with self.subTest(transcribed=transcribed):
+                self.setUp()
+                w = self.w
+                if not transcribed:
+                    w.fail["transcript"] = "Falta memoria."
+                w.flow.start(self.files)
+                w.run()
+                w.fail.clear()
+                for sound in (["a.wav"], ["a.wav", "b.wav"]):
+                    w.sound, w.chosen = sound, list(range(len(sound)))
+                    w.session(program=3600.0)  # Sin una voz ya transcrita, la sesión nueva no tiene transcripción.
+                    w.sources.on_ready({"operation": None})
+                self.assertEqual(w.flow.late, ["b"])
+                row = w.flow.doc["steps"]["sync"]
+                self.assertEqual((row["state"], row["note"]), ("pending", "«b» llegó después de la última sincronía"))
+                w.media(moved=2.0, program=3600.0)  # Quien lo coloca a mano no tiene que sincronizar.
+                w.flow.look()
+                self.assertEqual((w.flow.late, row["state"]), ([], "done"))
+                w.media(program=3600.0)
+                w.calls.clear()
+                with mock.patch("project_ui.Question") as question:
+                    question.return_value.ask.return_value = "sync"
+                    w.press_process()
+                w.run()
+                self.assertEqual((w.flow.state["state"], w.calls[:2], w.flow.late), ("done", ["sync", "transcript"], []))
+
     def test_a_project_that_cannot_be_saved_fails_without_a_window(self):
         import automatico_ui
         import project_ui
