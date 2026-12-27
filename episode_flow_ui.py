@@ -727,7 +727,8 @@ class Flow:
         why = [f"{named(lost)} no {'tiene' if len(lost) == 1 else 'tienen'} su sitio"] if lost else []
         if mixed := self.mixed:
             why.append(blended(mixed).rstrip("."))
-        return flow.Fact(self._media_key(), valid=valid, found=placed, gone=not (valid or placed), why=". ".join(why))
+        return flow.Fact(self._media_key(), valid=valid, found=placed and not self.late, gone=not (valid or placed),
+                         why=". ".join(why))  # Lo que llegó después no lo colocó nadie, aunque lo de antes tenga su sitio.
 
     def _fact_voices(self):
         fact = self._spoken(self._voices_key())
