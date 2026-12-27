@@ -866,6 +866,12 @@ def podcast_plan(master, cuts, options, source, zones, items, *, pauses=None, an
                           "Escucha este empalme.", [n])
         left = [w for w in source[first - 1:last] if over and not free
                 and min(_voiced(w), end) - max(w["t_ini"], start) < (_voiced(w) - w["t_ini"]) / 2]
+        if exact and not free:
+            tail = [source[i] for i in range(bisect_left(index.starts, start - cep.MAX_WORD_SECONDS),
+                                             bisect_left(index.starts, end))
+                    if not gone[i] and min(source[i]["t_fin"], end) - max(_voiced(source[i]), start) > 0.1]
+            if tail:
+                report.adjust("timing", f"Puede cortar el final de {_quote(tail)}. Escucha este empalme.", [n])
         if left:
             report.adjust("voices", f"Se sigue oyendo {_quote(left)}, porque suena a la vez que {_quote(over)}, "
                           "que se queda.", [n])

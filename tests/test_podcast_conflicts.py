@@ -260,6 +260,13 @@ class TwoVoicesTests(unittest.TestCase):
         self.assertEqual(self.plan(rows, (1, 2), (2, 5), edits=keep).intervals, [[2.2, 3.2]])
         self.assertEqual(self.plan(rows, (1, 2), (2, 5), edits=keep, shelter=False).intervals, [[1.6, 3.2]])
 
+    def test_a_long_word_that_may_lose_its_end_is_announced(self):
+        for end, notes in ((2.3, ["Puede cortar el final de «1». Escucha este empalme."]), (1.75, [])):
+            with self.subTest(end=end):
+                report = self.plan((("A", 1, end), ("B", 1.7, 2.1), ("B", 2.2, 3)), (2, 3))
+                self.assertEqual((report.intervals, report.problems), ([[min(end, 1.8), 3]], []))
+                self.assertEqual([p["note"] for p in report.notices], notes)
+
     def test_only_a_breath_between_neighbours_goes_with_them(self):
         rows = (("A", 1, 1.4), ("A", 1.5, 2), ("A", 2.6, 3), ("A", 3.1, 3.5), ("A", 4.6, 5), ("A", 5.1, 5.5))
 
