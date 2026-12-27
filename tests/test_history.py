@@ -595,6 +595,7 @@ class NoteTests(unittest.TestCase):
         ed.reg = marcas.Registro(video, dict(size=1, hash_muestreado="a", inventario_sha256="b"), 60.0, local=True)
         ed.reg.suscribir(ed._on_reg_cambio)
         ed.info = ed.sel_marca = ed._nota = None
+        ed.f, ed.status = Mock(), Mock()
         ed.transaccion, ed._dibujar_timeline, self.text = Mock(side_effect=lambda label, docs, fn: fn()), Mock(), ""
         ed.f_marca, ed.lbl_marca, ed.seg_marca = Mock(), Mock(), Mock()
         ed.e_prompt = Mock(get=lambda: self.text, insert=lambda _, text: self.write(text), delete=lambda *_: self.write(""))
@@ -638,6 +639,26 @@ class NoteTests(unittest.TestCase):
         self.write("a medio escribir")
         ed.reg.agregar_punto(9)
         self.assertEqual(self.text, "a medio escribir")
+
+    def test_marks_that_cannot_be_read_are_kept_aside_before_writing_others(self):
+        old, path = self.ed.reg, marcas.sidecar_path(self.ed.reg.video)
+        for newer in ('{"schema": 2, "marcas": [{"id": "m0001"}]}', "[]", '{"schema'):
+            path.write_text(newer, encoding="utf-8")
+            reg = self.ed.reg = marcas.Registro(old.video, old.fp, 60.0, local=True)
+            reg.suscribir(self.ed._on_reg_cambio)
+            self.assertEqual((reg.marcas, reg.ilegible, len(reg.avisos)), ([], True, 1))
+            with patch("marcas.os.replace", side_effect=OSError(errno.ENOSPC, "x")), self.assertRaises(OSError):
+                reg.agregar_punto(1)
+            self.assertEqual((path.read_text(encoding="utf-8"), reg.ilegible), (newer, True))
+            self.ed.f.after.reset_mock()
+            reg.agregar_punto(1)
+            reg.agregar_punto(2)
+            kept, = path.parent.glob("*dañado*")
+            self.assertEqual((kept.read_text(encoding="utf-8"), len(json.loads(path.read_text(encoding="utf-8"))["marcas"])), (newer, 2))
+            self.ed.f.after.assert_called_once()
+            self.assertIn(f"se conserva aparte · {kept.name}", self.ed.f.after.call_args.args[2])
+            kept.unlink()
+        self.assertFalse(marcas.Registro(old.video, old.fp, 60.0, local=True).ilegible)
 
 
 if __name__ == "__main__":

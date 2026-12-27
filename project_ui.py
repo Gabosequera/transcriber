@@ -497,6 +497,10 @@ class Projects:
             w.program.set(True)
         ed.timeline_view.yview_moveto(ui.get("scroll", 0))
         self.flush(automatic=True)
+        if ed.reg and ed.reg.ilegible:
+            text = "No se pudieron leer las zonas y las notas guardadas. Si creas otras, ese archivo se conserva aparte."
+            w._append_log(text)
+            w.f.after(1, ed.status, text)  # Después de lo que se dice al abrir, que lo taparía.
 
     def export_timeline(self, suffix=".xml"):
         if not self.ready() or not self.w.info or not self.flush():

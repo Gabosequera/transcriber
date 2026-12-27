@@ -77,6 +77,40 @@ class Rescue(unittest.TestCase):
         self.assertTrue(self.p.flush())
         note.assert_called_once_with()
 
+    def test_the_question_about_the_last_copy_says_what_each_answer_does(self):
+        opened, ask = [], project_ui.messagebox.askyesno
+        self.p.open_data = lambda project, data: opened.append(data["editor"])
+        copy, now = {"position": 1}, {"position": 2}
+        state = {"last": now, "warning": "Faltan archivos."}
+
+        def open_state(project, path):
+            project.last = state["last"] and {"editor": state["last"]}
+            return {"editor": copy}, state["warning"]
+
+        with patch.object(ps.Project, "open_state", open_state), patch.object(ps.Project, "load", lambda p: p.last):
+            for last, path, no in ((now, self.project.file, now), (None, self.project.file, None),
+                                   (now, self.project.recovery, None)):
+                state["last"] = last
+                for answer, expected in ((True, copy), (False, no)):
+                    opened.clear()
+                    ask.return_value = answer
+                    self.p.open(path)
+                    self.assertEqual(opened, [expected] if expected else [])
+                self.assertIn("No: abrir el proyecto como está" if no else "No: no abrir nada", ask.call_args.args[1])
+            state["warning"] = None
+            ask.reset_mock()
+            self.p.open(self.project.file)
+            ask.assert_not_called()
+
+    def test_opening_says_that_the_marks_could_not_be_read(self):
+        w = self.p.w = MagicMock()
+        w.editor._dur.return_value = 10
+        for unreadable in (False, True):
+            w.editor.reg.ilegible, self.p.pending = unreadable, {"mode": "source"}
+            self.p.restore()
+            self.assertEqual((w._append_log.call_count, w.f.after.call_count), (unreadable, unreadable))
+        self.assertIn("zonas y las notas", w.f.after.call_args.args[2])
+
     def test_an_open_project_is_watched_from_the_start(self):
         self.project.root.rename(self.moved)
         with self.assertRaisesRegex(OSError, "carpeta del proyecto «Episodio»"):

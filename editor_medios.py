@@ -477,6 +477,10 @@ class EditorMedios:
             self._seleccionar(None)
         elif self.sel_marca is not None and self._nota_escrita() == self._nota:
             self._cargar_nota()                # deshacer la cambia; lo que se está escribiendo se respeta
+        if self.reg is not None and self.reg.apartado:         # después del mensaje de la edición
+            self.f.after(1, self.status, "No se pudieron leer las zonas y las notas anteriores. "
+                                         f"Ese archivo se conserva aparte · {self.reg.apartado}")
+            self.reg.apartado = ""
         if self.info:
             self._dibujar_timeline()
 
