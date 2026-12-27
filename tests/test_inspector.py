@@ -85,14 +85,15 @@ class InspectorTests(unittest.TestCase):
         w = view.w = MagicMock()
         view.destination = MagicMock()
         for fmt in ("h264", "share", "hevc", "prores"):
-            for video in ({}, None):
+            for video in ({"codec": "h264"}, None):
                 w._export_format.return_value = fmt
                 for count, expected in ((1, False), (3, fmt != "share")):
-                    w.info = {"path": "Episodio.tseq", "video": video and {"codec": "h264"}, "pistas": [{}] * count}
+                    w.info = {"path": "Episodio.tseq", "video": video, "pistas": [{}] * count}
                     w.format_help.cget.return_value = ""
                     view._render_format(self.ready)
                     said = w.format_help.configure.call_args.kwargs["text"]
                     self.assertEqual("suele sonar solo la primera" in said, expected, (fmt, video, count))
+                    self.assertEqual("no crea un proyecto" in said, fmt == "share" and count > 1, (fmt, video, count))
 
     def test_every_voice_goes_in_one_track_unless_somebody_chose_another_format(self):
         app, saved, w = automatico_ui.AutomaticWorkspace, {}, MagicMock()

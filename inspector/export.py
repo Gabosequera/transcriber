@@ -65,7 +65,7 @@ class ExportView:
             4,
             "Exportar con recortes",
             w._export_trims,
-            "Aplica los recortes activos de Fuente. Omite los bloques vacíos y conserva las capas visibles.",
+            "Aplica los recortes activos de Fuente y omite los bloques vacíos. El proyecto hijo conserva las capas visibles.",
         )
         w.montage_export_button, self.clips = _render_action(
             self.render,
@@ -188,6 +188,8 @@ class ExportView:
                          "Es un archivo final: no crea un proyecto para seguir editándolo."
                          if podcast_export.mixes(fmt, w.info) else
                          "Solo audio · AAC en M4A con cualquier formato de recodificación.")
+        elif spec.get("mix") and not podcast_export.mixes(fmt, w.info):  # Con un solo micro sale igual que con el otro H.264.
+            help_text = podcast_export.FORMATS[podcast_export.DEFAULT_FORMAT]["help"]
         if not (state.copy or spec.get("mix")) and len(w.info["pistas"]) > 1:
             help_text += (" Cada micro va en su pista y fuera de la app suele sonar solo la primera. "
                           f"Para compartirlo, elige «{podcast_export.FORMATS['share']['label']}».")

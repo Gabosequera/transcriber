@@ -1052,8 +1052,8 @@ En proyectos antiguos puedes elegir la carpeta de salida. Si hay cortes propuest
 [pregunta antes](#si-hay-cortes-sin-aplicar).
 
 - `001.mp4`, `002.mp4`… un archivo por bloque (o uno solo si no hay bloques), con la
-  unión de los recortes activos quitada, todas las pistas de audio con sus offsets, video
-  H.264 (CRF 20) y audio AAC 192 kb/s. Fuentes de solo audio salen como `.m4a`.
+  unión de los recortes activos quitada, las voces en una sola pista o cada micro en la suya
+  según el formato, video H.264 (CRF 20) y audio AAC 192 kb/s. Fuentes de solo audio salen como `.m4a`.
 - `accepted-plan.json`, `accepted-trims.json` (recortes y segmentos conservados) y
   `exports.json` (archivos, duración conservada y quitada por bloque).
 
@@ -1074,7 +1074,7 @@ La copia exacta solo está disponible para bloques sin ajustes de sincronía.
 | Salida | Qué hace | Cuándo usarla |
 |---|---|---|
 | H.264 (compatible) | Recodifica (x264 CRF 20, AAC 192 kb/s), corte exacto | Seguir editando aquí. Conserva la pista de cada micro y crea un proyecto hijo. Por defecto con un solo micro |
-| H.264 (para compartir) | Lo mismo, con todas las voces juntas en una sola pista | Por defecto con dos o más micros. Subir, compartir. No crea un proyecto hijo |
+| H.264 (para compartir) | Lo mismo, con todas las voces juntas en una sola pista | Por defecto con dos o más micros. Subir, compartir. No crea un proyecto hijo, salvo con un solo micro |
 | HEVC (más pequeño) | Recodifica (x265 CRF 22), corte exacto | Mitad de tamaño; varias veces más lento en CPU |
 | ProRes 422 HQ (edición) | Recodifica a 10 bits en `.mov`, audio PCM 24 bits | Seguir editando en Premiere/Resolve; archivos muy grandes |
 | Copia exacta (sin recodificar) | Copia los streams tal cual, muy rápido | Footage raw/intra o cuando la calidad debe ser la del original |
