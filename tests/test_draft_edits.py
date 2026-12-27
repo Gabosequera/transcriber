@@ -57,6 +57,18 @@ class DraftEditsTests(unittest.TestCase):
         self.assertEqual((other["edits"], other["speech"], other["revision"]), ({}, "otra", saved["revision"]))
         self.assertEqual(edits.load(self.path, "huella"), saved)
 
+    def test_the_settings_of_another_speech_wait_until_it_comes_back(self):
+        first = {**edits.with_range(edits.new("uno"), "w1-2", 1, 3), "scope": "voces", "others": {"otras": {"p3-4": {"keep": True}}}}
+        edits.save(self.path, first)
+        second = edits.save(self.path, edits.with_keep(edits.load(self.path, "dos"), "w8-9", True))
+        self.assertEqual((second["edits"], second["away"]), ({"w8-9": {"keep": True}}, {"uno": edits.own(first)}))
+        back = edits.save(self.path, edits.load(self.path, "uno"))
+        self.assertEqual((edits.own(back), back["away"]), (edits.own(first), {"dos": {"edits": second["edits"]}}))
+        for n in range(edits.AWAY + 5):  # Sin ajustar nada no se guarda nada, y las más antiguas dejan sitio.
+            edits.save(self.path, edits.load(self.path, f"sin ajustes {n}"))
+            edits.save(self.path, edits.with_keep(edits.load(self.path, f"otra {n}"), "w1-2", True))
+        self.assertEqual(list(edits.load(self.path, "última")["away"]), [f"otra {n + 5}" for n in range(edits.AWAY)])
+
     def test_a_damaged_file_is_reported_and_a_failed_save_keeps_the_old_one(self):
         saved = edits.save(self.path, edits.with_keep(edits.new("huella"), "w1-2", True))
         with patch("editorial_io.os.replace", side_effect=OSError("Disco lleno")), self.assertRaises(OSError):
@@ -65,7 +77,8 @@ class DraftEditsTests(unittest.TestCase):
         self.assertEqual([p.name for p in self.path.parent.iterdir()], [edits.FILE])
         with self.assertRaises(ValueError):
             edits.save(self.path, {**saved, "edits": {"w1-2": {"volumen": 3}}})
-        for bad in ({}, [], {**saved, "revision": -1}, {**saved, "edits": {"w1-2": {}}}):
+        for bad in ({}, [], {**saved, "revision": -1}, {**saved, "edits": {"w1-2": {}}}, {**saved, "away": []},
+                    {**saved, "speech": "otra", "away": {"huella": {"edits": {"w1-2": {}}}}}):
             atomic_write_json(self.path, bad)
             with self.assertRaisesRegex(ValueError, "ajustes del borrador"):
                 edits.load(self.path, "huella")

@@ -243,7 +243,8 @@ class Reprojection(unittest.TestCase):
             zones["items"] = [editorial_layers.new_item(2, 4)]
             store.save(zones)
             speech = codex_podcast.speech(self.master)
-            edits = draft_edits.with_range(draft_edits.new(speech), "w1-2", 3.5, 5.25)
+            away = {"otra colocación": {"edits": {"w1-2": {"t_ini": 3.0}}}}  # En su propio reloj, que nadie mueve.
+            edits = {**draft_edits.with_range(draft_edits.new(speech), "w1-2", 3.5, 5.25), "away": away}
             draft_edits.save(store.root / "views/draft-edits.json", edits)
             trims = editorial_trims.new_document(self.fp, 24)
             editorial_trims.add_cut(trims, 0, 1.42)
@@ -296,6 +297,7 @@ class Reprojection(unittest.TestCase):
             self.assertEqual(moved["pauses"]["pauses"][0],
                              {"t_ini": 11.695, "t_fin": 13.465, "seconds": 1.77, "cut": {"remove": [11.695, 13.115]}})
             views = there.root / "views"
+            self.assertEqual(read_json(views / "draft-edits.json")["away"], away)
             back, again = go(new, dict(self.old, path=str(root / "tres/Secuencia.tseq")), -lead, there,
                              read_json(views / "trims.json"), read_json(views / "montaje.json"),
                              read_json(views / "chunks.json"), {**moved, "id": "2"})
@@ -410,14 +412,19 @@ class Reprojection(unittest.TestCase):
             sequence_retime.publish_edits(self.old, again, dict(state), store, None, None)
             self.assertEqual(draft_edits.load(root / "tercera/editorial/views/draft-edits.json", speech)["others"], others)
 
-            # Un archivo dañado no impide importar, y unas palabras movidas dejan sin valor los ajustes.
+            # Un archivo dañado no impide importar, y con unas palabras movidas los ajustes esperan a que vuelvan.
             (views / "shorts.json").write_text('{"schema": "editorial-shorts/1"}')
             new["path"], lost = str(root / "otra/Secuencia.tseq"), dict(state)
             for track in new["pistas"]:
                 track["offset"] = 1.0
             sequence_retime.publish_edits(self.old, new, lost, store, None, None)
-            self.assertEqual(lost["lost"], ["shorts"])
-            self.assertFalse(any((root / "otra/editorial/views" / n).exists() for n in ("shorts.json", "draft-edits.json")))
+            self.assertEqual((lost["lost"], (root / "otra/editorial/views/shorts.json").exists()), (["shorts"], False))
+            there = editorial_layers.LayerStore(root / "otra/editorial",
+                                                read_json(root / "otra/editorial/Secuencia.editorial.master.json"))
+            edits = draft_edits.load(there.root / "views/draft-edits.json", codex_podcast.speech(there.master))
+            self.assertEqual((edits["edits"], edits.get("others")), ({}, None))
+            sequence_retime.publish_edits(new, dict(again, path=str(root / "vuelta/Secuencia.tseq")), dict(state), there, None, None)
+            self.assertEqual(draft_edits.load(root / "vuelta/editorial/views/draft-edits.json", speech)["others"], others)
 
     def test_a_moved_voice_does_not_carry_drafts(self):
         self.assertTrue(sequence_retime.speech_moved(self.master, self.old, self.new))

@@ -15,6 +15,7 @@ from editorial_trims import MIN_CUT_SECONDS
 
 SCHEMA = "editorial-draft-edits/1"
 FILE = "draft-edits.json"
+AWAY = 12  # Colocaciones de las voces cuyos ajustes se recuerdan, además de la actual.
 _KEY = re.compile(r"(w\d+-\d+|p\d+-\d+(-\d+)?)\Z")
 
 
@@ -42,19 +43,34 @@ def validate(doc):
         raise ValueError("No se reconoce el archivo de ajustes del borrador.")
     if not isinstance(doc.get("speech"), str) or type(doc.get("revision")) is not int or doc["revision"] < 0:
         raise ValueError("El archivo de ajustes del borrador está incompleto.")
+    away = doc.get("away", {})
+    if not isinstance(away, dict) or not all(isinstance(row, dict) for row in away.values()):
+        raise ValueError("El archivo de ajustes del borrador está incompleto.")
     return {**doc, "edits": {key: _edit(key, row) for key, row in doc["edits"].items()}}
 
 
+def own(doc):
+    """Lo que la persona decidió con estas palabras. Con `scope` y sin ajustes, quitó los que traía la propuesta."""
+    return {k: doc[k] for k in ("scope", "edits", "others") if doc.get(k)}
+
+
 def load(path, speech):
-    """Los ajustes de esta transcripción. Los de otra señalan palabras distintas y no se usan."""
+    """Los ajustes de esta transcripción. Los de otra señalan palabras distintas y no se usan.
+
+    Esperan en `away`, cada uno en el reloj de la suya, y vuelven si las voces vuelven a su sitio."""
     path = Path(path)
     if not path.is_file():
         return new(speech)
     try:
         doc = validate(read_json(path))
+        if doc["speech"] == speech:
+            return doc
+        away = {**doc.get("away", {}), doc["speech"]: own(doc)}
+        doc = validate({**new(speech), "revision": doc["revision"], **away.pop(speech, {})})
     except (ValueError, OSError) as error:
         raise ValueError(f"No se pudieron leer los ajustes del borrador · {error}") from error
-    return doc if doc["speech"] == speech else {**new(speech), "revision": doc["revision"]}
+    away = [(k, row) for k, row in away.items() if row][-AWAY:]
+    return {**doc, "away": dict(away)} if away else doc
 
 
 def save(path, doc):

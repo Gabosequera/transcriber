@@ -179,12 +179,18 @@ def _carry(state, name, copy_file):
         state.setdefault("lost", []).append(name)
 
 
-def carry_draft_edits(source, target, speech, spoken, lead=0.0):
-    """The settings point at words, so they are worth the same while the words do not change."""
-    if source.is_file() and (lead or speech == spoken):
-        document = later(draft_edits.load(source, speech), lead)
-        if document["edits"] or document.get("others"):
-            draft_edits.save(target, {**document, "speech": spoken})
+def carry_draft_edits(source, target, before, after, lead=0.0):
+    """The settings name words and seconds of one speech. They only move when all of it starts later.
+
+    With any other change they are copied as they are, and wait until the voices come back to their place."""
+    if not source.is_file():
+        return
+    document = draft_edits.load(source, codex_podcast.speech(before)) if lead else {}
+    if draft_edits.own(document):
+        away = {k: document.pop(k) for k in ("away",) if k in document}  # Each one on the clock of its own speech.
+        draft_edits.save(target, {**later(document, lead), **away, "speech": codex_podcast.speech(after)})
+    else:
+        atomic_write_json(target, draft_edits.validate(read_json(source)))
 
 
 def later_draft(draft, seconds, master, said):
@@ -301,14 +307,13 @@ def publish_edits(old, new, state, store, plan, montage):
         master = reproject(store.master, old, new, store.source_digest)
         state["speech_moved"] = speech_moved(store.master, old, new, lead)
         editorial_master.write_package(root, master)
+        _carry(state, "ajustes del borrador", lambda: carry_draft_edits(
+            store.root / "views" / draft_edits.FILE, root / "views" / draft_edits.FILE,
+            store.master, master, 0.0 if state["speech_moved"] else lead))
         if state.get("drafts") and not state["speech_moved"]:
             codex_podcast.carry(store.root, root, *state["drafts"])
-            spoken = codex_podcast.speech(master)
-            _carry(state, "ajustes del borrador", lambda: carry_draft_edits(
-                store.root / "views" / draft_edits.FILE, root / "views" / draft_edits.FILE,
-                codex_podcast.speech(store.master), spoken, lead))
             if lead and state.get("draft"):  # `Sources.receive` stores it once this session is the open one.
-                said = spoken + "/" + state["said"].rpartition("/")[2]
+                said = codex_podcast.speech(master) + "/" + state["said"].rpartition("/")[2]
                 _carry(state, "borrador", lambda: state.update(later_draft=later_draft(state["draft"], lead, master, said)))
         if (store.root / "views/voice-review.json").is_file():
             from voice_review import Review
