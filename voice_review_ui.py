@@ -7,8 +7,8 @@ from tkinter import simpledialog
 
 import customtkinter as ctk
 
-from editorial_io import format_time
-from voice_review import REJECT, UNKNOWN, voice_name
+from editorial_io import explain, format_time
+from voice_review import REJECT, UNKNOWN, lost_text, voice_name
 
 COLORS = ("#206c62", "#365a99", "#84487d", "#88612e", "#59549d", "#2f677e", "#854c4c")
 HEIGHT = 32
@@ -30,9 +30,21 @@ class VoiceLanes:
         if review:
             if review.error:
                 self.w._append_log(review.error)
-                self.w.editor.status(review.error)
+                self.w.f.after(1, self.w.editor.status, review.error)  # Al terminar de abrir, que si no lo taparía.
+            elif review.unsolved():
+                self.w.f.after(1, self._tell_lost)
             self.w.angles.follow_voices()
             self.refresh()
+
+    def waiting(self):
+        """Las correcciones perdidas que faltan por repetir, sin las que la persona ya marcó como vistas."""
+        lost = self.review.unsolved()
+        seen = self.w.review_list._read() if lost else ()  # Aún no hay lista si los recortes no han cargado.
+        return [row for row, tid, _ in lost if f"voice:lost-{tid}-{round(row['t'] * 1000)}" not in seen]
+
+    def _tell_lost(self):
+        if self.review and (lost := self.waiting()):
+            self.w.editor.status(lost_text(lost))
 
     @property
     def master(self):
@@ -259,14 +271,13 @@ class VoiceLanes:
                 return True
             w.layers.transact("corregir voz", ["voices"] + ["angles"] * (w.angles.doc is not None),
                               lambda: self.restore(edits))
-            w.editor.refrescar_layout()
-            w.layers.sync_detail()
+            w.layers._after_write()
             w.editor.status(
                 "Corrección de voz guardada · El audio se conserva. Deshacer revierte el cambio."
             )
             return True
         except (OSError, ValueError) as error:
-            w.editor.status(str(error))
+            w.editor.status("No se pudo guardar la corrección de voz · " + explain(error))
             return False
 
     def stop_preview(self):

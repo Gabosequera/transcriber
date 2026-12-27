@@ -3,14 +3,18 @@
 from __future__ import annotations
 
 from bisect import bisect_left, bisect_right
+from collections import Counter
+from itertools import groupby
 from pathlib import Path
 
-from editorial_io import atomic_write_json, digest_json, read_json
+from editorial_io import atomic_write_json, digest_json, explain, make_folder, read_json
 from editorial_master import _overlap_groups, excluded_words
 
 REJECT = "!false-positive"
 UNKNOWN = "?unknown"
 SCHEMA = "voice-review/1"
+FILE = "voice-review.json"
+NEAR = 0.5  # s. Lo que puede moverse una palabra entre dos transcripciones del mismo audio.
 
 
 def editable(track):
@@ -61,7 +65,7 @@ class Lane:
 class Review:
     def __init__(self, root, master):
         self.base = master
-        self.path = Path(root) / "views" / "voice-review.json"
+        self.path = Path(root) / "views" / FILE
         self.tids = [tid for tid, track in master["tracks"].items() if editable(track)]
         excluded = excluded_words(master) if self.tids else set()
         self.words = {
@@ -89,12 +93,14 @@ class Review:
             for word in track["words"]:
                 if word.get("speaker_id"):
                     self.names.setdefault(word["speaker_id"], word["speaker_id"])
-        self.error = None
+        self.error, self.lost = None, []
         try:
             edits = self._read().get(self.key, {})
             self._validate(edits)
         except (OSError, ValueError, TypeError) as error:
-            self.error = f"No se pudieron cargar las correcciones de voz. {error}"
+            known = type(error) is ValueError or isinstance(error, OSError)
+            why = explain(error) if known else "El archivo está dañado."
+            self.error = f"No se pudieron cargar las correcciones de voz. {why}"
             edits = {}
         self._apply(edits)
 
@@ -108,6 +114,8 @@ class Review:
             or not isinstance(doc.get("sources"), dict)
         ):
             raise ValueError("El archivo de correcciones de voz no es válido.")
+        lost = doc.get("lost")
+        self.lost = lost.get(self.key, []) if isinstance(lost, dict) else []
         return doc["sources"]
 
     def _validate(self, edits):
@@ -125,6 +133,7 @@ class Review:
 
     def save(self, edits):
         self._validate(edits)
+        make_folder(self.path.parent)  # Sin la carpeta del proyecto, el motivo es ese y no otra ventana.
         sources = self._read()
         if sources.get(self.key, {}) != self.edits:
             raise ValueError("Otra ventana modificó las voces. Vuelve a abrir el proyecto.")
@@ -132,7 +141,8 @@ class Review:
             sources[self.key] = edits
         else:
             sources.pop(self.key, None)
-        atomic_write_json(self.path, {"schema": SCHEMA, "sources": sources})
+        lost = {"lost": {self.key: self.lost}} if self.lost else {}
+        atomic_write_json(self.path, {"schema": SCHEMA, "sources": sources, **lost})
         self._apply(edits.copy())
 
     def change_name(self, speaker, name):
@@ -156,6 +166,22 @@ class Review:
                 edits[wid] = target
         self._validate(edits)
         return edits
+
+    def row_at(self, tid, t, end=None):
+        """Lo que falta por corregir de `t` a `end` o, si no queda nada, el tramo que hay ahí. None si ya no hay texto."""
+        def away(row):
+            return max(row["t_ini"] - t, t - row["t_fin"], 0)
+
+        rows = self.lanes[tid].rows if tid in self.lanes else []
+        here = next((r for r in rows if not r["edited"] and r["t_fin"] > t and r["t_ini"] < (end or t)), None)
+        return here or min((r for r in rows if away(r) <= NEAR), key=away, default=None)
+
+    def unsolved(self):
+        """(corrección, pista, tramo) de las que no pasaron a esta transcripción y nadie ha vuelto a poner."""
+        tracks = {track["label"]: tid for tid, track in self.base["tracks"].items()}
+        found = [(row, tracks.get(row["track"])) for row in self.lost]
+        found = [(row, tid, self.row_at(tid, row["t"], row.get("t_fin"))) for row, tid in found]
+        return [(row, tid, here) for row, tid, here in found if not here or not here["edited"]]
 
     def _apply(self, edits):
         self.edits = edits
@@ -265,8 +291,136 @@ class Review:
         return {**self.base, "speakers": speakers, "tracks": tracks, "conversation": conversation}
 
 
+def _plain(text):
+    return "".join(c for c in text.casefold() if c.isalnum())
+
+
+def _clocks(rows):
+    """(archivo, pista, inicio, velocidad) de cada pista de audio de una secuencia."""
+    return [(r["path"], r["stream"], r.get("offset", 0.0), r.get("scale", 1.0)) for r in rows if r["kind"] == "audio"]
+
+
+def _spoken(review, clocks):
+    """{(archivo, pista): [(inicio, fin, texto, palabra)]} en segundos del archivo, que no cambian al mover la pista."""
+    found = {}
+    for tid in review.tids:
+        track = review.base["tracks"][tid]
+        path, stream, offset, scale = clocks[track["stream_index"]]
+        found[path, stream] = sorted(
+            (((w["t_ini"] - offset) / scale, (w["t_fin"] - offset) / scale, _plain(w["text"]), w)
+             for w in track["words"] if w["word_id"] in review.words), key=lambda r: r[:2])
+    return found
+
+
+def carry(old, new, before, after):
+    """Lleva las correcciones de `old` a las mismas palabras de la misma pista en otra transcripción.
+
+    Una frase corregida entera sigue siéndolo si se repite más de la mitad, y una voz renombrada
+    entera conserva su nombre. Devuelve las correcciones y las frases que ya no se reconocen."""
+    spoken, votes, tracks = _spoken(new, after), {}, []
+    for source, rows in _spoken(old, before).items():
+        others = spoken.get(source, [])
+        starts, used, twins = [r[0] for r in others], set(), []
+        for start, _, text, word in rows:
+            near = range(bisect_left(starts, start - NEAR), bisect_right(starts, start + NEAR))
+            twin = min((i for i in near if others[i][2] == text and i not in used),
+                       key=lambda i: abs(starts[i] - start), default=None)
+            twins.append(twin)
+            if twin is not None:
+                used.add(twin)
+                votes.setdefault(word.get("speaker_id"), Counter())[others[twin][3].get("speaker_id")] += 1
+        tracks.append((source, rows, others, starts, used, twins))
+
+    def voice(target):
+        """La diarización puede numerar de otra forma las mismas voces."""
+        if target in (UNKNOWN, REJECT) or target.startswith("@"):
+            return target
+        found = votes.get(target)
+        name, count = found.most_common(1)[0] if found else (None, 0)
+        return name if name in new.names and count >= 0.8 * found.total() else None
+
+    edits, runs, whole = {}, {}, {}
+    chosen = {}
+    for wid, word in old.words.items():
+        chosen.setdefault(word.get("speaker_id"), Counter())[old.edits.get(wid)] += 1
+    for sid, targets in chosen.items():
+        target, count = targets.most_common(1)[0]
+        if sid and None not in targets and target.startswith("@") and count > 0.5 * targets.total() and voice(sid):
+            whole[sid] = target
+            edits.update({wid: target for wid, w in new.words.items() if w.get("speaker_id") == voice(sid)})
+
+    transcribed = {after[t["stream_index"]][:2] for t in new.base["tracks"].values()}
+    lost = []
+    for source, rows, others, starts, used, twins in tracks:
+        if source not in transcribed:
+            continue  # Se quitó esa pista, y con ella sus correcciones.
+        label = next(t["label"] for t in old.base["tracks"].values() if before[t["stream_index"]][:2] == source)
+        for given, run in groupby(range(len(rows)), key=lambda i: old.edits.get(rows[i][3]["word_id"])):
+            if given is None:
+                continue
+            run = list(run)
+            same = {twins[i] for i in run} - {None}
+            span = range(bisect_left(starts, rows[run[0]][0]), bisect_left(starts, rows[run[-1]][1]))
+            free = {i for i in span if i not in used}
+            target, repeated = voice(given), 2 * len(same) > len(run)
+            if target:
+                runs.update({others[i][3]["word_id"]: target for i in same | (free if repeated else set())})
+            if (target and repeated or given == REJECT and not free
+                    or all(whole.get(rows[i][3].get("speaker_id")) == given for i in run)):
+                continue
+            missing = [rows[i][3] for i in run if not target or twins[i] is None]
+            lost.append({"track": label, "t": missing[0]["t_ini"], "t_fin": missing[-1]["t_fin"],
+                         "voice": old.labels[given], "text": " ".join(w["text"].strip() for w in missing)})
+    return {**edits, **runs}, sorted(lost, key=lambda r: r["t"])
+
+
+def follow(root, master_path, master, info):
+    """Antes de publicar otra transcripción, le pasa las correcciones de la anterior. Devuelve qué contar."""
+    root, master_path = Path(root), Path(master_path)
+    path = root / "views" / FILE
+    if not path.is_file():
+        return []
+    try:
+        after = before = [(p.get("source_path", info["path"]), p.get("source_index", p["idx"]), p.get("offset", 0.0),
+                           p.get("scale", 1.0)) for p in info["pistas"]]
+        session = read_json(path).get("from")
+        if session and not master_path.is_file():  # Al quitar una voz, la transcripción se queda en la versión anterior.
+            folder = root.parent.parent / Path(session).name
+            before = _clocks(read_json(folder / "Secuencia.tseq")["tracks"])
+            root, master_path = folder / "editorial", next((folder / "editorial").glob("*.editorial.master.json"))
+        if not master_path.is_file():
+            return []
+        old, new = Review(root, read_json(master_path)), Review(path.parent.parent, master)
+        if old.error or new.error:
+            raise ValueError(old.error or new.error)
+        if old.key == new.key or not old.edits:
+            return []
+        edits, lost = carry(old, new, before, after)
+        edits = {**new.edits, **edits}
+        new._validate(edits)
+        doc = read_json(path)
+        atomic_write_json(path, {"schema": SCHEMA, "sources": {**doc["sources"], new.key: edits},
+                                 "lost": {new.key: lost}})
+    except (OSError, ValueError, TypeError, KeyError, IndexError, StopIteration) as error:
+        return [f"⚠ Las correcciones de voz no pasan a esta transcripción. {explain(error)}"]
+    messages = [f"Correcciones de voz conservadas · {len(edits)} palabra{'s' if len(edits) != 1 else ''}"] if edits else []
+    if lost:
+        messages.append(f"⚠ {lost_text(lost)}")
+    return messages
+
+
+def lost_text(lost):
+    """Qué correcciones hay que volver a poner."""
+    from editorial_layers import clock
+
+    rows = [f"{r['track']} {clock(r['t'])} «{r['text'][:40]}» → {r['voice']}" for r in lost[:5]]
+    more = f" y {len(lost) - 5} más" if len(lost) > 5 else ""
+    return ("Hay correcciones de voz que ya no coinciden con la transcripción nueva. Revísalas: "
+            + "; ".join(rows) + more + ".")
+
+
 def reviewed_master(root, master):
-    if (Path(root) / "views" / "voice-review.json").exists():
+    if (Path(root) / "views" / FILE).exists():
         review = Review(root, master)
         if review.error:
             raise ValueError(review.error)
