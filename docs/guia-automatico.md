@@ -92,8 +92,9 @@ pista en Premiere: la app la coloca, pero no cambia su velocidad.
 **Continuar** o, si acababas de añadirlo a un episodio ya transcrito, al quitarlo. Los cortes, las marcas, las
 zonas y los shorts se mueven con las voces que quedan. Los cortes, los shorts y los planos corregidos que
 estaban solo en el rato que desaparece se van con él. El **Registro** dice cuántos shorts y planos se quedan
-fuera. Para recuperarlos, usa **Archivo → Recuperar versión**. Si en ese rato hay marcas, zonas o clips de
-Montaje, la app se para y te pide que los quites antes.
+fuera. Para recuperarlos, usa **Archivo → Recuperar versión**. Si en ese rato hay marcas o zonas, o
+empieza un clip de Montaje, la app se para y te pide que los quites antes. Al clip le basta con que
+recortes su inicio: con el cabezal donde deba empezar, **Q** lo recorta y cierra el hueco.
 
 ### Qué pregunta y cuándo
 

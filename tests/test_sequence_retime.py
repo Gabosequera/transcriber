@@ -415,7 +415,9 @@ class Reprojection(unittest.TestCase):
         store = editorial_layers.LayerStore(Path("nada"), self.master)
         store.layers["z"] = zones
         for marks, cuts, clips, expected in (([10], [(0, 12)], [(10, 14)], False), ([9.9], [], [], True),
-                                             ([], [(0, 10)], [], True), ([], [], [(2, 9)], True)):
+                                             ([], [(0, 10)], [], True), ([], [], [(2, 9)], True),
+                                             # A clip that began before would shrink and leave a hole in Montaje.
+                                             ([], [(2, 30)], [(10, 30), (30, 40)], False), ([], [], [(12, 14), (2, 30)], True)):
             state = {"marks": [{"t": t} for t in marks], "trims": {"cuts": [{"t_ini": a, "t_fin": b} for a, b in cuts]}}
             montage = {"clips": [{"source_ini": a, "source_fin": b} for a, b in clips]}
             self.assertEqual(sequence_retime.stranded(state, store, montage, 10), expected, (marks, cuts, clips))

@@ -97,9 +97,12 @@ def placed_end(state, store, montage):
 
 
 def stranded(state, store, montage, start):
-    """Whether something placed on the timeline would be left with nothing if it began at this second."""
+    """Whether something placed on the timeline would be left with nothing if it began at this second.
+
+    A clip of Montaje cannot even begin before: it would shrink and leave a hole until the next one."""
     placed = [state["marks"], (state["trims"] or {}).get("cuts"), list(store.layers.values()) if store else [], montage]
-    return any(b < start or a < b < start + editorial_trims.MIN_CUT_SECONDS for a, b in stretches(placed))
+    return any(b < start or a < b < start + editorial_trims.MIN_CUT_SECONDS for a, b in stretches(placed)) or any(
+        clip["source_ini"] < start - 0.001 for clip in (montage or {}).get("clips", ()))
 
 
 def shift(state, seconds):
@@ -118,7 +121,8 @@ def bring_forward(state, store, montage, seconds):
                                   if c["t_fin"] - seconds >= editorial_trims.MIN_CUT_SECONDS]
     if stranded(state, store, montage, seconds):
         raise ValueError(f"Sin la voz que empezaba antes, el episodio empieza {tell(seconds)} más tarde. Quita antes las "
-                         "marcas, las zonas y los clips que hayas puesto en ese rato.")
+                         "marcas y las zonas que hayas puesto en ese rato, y quita o recorta los clips de Montaje que "
+                         "empiecen en él.")
     shift(state, -seconds)
 
 

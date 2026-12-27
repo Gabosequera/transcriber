@@ -306,7 +306,8 @@ class Sources:
                 if moved < 0 and sequence_retime.stranded(state, store, montage, -moved):
                     raise ValueError("Al deshacer, el episodio vuelve a empezar "
                                      f"{sequence_retime.tell(-moved)} más tarde. Quita antes las marcas, las zonas y los "
-                                     "cortes que hayas puesto en ese rato.")
+                                     "cortes que hayas puesto en ese rato, y quita o recorta los clips de Montaje que "
+                                     "empiecen en él.")
                 if moved:
                     sequence_retime.shift(state, moved)
                 camera = seq.camera_index(result, current)
