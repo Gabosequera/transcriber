@@ -7,6 +7,7 @@ import customtkinter as ctk
 from editorial_layers import clock
 
 WARNING, MUTED = "#e6bc6a", "#a6b3c5"
+DRIFTED = "Revisa el principio y el final. Si se nota, ajusta la velocidad de esa pista en Premiere."
 
 
 def coverage(camera, end):
@@ -58,7 +59,7 @@ def describe(info, state):
             lines = _microphone(entry)
             if lines:
                 entries.append({"title": entry["label"], "lines": lines, "warning": entry["status"] != "moved"
-                                or "drift" in entry})
+                                or "drift" in entry or "parts" in entry})
         elif entry["status"] == "failed" and entry["path"] not in outside:
             entries.append({"title": entry["label"], "warning": True, "lines": [
                 "No se ha añadido. " + entry["reason"], by_hand]})
@@ -87,7 +88,11 @@ def _microphone(entry):
     if entry["offset"] <= -0.04:
         lines.append(f"Sus primeros {-entry['offset']:.1f} s son anteriores al episodio y no se transcriben.")
     if "drift" in entry:
-        lines.append(f"Su reloj se separa {entry['drift']:.2f} s a lo largo de la toma. Revisa el principio y el final.")
+        lines.append(f"Su reloj se separa {entry['drift']:.2f} s a lo largo de la toma. {DRIFTED}")
+    if parts := entry.get("parts"):
+        *names, last = [part["label"] for part in parts]
+        lines.append((f"Parece la mezcla de {', '.join(names)} y {last}." if names else f"Suena casi igual que {last}.")
+                     + " Si no es otra voz, quítala en «Pistas» para no oírla dos veces.")
     return lines
 
 

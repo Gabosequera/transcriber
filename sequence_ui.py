@@ -477,11 +477,13 @@ class Sources:
                 for row in rows:
                     if row["path"] in seq.microphones(rows):
                         mics.setdefault(row["path"], []).append(row)
-                mixed = recorder_mixes(mics, new, cancel=w.cancel, log=heard["log"])
+                mixed, alike = recorder_mixes(mics, new, cancel=w.cancel, log=heard["log"])
                 if new and set(mixed) == new:
                     raise ValueError("No hay nada que añadir. " + " ".join(
                         f"{mics[path][0]['label']}: {reason}" for path, reason in mixed.items()))
                 for entry in report:
+                    if entry["path"] in alike:
+                        entry["parts"] = alike[entry["path"]]
                     if entry["path"] in mixed:
                         entry.update(status="mix", reason=mixed[entry["path"]])
                         state["outsiders"].append({k: entry[k] for k in ("path", "label", "reason")})

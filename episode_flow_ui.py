@@ -20,6 +20,7 @@ import customtkinter as ctk
 
 import ai_agents
 import app_paths
+import cameras_ui
 import editorial_pipeline
 import episode_flow as flow
 import media_sequence as seq
@@ -65,6 +66,19 @@ def unplaced(names):
     return (f"No se sabe dónde va{'' if one else 'n'} {named(names)}. Muéve{'lo' if one else 'los'} a su sitio en el "
             f"timeline o añade una cámara que {'lo' if one else 'los'} cubra. "
             f"Cuando {'esté' if one else 'estén'} bien, pulsa «Continuar».")
+
+
+def drifted(entry):
+    return f"El reloj de {entry['label']} se separa {f'{entry["drift"]:.2f}'.replace('.', ',')} s"
+
+
+def blended(entries):
+    """Esos archivos parecen sumar los de otros micros. Solo la persona sabe si son otra voz."""
+    seem = [f"«{e['label']}» " + (f"parece la mezcla de {named(names)}" if len(names) > 1 else
+                                  f"suena casi igual que {named(names)}")
+            for e in entries for names in [[part["label"] for part in e["parts"]]]]
+    return ". ".join(seem) + (". Quítala en «Pistas», o pulsa «Continuar» si es otra voz." if len(seem) == 1 else
+                              ". Quítalas en «Pistas», o pulsa «Continuar» si son otras voces.")
 
 
 class Flow:
@@ -132,6 +146,7 @@ class Flow:
         if self.doc is None or self.running:
             return
         before, self._edition = copy.deepcopy(self.doc), self._signature()
+        self._answered_apart()
         if self.w.codex.ready():
             self._solved()
             self._outdated()
@@ -158,6 +173,13 @@ class Flow:
             self._close_question()
             doc["steps"]["cameras"].update(state="pending", note="")
             doc.update(question=None, finished_at=None, seen=False)
+
+    def _answered_apart(self):
+        """El micro por el que se paró la sincronía ya no está, o hay otros archivos y habrá que mirarlo otra vez."""
+        doc, error = self.doc, self.doc["error"] or {}
+        if ((error.get("step"), error.get("state")) == ("sync", "waiting") and self.w.info and not self.adrift
+                and doc["steps"]["sync"]["key"] != self._media_key()):
+            flow.forget_error(doc)
 
     def _follow(self):
         """El borrador, los cortes y las cámaras también cambian fuera de aquí, al pedir, aplicar o deshacer."""
@@ -335,6 +357,7 @@ class Flow:
                 "pending": {"cameras": bool(self.question),
                             "account": bool(error and error["state"] == "waiting" and error["step"] == "proposal"),
                             "microphones": list(self.adrift.values()) if error and error["step"] == "sync" else [],
+                            "mixes": [entry["label"] for entry in self.mixed],
                             "review": self.count, "cuts": self.unapplied},
                 "outsiders": copy.deepcopy(self.outsiders)}
 
@@ -457,10 +480,7 @@ class Flow:
         w = self.w
         if "sequence" not in (w.info or {}):
             return {}
-        import sequence_retime
-
-        master = self._master()
-        spoken = sequence_retime.transcribed(master, w.info) if master.get("tracks") else None
+        spoken = self._transcribed_files()
         report = {entry["path"]: entry for entry in (self.doc["import"] or {}).get("sync") or ()}
         names = {}
         for track in w._selected_tracks():
@@ -475,6 +495,24 @@ class Flow:
             if lost:
                 names[sound["source_path"]] = track.get("label") or Path(sound["source_path"]).stem
         return names
+
+    @property
+    def mixed(self):
+        """Los micros que parecen la mezcla de otros y nadie ha dicho que sean otra voz. Se pregunta una vez por archivo."""
+        w, seem = self.w, [e for e in ((self.doc or {}).get("import") or {}).get("sync") or () if "parts" in e]
+        if not seem or "sequence" not in (w.info or {}):
+            return []
+        voices = {w.info["pistas"][track["stream_index"]]["source_path"] for track in w._selected_tracks()}
+        fresh, kept = voices - (self._transcribed_files() or set()), self.doc["kept"] or ()
+        return [e for e in seem if e["path"] in fresh and voices.issuperset(part["path"] for part in e["parts"])
+                and self._mark(e["path"]) not in kept]
+
+    def _transcribed_files(self):
+        """Los archivos con sus palabras ya en el episodio, o None si aún no hay transcripción."""
+        import sequence_retime
+
+        master = self._master()
+        return sequence_retime.transcribed(master, self.w.info) if master.get("tracks") else None
 
     # ---- marcha ----
     def _go(self, files=None, options=None, *, placed=False):
@@ -509,7 +547,10 @@ class Flow:
 
         Con otros archivos, como una cámara que lo cubra, no hace falta creerlo: se sincroniza otra vez."""
         error = doc["error"] or {}
-        if (error.get("step"), error.get("state")) != ("sync", "waiting") or doc["steps"]["import"]["key"] != media:
+        waiting = (error.get("step"), error.get("state")) == ("sync", "waiting")
+        if waiting or not error and flow.missing(doc) == "sync":  # La franja estaba preguntando por ellos.
+            doc["kept"] = sorted({*(doc["kept"] or ()), *(self._mark(entry["path"]) for entry in self.mixed)})
+        if not waiting or doc["steps"]["import"]["key"] != media:
             return
         report = {entry["path"]: entry for entry in (doc["import"] or {}).get("sync") or ()}
         lost = self.adrift
@@ -521,7 +562,8 @@ class Flow:
         for path, name in lost.items():
             report[path] = {"path": path, "label": name, "role": "mic", **report.get(path, {}), "status": "placed"}
         doc["import"] = {**(doc["import"] or {}), "sync": list(report.values())}
-        flow.close(doc, "sync", "done", key=media, note="Colocado a mano")
+        notes = (["Colocado a mano"] if lost else []) + self._remarks()
+        flow.close(doc, "sync", "done", key=media, note="\n".join(notes))
 
     def _busy(self):
         """Hay un trabajo en marcha o la sesión todavía se está abriendo."""
@@ -643,8 +685,10 @@ class Flow:
         valid = w.sources.cameras.available
         placed = "program" in w.info.get("sequence", {}) or any(seq.timing(row) != (0, 1) for row in rows)
         lost = list(self.adrift.values())
-        why = f"{named(lost)} no {'tiene' if len(lost) == 1 else 'tienen'} su sitio" if lost else ""
-        return flow.Fact(self._media_key(), valid=valid, found=placed, gone=not (valid or placed), why=why)
+        why = [f"{named(lost)} no {'tiene' if len(lost) == 1 else 'tienen'} su sitio"] if lost else []
+        if mixed := self.mixed:
+            why.append(blended(mixed).rstrip("."))
+        return flow.Fact(self._media_key(), valid=valid, found=placed, gone=not (valid or placed), why=". ".join(why))
 
     def _fact_voices(self):
         fact = self._spoken(self._voices_key())
@@ -765,8 +809,11 @@ class Flow:
         files = [[self._print(part["path"]) for part in camera["parts"]] for camera in w.angles.cameras]
         return digest_json([files, [row["id"] for row in w.angles.voices]])
 
+    def _mark(self, path):
+        return digest_json(self._print(path))
+
     def _marks(self, camera):
-        return [digest_json(self._print(part["path"])) for part in camera["parts"]]
+        return [self._mark(part["path"]) for part in camera["parts"]]
 
     def _decided(self, *, asked=False):
         """Anota las cámaras ya decididas. Una sin nadie queda así a propósito y una nueva se pregunta."""
@@ -784,7 +831,9 @@ class Flow:
         self._gather(self.doc["files"])
 
     def _do_sync(self):
-        self._gather(())
+        # Con el episodio transcrito, lo añadido ya se comparó: puede que solo falte la respuesta.
+        if not self.w.sources.cameras.available or self.adrift or not self._held():
+            self._gather(())
 
     def _gather(self, files):
         w = self.w
@@ -811,6 +860,11 @@ class Flow:
         """Guarda cómo ha quedado cada archivo. Lo que se añade después se suma a lo que ya se sabía."""
         found = {k: copy.deepcopy(state[k]) for k in flow.SUMMARY if k in state}
         known = self.doc["import"]
+        # Lo que ya estaba no se vuelve a medir, así que sigue pareciendo una mezcla.
+        parts = {entry["path"]: entry["parts"] for entry in (known or {}).get("sync") or () if "parts" in entry}
+        for entry in found.get("sync", ()):
+            if entry["path"] in parts:
+                entry.setdefault("parts", parts[entry["path"]])
         if known and state.get("operation") != "episode":
             here = {row["path"] for row in seq.tracks(self.w.info)}
             sync, outsiders = ({entry["path"]: entry for entry in (*known.get(name, ()), *found.get(name, ()))}
@@ -822,19 +876,27 @@ class Flow:
     def _gathered(self, state):
         self.doc["files"] = []
         self._note(state)
-        key, apart, lost = self._media_key(), len(self.outsiders), self.adrift
         if flow.running(self.doc) == "import":
-            self._emit(flow.close(self.doc, "import", "done", key=key))
-        if lost:  # Seguir dejaría dos momentos distintos sonando a la vez.
+            self._emit(flow.close(self.doc, "import", "done", key=self._media_key()))
+        for late in map(drifted, self.drifting):
+            self.w._append_log(f"{late} a lo largo de la toma. {cameras_ui.DRIFTED}")
+        if not self._held():
+            self._finished("sync", self._media_key(), "\n".join(self._remarks()))
+
+    def _held(self):
+        """Se para si falta que la persona diga dónde va un micro o si una mezcla es otra voz."""
+        lost, mixed = self.adrift, self.mixed
+        if lost or mixed:  # Seguir dejaría dos momentos distintos, o dos veces lo mismo, sonando a la vez.
             flow.start(self.doc, "sync")
-            self.doc["steps"]["sync"]["key"] = key  # Con otros archivos hay que sincronizar otra vez.
-            self._stop("waiting", unplaced(lost.values()))
-            return
-        notes = [count(apart, "archivo apartado", "archivos apartados")] if apart else []
-        for entry in self.drifting:
-            notes.append(f"El reloj de {entry['label']} se separa {entry['drift']:.2f} s".replace(".", ","))
-            self.w._append_log(notes[-1] + " a lo largo de la toma. Revisa el principio y el final.")
-        self._finished("sync", key, "\n".join(notes))
+            self.doc["steps"]["sync"]["key"] = self._media_key()  # Con otros archivos hay que sincronizar otra vez.
+            said = ([unplaced(lost.values())] if lost else []) + ([blended(mixed)] if mixed else [])
+            self._stop("waiting", " ".join(said))
+        return bool(lost or mixed)
+
+    def _remarks(self):
+        """Lo que conviene saber de la sincronía aunque haya terminado bien."""
+        apart = len(self.outsiders)
+        return ([count(apart, "archivo apartado", "archivos apartados")] if apart else []) + [*map(drifted, self.drifting)]
 
     def _unmoved(self, event):
         """«Sincronizar» no ha movido nada. Un micro que no está entre los dudosos ya estaba en su sitio."""
@@ -1361,7 +1423,7 @@ class Strip:
         Tooltip(self.pace, "Cuánto se acortan las pausas de la propuesta.")
         self.actions = {}
         for i, (name, title, action, primary, tip) in enumerate((
-            ("outsiders", "Ver apartados", owner.show_outsiders, False, "Archivos que no se pudieron colocar y por qué."),
+            ("outsiders", "Ver apartados", owner.show_outsiders, False, "Cómo encaja cada archivo, cuáles se apartaron y por qué."),
             ("cameras", "Elegir cámaras", owner.ask, False, "Di quién sale en cada cámara."),
             ("skip", "Seguir sin IA", owner.skip_ai, False,
              "La transcripción no sale del Mac. No habrá propuesta de cortes."),

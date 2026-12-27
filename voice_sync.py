@@ -17,6 +17,8 @@ RATE = 16000
 MOVED = 0.04  # s. A shorter lag between two microphones is the air between them, not another start.
 CLOSED = 0.01  # s. One recorder closes all its files at once.
 LEFTOVER = -20.0  # dB. What a mix keeps, at its worst moment, once its tracks are taken away. Close microphones, -12.
+PROCESSED = -10.0  # dB. The same, nine of every ten times, if the recorder equalized or compressed it. Microphones, -7.
+STEADY = 0.75  # Part of a mix that its tracks explain with the same gain all along. Even if compressed, 0.88.
 
 
 @dataclass(frozen=True)
@@ -599,15 +601,18 @@ def _follow(files, references, pending, report, *, cancel=None, log=lambda text:
 
 def recorder_mixes(files, candidates, *, cancel=None, log=lambda text: None):
     """Recordings that only add up others: the stereo mix that a recorder saves next to its microphones,
-    or a safety copy at another level. {path: reason}
+    or a safety copy at another level. ({path: reason}, {path: tracks})
 
-    Its tracks are taken away from it with the best gains of every instant, so faders and compressors do
-    not matter. Two microphones that hear each other leave much more, because the air delays and colors
-    what they share. The worst moment decides: a voice that only the mix has must never be lost. For the
-    same reason, only tracks marked as a voice count."""
+    Its tracks are taken away from it with the best gains of every instant, so the faders do not matter.
+    Two microphones that hear each other leave much more, because the air delays and colors what they
+    share. The worst moment decides: a voice that only the mix has must never be lost. For the same reason,
+    only tracks marked as a voice count.
+
+    An equalizer, a limiter or a compressor also leave something. Those recordings only look like a mix, so
+    the second result says of which tracks, and somebody has to decide."""
     from medios import inspeccionar
 
-    rate, taken = 8000, {}
+    rate, taken, alike = 8000, {}, {}
     rows = [row for group in files.values() for row in group]
     sizes = {id(r): inspeccionar(r["path"])["pistas"][r["stream"]] for r in rows}
     with tempfile.TemporaryDirectory(prefix="transcriptor-audio-") as tmp:
@@ -630,29 +635,35 @@ def recorder_mixes(files, candidates, *, cancel=None, log=lambda text: None):
         # A mix usually has two channels. Between two equal recordings, the first one stays.
         order = sorted(rows[::-1], key=lambda r: -sizes[id(r)]["canales"])
         while True:
+            alike.clear()  # They may have been compared with one that is not here any more.
             for row in order:
                 rest = [r for r in rows if r is not row and r.get("voice", True) and r["path"] not in taken
-                        and together(r, row)]
+                        and r["path"] not in alike and together(r, row)]
                 if (row["path"] not in candidates or row["path"] in taken or not rest
                         or len(files[row["path"]]) > 1 or not row.get("voice", True)):
                     continue
                 try:
-                    gains = _parts_of(read(row), [read(r) for r in rest], rate)
+                    found = _parts_of(read(row), [read(r) for r in rest], rate)
                 except ValueError as error:
                     log(f"No se pudo mirar si {row['label']} es una mezcla · {error}")
-                    return taken
-                if gains is not None:
-                    names = [r["label"] for r, gain in zip(rest, gains) if gain > 0.05 * max(gains)]
-                    taken[row["path"]] = (
-                        f"Es la mezcla de {', '.join(names[:-1])} y {names[-1]}, que ya están por separado."
-                        if len(names) > 1 else f"Suena igual que {names[0]}, que ya está.")
-                    break
+                    return taken, {}
+                if not found:
+                    continue
+                gains, whole = found
+                parts = [{k: r[k] for k in ("path", "label")} for r, gain in zip(rest, gains) if gain > 0.05 * max(gains)]
+                if not whole:
+                    alike[row["path"]] = parts
+                    continue
+                *names, last = [part["label"] for part in parts]
+                taken[row["path"]] = (f"Es la mezcla de {', '.join(names)} y {last}, que ya están por separado."
+                                      if names else f"Suena igual que {last}, que ya está.")
+                break
             else:
-                return taken
+                return taken, alike
 
 
 def _parts_of(mix, tracks, rate):
-    """Gain of each track in the mix, or None if they do not explain all of it."""
+    """(gain of each track in the mix, whether they explain all of it). None if they do not even explain most of it."""
     size, edge = min(map(len, (mix, *tracks))), rate // 10  # A codec may delay the whole file a little.
     block, window = rate // 2, rate // 20
     count = (size - 2 * rate) // block
@@ -665,13 +676,22 @@ def _parts_of(mix, tracks, rate):
     # The lag is measured where the mix is loudest.
     level = np.array([np.mean(cut(mix, rate + n * block, rate + (n + 1) * block) ** 2) for n in range(count)])
     at = rate + max(0, min(int(level.argmax()), count - 8)) * block
-    span = min(8 * block, size - at - edge)
-    total = sum(x / (x.std() + 1e-12) for x in (cut(t, at - edge, at + span + edge) for t in tracks))
-    lag = int(np.argmax(abs(signal.correlate(total, cut(mix, at, at + span), mode="valid", method="fft")))) - edge
+    span = min(8 * block, size - at - edge - 1)
+    loudest = cut(mix, at, at + span)
+
+    def missed(lag):
+        x = np.stack([cut(t, at + lag + k, at + lag + span + k) for t in tracks for k in (-1, 0, 1)], axis=1)
+        return ((loudest - x @ np.linalg.lstsq(x, loudest, rcond=1e-9)[0]) ** 2).sum()
+
+    # Each track has its own, and those that only hear the voice from afar are late. One explains the mix.
+    lags = {int(abs(signal.correlate(cut(t, at - edge, at + span + edge), loudest, mode="valid", method="fft")).argmax())
+            - edge for t in tracks}
+    lag = min(sorted(lags), key=missed)
     limit = max(np.percentile(level, 90) * 10 ** (LEFTOVER / 10), 1e-12)
 
     width = 3 * len(tracks)  # Three samples of each one: half a sample of delay, or a gentle filter.
     normal, target = np.zeros((width, width)), np.zeros(width)
+    whole, strange, power = True, 0, 0.0
     for first in range(0, count, 120):
         blocks = min(120, count - first)
         start = rate + first * block
@@ -682,13 +702,20 @@ def _parts_of(mix, tracks, rate):
         a, b = np.einsum("nwi,nwj->nij", x, x), np.einsum("nwi,nw->ni", x, y[..., 0])
         normal += a.sum(0)
         target += b.sum(0)
+        power += float((y**2).sum())
         a += np.eye(width) * (np.trace(a, axis1=1, axis2=2)[:, None, None] * 1e-6 + 1e-12)
         left = ((y - x @ np.linalg.solve(a, b[..., None])) ** 2).sum((1, 2)).reshape(blocks, -1).sum(1) / block
-        if left.max() > limit:
+        whole &= bool(left.max() <= limit)
+        strange += np.count_nonzero(left > limit * 10 ** ((PROCESSED - LEFTOVER) / 10))
+        if strange > count / 10:
             return None
-    gains = np.linalg.lstsq(normal, target, rcond=1e-9)[0].reshape(len(tracks), 3).sum(1)
+    steady = np.linalg.lstsq(normal, target, rcond=1e-9)[0]
+    # In a dry room a microphone also explains another one, but loud for its voice and faint for the rest.
+    if target @ steady < STEADY * power:
+        return None
+    gains = steady.reshape(len(tracks), 3).sum(1)
     # Any microphone is also the mix minus the others. Only the mix adds.
-    return gains if gains.max() > 0 and gains.min() > -0.05 * gains.max() else None
+    return (gains, whole) if gains.max() > 0 and gains.min() > -0.05 * gains.max() else None
 
 
 def align_episode(rows, *, keep=(), report=None, cancel=None, log=lambda text: None):
@@ -696,7 +723,8 @@ def align_episode(rows, *, keep=(), report=None, cancel=None, log=lambda text: N
 
     The microphone that started first is at zero. Returns the rows of the episode and the files that do not
     belong to it, with the reason. Without microphones, the camera with the clearest sound takes their place.
-    `report` receives each measurement. A microphone whose place is unknown is there as `unplaced`.
+    `report` receives each measurement. A microphone whose place is unknown is there as `unplaced`, and the
+    one that looks like a processed mix has the path and label of its `parts`.
     The files of `keep` were chosen by hand, and none of them is discarded as a mix of the others."""
     import copy
 
@@ -733,9 +761,11 @@ def align_episode(rows, *, keep=(), report=None, cancel=None, log=lambda text: N
                       reason=failed[p]["reason"] if p in failed else "Los micros no tienen sonido con el que compararlo.")
                  for p in pending]
     if voices:
-        mixes = recorder_mixes({p: files[p] for p in voices if p in references}, set(voices) - set(keep),
-                               cancel=cancel, log=log)
+        mixes, alike = recorder_mixes({p: files[p] for p in voices if p in references}, set(voices) - set(keep),
+                                      cancel=cancel, log=log)
         for entry in report:
+            if entry["path"] in alike:
+                entry["parts"] = alike[entry["path"]]
             if entry["path"] in mixes:
                 entry.update(status="mix", reason=mixes[entry["path"]])
                 outsiders.append(dict(path=entry["path"], label=entry["label"], reason=entry["reason"]))

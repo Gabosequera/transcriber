@@ -78,6 +78,7 @@ class Workspace:
         self.info = self.fingerprint = self.trims = None
         self.drafts, self.work = [], []
         self.lost = ()  # Los micros que la sincronía no sabe dónde van.
+        self.heard = {}  # {archivo: lo que además se midió de él}
         label = types.SimpleNamespace(configure=lambda **k: None, cget=lambda _k: "No se pudo empezar.")
         self.pipeline_title = label
         self.editor = types.SimpleNamespace(status=self.log.append, lbl_status=label)
@@ -144,7 +145,7 @@ class Workspace:
 
     def report(self, names):
         return [{"path": f"/medios/{n}", "label": n, "role": "mic", "status": "unplaced" if n in self.lost else "same",
-                 "offset": 0.0} for n in names]
+                 "offset": 0.0, **self.heard.get(n, {})} for n in names]
 
     def transcribed(self):
         self.transcripts += 1
@@ -1067,6 +1068,104 @@ class FlowTests(unittest.TestCase):
         w.flow.go_on()
         w.run()
         self.assertEqual((w.flow.state["state"], w.calls.count("sync")), ("done", 1))
+        self.check_clean()
+
+    def test_a_clock_that_drifts_is_told_and_does_not_stop(self):
+        w = self.w
+        w.heard = {"b.wav": {"drift": 0.123}}
+        w.flow.start(self.files)
+        w.run()
+        self.assertEqual((w.flow.state["state"], self.doc()["steps"]["sync"]["note"]),
+                         ("done", "1 archivo apartado\nEl reloj de b.wav se separa 0,12 s"))
+        self.assertIn("El reloj de b.wav se separa 0,12 s a lo largo de la toma. Revisa el principio y el final. "
+                      "Si se nota, ajusta la velocidad de esa pista en Premiere.", w.log)
+        self.assertIn("b.wav no va a la vez toda la toma", w.flow.message()[0])
+        w.flow.doc["import"]["outsiders"] = []
+        self.assertTrue(STRIP.visible(types.SimpleNamespace(flow=w.flow))["outsiders"])  # «Ver sincronía».
+        w.sound.remove("b.wav")
+        w.chosen = [0]
+        w.media()
+        self.assertEqual(w.flow.drifting, [])
+        self.check_clean()
+
+    def blend(self, *parts, name="z.wav"):
+        """Otro micro que parece sumar los de esos archivos."""
+        w = self.w
+        w.sound.append(name)
+        w.chosen = [*range(len(w.sound))]
+        w.heard[name] = {"parts": [{"path": f"/medios/{n}", "label": n[0].upper()} for n in parts]}
+
+    def test_what_looks_like_a_mix_is_asked_only_once(self):
+        w = self.w
+        self.blend("a.wav", "b.wav")
+        w.flow.start(self.files)
+        w.run()
+        asked = "«z.wav» parece la mezcla de «A» y «B». Quítala en «Pistas», o pulsa «Continuar» si es otra voz."
+        found = w.flow.snapshot()
+        self.assertEqual((found["state"], found["step"], found["pending"]["mixes"], w.calls, w.buttons()),
+                         ("waiting", "sync", ["z.wav"], ["import"], ["resume"]))
+        self.assertEqual(w.flow.message()[0], asked)
+        self.reopen()
+        self.assertEqual(w.flow.message()[0], asked)
+        w.flow.go_on()
+        w.run()
+        self.assertEqual((w.flow.state["state"], w.calls[0], w.flow.snapshot()["pending"]["mixes"]),
+                         ("done", "transcript", []))
+        self.assertEqual(self.doc()["steps"]["sync"]["note"], "1 archivo apartado")
+        self.reopen()  # Ya contestó. Ni al abrir otra vez ni con más pistas se vuelve a preguntar.
+        w.sound.append("n.wav")
+        w.chosen = [0, 1, 2, 3]
+        w.media()
+        w.sources.on_ready({"operation": "cameras", "sync": w.report(["n.wav"])})
+        w.flow.observe({"tipo": "trims_loaded"})
+        w.flow.go_on()
+        w.run()
+        self.assertEqual(w.flow.state["state"], "done")
+        self.check_clean()
+
+    def test_removing_the_mix_answers_the_question(self):
+        w = self.w
+        self.blend("a.wav")
+        w.flow.start(self.files)
+        w.run()
+        self.assertIn("«z.wav» suena casi igual que «A». Quítala", w.flow.message()[0])
+        w.sound.remove("z.wav")
+        w.chosen = [0, 1]
+        w.media()
+        w.flow.look()
+        self.assertNotIn("z.wav", w.flow.message()[0])
+        w.flow.go_on()
+        w.run()
+        self.assertEqual((w.flow.state["state"], w.calls[-1]), ("done", "review"))
+        self.assertFalse(self.doc()["kept"])  # Si vuelve a añadirla, se pregunta.
+        self.check_clean()
+
+    def test_a_mix_and_a_microphone_without_a_place_are_asked_together(self):
+        w = self.w
+        self.blend("a.wav", "b.wav")
+        w.lost = ["b.wav"]
+        w.flow.start(self.files)
+        w.run()
+        said = w.flow.message()[0]
+        self.assertIn("No se sabe dónde va «b»", said)
+        self.assertIn("«z.wav» parece la mezcla de «A» y «B»", said)
+        w.flow.go_on()
+        w.run()
+        self.assertEqual((w.flow.state["state"], w.calls), ("done", ["import", "transcript", "pauses", "proposal", "cameras",
+                                                                     "review"]))
+        self.check_clean()
+
+    def test_a_mix_added_to_a_transcribed_episode_is_asked_without_comparing_again(self):
+        w = self.prepared()
+        self.blend("a.wav", "b.wav")
+        w.media()
+        w.sources.on_ready({"operation": "cameras", "sync": w.report(["z.wav"])})
+        w.flow.observe({"tipo": "trims_loaded"})
+        self.assertEqual((w.flow.state["state"], w.flow.state["step"]), ("pending", "sync"))
+        self.assertIn("«z.wav» parece la mezcla de «A» y «B»", w.flow.message()[0])
+        w.flow.go_on()  # Continuar ya es la respuesta.
+        w.run()
+        self.assertEqual((w.flow.state["state"], w.calls[0]), ("done", "transcript"))
         self.check_clean()
 
     def test_a_damaged_transcript_is_not_ready_to_review(self):

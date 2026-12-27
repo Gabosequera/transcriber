@@ -281,6 +281,37 @@ class AlignTests(EpisodeCase):
         rows, outsiders, _ = self.align(more, self.mic_a, self.mic_b)
         self.assertEqual((set(rows), outsiders), ({"Con otra voz", "Micro 1", "Micro 2"}, {}))
 
+    def test_a_processed_mix_is_pointed_out_and_stays(self):
+        root, sound = self.folder(), scene(np.random.default_rng(7), 52).sum(0)
+        turn = (np.arange(len(sound)) // (RATE * 7)) % 4
+        people = [sound * (turn == n) for n in range(4)]
+        # The three that listen hear the voice at once, later than its own microphone.
+        mics = [people[n] + 0.06 * delayed(sound - people[n], 5) + self.rng.standard_normal(len(sound)) * 8 for n in range(4)]
+        paths = [self.sound(f"Voz {n}", data, START, STOP, root) for n, data in enumerate(mics, 1)]
+        limited = lambda sound: np.tanh(sound / 6000) * 6000
+        mix = self.sound("Mezcla", limited(sum(mics)), START, STOP, root)
+        rows, outsiders, report = self.align(mix, *paths)
+        self.assertEqual((len(rows), outsiders), (5, {}))
+        self.assertEqual({k: [p["label"] for p in e["parts"]] for k, e in report.items() if "parts" in e},
+                         {"Mezcla": ["Voz 1", "Voz 2", "Voz 3", "Voz 4"]})
+        self.assertNotIn("parts", self.align(mix, *paths, keep={str(mix)})[2]["Mezcla"])
+        # The same with one microphone. Two that only hear each other are never pointed out.
+        copy = self.sound("Copia", limited(1.5 * self.host), START, STOP, root)
+        report = self.align(self.mic_a, self.mic_b, copy, self.wide)[2]
+        self.assertEqual({k: e["parts"] for k, e in report.items() if "parts" in e},
+                         {"Copia": [{"path": str(self.mic_a), "label": "Micro 1"}]})
+
+    def test_a_microphone_explained_by_changing_gains_is_not_a_mix(self):
+        # Without air between them, each one is the other at another level. Only a mix has always the same.
+        a, b = scene(np.random.default_rng(21), 52)
+        for hiss in (40, 4):  # With less noise they explain each other even better.
+            with self.subTest(hiss=hiss):
+                root = self.folder()
+                pair = [self.sound(name, data + self.rng.standard_normal(len(a)) * hiss, START, STOP, root)
+                        for name, data in (("Uno", a + 0.1 * b), ("Dos", b + 0.1 * a))]
+                rows, outsiders, report = self.align(*pair)
+                self.assertEqual((len(rows), outsiders, sum("parts" in e for e in report.values())), (2, {}, 0))
+
     def test_no_camera_fits(self):
         rows, outsiders, _ = self.align(self.stranger, self.mic_a)
         self.assertEqual((list(rows), list(outsiders)), (["Micro 1"], ["Ajeno"]))
@@ -617,6 +648,75 @@ class ImportTests(EpisodeCase):
                              {"words": [3.25], "program": STOP - START - 9, "cuts": [(0, 1.4)], "mark": 5})
             self.assertEqual(back["places"], {"Tarde": 0, "Plano": plano})
 
+    def test_without_the_voice_that_started_earlier_the_decisions_follow_the_rest(self):
+        import editorial_trims
+
+        w, late = self.w, self.sound("Tarde", self.host, START + 9, STOP, self.folder())
+
+        def place(*marks, cuts=()):
+            w.trims = editorial_trims.new_document(w.info["sequence_fp"], w.info["duracion"])
+            for span in cuts:
+                editorial_trims.add_cut(w.trims, *span)
+            w.editor.reg = mock.Mock(marcas=[{"id": f"m{n:04d}", "tipo": "punto", "t": t, "decision": None}
+                                             for n, t in enumerate(marks, 1)])
+
+        def saved():
+            folder = Path(w.info["path"]).parent
+            marks, trims = folder / "Secuencia.marcas.json", folder / "editorial/views/trims.json"
+            return ([round(m["t"], 1) for m in json.loads(marks.read_text())["marcas"]],
+                    [(round(c["t_ini"], 1), round(c["t_fin"], 1)) for c in json.loads(trims.read_text())["cuts"]])
+
+        with mock.patch.object(self.sources, "restore"):
+            self.sources.import_episode([self.mic_b, late])
+            self.drain()
+            rows = [r for r in self.sources.snapshot() if r["label"] != "Micro 2"]
+            place(12.0, cuts=[(0, 1.4), (8, 11), (20, 22)])
+            self.sources.add([], rows=rows)
+            self.drain()
+            place(3.0, 12.0, cuts=[(0, 1.4), (8, 11), (20, 22)])
+            self.sources.import_episode()
+            self.assertIn("Sin la voz que empezaba antes, el episodio empieza 9,0 s más tarde. Quita antes las marcas",
+                          self.drain())
+            w.editor.reg.marcas.pop(0)
+            self.sources.import_episode()
+            self.assertIsInstance(self.drain(), list)
+            self.assertEqual(sequence.timing(self.sources.snapshot()[0])[0], 0)
+            self.assertEqual(saved(), ([3], [(0, 2), (11, 13)]))  # The first cut was in the part that is gone.
+
+    def test_a_microphone_that_goes_back_alone_does_not_take_the_decisions_along(self):
+        self.sources.import_episode([self.mic_a, self.mic_b])
+        self.drain()
+        rows = self.sources.snapshot()
+        sequence.retime(rows[0], 4.0, 1.0)
+        with mock.patch.object(self.sources, "restore"):
+            self.sources.add([], rows=rows, operation="move")
+            self.drain()
+            self.w.editor.reg = mock.Mock(marcas=[{"id": "m0001", "tipo": "punto", "t": 6.0, "decision": None}])
+            self.sources.import_episode()
+            self.assertIsInstance(self.drain(), list)
+        self.assertEqual({sequence.timing(r)[0] for r in self.sources.snapshot()}, {0})
+        self.assertNotIn("lead", self.done[-1])
+
+    def test_a_microphone_still_without_a_place_does_not_move_with_the_others(self):
+        root = self.folder()
+        late = self.sound("Tarde", self.host, START + 9, STOP, root)
+        apart = self.sound("Aislado", scene(np.random.default_rng(31), 30)[0], 0, 30, root)
+        self.sources.import_episode([late])
+        self.drain()
+        self.transcribe("Tarde")
+        self.w.flow.adrift = {str(apart): "Aislado"}
+        rows = sequence.collect([apart], self.sources.snapshot())
+        with mock.patch("sequence_retime.publish_edits"), mock.patch.object(self.sources, "restore"), \
+                mock.patch.object(self.sources.cameras, "show"):
+            self.sources.add([], rows=rows, operation="move")
+            self.drain()
+            self.transcribe("Tarde")
+            self.sources.import_episode([self.mic_b])  # Nobody hears the one that waits.
+            self.assertIsInstance(self.drain(), list)
+        clocks = {r["label"]: sequence.timing(r)[0] for r in self.sources.snapshot()}
+        self.assertAlmostEqual(clocks["Tarde"], 9, delta=0.01)
+        self.assertEqual(clocks["Aislado"], 0)
+
     def test_a_transcribed_voice_that_moves_back_does_not_shorten_the_episode(self):
         self.sources.import_episode([self.mic_a, self.mic_b])
         self.drain()
@@ -674,6 +774,26 @@ class ImportTests(EpisodeCase):
             self.sources.add([str(mix)], "audio")
             self.drain()
         self.assertEqual([p["titulo"] for p in self.w.info["pistas"]], ["Micro 1", "Micro 2", "Mezcla"])
+
+    def test_a_processed_mix_enters_a_transcribed_episode_and_says_what_it_looks_like(self):
+        limited = self.sound("Limitada", np.tanh((self.host + self.guest) / 6000) * 6000, START, STOP, self.folder())
+        self.sources.import_episode([self.mic_a, self.mic_b])
+        self.drain()
+        self.transcribe("Micro 1", "Micro 2")
+        with mock.patch("sequence_retime.publish_edits"), mock.patch.object(self.sources, "restore"), \
+                mock.patch.object(self.sources.cameras, "show"):
+            self.sources.import_episode([limited])
+            self.assertIsInstance(self.drain(), list)
+        self.assertEqual({e["label"]: [p["label"] for p in e.get("parts", ())] for e in self.done[-1]["sync"]},
+                         {"Limitada": ["Micro 1", "Micro 2"]})
+
+    def test_without_a_transcribed_voice_the_way_back_is_told(self):
+        self.sources.import_episode([self.mic_a, self.mic_b])
+        self.drain()
+        self.transcribe("Micro 1", "Micro 2")
+        self.sources.add([], rows=self.sources.snapshot()[:1])
+        self.drain()
+        self.assertIn("Archivo → Recuperar versión", self.w._append_log.call_args.args[0])
 
     def test_the_menu_for_pictures_still_leaves_a_camera_by_hand(self):
         self.sources.import_episode([self.mic_a])
@@ -790,17 +910,23 @@ class SummaryTests(unittest.TestCase):
             dict(mic, path="f", label="f", status="same", drift=0.12),
             dict(mic, path="g", label="g", status="moved", offset=-3.0, camera=True),
             dict(mic, path="h", label="h", status="mix", reason="Es la mezcla."),
+            dict(mic, path="j", label="j", status="same", parts=[dict(path=k, label=k) for k in "abc"]),
+            dict(mic, path="k", label="k", status="same", parts=[dict(path="a", label="a")]),
             dict(path="i", label="i", status="copy", reason="Es una copia.")],
             "outsiders": [dict(path="h", label="h", reason="Es la mezcla."),
                           dict(path="i", label="i", reason="Es una copia.")]}
         entries = describe({"videos": [], "duracion": 100}, state)
         self.assertEqual([(e["title"], e["warning"]) for e in entries],
-                         [("c", False), ("d", True), ("e", True), ("f", True), ("g", False), ("h", False), ("i", False)])
+                         [("c", False), ("d", True), ("e", True), ("f", True), ("g", False), ("j", True), ("k", True), ("h", False),
+                          ("i", False)])
+        self.assertIn("ajusta la velocidad de esa pista en Premiere", entries[3]["lines"][0])
         self.assertIn("+2.400", entries[0]["lines"][0])
         self.assertIn("otra grabación", entries[4]["lines"][0])
         self.assertIn("primeros 3.0 s", entries[4]["lines"][1])
-        self.assertIn("pistas de audio", entries[5]["lines"][1])
-        self.assertEqual(len(entries[6]["lines"]), 1)
+        self.assertIn("pistas de audio", entries[7]["lines"][1])
+        self.assertIn("Parece la mezcla de a, b y c. Si no es otra voz, quítala", entries[5]["lines"][0])
+        self.assertIn("Suena casi igual que a.", entries[6]["lines"][0])
+        self.assertEqual(len(entries[8]["lines"]), 1)
 
     def test_an_episode_that_starts_earlier_is_explained(self):
         from cameras_ui import _explain
