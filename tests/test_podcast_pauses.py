@@ -17,6 +17,7 @@ import draft_edits
 import editorial_trims as trims
 import pause_analysis
 import premiere_json as cep
+import sequence_retime
 from codex_drafts import DraftStore
 
 APPROVED = {"approved": True, "note": "Se entiende.", "issues": []}
@@ -302,9 +303,29 @@ class AdjustmentTests(Episode):
         self.assertEqual((kept["enabled"], kept["pause"]["action"], kept["reason"]), (False, "keep", "Conservaste esta pausa."))
         self.assertTrue(all(c["edited"] for c in report.document["cuts"] if c["enabled"]))
 
+    def test_a_dragged_pause_goes_if_its_edges_take_as_much_as_removing_it(self):
+        a, b = self.end(20) + 0.2, self.start(21)  # La IA la conserva. Quitarla se lleva de a + 0,2 a b - 0,15.
+        for edges, action in (((a, b), "remove"), ((a + 0.2, b - 0.05), "remove"), ((a + 0.2, b - 0.15), "remove"),
+                              ((a + 0.2, b - 0.3), "tighten"), ((a + 1, b), "tighten")):
+            edits = {"p20-21": dict(zip(("t_ini", "t_fin"), (round(t, 3) for t in edges)), keep=False)}
+            report = self.plan(answers=[answer("P002", "keep")], edits=edits)
+            self.assertEqual((self.row(report, "P002")["action"], self.piece(report, "p20-21")["action"]), (action,) * 2, edges)
+
     def test_a_dragged_pause_is_not_stretched_to_the_cut_beside_it(self):
         report = self.plan([item(8, 10)], edits={"p10-11": {"t_ini": 6.0}})
         self.assertEqual(report.intervals[:2], [[3.5, 4.9], [6.0, 7.75]])
+
+    def test_a_stretched_pause_stops_at_what_the_user_kept(self):
+        far = {"p10-11": {"t_fin": self.end(24)}}
+        for key, items, stop in (("w14-16", [item(14, 16)], self.start(14)), ("p20-21", [], round(self.end(20) + 0.2, 3))):
+            with self.subTest(key=key):
+                self.assertEqual(trims.enabled_intervals(self.plan(items, edits=far).document)[0], (5.3, self.end(24)))
+                report = self.plan(items, edits={**far, key: {"keep": True}})
+                self.assertEqual(report.intervals[0], [5.3, stop])
+                self.assertEqual(self.piece(report, "p10-11")["limits"][1], stop)
+        # Lo que se conserva es la conversación. La pausa que tiene dentro se sigue ajustando.
+        inside = {"w8-13": {"keep": True}, "p10-11": {"t_fin": self.end(11)}}
+        self.assertEqual(self.plan([item(8, 13)], edits=inside).intervals[0], [5.3, self.end(11)])
 
     def test_edits_of_other_versions_are_harmless(self):
         report = self.plan([item(3, 8)], edits={"w1-60": {"keep": True}, "p1-2": {"keep": False}})
@@ -341,6 +362,17 @@ class ApplyTests(Episode):
         self.assertEqual(again.intervals, first.intervals)
         self.assertEqual((self.row(again, "P001")["action"], self.row(again, "P004")["action"]), ("remove", "keep"))
 
+    def test_a_stretched_pause_stops_at_what_was_kept_in_an_applied_proposal(self):
+        empty = self.cuts
+        for (first, last), end, stop in (((14, 16), self.end(24), self.start(14)), ((8, 13), self.end(11), self.end(11))):
+            with self.subTest(first=first):
+                self.cuts = empty
+                self.cuts = self.apply(self.plan([item(first, last)], edits={f"w{first}-{last}": {"keep": True}}))
+                report = self.plan(edits={"p10-11": {"t_fin": end}})
+                self.assertEqual(report.intervals[0], [5.3, stop])
+                self.assertGreaterEqual(self.piece(report, "p10-11")["limits"][1], stop)
+        self.assertEqual([c["kept"] for c in self.cuts["cuts"] if not c["enabled"]], ["content"])
+
     def test_a_content_only_proposal_keeps_the_pauses_already_removed(self):
         self.cuts = self.apply(self.plan())
         plain = {k: v for k, v in self.options.items() if k != "pauses"}
@@ -356,6 +388,11 @@ class ApplyTests(Episode):
         report = self.plan(answers=[answer("P002", "remove")])
         self.assertEqual([r["id"] for r in report.document["pauses"]["kept"]], ["P003"])
         self.assertEqual([c["pause"]["id"] for c in report.document["cuts"]], ["P001", "P002", "P004"])
+        # El ritmo del episodio tampoco pasa a ser el de una pasada sobre un trozo.
+        self.cuts["pauses"]["pace"] = "calm"
+        self.assertEqual(self.plan().document["pauses"]["pace"], "calm")
+        del self.options["region"]
+        self.assertEqual(self.plan().document["pauses"]["pace"], self.measured["pace"])
 
     def test_continuity_only_sees_the_joins_of_the_content(self):
         source = cep.words(self.master)
@@ -433,6 +470,36 @@ class ProposalTests(RequestTests):
         self.assertIn(f"[[0,0.0,0.0],[1,{self.start(50)},{self.end(52)}],[2,{self.total},{self.total}]]", audit)
         self.assertEqual(self.inspect(draft).intervals, draft["intervals"])
         self.assertTrue(podcast.can_apply(draft, self.inspect(draft)))
+
+    def test_a_microphone_that_ends_later_keeps_the_draft(self):
+        last = self.end(60)
+        end = dict(self.measured["pauses"][0], id="P005", after=60, before=61, t_ini=last, t_fin=self.total,
+                   seconds=round(self.total - last, 3), context={"left": "voice", "right": "edge"},
+                   cut=dict.fromkeys(("remove", "tighten"), [round(last + 0.5, 3), self.total]))
+        self.measured["pauses"].append(end)
+        draft = self.propose()
+        self.assertEqual(draft["intervals"][-1][1], self.total)
+        self.master["media"]["duration"] = self.cuts["duration"] = self.total + 40
+        self.assertEqual(self.inspect(draft).intervals, draft["intervals"])
+
+    def test_a_cut_at_the_edge_does_not_take_what_a_later_microphone_brings(self):
+        draft = self.propose([item(1, 2), item(59, 60)])
+        original = draft["intervals"]
+        self.assertEqual((original[0][0], original[-1][1]), (0, self.total))
+        for lead in (0, 12.0):  # Uno que solo acaba más tarde, y otro que además empezó antes.
+            with self.subTest(lead=lead):
+                for word in self.master["tracks"]["A"]["words"] if lead else ():
+                    word.update(t_ini=round(word["t_ini"] + lead, 3), t_fin=round(word["t_fin"] + lead, 3))
+                self.master["media"]["duration"] = self.cuts["duration"] = self.total + lead + 20
+                if lead:
+                    moved = sequence_retime.later_draft(draft, lead, self.master, "")
+                    draft = self.archive.load(self.archive.create(moved)["id"])
+                read = [[round(a + lead, 3), round(b + lead, 3)] for a, b in original]
+                self.assertEqual(self.inspect(draft).intervals, read)
+                self.measured = draft["pauses"]
+                child = self.talk(draft, text="No cambio nada.")  # La versión que sale de conversar tampoco lo quita.
+                self.assertEqual((child["parent"], self.inspect(child).intervals), (draft["id"], read))
+                draft = child
 
     def test_only_pauses_need_no_second_reading(self):
         draft = self.propose(answers=[answer("P002", "tighten")])
@@ -572,6 +639,14 @@ class ConversationTests(RequestTests):
         self.assertEqual(self.inspect(child).intervals, parent["intervals"])
         self.assertFalse(self.piece(self.inspect(child, {"w50-52": {"keep": True}}), "w50-52")["enabled"])
 
+    def test_an_adjusted_draft_from_before_keeps_its_rules_and_its_montage(self):
+        edits = {"p10-11": {"t_fin": self.end(24)}, "w14-16": {"keep": True}}
+        parent = self.archive.update(self.propose([item(14, 16)]), resolver=podcast.BLOCKS)
+        child = self.send(APPROVED, parent=parent, recheck=True, edits=edits)
+        self.assertEqual((child["resolver"], child["intervals"][0][1]), (podcast.BLOCKS, self.end(24)))
+        self.assertEqual(self.inspect(child).intervals, child["intervals"])
+        self.assertRaisesRegex(ValueError, "no coincide", self.inspect, {**child, "resolver": podcast.RESOLVER})
+
     def test_reviewing_an_adjusted_draft_reads_the_adjusted_montage(self):
         parent = self.propose([item(14, 16), item(50, 52)])
         child = self.send(APPROVED, parent=parent, recheck=True, edits={"w14-16": {"keep": True}})
@@ -580,6 +655,63 @@ class ConversationTests(RequestTests):
         self.assertEqual((child["status"], child["edits"]), ("approved", {"w14-16": {"keep": True}}))
         again = self.send(APPROVED, parent=child, recheck=True)
         self.assertEqual((again["document"], again["edits"]), (child["document"], child["edits"]))
+
+
+class LaterEditsTests(RequestTests):
+    """La persona corta y protege después de recibir el borrador. Lo suyo manda y el borrador se calcula encima."""
+
+    def setUp(self):
+        super().setUp()
+        self.draft = self.propose([item(3, 6), item(8, 13), item(25, 27)])
+        for first, last in ((5, 7), (25, 27), (50, 52)):
+            trims.add_cut(self.cuts, self.start(first), self.end(last))
+        self.zones = [self.zone(self.start(10), self.end(11))]
+        self.now = podcast.basis("d", self.timeline, self.cuts, {})
+        self.known = {"bases": frozenset({self.draft["basis"]})}
+
+    def test_the_draft_is_laid_over_the_new_cuts_and_zones(self):
+        report = self.inspect(self.draft, basis=self.now)
+        self.assertEqual((report.problems[0]["code"], report.affected), ("zone", {2}))
+        rows = sorted((c["t_ini"], c["t_fin"], c["origin"]) for c in report.document["cuts"] if c["enabled"])
+        self.assertEqual(rows, [(self.start(3), self.start(5), "ai"), (self.start(5), self.end(7), "user"),
+                                (self.start(25), self.end(27), "user"), (29.0, 31.45, "ai"),
+                                (self.start(50), self.end(52), "user")])
+        self.assertTrue(podcast.can_apply(self.draft, report))
+
+    def test_the_saved_montage_is_only_checked_on_its_own_base(self):
+        damaged = {**self.draft, "document": {**self.draft["document"], "cuts": []}}
+        self.assertIsNotNone(self.inspect(damaged, basis=self.now).document)
+        for basis in (None, self.draft["basis"]):
+            self.assertRaisesRegex(ValueError, "no coincide", self.inspect, damaged, basis=basis)
+
+    def test_a_review_or_a_correction_starts_from_what_there_is_now(self):
+        expected = self.inspect(self.draft, basis=self.now).intervals
+        checked = self.send(APPROVED, parent=self.draft, recheck=True, **self.known)
+        self.assertEqual((checked["status"], checked["basis"], checked["intervals"]), ("approved", self.now, expected))
+        for word in ("voz006", "voz026", "voz051"):
+            self.assertNotIn(word, self.prompt())
+        asked = self.talk(self.draft, text="Porque se repite.", **self.known)
+        self.assertEqual((asked["basis"], asked["intervals"]), (self.now, expected))
+        shorter = {"replaces": [2], "reason": "Respeta la zona.", "cuts": [item(8, 9)]}
+        fixed = self.talk(self.draft, changes=[shorter], **self.known)
+        self.assertEqual((fixed["status"], fixed["rejected"]), ("approved", []))
+        self.assertIn([self.end(7), self.end(9)], fixed["intervals"])  # Pegado al corte a mano, sin resto.
+        for draft in (checked, asked, fixed):
+            self.assertEqual(self.inspect(draft, basis=self.now).intervals, draft["intervals"])
+
+    def test_after_a_question_the_next_review_still_reads_the_new_splices(self):
+        self.zones = []  # Un conflicto con ella ensancharía el tramo que se revisa.
+        splice = f",{self.start(50)},{self.end(52)}]"
+        asked = self.talk(self.draft, text="Porque se repite.", **self.known)
+        shorter = {"replaces": [1], "reason": "Basta con eso.", "cuts": [item(3, 3)]}
+        fixed = self.talk(self.talk(asked, text="Sí."), changes=[shorter])
+        self.assertIn(splice, self.prompt(self.ask.call_count - 1))
+        self.assertEqual((fixed["status"], "unread" in fixed), ("approved", False))
+        partial = self.archive.update(self.draft, status="failed", regions=[[0, 30]], goals=[])
+        asked = self.talk(partial, text="Porque se repite.", **self.known)
+        checked = self.send(APPROVED, parent=asked, recheck=True)
+        self.assertIn(splice, self.prompt())
+        self.assertEqual((checked["status"], {"regions", "unread"} & checked.keys()), ("approved", set()))
 
 
 class MeasuredAudioTests(Episode):

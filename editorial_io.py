@@ -5,11 +5,13 @@ Tk ni modelos de ML, por lo que también puede usarse desde tests y herramientas
 """
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import math
 import os
 import re
+import shutil
 import tempfile
 import time
 import unicodedata
@@ -66,9 +68,64 @@ def read_json(path: str | Path) -> Any:
     return json.loads(Path(path).read_text(encoding="utf-8-sig"))
 
 
+_NO_ROOM = "No queda espacio en el disco."
+_NO_DISK = "El disco no responde. Comprueba que esté conectado."
+_REASONS = {
+    errno.ENOSPC: _NO_ROOM,
+    errno.EDQUOT: _NO_ROOM,
+    errno.EROFS: "El disco es de solo lectura.",
+    errno.EACCES: "No hay permiso para leer o guardar en la carpeta «{folder}».",
+    errno.EPERM: "No hay permiso para leer o guardar en la carpeta «{folder}».",
+    errno.ENOENT: "No se encuentra «{name}».",
+    errno.EIO: _NO_DISK,
+    errno.ENXIO: _NO_DISK,
+    errno.ENODEV: _NO_DISK,
+}
+
+
+def explain(error: BaseException) -> str:
+    """Un error del sistema de archivos, dicho en español. Los demás ya traen su mensaje."""
+    reason = _REASONS.get(error.errno) if isinstance(error, OSError) else None
+    if reason is None or "{" in reason and not error.filename:
+        return str(error)
+    path = Path(os.fsdecode(error.filename or ""))
+    return reason.format(name=path.name, folder=(path if path.is_dir() else path.parent).name)
+
+
+_projects: dict[Path, tuple[int, str]] = {}  # Carpeta de cada proyecto abierto: su inodo y su manifiesto.
+
+
+def watch_project(manifest: str | Path) -> None:
+    """Desde aquí nada recrea a medias la carpeta de este proyecto si deja de estar en su sitio."""
+    manifest = Path(manifest)
+    _projects[manifest.parent] = manifest.parent.stat().st_ino, manifest.name
+
+
+def forget_project(manifest: str | Path) -> None:
+    _projects.pop(Path(manifest).parent, None)
+
+
+def _in_place(root: Path, inode: int, manifest: str) -> bool:
+    try:
+        # Al reconectar un disco puede cambiar el inodo. Entonces la reconoce su manifiesto.
+        return root.stat().st_ino == inode or (root / manifest).is_file()
+    except OSError:
+        return False
+
+
+def make_folder(path: str | Path, mode: int = 0o777) -> Path:
+    """Crea la carpeta que falte, salvo dentro de un proyecto abierto que ya no está en su sitio."""
+    path = Path(path)
+    for root, (inode, manifest) in tuple(_projects.items()):
+        if path.is_relative_to(root) and not _in_place(root, inode, manifest):
+            raise FileNotFoundError(f"No se encuentra la carpeta del proyecto «{root.name}».")
+    path.mkdir(mode=mode, parents=True, exist_ok=True)
+    return path
+
+
 def atomic_write_text(path: str | Path, text: str) -> Path:
     destination = Path(path)
-    destination.parent.mkdir(parents=True, exist_ok=True)
+    make_folder(destination.parent)
     fd, temporary = tempfile.mkstemp(prefix=f".{destination.name}.", suffix=".tmp",
                                      dir=destination.parent)
     try:
@@ -95,6 +152,23 @@ def atomic_write_text(path: str | Path, text: str) -> Path:
 
 def atomic_write_json(path: str | Path, value: Any, *, indent: int = 2) -> Path:
     return atomic_write_text(path, json.dumps(value, ensure_ascii=False, indent=indent) + "\n")
+
+
+def keep_aside(path: str | Path) -> str:
+    """Guarda al lado una copia de un archivo que no se pudo leer, antes de que otro ocupe su sitio, y devuelve
+    su nombre. Puede ser de una versión más nueva de la app.
+
+    Se copia y no se mueve: si el nuevo no se puede guardar, el archivo sigue donde estaba."""
+    path = Path(path)
+    if not path.is_file():
+        return ""
+    content = path.read_bytes()
+    for kept in path.parent.glob(f"{path.stem}-dañado-*{path.suffix}"):
+        if kept.read_bytes() == content:
+            return kept.name
+    kept = path.with_name(f"{path.stem}-dañado-{time.strftime('%Y%m%d-%H%M%S')}{path.suffix}")
+    shutil.copyfile(path, kept)
+    return kept.name
 
 
 def finite_time(value: Any, *, name: str) -> float:

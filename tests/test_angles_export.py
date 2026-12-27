@@ -2,6 +2,7 @@
 
 import json
 import random
+import re
 import shutil
 import subprocess
 import tempfile
@@ -168,6 +169,12 @@ class TimelineTests(unittest.TestCase):
         self.assertEqual([camera for camera, _ in runs], [[0], [1], [0], [1], [0]])
         self.assertGreaterEqual(min(n for _, n in runs), 50)
 
+    def test_two_cameras_split_at_once_do_not_leave_black(self):
+        # From 15 to 20 there is nothing. After that, the first one to return stays, without flashes.
+        recorded = [[(0, 10), (20, 100)], [(0, 15), (22, 100)]]
+        for chosen, rows in ((1, [(0, 20, 1), (20, 47, 0), (47, 100, 1)]), (0, [(0, 10, 0), (10, 15, 1), (15, 100, 0)])):
+            self.assertEqual(xml.visible([(0, 100, chosen)], recorded, 25, 0), rows)
+
     def test_a_change_only_cuts_the_cameras_involved(self):
         info = episode()
         root = self.xml(info, cuts=disabled((60, 90)), shots=changes((0, 0), (10, 1), (50, 0), end=90))
@@ -238,7 +245,7 @@ class RenderTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name).resolve()
 
-    def project(self, rate="30000/1001"):
+    def project(self, rate="30000/1001", *, gap=0, length=12.0):
         root = self.root / rate.replace("/", "-")
         root.mkdir()
 
@@ -254,14 +261,14 @@ class RenderTests(unittest.TestCase):
         files = [camera("red", 12.5), camera("lime", 5.98), camera("yellow", 7), camera("blue", 6, "96x48"),
                  run("sine=frequency=440:sample_rate=48000:duration=12", "Mic.wav")]
         rows = sequence.collect(files)
-        for row, offset in zip(rows, (-.25, -1, 4.98, 3, 0)):
+        for row, offset in zip(rows, (-.25, -1, 4.98 + gap, 3, 0)):
             row.update(offset=offset, scale=1.0)
         rows[1]["group"] = rows[2]["group"] = "cam"
         path = root / "Secuencia.tseq"
-        path.write_text(json.dumps({"schema": sequence.SCHEMA, "tracks": rows, "camera": 0, "program": 12.0}))
+        path.write_text(json.dumps({"schema": sequence.SCHEMA, "tracks": rows, "camera": 0, "program": length}))
         info = medios.inspeccionar(path)
         master = {"schema": "editorial-master/1", "project": {"name": "demo"},
-                  "media": {"duration": 12.0, "fingerprint": medios.fingerprint(path)},
+                  "media": {"duration": round(length, 3), "fingerprint": medios.fingerprint(path)},
                   "conversation": {"utterances": [], "clean_utterance_ids": []}, "tracks": {}}
         (root / "master.json").write_text(json.dumps(master))
         return path, info, root / "master.json", master["media"]["fingerprint"]
@@ -311,6 +318,52 @@ class RenderTests(unittest.TestCase):
             other = export.export_plan(master, None, path, self.root / "out",
                                        shots=changes((0, 0), (5, 1), end=12), **options)
             self.assertNotIn(other, (plain, directed))
+
+    def test_short_rests_and_gaps_between_files_match_the_timeline(self):
+        """A rest of less than a tenth between two cuts, a gap in camera 1 and a length with many decimals."""
+        import editorial_trims
+
+        shots = changes((0, 0), (3.5, 1), (7.5, 0), (9.013, 2), (10, 1), end=11.0304567)
+        for rate in ("25", "50"):
+            path, info, master, fingerprint = self.project(rate, gap=.4, length=11.0304567)
+            trims = editorial_trims.new_document(fingerprint, info["duracion"])
+            for a, b in ((1, 2), (2.06, 3), (6, 7), (7.09, 8), (8.01, 8.5), (10.5, 11.03)):
+                editorial_trims.add_cut(trims, a, b)
+            folder = export.export_plan(master, None, path, self.root / "out", trims=trims, fmt="prores", shots=shots)
+            root = ET.fromstring(xml.xmeml(xml.plan(info, cuts=trims, shots=shots), "Prueba"))
+            frames, seconds = self.colors(folder / "001.mov"), xml.Program(info, trims).stretches[-1]
+            self.assertEqual([[PALETTE.get(c)] for c in frames], on_screen(root))
+            self.assertAlmostEqual(len(frames) / float(Fraction(rate)), seconds[0] + seconds[2] - seconds[1], delta=.5 / int(rate))
+            self.assertIn("red", frames[frames.index("lime"):frames.index("yellow")])  # The other camera covers the gap.
+
+    def test_a_split_camera_without_shots_has_no_black_frame_at_the_join(self):
+        import editorial_trims
+
+        files = [self.root / "lime.mov", self.root / "yellow.mov", self.root / "Mic.wav"]
+        for file, seconds in zip(files, (1.88, 2.4)):
+            subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"color={file.stem}:size=64x48:rate=25:d={seconds}",
+                            "-c:v", "mpeg4", "-q:v", "2", str(file)], check=True, **medios.flags_subprocess())
+        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=duration=3", str(files[2])], check=True,
+                       **medios.flags_subprocess())
+        rows = sequence.collect(files)
+        for row, offset in zip(rows, (-.4877, 1.3923, 0.0)):  # The second file starts at frame 34.8.
+            row.update(offset=offset, scale=1.0)
+        rows[0]["group"] = rows[1]["group"] = "cam"
+        path = self.root / "Partida.tseq"
+        path.write_text(json.dumps({"schema": sequence.SCHEMA, "tracks": rows, "camera": 0, "program": 3.0}))
+        info = medios.inspeccionar(path)
+        master = self.root / "master.json"
+        master.write_text(json.dumps({
+            "schema": "editorial-master/1", "project": {"name": "demo"}, "tracks": {},
+            "media": {"duration": info["duracion"], "fingerprint": info["sequence_fp"]},
+            "conversation": {"utterances": [], "clean_utterance_ids": []}}))
+        cuts = editorial_trims.new_document(info["sequence_fp"], info["duracion"])
+        editorial_trims.add_cut(cuts, 2.5, 2.8)
+        doc, _ = montage.add_clip(montage.new_document(info["sequence_fp"], info["duracion"]), .5, 2.5)
+        for folder in (export.export_plan(master, None, path, self.root / "out", trims=cuts, fmt="prores"),
+                       export.export_montage(master, doc, path, self.root / "out", fmt="prores")):
+            frames = self.colors(next(folder.glob("*.mov")))
+            self.assertEqual(list(dict.fromkeys(frames)), ["lime", "yellow"])
 
     def test_the_sound_of_the_cameras_never_leaves(self):
         """It is a guide for the sync. Only the tracks of the sequence reach a timeline or a render."""
@@ -372,6 +425,21 @@ class RenderTests(unittest.TestCase):
         for frames, color, t in ((first, "blue", 4), (second, "red", 7.3 - 5.51), (second, "yellow", 10 - 5.51)):
             self.assertAlmostEqual(frames.index(color) / (30000 / 1001), t, delta=.04)
 
+    def test_a_block_with_only_short_rests_is_left_out(self):
+        import editorial_io
+        import editorial_trims
+        from test_podcast import plan_for
+
+        path, info, master, fingerprint = self.project("25")
+        plan = plan_for(json.loads(master.read_text()), [0, 3, 6, 9, 12.0])
+        trims, log = editorial_trims.new_document(fingerprint, 12.0), []
+        for a, b in ((3, 5.99), (6.06, 8.94)):  # 10 ms are left of the second block, and 60 at each end of the third.
+            editorial_trims.add_cut(trims, a, b)
+        folder = export.export_plan(master, plan, path, self.root / "out", trims=trims, fmt="prores", log_cb=log.append)
+        files = editorial_io.read_json(folder / "exports.json")["files"]
+        self.assertEqual([f["file"] for f in files], ["001.mov", None, None, "004.mov"])
+        self.assertEqual(sum("queda vacío tras los recortes" in line for line in log), 2)
+
     def test_montage_render_and_timelines_agree(self):
         import editorial_io
 
@@ -396,6 +464,21 @@ class RenderTests(unittest.TestCase):
         self.assertEqual(*pieces)
         again = export.export_montage(master, doc, path, self.root / "new", shots=None, **options)
         self.assertEqual(again.name, plain.name)
+
+    def test_a_variable_camera_renders_on_the_grid_of_its_timelines(self):
+        import editorial_io
+
+        phone = self.root / "Móvil.mov"
+        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=red:size=64x48:rate=30:d=7", "-f", "lavfi",
+                        "-i", "sine=duration=7", "-vf", "select='mod(n,7)'", "-fps_mode", "vfr", "-c:v", "mpeg4", str(phone)],
+                       check=True, **medios.flags_subprocess())
+        path, info = sequence.publish(sequence.collect([phone]), self.root, "Móvil")
+        doc, _ = montage.add_clip(montage.new_document(info["sequence_fp"], info["duracion"]), .5, 6.5)
+        folder = export.export_montage(None, doc, path, self.root / "out", fmt="prores")
+        self.assertEqual(editorial_io.read_json(folder / "exports.json")["warnings"], [])
+        self.assertEqual(ET.parse(folder / "montaje.xml").findtext("sequence/duration"), "150")
+        self.assertEqual(len(self.colors(folder / "montaje.mov")), 150)
+        self.assertIn("00:00:00:12 00:00:06:12 00:00:00:00 00:00:06:00", (folder / "montaje.edl").read_text())
 
     def test_exact_copy_accepts_a_single_camera(self):
         red, blue = self.root / "red.mov", self.root / "blue.mov"
@@ -427,6 +510,18 @@ class GraphTests(unittest.TestCase):
         self.assertIn("concat=n=600:v=1", script)
         self.assertIn("asplit=1[a0_0]", script)
         self.assertNotIn("nullsink", script)
+
+    def test_hundreds_of_cuts_share_the_sound_in_groups_in_any_order(self):
+        kept = [(float(k * 7 % 600), k * 7 % 600 + .5) for k in range(600)]
+        script = export.filter_script(kept, 1, False, clock="25")
+        self.assertLessEqual(max(int(n.split("[")[0]) for n in script.split("asplit=")[1:]), 25)
+        trims = {tag: (int(a), int(b)) for tag, a, b in re.findall(r"\[(\w+)\]atrim=start_sample=(\d+):end_sample=(\d+)", script)}
+        for group, tags in re.findall(r"\[(h\w+)\]atrim=[^,]+,asplit=\d+((?:\[\w+\])+)", script):
+            begin, stop = trims[group]
+            for tag in re.findall(r"\w+", tags):
+                a, b = (begin + t for t in trims[tag])
+                self.assertEqual((a, b), tuple(round(t * 48000) for t in kept[int(tag.split("_")[1])]))
+                self.assertLessEqual(b, stop)
 
 
 if __name__ == "__main__":

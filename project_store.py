@@ -11,11 +11,12 @@ import shutil
 import time
 import uuid
 import weakref
+from contextlib import suppress
 from pathlib import Path
 
 import media_sequence as seq
-from editorial_io import atomic_write_json, atomic_write_text, read_json
-from editorial_trims import IDENTITY_KEYS, same_identity
+from editorial_io import atomic_write_json, atomic_write_text, forget_project, read_json
+from editorial_trims import IDENTITY_KEYS, identity, same_identity
 
 NAME = "Proyecto.transcriptor"
 SCHEMA = "transcriptor-project/1"
@@ -35,6 +36,19 @@ EDIT_FILES = (
 )
 
 
+class NewerProject(ValueError):
+    """Guardado por una versión posterior de la app. No está dañado y no se cambia por una copia antigua."""
+
+
+class ChangedMedia(ValueError):
+    """Originales que ya no son los que se guardaron. `paths` son sus rutas en el proyecto."""
+
+    def __init__(self, paths):
+        super().__init__("Ya no es el archivo con el que se guardó el proyecto: "
+                         + ", ".join(Path(p).name for p in paths) + ".")
+        self.paths = paths
+
+
 def _edit_paths(folder):
     paths = [folder / name for name in EDIT_FILES]
     paths.extend((folder / "editorial/layers").glob("*.json"))
@@ -48,7 +62,12 @@ def _edit_paths(folder):
 def _copy_work(source, target):
     if source.is_symlink() or any(p.is_symlink() for p in source.rglob("*")):
         raise ValueError("No se pueden duplicar enlaces dentro del proyecto.")
-    shutil.copytree(source, target, dirs_exist_ok=True)
+    try:
+        shutil.copytree(source, target, dirs_exist_ok=True)
+    except shutil.Error as error:
+        raise ValueError("No se pudo copiar el proyecto entero. Comprueba el espacio y los permisos de esa carpeta.") from error
+    for path in (target, *target.rglob("*")):  # The copy of a read-only project can be edited.
+        path.chmod(path.stat().st_mode | (0o700 if path.is_dir() else 0o600))
 
 
 def _rebase_copy(folder):
@@ -105,7 +124,11 @@ def _check_edit(name, text):
 
 
 def validate(data):
-    if not isinstance(data, dict) or data.get("schema") != SCHEMA:
+    schema = data.get("schema") if isinstance(data, dict) else None
+    if schema != SCHEMA:
+        number = re.fullmatch(r"transcriptor-project/(\d+)", str(schema))
+        if number and int(number[1]) > int(SCHEMA.rpartition("/")[2]):
+            raise NewerProject("Este proyecto lo guardó una versión más nueva de Transcriptor. Actualiza la app para abrirlo.")
         raise ValueError("Formato de proyecto desconocido.")
     if not {"active", "sequence", "fingerprint"}.issubset(data):
         raise ValueError("El manifiesto está incompleto.")
@@ -121,6 +144,9 @@ def validate(data):
             raise ValueError("Falta la identidad de la secuencia.")
     elif data["sequence"] is not None or data["fingerprint"] is not None:
         raise ValueError("Falta el identificador de secuencia.")
+    sources = data.get("sources", {})
+    if not isinstance(sources, dict) or not all(isinstance(fp, dict) for fp in sources.values()):
+        raise ValueError("Identidad de los originales inválida.")
     ui = data.get("editor")
     if not isinstance(ui, dict) or ui.get("mode", "source") not in (
         "source",
@@ -182,16 +208,18 @@ def validate(data):
     return data
 
 
-def snapshot(active=None, sequence=None, fingerprint=None, editor=None):
-    return validate(
-        {
-            "schema": SCHEMA,
-            "active": active,
-            "sequence": copy.deepcopy(sequence),
-            "fingerprint": fingerprint,
-            "editor": editor or {},
-        }
-    )
+def snapshot(active=None, sequence=None, fingerprint=None, editor=None, sources=None):
+    """`sources`: huella de cada original por su ruta. Con ella se sabe cuál cambió."""
+    data = {
+        "schema": SCHEMA,
+        "active": active,
+        "sequence": copy.deepcopy(sequence),
+        "fingerprint": fingerprint,
+        "editor": editor or {},
+    }
+    if sources:
+        data["sources"] = {path: identity(fp) for path, fp in sources.items()}
+    return validate(data)
 
 
 def sequence_owner(path):
@@ -217,13 +245,42 @@ class Project:
         self._directory = None
         self._release = None
 
+    def _holds(self, root):
+        """Whether the folder now at `root` is the one locked here, even if it was moved there."""
+        try:
+            return self._directory is not None and os.path.samestat(os.fstat(self._directory), os.stat(root))
+        except OSError:
+            return False
+
+    @property
+    def gone(self):
+        """The folder is no longer in its place: moved, deleted, or its disk was disconnected."""
+        try:
+            return not (self.file.is_file() or self._holds(self.root))
+        except OSError:
+            return True
+
+    @property
+    def moved(self):
+        """Where the folder locked here is now, if the system can tell."""
+        if self._directory is None:
+            return None
+        try:
+            import fcntl
+
+            found = fcntl.fcntl(self._directory, fcntl.F_GETPATH, bytes(1024))
+        except (ImportError, AttributeError, OSError):
+            return None
+        path = Path(os.fsdecode(found.split(b"\0")[0]))
+        return path if path != self.root and self._holds(path) else None
+
     def reserve(self, current=None):
         """Protect sidecars as well as the manifest, which is replaced on save."""
-        if os.name != "posix" or self._directory is not None:
+        if os.name != "posix" or self._holds(self.root):
             return
         import fcntl
 
-        if current and current.root == self.root and current._directory is not None:
+        if current and current._holds(self.root):
             # Keep the old workspace protected until the reload succeeds.
             fd = os.dup(current._directory)
         else:
@@ -238,6 +295,7 @@ class Project:
             except OSError:
                 os.close(fd)
                 raise
+        self.release()  # Only now: a failed attempt must be checked again by the next save.
         self._directory = fd
         self._release = weakref.finalize(self, os.close, fd)
 
@@ -261,6 +319,8 @@ class Project:
         for candidate in [self.recovery, *self.versions()]:
             try:
                 return self.load(candidate)
+            except NewerProject:
+                raise
             except (OSError, ValueError):
                 continue
         raise ValueError("No se encontró una copia válida del proyecto.")
@@ -270,6 +330,8 @@ class Project:
         explicit = Path(path).resolve() == self.recovery
         try:
             current = self.load()
+        except NewerProject:
+            raise
         except (ValueError, OSError):
             return self.load_recovery(), "No se pudo leer el proyecto o una de sus ediciones."
         if explicit:
@@ -324,6 +386,7 @@ class Project:
             raise ValueError(
                 "Elige una carpeta vacía o crea una nueva con el selector."
             )
+        forget_project(self.file)  # A project that was moved away may have been here before.
         for sub in (
             "Sequences",
             "AI/chats",
@@ -367,8 +430,13 @@ class Project:
             raise ValueError(
                 "Primero restaura la versión en una secuencia independiente."
             )
+        if self.last is not None and self.gone:
+            raise FileNotFoundError(f"No se encuentra la carpeta del proyecto «{self.root.name}».")
+        if self._directory is not None:
+            self.reserve()  # Its disk may have been disconnected and connected again.
         edits = self._read_edits(data)
-        if data == self.last and edits == self._edits:
+        # Older projects have no `sources`: they are added with the next real change.
+        if self.last and dict(data, sources=None) == dict(self.last, sources=None) and edits == self._edits:
             return False
         if self.history.resolve() != self.history:
             raise ValueError("La carpeta de versiones debe pertenecer al proyecto.")
@@ -403,10 +471,19 @@ class Project:
         doc = copy.deepcopy(data["sequence"])
         for row in doc["tracks"]:
             row["path"] = str((replacements or {}).get(row["path"], row["path"]))
-        info = seq.compose(path, doc)
+        try:
+            info = seq.compose(path, doc)
+        except (OSError, RuntimeError, ValueError) as error:
+            if changed := self._changed(data, doc):
+                raise ChangedMedia(changed) from error
+            raise
         if not same_identity(data["fingerprint"], info["sequence_fp"]):
+            if changed := self._changed(data, doc):
+                raise ChangedMedia(changed)
+            names = ", ".join(dict.fromkeys(Path(row["path"]).name for row in doc["tracks"]))
             raise ValueError(
-                "Los originales no coinciden con la huella guardada. Revisa las rutas."
+                f"Alguno de los originales no es el que se guardó: {names}. "
+                "Devuelve el correcto a su sitio y abre el proyecto otra vez."
             )
         if "edits" in data:
             if source.exists():
@@ -425,19 +502,45 @@ class Project:
             atomic_write_json(path, info["sequence"])
         return info
 
+    def _changed(self, data, doc):
+        """Saved paths whose file is no longer the same. `doc` says where each one is now."""
+        import medios
+
+        known, limit = data.get("sources", {}), data["fingerprint"].get("mtime_ns")
+        places = {old["path"]: row["path"] for old, row in zip(data["sequence"]["tracks"], doc["tracks"])}
+        changed = []
+        for path, now in places.items():
+            try:
+                found = medios.fingerprint(now)
+            except (OSError, RuntimeError, ValueError):
+                changed.append(path)
+                continue
+            # Older projects only keep the latest date among all their originals.
+            if not same_identity(known[path], found) if path in known else limit and found["mtime_ns"] > limit:
+                changed.append(path)
+        return changed or [path for path, now in places.items() if path != now and path not in known]
+
     def duplicate(self, destination, data):
         """Only copy working data. Never descend into exports, caches or original media."""
         other = Project(destination)
         if other.root.is_relative_to(self.root):
             raise ValueError("Elige una carpeta fuera del proyecto actual.")
         other.create()
-        pairs = [(self.root / "AI", other.root / "AI")]
-        if data["active"]:
-            pairs.append((self.folder(data["active"]), other.folder(data["active"])))
-        for source, target in pairs:
-            if source.exists():
-                _copy_work(source, target)
-        if data["active"]:
-            _rebase_copy(other.folder(data["active"]))
-        other.save(data)
+        try:
+            pairs = [(self.root / "AI", other.root / "AI")]
+            if data["active"]:
+                pairs.append((self.folder(data["active"]), other.folder(data["active"])))
+            for source, target in pairs:
+                if source.exists():
+                    _copy_work(source, target)
+            if data["active"]:
+                _rebase_copy(other.folder(data["active"]))
+            other.save(data)
+        except BaseException:
+            # Half a copy would open as an empty project. The folder was empty, so all of it is ours.
+            other.release()
+            with suppress(OSError):
+                for path in other.root.iterdir():
+                    shutil.rmtree(path, ignore_errors=True) if path.is_dir() else path.unlink()
+            raise
         return other

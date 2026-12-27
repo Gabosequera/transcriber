@@ -102,10 +102,9 @@ CLI para procesar. La skill se distribuye en `skills/transcriptor/SKILL.md` dent
 la release, igual que la documentación de `docs/`. El flujo completo (bloques, recortes,
 segunda pasada de la AI y exportación) está en [docs/guia-automatico.md](docs/guia-automatico.md).
 
-Torch y TorchAudio se fijan juntos en 2.8.0 (CUDA 12.8), porque el alineador MMS usa
-`forced_align`, retirado en versiones posteriores. El verificador ejecuta una pequeña
-alineación CTC sin descargar pesos, además de abrir la interfaz. No actualices estos
-paquetes por separado. Referencia: [TorchAudio 2.8](https://docs.pytorch.org/audio/2.8/tutorials/ctc_forced_alignment_api_tutorial.html).
+Torch y TorchAudio se fijan juntos en 2.8.0 (CUDA 12.8), la versión con la que se ha probado
+el alineador MMS. El verificador comprueba que se cargan juntos, además de abrir la interfaz.
+No actualices estos paquetes por separado.
 
 Los cortes se exportan en segundo plano como MP4 H.264/AAC, conservando todas las
 pistas y el original. Usa una carpeta con espacio para los videos recodificados; una

@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 import media_sequence as seq
 import project_store as ps
-from editorial_io import atomic_write_json, read_json
+from editorial_io import atomic_write_json, explain, forget_project, keep_aside, read_json, watch_project
 
 
 class Projects(unittest.TestCase):
@@ -20,6 +20,24 @@ class Projects(unittest.TestCase):
         self.root = Path(tmp.name).resolve()
         self.project = ps.Project(self.root / "Nuevo")
         self.project.create()
+
+    def sound(self, name, sample):
+        path = self.root / name
+        with wave.open(str(path), "wb") as f:
+            f.setparams((1, 2, 8000, 0, "NONE", ""))
+            f.writeframes(sample * 8000)
+        return path
+
+    def episode(self, *paths, known=True):
+        """A saved session with those originals. Without `known`, as projects were saved before."""
+        folder = self.project.new_folder()
+        path = folder / "Secuencia.tseq"
+        info = seq.compose(path, {"schema": seq.SCHEMA, "tracks": seq.collect(paths), "camera": 0})
+        sources = {k: fp for k, (_, fp) in info["_sources"].items()} if known else None
+        state = ps.snapshot(folder.name, info["sequence"], info["sequence_fp"], sources=sources)
+        atomic_write_json(folder / "editorial/views/trims.json", {"cuts": [1]})
+        self.project.save(state)
+        return state
 
     def test_internal_session_stays_managed_if_manifest_is_lost(self):
         folder = self.project.new_folder()
@@ -65,6 +83,25 @@ class Projects(unittest.TestCase):
         other.reserve()
         self.assertEqual(other.load()["editor"]["position"], 1)
         other.release()
+
+    @unittest.skipUnless(os.name == "posix", "bloqueo local de carpeta")
+    def test_every_save_is_refused_while_another_window_holds_the_returned_folder(self):
+        # Copied to another disk and back: the same project in a different folder.
+        shutil.copytree(self.project.root, self.root / "copia")
+        shutil.rmtree(self.project.root)
+        (self.root / "copia").rename(self.project.root)
+        other = ps.Project(self.project.root)
+        other.reserve()
+        other.load()
+        for position in (1, 2):
+            with self.assertRaisesRegex(ValueError, "otra ventana"):
+                self.project.save(ps.snapshot(editor={"position": position}))
+        self.assertTrue(other.save(ps.snapshot(editor={"position": 9})))
+        other.release()
+        self.project.load()
+        self.assertTrue(self.project.save(ps.snapshot(editor={"position": 3})))
+        with self.assertRaisesRegex(ValueError, "otra ventana"):
+            other.reserve()
 
     @unittest.skipUnless(os.name == "posix", "bloqueo local de carpeta")
     def test_exit_without_cleanup_releases_directory(self):
@@ -152,6 +189,20 @@ os._exit(0)
         self.assertEqual(read_json(restored / clips), {"clips": [2]})
         self.assertEqual((folder / clips).read_text(), "{")
         self.assertFalse((folder / marks).exists())
+
+    def test_a_project_from_a_newer_version_is_not_replaced_by_an_old_copy(self):
+        for number in (1, 2):
+            self.project.save(ps.snapshot(editor={"position": number}))
+        newer = dict(read_json(self.project.file), schema="transcriptor-project/2")
+        atomic_write_json(self.project.file, newer)
+        with self.assertRaisesRegex(ps.NewerProject, "Actualiza la app"):
+            ps.Project(self.project.root).open_state(self.project.file)
+        atomic_write_json(self.project.recovery, newer)
+        self.project.file.write_text("{")  # La copia más reciente también es de la versión nueva.
+        with self.assertRaises(ps.NewerProject):
+            ps.Project(self.project.root).open_state(self.project.file)
+        atomic_write_json(self.project.recovery, dict(newer, schema="otra cosa"))
+        self.assertIn("No se pudo leer", ps.Project(self.project.root).open_state(self.project.file)[1])
 
     def test_rotation_only_removes_generated_revisions(self):
         foreign = self.project.history / "revision-manual.json"
@@ -268,3 +319,139 @@ os._exit(0)
             (other.folder(folder.name) / "editorial/views/trims.json").exists()
         )
         self.assertFalse(list(other.root.rglob("*.wav")))
+
+    def test_nothing_recreates_the_folder_of_a_project_that_was_moved(self):
+        views = self.project.new_folder() / "editorial/views"
+        atomic_write_json(views / "trims.json", {"cuts": []})
+        watch_project(self.project.file)
+        self.addCleanup(forget_project, self.project.file)
+        moved = self.root / "Movido"
+        self.project.root.rename(moved)
+        self.assertTrue(self.project.gone)
+        for write in (lambda: atomic_write_json(views / "trims.json", {"cuts": [1]}),
+                      lambda: atomic_write_json(self.project.root / "AI/flujo.json", {}),
+                      lambda: self.project.save(self.project.last)):
+            with self.assertRaisesRegex(OSError, "No se encuentra la carpeta del proyecto «Nuevo»"):
+                write()
+        self.assertFalse(self.project.root.exists())
+        # Something else left an empty folder there. It is still not the project.
+        views.mkdir(parents=True)
+        with self.assertRaises(OSError):
+            atomic_write_json(views / "trims.json", {"cuts": [1]})
+        self.assertTrue(self.project.gone)
+        shutil.rmtree(self.project.root)
+        atomic_write_json(self.root / "Otra/cosa.json", {})
+        moved.rename(self.project.root)
+        self.assertFalse(self.project.gone)
+        atomic_write_json(views / "trims.json", {"cuts": [2]})
+        self.assertEqual(read_json(views / "trims.json"), {"cuts": [2]})
+
+    def test_a_new_project_can_take_the_place_of_one_that_was_moved(self):
+        watch_project(self.project.file)
+        self.addCleanup(forget_project, self.project.file)
+        self.project.root.rename(self.root / "Movido")
+        other = ps.Project(self.project.root)
+        other.create()
+        self.assertEqual(other.load(), ps.snapshot())
+
+    @unittest.skipUnless(os.name == "posix", "bloqueo local de carpeta")
+    def test_a_moved_project_is_still_ours_and_keeps_its_lock(self):
+        moved = self.root / "Movido"
+        self.project.root.rename(moved)
+        if sys.platform == "darwin":
+            self.assertEqual(self.project.moved, moved)
+        here, other = ps.Project(moved), ps.Project(moved)
+        with self.assertRaisesRegex(ValueError, "otra ventana"):
+            other.reserve()
+        here.reserve(self.project)
+        self.project.release()
+        with self.assertRaisesRegex(ValueError, "otra ventana"):
+            other.reserve()
+        here.release()
+
+    @unittest.skipUnless(shutil.which("ffprobe"), "ffprobe")
+    def test_changed_original_is_named(self):
+        a, b = self.sound("A.wav", b"\x01\x00"), self.sound("B.wav", b"\x02\x00")
+        date = os.stat(b)
+        good = self.root / "bueno.wav"
+        shutil.copy2(b, good)
+        for known in (True, False):
+            state = self.episode(a, b, known=known)
+            self.sound("B.wav", b"\x00\x07")
+            if known:  # A replacement with the date of the original.
+                os.utime(b, ns=(date.st_atime_ns, date.st_mtime_ns))
+            with self.assertRaises(ps.ChangedMedia) as caught:
+                self.project.prepare(state)
+            self.assertEqual(caught.exception.paths, [str(b)])
+            self.assertIn("B.wav", str(caught.exception))
+            with self.assertRaises(ps.ChangedMedia) as caught:
+                self.project.prepare(state, {str(b): str(a)})
+            self.assertEqual(caught.exception.paths, [str(b)])
+            b.write_bytes(b"RIFF")
+            with self.assertRaises(ps.ChangedMedia) as caught:
+                self.project.prepare(state)
+            self.assertEqual(caught.exception.paths, [str(b)])
+            info = self.project.prepare(state, {str(b): str(good)})
+            self.assertEqual([r["path"] for r in info["sequence"]["tracks"]], [str(a), str(good)])
+            shutil.copy2(good, b)
+        # Nothing tells which one of an older project it is: all of them are named.
+        self.sound("B.wav", b"\x00\x07")
+        os.utime(b, ns=(date.st_atime_ns, date.st_mtime_ns))
+        with self.assertRaisesRegex(ValueError, "A.wav, B.wav"):
+            self.project.prepare(state)
+
+    @unittest.skipUnless(shutil.which("ffprobe"), "ffprobe")
+    def test_an_older_project_is_not_changed_just_by_opening_it(self):
+        state = self.episode(self.sound("A.wav", b"\x01\x00"), known=False)
+        info = self.project.prepare(state)
+        known = dict(state, sources={k: fp for k, (_, fp) in info["_sources"].items()})
+        with patch("project_store.atomic_write_json", side_effect=PermissionError(13, "Permission denied", "x")):
+            self.assertFalse(self.project.save(known))
+        self.assertTrue(self.project.save(dict(known, editor={"position": 1})))
+        self.assertEqual(self.project.load()["sources"], known["sources"])
+
+    @unittest.skipUnless(shutil.which("ffprobe"), "ffprobe")
+    def test_failed_copy_leaves_nothing_behind(self):
+        state = self.episode(self.sound("A.wav", b"\x01\x00"))
+        target = self.root / "Copia"
+        with patch("shutil.copyfile", side_effect=OSError(28, "No space left on device")):
+            with self.assertRaisesRegex(ValueError, "espacio"):
+                self.project.duplicate(target, state)
+        self.assertEqual(list(target.iterdir()), [])
+        self.assertEqual(self.project.duplicate(target, state).load(), state)
+
+    @unittest.skipUnless(os.name == "posix" and os.getuid() and shutil.which("ffprobe"), "permisos y ffprobe")
+    def test_copy_of_a_read_only_project_can_be_edited(self):
+        state = self.episode(self.sound("A.wav", b"\x01\x00"))
+        work = self.project.folder(state["active"])
+        parts = [work, *work.rglob("*")]
+        modes = [p.stat().st_mode for p in parts]
+        for p in parts:
+            p.chmod(p.stat().st_mode & ~0o222)
+        self.addCleanup(lambda: [p.chmod(m) for p, m in zip(parts, modes)])
+        other = self.project.duplicate(self.root / "Copia", state)
+        cuts = other.folder(state["active"]) / "editorial/views/trims.json"
+        atomic_write_json(cuts, {"cuts": [2]})
+        self.assertEqual(read_json(cuts), {"cuts": [2]})
+
+    def test_an_unreadable_file_is_copied_aside_once_and_stays_in_place(self):
+        path = self.root / "montaje.json"
+        self.assertEqual(keep_aside(path), "")
+        path.write_text("{roto")
+        name = keep_aside(path)
+        self.assertRegex(name, r"^montaje-dañado-\d{8}-\d{6}\.json$")
+        with patch("time.strftime", return_value="20990101-000000"):
+            self.assertEqual(keep_aside(path), name)  # Volver a intentarlo no deja otra copia.
+            path.write_text("{otro")
+            self.assertEqual(keep_aside(path), "montaje-dañado-20990101-000000.json")
+        self.assertEqual([p.read_text() for p in (path, self.root / name)], ["{otro", "{roto"])
+
+    def test_file_errors_are_told_in_spanish(self):
+        path = "/Episodio/Autosave/x.json"
+        self.assertEqual(explain(OSError(28, "No space left on device", path)), "No queda espacio en el disco.")
+        self.assertEqual(explain(FileNotFoundError(2, "No such file or directory", path)), "No se encuentra «x.json».")
+        self.assertIn("«Autosave»", explain(PermissionError(13, "Permission denied", path)))
+        # Con una carpeta sin permiso el error la nombra a ella, y no a lo que lleva dentro.
+        self.assertIn(f"«{self.root.name}»", explain(PermissionError(13, "Permission denied", str(self.root))))
+        self.assertEqual(explain(ValueError("Elige otra carpeta.")), "Elige otra carpeta.")
+        self.assertEqual(explain(FileNotFoundError("No se encuentra la carpeta.")), "No se encuentra la carpeta.")

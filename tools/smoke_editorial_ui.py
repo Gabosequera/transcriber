@@ -309,6 +309,7 @@ def run_smoke(args, root):
                 assert review.current["status"] == "approved" and review.current["parent"] == parent["id"]
                 assert not review.current["issues"] and not workspace.trims["cuts"]
                 assert studio.archive().load(parent["id"]) == parent
+                corrected = review.current["id"]
                 review.show(version=parent["id"])
                 confirm.return_value = True
                 review.accept_btn.invoke()
@@ -327,10 +328,12 @@ def run_smoke(args, root):
                 assert workspace.trims["cuts"][0]["title"] == "Saludo"
                 workspace.layers.undo()
                 studio.versions.invoke()
-                assert review.pending and review.accept_btn and review.current["parent"] == parent["id"]
-                # Deshacer también reabre la versión que se había aplicado.
+                # Deshacer reabre la versión que se había aplicado. La que la corrige sigue entre los borradores.
+                assert review.pending and review.accept_btn and review.current["id"] == parent["id"]
                 assert studio.archive().load(parent["id"])["status"] == "warning"
-                discarded = review.current["id"]
+                review.show(version=corrected)
+                assert review.pending and review.accept_btn and review.current["parent"] == parent["id"]
+                discarded = corrected
                 review.dismiss()
                 studio.send_btn.invoke()
                 spin(lambda: not studio.busy)

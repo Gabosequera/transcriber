@@ -14,7 +14,7 @@ import codex_revision as revision
 import draft_edits
 import editorial_trims as trims
 from codex_lane import DraftLane
-from editorial_io import finite_time, format_time
+from editorial_io import explain, finite_time, format_time, keep_aside
 from inspector.theme import MUTED, SUCCESS, TEXT, WARNING
 
 CARD = "#202924"
@@ -34,6 +34,7 @@ ARCHIVED = podcast.ARCHIVED
 ALL, ONE, RANGE, WHOLE = "Todos los problemas", "Este problema", "Rango de Fuente", "Todo el montaje"
 TARGETS = {ALL: "issues", ONE: "issue", RANGE: "range", WHOLE: "all"}
 EDITS = "draft"  # Los ajustes, en el historial.
+LOWER = " Para bajarlo, pide otra propuesta en IA → Podcast."  # El mínimo, tras decir cuánto falta.
 PAUSE = {"keep": "se conserva", "tighten": "se acorta", "remove": "se quita"}
 FAILURES = (KeyError, TypeError, ValueError, OSError, RuntimeError)
 
@@ -102,6 +103,7 @@ class DraftReview:
         self.frame = None
         self._redraw = None  # El redibujado que espera a que Tk quede libre.
         self._edits = None, None  # (sesión, sus ajustes)
+        self._damaged = False  # El archivo de ajustes no se pudo leer. Se aparta antes de escribir otro.
         self._material = None, None  # (transcripción con sus voces, lo que se reutiliza al ajustar)
         self.clear()
 
@@ -113,7 +115,7 @@ class DraftReview:
         self.compatible = False
         self.instructions = {}
         self.editing = None
-        self._families = {}
+        self.visits = {}  # {versión: los ajustes que había al abrirla en la ventana}
         self._seen = None
         self.lane.set_preview([], [])
 
@@ -132,12 +134,12 @@ class DraftReview:
         """El documento de ajustes de la sesión abierta, sean del borrador que sean."""
         store = self.w.layers.store
         if self._edits[0] is not store:
-            speech = self.studio.speech
+            speech, self._damaged = self.studio.speech, False
             try:
                 doc = draft_edits.load(self._path, speech)
             except ValueError as error:
-                doc = draft_edits.new(speech)
-                self.studio.status(str(error), True)
+                doc, self._damaged = draft_edits.new(speech), True
+                self.w._append_log(str(error))
             self._edits = store, doc
         return self._edits[1]
 
@@ -146,28 +148,37 @@ class DraftReview:
         return self.w.layers.store.root / "views" / draft_edits.FILE
 
     def _save(self, doc):
+        kept = keep_aside(self._path) if self._damaged else ""
         self._edits = self.w.layers.store, draft_edits.save(self._path, doc)
+        self._damaged = False
+        if kept:
+            text = f"No se pudieron leer tus ajustes anteriores del borrador. Ese archivo se conserva aparte · {kept}"
+            self.w.f.after(1, self.studio.status, text, True)  # Después del mensaje del ajuste, que lo taparía.
 
-    def _family(self, draft):
-        """La primera versión de la propuesta. Los ajustes valen para todas las que salen de ella."""
-        if draft["id"] not in self._families:
-            archive, first, seen = self.studio.archive(), draft["id"], {draft["id"]}
-            older = draft
-            while older.get("parent") and older["parent"] not in seen:
-                first = older["parent"]
-                seen.add(first)
-                try:
-                    older = archive.load(first)
-                except (OSError, ValueError):
-                    break
-            self._families[draft["id"]] = first
-        return self._families[draft["id"]]
+    def _scope(self, draft):
+        """Qué señalan las claves de una propuesta. Al descartar palabras cambian los números, y en la pasada de
+        silencios una clave nombra el hueco entre dos palabras y no las palabras."""
+        gaps = draft["turn"]["options"].get("editorial_pass") == "Silencios"
+        return (draft.get("said") or self.studio.said).rpartition("/")[2] + ("-gaps" if gaps else "")
+
+    def _adjustments(self, draft):
+        """Los ajustes vistos desde una propuesta: en `edits`, los que señalan lo mismo que ella. En `others`, el resto.
+
+        Sin `scope`, nadie ha ajustado todavía una propuesta como esta."""
+        doc, scope = self.edits, self._scope(draft)
+        others = dict(doc.get("others", {}))
+        if doc.get("scope", scope) == scope and scope not in others:
+            return doc
+        if "scope" in doc:
+            others[doc["scope"]] = doc["edits"]
+        own = {"scope": scope, "edits": others.pop(scope)} if scope in others else {"edits": {}}
+        return {**{k: v for k, v in doc.items() if k != "scope"}, "others": others, **own}
 
     def edits_for(self, draft):
-        """Los ajustes abiertos si son de esta propuesta. Con None valen los que se guardaron con la versión."""
-        doc = self.edits
-        owner = doc.get("draft")
-        return doc if (owner == self._family(draft) if owner else doc["edits"]) else None
+        """Los ajustes que valen para esta propuesta, los hiciera la persona en esta o en otra que tenga ese corte.
+        Con None valen los que se guardaron con ella."""
+        doc = self._adjustments(draft)
+        return doc if "scope" in doc or doc["edits"] else None
 
     def touched(self):
         """{clave: ajuste} de lo que se ve."""
@@ -179,7 +190,7 @@ class DraftReview:
         if self._material[0] is not master:
             self._material = master, edit.Material(master)
         return podcast.inspect_draft(self.studio.current_master(), w.layers.all(), w.trims, draft, edits,
-                                     material=self._material[1])
+                                     material=self._material[1], basis=self.studio.basis())
 
     def find(self, key):
         """El corte del borrador con esa clave, o la pausa medida si se conserva. None si no está."""
@@ -228,8 +239,8 @@ class DraftReview:
         s, w, draft = self.studio, self.w, self.current
         if s.busy or w.processing or (w.worker and w.worker.is_alive()):
             raise ValueError("Espera a que termine el trabajo en curso.")
-        before = self.edits_for(draft) or {**draft_edits.new(s.speech), "edits": dict(self.touched())}
-        doc = {**change(before), "draft": self._family(draft)}
+        before = self.edits_for(draft) or {**self._adjustments(draft), "edits": dict(self.touched())}
+        doc = {**change(before), "scope": self._scope(draft)}
         if doc["edits"] == before["edits"]:
             return self.find(key)
         report = self._inspect(draft, doc)
@@ -244,7 +255,7 @@ class DraftReview:
     def _refuse(self, key, touch, report):
         """Lo que la app no puede hacer con ese ajuste se dice antes de guardarlo."""
         if self.report.document and not report.document:
-            raise ValueError(next((p["note"] for p in report.problems if not p["numbers"]), "El ajuste no es válido."))
+            raise ValueError(self._blocked(report))
         misfits = [[n["note"] for n in r.notices if n["code"] == "edits"] for r in (self.report, report)]
         if len(misfits[1]) > len(misfits[0]):
             raise ValueError("Ese borde no cabe junto a lo protegido.")
@@ -258,6 +269,12 @@ class DraftReview:
                 raise ValueError(f"Esta pausa no se puede quitar. {row['reason']}")
         elif {"t_ini", "t_fin"} & set(touch) and not touch.get("keep") and row and row["action"] == "keep":
             raise ValueError(f"Con ese borde la pausa no se cortaría. {row['reason']}")
+
+    @staticmethod
+    def _blocked(report, way_out=""):
+        """Por qué no se puede aplicar. Si es por la duración mínima, `way_out` dice dónde se cambia."""
+        problem = next((p for p in report.problems if not p["numbers"]), {"note": "El ajuste no es válido.", "code": ""})
+        return problem["note"] + way_out * (problem["code"] == "duration")
 
     def _transact(self, label, docs, write):
         self.w.layers.register(EDITS, lambda: self.edits, self._save)
@@ -281,6 +298,19 @@ class DraftReview:
                 self.restore()
                 self.w._refresh_plan_buttons()
 
+    def leave(self):
+        """Se cierra la ventana. Con una versión ya aplicada, mirar otra no la deja puesta si no se ha ajustado nada."""
+        visits, self.visits = self.visits, {}
+        if not self.pending or visits.get(self.current["id"]) != self.edits["edits"]:
+            return
+        try:
+            applied, draft, passed = self._standing()
+        except FAILURES as error:
+            self.w._append_log(f"Borrador de Podcast · {error}")
+            return
+        if applied and (passed or not draft or draft["id"] != self.current["id"]):
+            self.restore()
+
     def renamed(self):
         """El borrador sigue abierto al cambiar de agente. Cualquiera de los dos puede continuarlo."""
         if self.frame:
@@ -299,34 +329,38 @@ class DraftReview:
             self.studio.status(text, True)
 
     def _state(self, draft):
-        return draft["id"], draft["_digest"], self.studio.basis(), id(self.w.voices.master), self.edits["revision"]
+        return (draft["id"], draft["_digest"], self.studio.basis(), id(self.w.voices.master), self.edits["revision"],
+                self.studio.said)
 
     def follow(self):
         """Han cambiado los recortes, las voces, las zonas o los ajustes, quizá al deshacer.
 
-        Un borrador solo vale sobre aquello de lo que partió: se esconde, vuelve o se calcula de nuevo."""
-        draft = self.current
+        El borrador se calcula otra vez sobre lo que hay ahora. Solo se esconde si cambia lo que se dice."""
+        draft, project = self.current, self.w.projects.current
         if not draft or draft["status"] in ARCHIVED or not self.studio.ready() or not self.w._master_path():
             return
-        state, seen, shown = self._state(draft), self._seen, self.pending
+        if project and project.gone:
+            return  # Sin la carpeta nada ha podido cambiar, y calcularlo la necesita. Se mira cuando vuelva.
+        state, seen, shown, whole = self._state(draft), self._seen, self.pending, self.proposal
         if state == seen:
             return
         compatible = self.studio.compatible(draft)
-        if shown and not compatible and state[2] == seen[2]:
-            compatible = self.studio.recognize(draft)  # Solo ha cambiado de quién es un tramo.
+        if shown and not compatible and state[-1] == seen[-1]:
+            self.studio.recognize(draft)  # Los anteriores solo valían sobre los recortes de partida.
+            compatible = True
         self._preview(draft, self.selected, compatible=compatible)
         self._refresh_frame()
-        if shown and not self.pending:
+        if shown and not self.pending or whole and not self.proposal:
             # Después del mensaje de la propia acción, que si no taparía este.
             self.w.f.after(1, self._explain_hidden, draft["id"], "Rehacer" if self.w.layers.undoing else "Deshacer")
 
     def _explain_hidden(self, identifier, way_back):
-        if self.pending or not self.current or self.current["id"] != identifier:
+        if self.proposal or not self.current or self.current["id"] != identifier:
             return
         self.studio.status(
+            "Con ese cambio el borrador no se puede aplicar. " + self._blocked(self.report, LOWER) if self.pending else
             f"El borrador no se puede mostrar · {self.problem_opening}" if self.problem_opening else
-            "El borrador se ha ocultado porque han cambiado los recortes, las voces o las zonas. "
-            f"{way_back} lo recupera.", True)
+            f"El borrador se ha ocultado porque ha cambiado lo que se dice. {way_back} lo recupera.", True)
 
     def _preview(self, draft, index=0, *, compatible):
         self.current = draft
@@ -340,7 +374,7 @@ class DraftReview:
             try:
                 report = self._inspect(draft, self.edits_for(draft))
             except (ValueError, KeyError, TypeError, IndexError, OSError) as error:
-                self.problem_opening = str(error)
+                self.problem_opening = explain(error)
                 self.compatible = False
         self._show(draft, report, index)
         return self.compatible and self.report is not None
@@ -356,10 +390,11 @@ class DraftReview:
             self.lane.set_preview([], [])
 
     def _publish(self):
-        """El programa, los planos y la lista por revisar siguen al borrador."""
+        """El programa, los planos, la lista por revisar y la barra de detalle siguen al borrador."""
         self.w.angles.edited()
         self.w.editor.refrescar_layout()
         self.w._refresh_plan_buttons()
+        self.w.layers.sync_detail()
 
     def _refresh_frame(self):
         # Al soltar un borde, primero responde el timeline. El aviso no puede ser de este panel, que se rehace.
@@ -371,23 +406,84 @@ class DraftReview:
         if self.frame:
             self.show()
 
-    def restore(self):
-        """Called after layers, voices, trims and the saved project view have loaded."""
+    def restore(self, *, announce=True):
+        """Called after layers, voices, trims and the saved project view have loaded.
+
+        Sin `announce` no se dice que el borrador sigue ahí. Que no se pueda mostrar se dice siempre."""
         self.current = self.report = None
         self.lane.set_preview([], [])
         if not self.w.layers.store or not self.w.trims:
             return
         try:
-            draft = self.studio.archive().active()
-            shown = bool(draft) and self._preview(draft, compatible=self.studio.compatible(draft))
+            _, draft, passed = self._standing()
+            shown = bool(draft) and not passed and self._preview(draft, compatible=self.studio.compatible(draft))
             self._publish()
-            if shown:
-                self.w.editor.status("Podcast · Borrador guardado. Ábrelo en IA para revisarlo.")
-            elif draft and not self.problem_opening:
-                self.w.editor.status("Podcast · El borrador no se muestra porque han cambiado los recortes, las voces "
-                                     "o las zonas. Sigue en IA → Borradores.")
+            if draft and self._damaged:
+                self.studio.status("No se pudieron leer tus ajustes del borrador. Si haces otros, ese archivo se conserva "
+                                   "aparte.", True)
+            elif shown:
+                if announce:
+                    self.w.editor.status("Podcast · Borrador guardado. Ábrelo en IA para revisarlo.")
+            elif passed or draft and not self.problem_opening:
+                why = "aplicaste otra versión" if passed else "ha cambiado lo que se dice" if "said" in draft else (
+                    "han cambiado los recortes, las voces o las zonas")
+                self.w.editor.status(f"Podcast · El borrador no se muestra porque {why}. Sigue en IA → Borradores.")
+            elif draft:
+                self.w.editor.status(f"Podcast · El borrador no se puede mostrar. {self.problem_opening}")
         except (KeyError, TypeError, OSError, ValueError) as error:
             self.w._append_log(f"Borrador de Podcast · {error}")
+
+    def _standing(self):
+        """(la última versión aplicada, el borrador más reciente si sigue abierto, si ese ya se dejó pasar).
+
+        Quien aplicó una versión teniendo otra más reciente ya eligió. Esa no vuelve sola. Quien deshizo una con otra
+        más reciente abierta se quedó con la que deshizo, y es la que se le enseña mientras no pida otra."""
+        applied, draft = self.recover(), self.studio.archive().active()
+        if draft and (undone := self._undone(draft["id"])):
+            return applied, undone, False
+        return applied, draft, bool(draft and applied and applied["applied"]["over"] == draft["id"])
+
+    def _undone(self, newest):
+        archive = self.studio.archive()
+        for row in archive.list_recent():
+            if row["status"] not in ARCHIVED and row["id"] != newest:
+                try:
+                    draft = archive.load(row["id"])
+                except (OSError, ValueError):
+                    continue
+                if draft.get("ahead") == newest:
+                    return draft
+        return None
+
+    def recover(self):
+        """El archivo de borradores no entra en las versiones del proyecto, así que al abrir una se pone de acuerdo.
+
+        Lo que se aplicó después de guardarla vuelve a estar pendiente, y lo que ya lleva queda aplicado. Devuelve
+        lo último que se aplicó, o None."""
+        archive, applied, reopened, claimed = self.studio.archive(), [], [], set()
+        there = {(c["t_ini"], c["t_fin"]) for c in self.w.trims["cuts"]}
+        for row in archive.list_recent():
+            closed = row["status"] == "accepted"
+            if row["status"] in ARCHIVED and not closed:
+                continue
+            try:
+                draft = archive.load(row["id"])
+            except (OSError, ValueError):
+                continue
+            mark = draft.get("applied")
+            if not mark:
+                continue  # No se ha aplicado, o fue con una versión de la app que no lo anotaba.
+            cuts = {tuple(cut) for cut in mark["cuts"]}
+            if not closed:
+                reopened.append((draft, cuts))
+            elif cuts & there or not cuts or self.w.trims["revision"] >= mark["revision"]:
+                applied.append(draft)  # Si no queda ninguno, no los traía o los quitó la persona después.
+                claimed |= cuts
+            else:
+                archive.update(draft, status=mark["status"])
+        # Dos versiones pueden compartir cortes. Los de una aplicada no dicen nada de la otra.
+        applied += [archive.update(draft, status="accepted") for draft, cuts in reopened if cuts & (there - claimed)]
+        return max(applied, key=lambda draft: draft["applied"]["revision"], default=None)
 
     def receive(self, draft):
         label = LABELS[draft["status"]]
@@ -420,8 +516,11 @@ class DraftReview:
             if not version:
                 version = self.current["id"] if self.current else recent[0]["id"]
             draft = archive.load(version)
+            same = self.current and self.current["id"] == version
             if index is None:
-                index = self.selected if self.current and self.current["id"] == version else 0
+                index = self.selected if same else 0
+            if not same:
+                self.visits.setdefault(version, self.edits["edits"])
             self.hide(resume=False)
             self.studio.show_activity(False)
             compatible = self._preview(draft, index, compatible=self.studio.compatible(draft))
@@ -433,7 +532,7 @@ class DraftReview:
             }
             self._render(labels, compatible)
         except (KeyError, TypeError, ValueError, OSError) as error:
-            self.notify(f"No se pudo abrir el borrador · {error}")
+            self.notify(f"No se pudo abrir el borrador · {explain(error)}")
 
     def _label(self, summary):
         # El diagnóstico de la versión abierta es actual. El archivo guarda el de su día.
@@ -511,8 +610,9 @@ class DraftReview:
         elif not compatible and self.compatible:
             hint = "No se guardó una propuesta completa. Vuelve a la versión anterior para intentarlo de nuevo."
         elif not compatible:
-            hint = ("Los recortes, las voces o las zonas han cambiado desde este borrador. Deshaz ese cambio "
-                    "o elige otra versión compatible.")
+            what = "Lo que se dice ha cambiado" if "said" in draft else (
+                "Los recortes, las voces o las zonas han cambiado")
+            hint = f"{what} desde este borrador. Deshaz ese cambio o elige otra versión compatible."
         elif report:
             self._instruction(row(5))
             if incomplete:
@@ -523,7 +623,9 @@ class DraftReview:
                 hint = ("La revisión lee el montaje que queda y señala empalmes, sin proponer otros recortes. "
                         "Arriba puedes preguntar o pedir cambios antes.")
             elif not doc:
-                hint = "Falta una decisión para calcular el montaje. Escribe, por ejemplo, «Arregla lo que está mal»."
+                hint = ("Esto no lo arregla la IA. Cuando esté resuelto, podrás aplicar los cortes."  # Falta un original.
+                        if any(p["code"] == "document" for p in report.problems) else
+                        "Falta una decisión para calcular el montaje. Escribe, por ejemplo, «Arregla lo que está mal».")
             elif issue:
                 hint = ("Escribe, por ejemplo, «Arregla lo que está mal» o pregunta por un recorte. "
                         "Cada respuesta se guarda como otra versión.")
@@ -699,7 +801,7 @@ class DraftReview:
         try:
             self._verified()
         except (ValueError, OSError) as error:
-            self.notify(str(error))
+            self.notify(explain(error))
             return
         look(self.w, issue["start"], issue["end"])
         self.w.editor.timeline_view.yview_moveto(0)
@@ -721,7 +823,7 @@ class DraftReview:
             draft = self._verified()
             self.studio.send(repair={"parent": draft, "recheck": True, "edits": self.edits_for(draft)})
         except (ValueError, OSError) as error:
-            self.notify(str(error))
+            self.notify(explain(error))
 
     def fix(self):
         try:
@@ -739,7 +841,7 @@ class DraftReview:
                                      "target": target, "issue_index": self.selected, "area": area,
                                      "edits": self.edits_for(draft)})
         except (ValueError, OSError) as error:
-            self.notify(str(error))
+            self.notify(explain(error))
 
     def discard(self, ask=True):
         """Archiva la versión sin tocar el timeline. Sin `ask` no pregunta y lanza ValueError si no puede."""
@@ -752,7 +854,8 @@ class DraftReview:
             lost = self._orphans(draft)
             if ask and lost and not messagebox.askyesno(
                 "Descartar el borrador",
-                f"También se descarta {count(lost, 'ajuste tuyo', 'ajustes tuyos')}. Puedes recuperarlo con ⌘Z. ¿Seguir?",
+                f"También se descarta {count(len(lost), 'ajuste tuyo', 'ajustes tuyos')}. Puedes recuperarlo con ⌘Z. "
+                "¿Seguir?",
                 parent=self.studio.win or self.w.f.winfo_toplevel(), default="no",
             ):
                 return False
@@ -764,32 +867,39 @@ class DraftReview:
         self.discard()
 
     def _orphans(self, draft):
-        """Cuántos ajustes dejan de servir al descartar esta versión.
-
-        Los de otra propuesta no son suyos, y los suyos siguen valiendo si queda abierta otra versión de la misma."""
-        doc = self.edits_for(draft)
-        if not doc or not doc["edits"]:
-            return 0
-        archive, family = self.studio.archive(), self._family(draft)
-        for row in archive.list_recent():
+        """Las claves de los ajustes que dejan de servir al descartar esta versión: ninguna otra abierta tiene ese corte."""
+        doc, scope, archive = self.edits_for(draft), self._scope(draft), self.studio.archive()
+        lost = set(doc["edits"]) if doc else set()
+        for row in archive.list_recent() if lost else ():
             if row["id"] == draft["id"] or row["status"] in ARCHIVED:
                 continue
             try:
-                if self._family(archive.load(row["id"])) == family:
-                    return 0
-            except (OSError, ValueError):
+                other = archive.load(row["id"])
+                if self._scope(other) == scope:
+                    lost -= self._keys(other)
+            except FAILURES:
                 continue  # Una versión ilegible no se puede volver a abrir.
-        return len(doc["edits"])
+        return lost
+
+    @staticmethod
+    def _keys(draft):
+        """Las claves de todo lo que se puede ajustar en una versión."""
+        import pause_analysis
+
+        items = podcast.saved_result(draft)["items"] or ()
+        return {f"w{i.get('first')}-{i.get('last')}" for i in items if isinstance(i, dict)} | {
+            pause_analysis.key(p) for p in (draft.get("pauses") or {}).get("pauses", ())}
 
     def _discard(self, draft, lost):
-        kept = bool(not lost and (self.edits_for(draft) or {}).get("edits"))
-        self._close("descartar borrador", draft, "dismissed", empty=bool(lost))
+        edits = self.edits_for(draft)
+        left = {key: row for key, row in edits["edits"].items() if key not in lost} if edits else {}
+        self._close("descartar borrador", draft, {"status": "dismissed"}, edits={**edits, "edits": left} if lost else None)
         self.hide(resume=False)
         self.clear()
         self.restore()
         self.w.pipeline_title.configure(text="Podcast · Versión descartada", text_color=MUTED)
         self.studio.status("Versión descartada. El timeline sigue igual."
-                           + (" Tus ajustes siguen en las otras versiones." if kept else ""))
+                           + (" Tus ajustes siguen en las otras versiones." if left else ""))
         return True
 
     def accept(self, ask=True):
@@ -808,24 +918,42 @@ class DraftReview:
 
     def _failed(self, error, ask):
         if not ask:
-            raise ValueError(str(error)) from error
-        self.notify(str(error))
+            raise ValueError(explain(error)) from error
+        self.notify(explain(error))
         return False
 
     def _applicable(self):
+        if self.pending and self.report and not self.report.document:
+            self._preview(self.current, self.selected, compatible=self.compatible)  # Quizá ya se lee lo que faltaba.
+            self._publish()
+            self._calculated(self.report)
+            self._refresh_frame()
         if not self.pending or not podcast.can_apply(self.current, self.report):
             raise ValueError("Esta versión todavía no se puede aplicar.")
+
+    def _calculated(self, report):
+        if report and not report.document:
+            raise ValueError(self._blocked(report, LOWER))
 
     def _accept(self):
         s = self.studio
         self._applicable()
         draft = self._verified()
         report = self._inspect(draft, self.edits_for(draft))
+        self._calculated(report)
         doc = trims.validate_document(copy.deepcopy(report.document), fingerprint=self.w.trims["media"],
                                        duration=self.w.trims["duration"])
         label = ai_agents.name(draft["turn"]) + " · " + draft["turn"]["options"]["editorial_pass"]
-        problem = self._close(label, draft, "accepted", lambda: s.write_cuts(doc))
-        self.hide()
+        # Lo que se aplica ya lleva los ajustes. Los de una propuesta de otro tipo siguen ahí para cuando se abra.
+        rest = {k: v for k, v in self._adjustments(draft).items() if k != "scope"}
+        own = self.edits_for(draft)
+        known, newest = {c["cut_id"] for c in self.w.trims["cuts"]}, s.archive().active()
+        mark = {"revision": self.w.trims["revision"] + 1, "status": draft["status"],
+                "cuts": [[c["t_ini"], c["t_fin"]] for c in doc["cuts"] if c["cut_id"] not in known],
+                "over": newest["id"] if newest and newest["id"] != draft["id"] else None}
+        problem = self._close(label, draft, {"status": "accepted", "applied": mark}, lambda: s.write_cuts(doc),
+                              edits={**rest, "edits": {}} if own and own["edits"] else None)
+        self.hide(resume=False)
         self.clear()
         self.w.layers._after_write()
         try:
@@ -836,11 +964,11 @@ class DraftReview:
             self.w.pipeline_title.configure(text="Podcast · Borrador aplicado", text_color=SUCCESS)
             s.status("Timeline actualizado. No se pudo guardar el historial del chat.", True)
         if problem:
-            s.status(f"Timeline actualizado. No se pudo archivar la versión · {problem}", True)
+            s.status(f"Timeline actualizado. No se pudo archivar la versión · {explain(problem)}", True)
         return True
 
-    def _close(self, label, draft, status, write=None, *, empty=True):
-        """Archiva la versión y, con `empty`, vacía los ajustes en la misma entrada. Deshacer lo devuelve todo."""
+    def _close(self, label, draft, fields, write=None, *, edits=None):
+        """Archiva la versión y guarda en la misma entrada los ajustes que quedan. Deshacer lo devuelve todo."""
         problem, name = None, "draft:" + draft["id"]
         self.w.layers.register(name, lambda: self._status(draft["id"]),
                                lambda value: self._reopen(draft["id"], value))
@@ -850,33 +978,43 @@ class DraftReview:
             if write:
                 write()
             try:
-                if empty and self.edits["edits"]:
-                    self._save(draft_edits.new(self.studio.speech))
-                self.studio.archive().update(draft, status=status)
+                # En este orden, un fallo a medias no deja el borrador abierto y sin sus ajustes.
+                self.studio.archive().update(draft, **fields)
+                if edits:
+                    self._save(edits)
             except (OSError, ValueError) as error:
                 if not write:
                     raise
                 problem = error  # Los recortes ya están guardados y son lo que importa.
 
-        self._transact(label, ["trims"] * bool(write) + [EDITS] * empty + [name], commit)
+        self._transact(label, ["trims"] * bool(write) + [EDITS] * bool(edits) + [name], commit)
         return problem
 
     def _status(self, identifier):
         try:
-            return self.studio.archive().load(identifier)["status"]
+            draft = self.studio.archive().load(identifier)
         except (OSError, ValueError):
             return None
+        return {"status": draft["status"], "applied": draft.get("applied")}
 
-    def _reopen(self, identifier, status):
+    def _reopen(self, identifier, saved):
         """Deshacer o rehacer el cierre de una versión. `follow` la enseña después, si aún vale."""
         archive = self.studio.archive()
-        draft = archive.load(identifier)
+        draft, status, mark = archive.load(identifier), saved["status"], saved["applied"]
+        unapplied = draft["status"] == "accepted" and status not in ARCHIVED
         if draft["status"] != status:
-            draft = archive.update(draft, status=status)
+            if status == "accepted" and mark:
+                mark = {**mark, "revision": self.w.trims["revision"]}  # Al rehacer, los recortes ya van por otra.
+            newest = archive.active()
+            draft = archive.update(draft, status=status, applied=mark,
+                                   ahead=newest["id"] if unapplied and newest else None)
+            said = {"accepted": "Borrador aplicado", "dismissed": "Versión descartada"}.get(status, "Borrador pendiente")
+            self.w.pipeline_title.configure(text="Podcast · " + said, text_color=SUCCESS if status == "accepted" else MUTED)
         if status not in ARCHIVED:
-            if not self.pending:
-                self.current, self._seen = draft, None
-        elif self.current and self.current["id"] == identifier:
+            if unapplied or not self.pending:
+                self.current, self.compatible, self.report, self._seen = draft, False, None, None
+        elif self.current and (status == "accepted" or self.current["id"] == identifier):
             self.clear()
-            self.current = archive.active()  # Puede volver a valer una propuesta posterior.
+            _, draft, passed = self._standing()
+            self.current = None if passed else draft  # Puede volver a valer una propuesta posterior.
         self._refresh_frame()

@@ -1,4 +1,4 @@
-"""Add cameras to an episode that is already transcribed, and explain how each recording fits."""
+"""Add recordings to an episode that is already transcribed, and explain how each one fits."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ import customtkinter as ctk
 from editorial_layers import clock
 
 WARNING, MUTED = "#e6bc6a", "#a6b3c5"
+DRIFTED = "Revisa el principio y el final. Si se nota, ajusta la velocidad de esa pista en Premiere."
 
 
 def coverage(camera, end):
@@ -58,7 +59,7 @@ def describe(info, state):
             lines = _microphone(entry)
             if lines:
                 entries.append({"title": entry["label"], "lines": lines, "warning": entry["status"] != "moved"
-                                or "drift" in entry})
+                                or "drift" in entry or "parts" in entry})
         elif entry["status"] == "failed" and entry["path"] not in outside:
             entries.append({"title": entry["label"], "warning": True, "lines": [
                 "No se ha añadido. " + entry["reason"], by_hand]})
@@ -68,21 +69,30 @@ def describe(info, state):
                 "No se ha movido porque ya está transcrito. Comprueba su sincronía de oído."]})
     for entry in outsiders:
         # A file that was never compared is unreadable, and placing it by hand would not help.
-        entries.append({"title": entry["label"], "warning": True, "lines": [
-            "Apartado del episodio. " + entry["reason"],
-            by_hand if entry["path"] in report else "Comprueba que se abre en otro programa y vuelve a importarlo."]})
+        status = report.get(entry["path"], {}).get("status")
+        advice = {None: "Comprueba que se abre en otro programa y vuelve a importarlo.", "copy": None,
+                  "mix": "Si la quieres como otra voz, añádela con Secuencia → Añadir pistas de audio."}.get(status, by_hand)
+        entries.append({"title": entry["label"], "warning": status not in ("copy", "mix"),
+                        "lines": ["Apartado del episodio. " + entry["reason"], *filter(None, [advice])]})
     return entries
 
 
 def _microphone(entry):
     """What to say about a microphone. Nothing when it simply shares the clock of the others."""
-    lines = {"moved": [f"Micrófono de otra grabadora. Colocado a {entry['offset']:+.3f} s por su sonido."],
-             "unplaced": ["No se ha movido. " + entry.get("reason", ""),
-                          "Comprueba de oído que va a la vez que los demás."],
+    lines = {"moved": [f"Colocado a {entry['offset']:+.3f} s por el sonido de otra grabación." if entry.get("camera") else
+                       f"Micrófono de otra grabadora. Colocado a {entry['offset']:+.3f} s por su sonido."],
+             "unplaced": ["No se sabe dónde va. " + entry.get("reason", ""),
+                          "Arrástralo a su sitio en el timeline o añade una cámara que grabara a la vez."],
              "silent": ["Sigue en el episodio sin comparar. " + entry.get("reason", ""),
                         "Comprueba que es la grabación correcta."]}.get(entry["status"], [])
+    if entry["offset"] <= -0.04:
+        lines.append(f"Sus primeros {-entry['offset']:.1f} s son anteriores al episodio y no se transcriben.")
     if "drift" in entry:
-        lines.append(f"Su reloj se separa {entry['drift']:.2f} s a lo largo de la toma. Revisa el principio y el final.")
+        lines.append(f"Su reloj se separa {entry['drift']:.2f} s a lo largo de la toma. {DRIFTED}")
+    if parts := entry.get("parts"):
+        *names, last = [part["label"] for part in parts]
+        lines.append((f"Parece la mezcla de {', '.join(names)} y {last}." if names else f"Suena casi igual que {last}.")
+                     + " Si no es otra voz, quítala en «Pistas» para no oírla dos veces.")
     return lines
 
 
@@ -93,8 +103,16 @@ def _explain(state):
         return ("No hay micros sueltos, así que la voz sale de la cámara con mejor sonido." if leads else
                 "Se usa el audio de los micrófonos; el de cámara solo ha servido para sincronizar.")
     kept = state.get("reused") and not state.get("speech_moved")
-    return (("La transcripción, los recortes, las zonas y las marcas siguen en su sitio. " if kept else "")
-            + "Se usa el audio de los micrófonos; el de cámara solo ha servido para sincronizar. ⌘Z quita las cámaras.")
+    start, place = "", "siguen en su sitio"
+    if state.get("early"):
+        from sequence_retime import tell
+
+        start = f"El episodio empieza ahora {tell(state['lead'])} antes, con {state['early']}. "
+        place = "se han movido con las voces"
+    voices = any(e.get("role") == "mic" and e["status"] != "mix" for e in state.get("sync", ()))
+    return (start + (f"La transcripción, los recortes, las zonas y las marcas {place}. " if kept else "")
+            + ("Procesa las pistas para incluir las voces nuevas. " if voices else "")
+            + "Se usa el audio de los micrófonos; el de cámara solo ha servido para sincronizar. ⌘Z quita lo añadido.")
 
 
 class Cameras:
@@ -123,12 +141,12 @@ class Cameras:
         w = self.w
         self.close()
         win = self.win = ctk.CTkToplevel(w.f, fg_color="#16191e")
-        win.title("Cámaras del episodio")
+        win.title("Sincronía del episodio")
         win.geometry("760x480")
         win.minsize(640, 340)
         win.protocol("WM_DELETE_WINDOW", self.close)
         entries = describe(w.info, state)
-        ctk.CTkLabel(win, text="Cámaras del episodio", font=ctk.CTkFont(size=17, weight="bold")).pack(
+        ctk.CTkLabel(win, text="Sincronía del episodio", font=ctk.CTkFont(size=17, weight="bold")).pack(
             anchor="w", padx=16, pady=(14, 2))
         ctk.CTkLabel(win, text=_explain(state), text_color=MUTED, anchor="w", justify="left", wraplength=715).pack(
             fill="x", padx=16, pady=(0, 8))

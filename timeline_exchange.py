@@ -27,7 +27,9 @@ def rate(value):
 
 
 def frames(seconds, fps):
-    return round(Fraction(str(seconds)) * fps)
+    # The end of a stretch and the start of the next one are the same instant added up in two ways.
+    # Without the six decimals, half a frame would fall on a different side in each.
+    return round(Fraction(str(round(seconds, 6))) * fps)
 
 
 def spans(info, document=None, cuts=None, *, shots=()):
@@ -52,12 +54,17 @@ def spans(info, document=None, cuts=None, *, shots=()):
             cursor += b - a
 
 
-def visible(angles, pictures, default):
+def visible(angles, recorded, fps, default):
     """[(start, end, camera)] in frames, with one camera on each frame and no useless changes.
 
-    `angles` are the chosen cameras in order and `pictures` the ranges where each one has picture.
+    `angles` are the chosen cameras in order and `recorded` the ranges where each one has picture.
     A camera without picture gives way to its neighbours first, so that a frame of difference
     between a shot and its file is not seen as a flash of a third camera."""
+    steady = []
+    for ranges in recorded:
+        # Between two files, another camera for an instant would be a flash. It stays a second.
+        steady.append([(min(stop, start + round(fps)) if before and 0 < start - before[1] < fps else start, stop)
+                       for before, (start, stop) in zip([None, *ranges], ranges)])
     first, last = angles[0][0], angles[-1][1]
     ends = [start for start, *_ in angles[1:]] + [last]
     # What is left of a shot next to a cut can be a single frame. The shot beside it takes it.
@@ -65,12 +72,17 @@ def visible(angles, pictures, default):
     result = []
     for i, (start, _, camera) in enumerate(angles):
         start, end = start if i else first, angles[i + 1][0] if i + 1 < len(angles) else last
-        near = [n for *_, n in angles[i + 1:i + 2]] + [default, *range(len(pictures))]
-        edges = {t for ranges in pictures for pair in ranges for t in pair if start < t < end}
+        near = [n for *_, n in angles[i + 1:i + 2]] + [default, *range(len(recorded))]
+        edges = {t for ranges in (*steady, *recorded) for pair in ranges for t in pair if start < t < end}
         points = [start, *sorted(edges), end] if end > start else []
         for a, b in zip(points, points[1:]):
-            options = [camera, *(n for *_, n in result[-1:]), *near]
-            chosen = next((n for n in options if any(x <= a and b <= y for x, y in pictures[n])), camera)
+            def seen(ranges):
+                return any(x <= a and b <= y for x, y in ranges)
+            now = [n for *_, n in result[-1:]]
+            options = [camera, *now, *near]
+            # The camera on screen does not wait, and one that has just come back is better than black.
+            ready = [n for n in options if seen(steady[n]) or n in now and seen(recorded[n])]
+            chosen = [*ready, *(n for n in options if seen(recorded[n])), camera][0]
             if result and result[-1][2] == chosen:
                 a = result.pop()[0]
             result.append((a, b, chosen))
@@ -104,15 +116,19 @@ def _videos(info):
     return info.get("videos") or ([{"duration": info["duracion"]}] if info["video"] else [])
 
 
-def _lanes(info, fps):
-    """One lane per camera and per microphone. A camera split across files fills a single lane."""
+def _lanes(info, fps, origin=0):
+    """One lane per camera and per microphone. A camera split across files fills a single lane.
+
+    Its times count from `origin`, in seconds of Fuente."""
     rows = seq.tracks(info)
     if any(seq.is_sequence(row["path"]) for row in rows):
         raise ValueError("El intercambio necesita las rutas originales.")
     cameras, videos = seq.cameras(rows), _videos(info)
 
     def clip(row, start, end):
-        return dict(row, start=start, stop=end,
+        # Half a frame goes up, as in the padding with which the render places each file.
+        first, last = (math.floor(Fraction(str(round(t - origin, 6))) * fps + Fraction(1, 2)) for t in (start, end))
+        return dict(row, start=start - origin, stop=end - origin, first=first, last=last,
                     source=info.get("_sources", {}).get(row["path"], (info,))[0])
 
     lanes = []
@@ -136,15 +152,20 @@ def _lanes(info, fps):
 
 
 def _placed(lanes, at, a, b, frame):
-    """[(lane, file, start, end)] in frames of what each track has recorded in a stretch."""
+    """[(lane, file, start, end)] in frames of what each track has recorded in a stretch.
+
+    A file starts and ends on its frame of Fuente, which is where the render has it. Rounding it on the
+    clock of the program could leave a frame that only one of them shows."""
+    begin, end = frame(at), frame(at + b - a)
+    shift = begin - frame(a)
     placed = []
     for lane in lanes:
         for row in lane["clips"]:
-            left, right = max(a, row["start"]), min(b, row["stop"])
-            if right <= left:
+            # Cuts and the program are measured in milliseconds, so a file as long as the program reaches its end.
+            if row["start"] > b - .001:
                 continue
-            start = frame(at + left - a)
-            stop = frame(at + right - a)
+            start = max(begin, row["first"] + shift)
+            stop = end if row["stop"] > b - .001 else min(end, row["last"] + shift)
             if stop > start:
                 placed.append((lane, row, start, stop))
     return placed
@@ -152,15 +173,11 @@ def _placed(lanes, at, a, b, frame):
 
 def _on_air(angles, placed, count, fps, camera):
     """The chosen cameras of a stretch, resolved with the pictures there really are."""
-    pictures = [[] for _ in range(count)]
+    recorded = [[] for _ in range(count)]
     for lane, _, start, stop in placed:
         if lane["kind"] == "video":
-            ranges = pictures[lane["number"]]
-            if ranges and 0 < start - ranges[-1][1] < fps:
-                # Between two files, another camera for an instant would be a flash. It stays a second.
-                start = min(stop, start + round(fps))
-            ranges.append((start, stop))
-    return visible(angles, pictures, camera)
+            recorded[lane["number"]].append((start, stop))
+    return visible(angles, recorded, fps, camera)
 
 
 class Program:
@@ -308,6 +325,19 @@ def source_origin(tc, fps):
     return position
 
 
+def recorded_timecode(source, fps):
+    """Label of a file. A variable camera counts it in the rate it declares, not in the grid of its average,
+    so a label that does not fit there is left out: the cuts do not depend on it."""
+    tc = source.get("timecode")
+    try:
+        source_origin(tc, fps)
+    except ValueError:
+        if rate((source.get("video") or {}).get("fps") or fps) == fps:
+            raise
+        return None
+    return tc
+
+
 def timecode(parent, fps, tc=None):
     t = node(parent, "timecode")
     add_rate(t, fps)
@@ -408,7 +438,7 @@ def _sequence(parent, data, name, files, *, number=1, prefix="", frame=None):
                 node(file, "pathurl", path.as_uri())
                 add_rate(file, src_rate)
                 node(file, "duration", frames(source["duracion"], src_rate))
-                timecode(file, src_rate, source.get("timecode"))
+                timecode(file, src_rate, recorded_timecode(source, src_rate))
                 streams = node(file, "media")
                 if source["video"]:
                     picture(node(streams, "video"), source["video"], src_rate)
@@ -486,9 +516,10 @@ def fcpxml(data, name):
         sources.setdefault(Path(piece["path"]).resolve(), piece["source"])
     clocks = {file: rate(source.get("frame_rate") or (source.get("video") or {}).get("fps") or fps)
               for file, source in sources.items()}
+    labels = {file: recorded_timecode(source, clocks[file]) for file, source in sources.items()}
     for file, source in sources.items():
         clock = clocks[file]
-        origin = source_origin(source.get("timecode"), clock)
+        origin = source_origin(labels[file], clock)
         if file not in files:
             files[file] = f"asset{len(files) + 1}"
             asset = node(
@@ -514,7 +545,7 @@ def fcpxml(data, name):
         for p in row["pieces"]:
             file, source = Path(p["path"]).resolve(), p["source"]
             clock = clocks[file]
-            origin = source_origin(source.get("timecode"), clock)
+            origin = source_origin(labels[file], clock)
             length = p["end"] - p["start"]
             start = origin + frames(p["in"], clock)
             clip = node(
@@ -526,7 +557,7 @@ def fcpxml(data, name):
                 offset=t(p["start"]),
                 start=t(start, clock),
                 duration=t(length),
-                tcFormat="DF" if ";" in (source.get("timecode") or "") else "NDF",
+                tcFormat="DF" if ";" in (labels[file] or "") else "NDF",
                 srcEnable=row["kind"],
                 enabled=str(int(p["enabled"])),
             )

@@ -46,7 +46,7 @@ class LaneTests(unittest.TestCase):
         editor._carril_en.side_effect = lambda y: ({"nombre": "angles"}, 20) if y >= 20 else ({"nombre": "autor"}, 0)
         editor.tl.bbox.return_value, editor.tl.winfo_width.return_value = (10, 10, 60, 30), 1008
         layers = SimpleNamespace(selected=None, clear_selection=Mock(), leave=Mock(), _set_cursor=Mock(),
-                                 draft=SimpleNamespace(selected=None))
+                                 draft=SimpleNamespace(selected=None), sync_detail=Mock())
         self.a = SimpleNamespace(
             w=SimpleNamespace(editor=editor, layers=layers, voices=SimpleNamespace(selection=None)),
             track=Track([Shot(0, 20, 0, "voice"), Shot(20, 50, 1, "voice"), Shot(50, 60, 2, "together"),
@@ -339,6 +339,31 @@ class MonitorTests(unittest.TestCase):
         self.ed._piece = {"source_ini": 0.0, "source_fin": 30.0, "camera": 0}  # The clip has its own camera.
         self.play(19)
         self.assertIsNone(self.ed._vnext)
+
+    def test_a_playback_that_stops_no_longer_says_it_plays(self):
+        ed = self.ed
+        ed.repro, ed.btn_play, ed.lbl_status, ed.lbl_t, ed.nav, ed.f = Mock(), Mock(), Mock(), Mock(), Mock(), Mock()
+        ed._reverse = ed._prefetch_after = ed.mapa_tiempo = None
+        ed._ready, ed.t_play, ed.info["duracion"] = (), 5.0, 90
+        for said, stop, back in (("Reproduciendo", ed._stop_preview, 1), ("Deshecho: mover clip", ed._stop_preview, 0),
+                                 ("Retroceso visual ×1 · K pausa", ed._stop_preview, 1),
+                                 ("Reproduciendo", lambda: ed._play(reiniciar=True, desde=20), 0)):  # Salta y sigue.
+            ed.lbl_status.cget.return_value, ed._refrescar_status = said, Mock()
+            stop()
+            self.assertEqual(ed._refrescar_status.call_count, back, said)
+
+    def test_an_original_that_is_gone_stops_the_playback_and_says_so(self):
+        ed, gone = self.ed, ValueError("No se encuentra un original válido en Cam B.mov")
+        ed._warmup = ed._gap_until = None
+        ed.info["path"], ed.t_play, ed._activas, ed._src_of = "Episode.tseq", 0.0, lambda: [0], lambda t: (t, None)
+        for chain in (None, [{}, {}]):  # Los tramos de Con cortes y del Montaje suenan desde otro hilo, que no avisa.
+            ed.repro, ed.btn_play, ed.status, ed._stop_preview, ed._chain = Mock(), Mock(), Mock(), Mock(), chain
+            ed.repro.play.side_effect, ed.repro.play_pieces.return_value = gone, None
+            with patch("editor_medios.media_sequence.read", side_effect=gone):
+                ed._restart_audio()
+            ed._stop_preview.assert_called_once_with()
+            ed.btn_play.configure.assert_called_once_with(text="▶")
+            ed.status.assert_called_once_with("⚠ No puedo reproducir: No se encuentra un original válido en Cam B.mov")
 
 
 class StillTests(unittest.TestCase):

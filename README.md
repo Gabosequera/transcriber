@@ -11,19 +11,23 @@ que una persona revisa sobre un timeline antes de que se corte nada.
 
 ## macOS · Proyectos, edición y exportación
 
-1. Abre **Transcriptor.app** o **Transcriptor.command**. En **Automático**, crea
-   un proyecto con ⌘N y elige una carpeta vacía. Con ⌘I añade cámaras y micrófonos.
-2. Sincroniza, selecciona las pistas **VOZ** y procesa el episodio. Puedes editar
-   manualmente o trabajar por rangos con **IA → Abrir conversación**.
-3. Revisa las sugerencias y desactiva los recortes que quieras descartar.
-   **Secuencia → Crear montaje con recortes activos** convierte lo conservado en clips.
-   Elige la cámara de cada clip con el menú contextual.
-   En **Cámaras**, une cada persona con sus cámaras y la app cambia de plano según quién habla.
-4. **Archivo → Exportar timeline** genera XML para continuar editando sin render.
-   El formato JSON para paneles CEP sigue disponible. Guarda con ⌘S y vuelve a abrir
-   `Proyecto.transcriptor` con ⌘O.
+1. Abre **Transcriptor.app** o **Transcriptor.command** y pulsa **Preparar episodio**. Elige juntos
+   todos los micrófonos y cámaras, y una carpeta vacía para el proyecto. La app importa, sincroniza,
+   transcribe, mide las pausas, pide los cortes a la IA y asigna las cámaras.
+2. Pulsa **Revisar** y recorre la lista. Conserva lo que no quieras perder y mira el resultado con
+   **Original | Con cortes**.
+3. Pulsa **Aplicar cortes**. Hasta ese momento no se corta nada, y ⌘Z lo deshace.
+4. En **Salida**, pulsa **Premiere / Resolve · XML…** para seguir en tu editor sin render.
+5. En **IA → Shorts**, busca shorts en el episodio ya cortado, revísalos y expórtalos con sus subtítulos.
 
-El [inspector](docs/guia-automatico.md#el-panel-derecho) reúne **Audio**, **Edición**, **IA** y **Salida**.
+El [recorrido en dos minutos](docs/guia-automatico.md#el-recorrido-en-dos-minutos) lo cuenta paso a paso.
+Solo el texto de la transcripción sale del Mac, hacia tu cuenta de Codex o de Claude. Con **Seguir sin
+IA**, la preparación no envía nada. Guarda con ⌘S y vuelve a abrir `Proyecto.transcriptor` con ⌘O.
+
+También puedes hacerlo a mano: importar con ⌘I, sincronizar, procesar las pistas **VOZ**, trabajar por
+rangos con **IA → Abrir conversación** o reordenar tramos en **Montaje**.
+
+El [inspector](docs/guia-automatico.md#el-panel-derecho) reúne **Audio**, **Edición**, **IA**, **Salida** y **Revisar**.
 Usa ⌘4 para ocultarlo o recuperarlo. El progreso y la cancelación siguen en la cabecera.
 
 En **IA → Abrir conversación** eliges **Codex** o **Claude**, el modelo y el razonamiento.
@@ -45,9 +49,9 @@ Consulta la [instalación en Mac](INSTALL-MACOS.md) y la
 
 ## Dos modos de trabajo
 
-- **Automático** (predeterminado): el pipeline editorial para podcasts. Procesa las pistas
-  de voz, arma la conversación global, deja que una AI proponga bloques por tema, propone
-  recortes de silencios y de contenido, y exporta los videos ya cortados.
+- **Automático** (predeterminado): el pipeline editorial para podcasts. Prepara el episodio desde
+  los archivos en bruto, propone cortes de silencios y de contenido, elige las cámaras, busca shorts
+  y exporta el timeline o los videos ya cortados. También deja que una AI proponga bloques por tema.
   Guía completa: [docs/guia-automatico.md](docs/guia-automatico.md).
 - **Manual**: las herramientas por separado — Transcribir, Limpiar audio (respiraciones),
   Extraer metadata (wizard multimodal para auto-clipping) y Marcar (revisión + guion para
@@ -79,12 +83,12 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 3. **Bloques por tema**: la AI lee `views/conversation.md` con la skill incluida y escribe
    `views/cuts.proposed.json`; la app lo valida, ajusta bordes y lo pinta en colores.
 4. **Revisar bloques**: títulos y límites, sin repetir análisis.
-5. **Analizar silencios**: propone recortes en los huecos sin voz de ninguna pista. Nada se
-   corta: se ven en el carril «recortes» y se ajustan con el mouse.
+5. **Analizar silencios**: quita del programa los huecos sin voz de ninguna pista. Se ven en el
+   carril «recortes», se ajustan con el mouse y ⌘Z los deshace.
 6. **▾ → Revisión completa**: temas y subtemas, recortes de
    contenido que no aporta (nunca por humor fuerte ni lisuras), recortes profundos o el
    montaje por temas. Todo aparece en el timeline para revisar.
-7. **Exportar con recortes**: recién aquí se cortan los videos, con todas las pistas de
+7. **Exportar con recortes**: crea los videos sin los recortes activos, con todas las pistas de
    audio y precisión de fotograma. El original no se toca.
 8. **Volver a un proyecto**: importa el mismo video y abre su master; la identidad es por
    contenido, no por ruta.
@@ -94,7 +98,7 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 | Documento | Para qué |
 |---|---|
 | [docs/README.md](docs/README.md) | Índice y convenciones de la documentación |
-| [docs/guia-automatico.md](docs/guia-automatico.md) | Modo Automático paso a paso: pistas, bloques, recortes, AI, exportación, archivos y CLI |
+| [docs/guia-automatico.md](docs/guia-automatico.md) | Modo Automático: el recorrido en dos minutos y, después, cortes, shorts, cámaras, exportación, archivos y CLI |
 | [docs/guia-manual.md](docs/guia-manual.md) | Modo Manual: Transcribir, Limpiar audio, Extraer metadata, Marcar, presets |
 | [docs/especificacion-editorial.md](docs/especificacion-editorial.md) | Decisiones vigentes del perfil editorial (Fase 1, releases, recortes) |
 | [docs/referencia-tecnica.md](docs/referencia-tecnica.md) | Referencia técnica del estado actual: módulos, invariantes, entornos, pendientes |
@@ -111,12 +115,17 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 | `inspector/` | Vistas del inspector, geometría, disponibilidad y registro de actividad |
 | `codex_ui.py`, `codex_activity.py` | Ventana de edición con IA, contexto del proyecto y actividad del pedido |
 | `ai_agents.py`, `agent_process.py`, `codex_local.py`, `claude_local.py` | Agentes disponibles y conexión con la sesión de Codex y de Claude Code |
+| `episode_flow.py`, `episode_flow_ui.py` | «Preparar episodio»: pasos, estado para retomarlo y franja bajo la barra |
+| `review_list.py`, `program_view.py` | Lista **Por revisar** · vista **Con cortes** |
+| `pause_analysis.py`, `draft_edits.py` | Medición y ritmo de las pausas · ajustes de la persona sobre el borrador |
 | `codex_editor.py`, `premiere_json.py` | Selección de palabras, revisión de continuidad y JSON de podcast y shorts |
 | `codex_drafts.py`, `codex_podcast.py`, `codex_revision.py`, `codex_continuity.py` | Versiones locales de Podcast, conversación con el agente sobre el montaje y revisión de continuidad |
 | `codex_review_ui.py`, `codex_lane.py` | Revisión del borrador y marcadores de conflictos y avisos en Fuente |
+| `shorts_ui.py`, `shorts_director.py`, `editorial_shorts.py` | Ventana de shorts, búsqueda con la IA y documento de los shorts |
 | `project_store.py` · `project_ui.py` | Manifiesto, versiones, recuperación, duplicación y relocalización |
-| `media_sequence.py` · `sequence_retime.py` | Referencias multipista, relojes y proyección de la transcripción |
+| `media_sequence.py` · `voice_sync.py` · `sequence_retime.py` | Referencias multipista, sincronía por sonido, relojes y proyección de la transcripción |
 | `cameras_ui.py` | Cámaras añadidas a un episodio ya transcrito y resumen de su sincronía |
+| `camera_people.py`, `camera_people_ui.py` | Quién sale en cada cámara: deducción en el equipo y pregunta |
 | `timeline_exchange.py` | Intercambio multipista en XML clásico y FCPXML |
 | `automatico_ui.py` | Workspace Automático: pistas, progreso, carriles de bloques y recortes, exportación |
 | `editorial_pipeline.py` | Orquestador transaccional del perfil editorial (reanudable, CLI) |

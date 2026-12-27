@@ -16,6 +16,12 @@ MAX_WORD_SECONDS = 1.5
 VOICED = 0.8  # s. Lo que dura como mucho la voz de una palabra. El resto suele ser pausa.
 MIN_WORD = 0.04  # s. El alineador deja palabras sin duración y un subtítulo ocupa al menos un fotograma.
 
+LAP = 0.05  # s. Más que un fotograma a 23,976 por segundo, el más largo de los habituales.
+
+LINE = 36  # Letras de un bloque de subtítulos.
+READ, PACE = 0.5, 30  # Un bloque se ve al menos medio segundo y no obliga a leer más de 30 letras por segundo.
+STOPS = (".", "?", "!", "…")
+
 
 def words(master):
     """Palabras en orden temporal. Los índices no dependen del final corregido."""
@@ -122,6 +128,32 @@ def heard(index, pieces):
     return groups
 
 
+def spoken(master):
+    """`WordIndex` para subtitular: las palabras de cada micro en el orden en que se dijeron.
+
+    El alineador pone alguna palabra antes que la anterior y deja otras estiradas desde mucho antes de sonar.
+    Aquí se corrige su tiempo. `words` no cambia, porque sus índices son los de la IA y los borradores."""
+    known, rows = {w["word_id"]: w for w in words(master)}, []
+    for track in master["tracks"].values():
+        said = [known[w["word_id"]] for w in track["words"] if w["word_id"] in known]
+        for i, (w, after) in enumerate(zip(said, said[1:])):
+            opens = (not i or said[i - 1]["text"].endswith(STOPS)) and not w["text"].endswith(STOPS)
+            if opens and "aligned_end" in w and abs(after["t_ini"] - w["aligned_end"]) < 0.5:
+                # Abre la frase que viene. Suena junto a ella y no al empezar el silencio.
+                w.update(t_ini=round(w["aligned_end"] - VOICED / 2, 3), t_fin=w["aligned_end"])
+        for i, (w, after) in enumerate(zip(said, said[1:])):
+            if after["t_ini"] < w["t_ini"]:
+                # Una de las dos está fuera de sitio: la que no encaja con la palabra de antes.
+                if not i or said[i - 1]["t_ini"] <= after["t_ini"]:
+                    w["t_ini"] = after["t_ini"]
+                else:
+                    after["t_ini"] = max(w["t_ini"], min(w["t_fin"], after["t_fin"]))
+        for w, after in zip(said, said[1:]):
+            w["t_fin"] = max(min(w["t_fin"], after["t_ini"]), round(w["t_ini"] + MIN_WORD, 3))
+        rows += said
+    return WordIndex(sorted(rows, key=lambda w: w["t_ini"]))
+
+
 def _phrase(rows):
     return " ".join(w["text"].strip() for w in rows)
 
@@ -169,38 +201,44 @@ def podcast(master, document, target, *, allow_empty=False):
                 confidence=c.get("confidence"),
             )
         )
+    _lap(cuts)
     return _finish(dict(plan, target_seconds=target, cuts=cuts))
 
 
+def _lap(cuts):
+    """Dos cortes pegados se pisan un poco. El panel los ajusta a fotogramas hacia dentro y entre ellos dejaría uno suelto."""
+    last = None
+    for cut in sorted(cuts, key=lambda c: (c["start"], c["end"])):
+        if last and cut["start"] <= last["end"]:
+            last["end"] = max(last["end"], min(cut["end"], round(cut["start"] + LAP, 3)))
+        if last is None or cut["end"] > last["end"]:
+            last = cut
+
+
 def captions(groups):
-    """Genera bloques literales. El inicio del bloque siguiente retira el anterior."""
-    cursor, blocks = 0.0, []
+    """Genera bloques literales, cada uno de una sola voz. El inicio del bloque siguiente retira el anterior."""
+    cursor, blocks, limits = 0.0, [], []
     for i, (part, rows) in enumerate(groups, 1):
-        start = part["start"]
-        block = None
+        own = {}  # El bloque abierto de cada voz. Si se pisan, cada una sigue en el suyo.
+        mine = []
         for row in rows:
             a, b, text = row["t_ini"], row["t_fin"], row["text"].strip()
             if b <= a or any(ch in text for ch in "<>\n\r") or not row.get("word_id"):
                 raise ValueError("Palabra inválida para subtítulos. Revisa la alineación.")
+            voice = row.get("speaker_id") or row.get("track_id")
+            block = own.get(voice)
+            crossed = block is not None and block is not mine[-1]  # Otra voz ha entrado después.
             if block is None or (
                 a >= block["source_end"]
                 and (
-                    len(block["words"]) >= 6
-                    or a - block["source_end"] > 0.5
-                    or block["text"].endswith((".", "?", "!", ","))
-                    or len(block["text"]) + len(text) > 36
-                    or row.get("speaker_id") != block["words"][-1]["speaker_id"]
+                    a - block["source_end"] > (0.2 if crossed else 0.5)
+                    or block["text"].endswith((*STOPS, ","))
+                    or len(block["text"]) + len(text) > LINE
+                    or len(block["words"]) >= 6 and not crossed
                 )
             ):
-                block = dict(
-                    segment_index=i,
-                    source_start=a,
-                    source_end=b,
-                    start=cursor + (a - start),
-                    words=[],
-                    text="",
-                )
-                blocks.append(block)
+                block = own[voice] = dict(segment_index=i, source_start=a, source_end=b, start=0.0, words=[], text="")
+                mine.append(block)
             block["words"].append(
                 dict(
                     word_id=row["word_id"],
@@ -213,10 +251,17 @@ def captions(groups):
             )
             block["text"] = (block["text"] + " " + text).strip()
             block["source_end"] = max(block["source_end"], b)
-            block["speech_end"] = cursor + (block["source_end"] - start)
-        cursor += part["end"] - start
+        blocks += _joined(mine, part["end"])
+        limits.append((cursor, part))
+        cursor += part["end"] - part["start"]
     if not blocks:
         raise ValueError("El short no contiene palabras alineadas.")
+    times = _schedule(blocks, limits, cursor)
+    for block, start, end in zip(blocks, times, times[1:]):
+        origin, part = limits[block["segment_index"] - 1]
+        _fit(block, round(part["start"] + start - origin, 3), min(part["end"], part["start"] + end - origin))
+        block["start"] = origin + block["source_start"] - part["start"]
+        block["speech_end"] = origin + block["source_end"] - part["start"]
     for i, block in enumerate(blocks):
         block["end"] = blocks[i + 1]["start"] if i + 1 < len(blocks) else cursor
     return dict(
@@ -227,6 +272,64 @@ def captions(groups):
         style={"id": "vertical-center-white/1"},
         blocks=blocks,
     )
+
+
+def _joined(blocks, end):
+    """Un resto que se vería en un destello va con el bloque vecino de su voz, si cabe."""
+    i = 0
+    while i < len(blocks):
+        block, until = blocks[i], blocks[i + 1]["source_start"] if i + 1 < len(blocks) else end
+        if until - block["source_start"] < READ:
+            voice = [b for b in blocks if b["words"][0]["track_id"] == block["words"][0]["track_id"]
+                     and b["words"][0]["speaker_id"] == block["words"][0]["speaker_id"]]
+            k = voice.index(block)
+            pair = next((p for p in (voice[max(0, k - 1):k + 1], voice[k:k + 2]) if len(p) == 2
+                         and p[1]["source_start"] - p[0]["source_end"] <= 0.5
+                         and not any(p[0]["source_end"] <= (b["source_start"] + b["source_end"]) / 2 <= p[1]["source_start"]
+                                     for b in blocks)  # Otra voz contestó en medio.
+                         and len(p[0]["text"]) + len(p[1]["text"]) < LINE), None)
+            if pair:
+                first, second = pair
+                first.update(words=first["words"] + second["words"], text=f"{first['text']} {second['text']}",
+                             source_end=max(first["source_end"], second["source_end"]))
+                blocks = [b for b in blocks if b is not second]
+                i = 0
+                continue
+        i += 1
+    return blocks
+
+
+def _schedule(blocks, limits, total):
+    """Cuándo aparece cada bloque en el short. Lo que se dice a la vez se lee seguido, sin salir de su tramo."""
+    needs = [max(READ, len(b["text"]) / PACE) for b in blocks]
+    bounds = [(origin, origin + part["end"] - part["start"] - MIN_WORD) for origin, part in
+              (limits[b["segment_index"] - 1] for b in blocks)]
+    voiced = [first + b["source_start"] - limits[b["segment_index"] - 1][1]["start"] for b, (first, _) in zip(blocks, bounds)]
+    while True:
+        times, free = [], 0.0
+        for at, need, (_, last) in zip(voiced, needs, bounds):
+            times.append(min(last, max(free, at)))
+            free = times[-1] + need
+        times.append(total)
+        for i in reversed(range(len(blocks))):
+            times[i] = max(bounds[i][0], min(times[i], times[i + 1] - needs[i]))
+        short = next((i for i, need in enumerate(needs) if times[i + 1] - times[i] < need - 1e-6), None)
+        if short is None or needs[short] < 0.01:
+            return times
+        # No caben con holgura. Ese bloque y los que van pegados a él se reparten lo que hay.
+        while short < len(blocks) and times[short + 1] - times[short] < needs[short] + 1e-6:
+            needs[short] *= 0.8
+            short += 1
+
+
+def _fit(block, start, end):
+    """Las palabras de un bloque, dentro del rato en que se ve. Si sale tarde, todas se retrasan lo mismo."""
+    count, low, late = len(block["words"]), start, max(0.0, start - block["words"][0]["start"])
+    step = min(MIN_WORD, (end - start) / count)
+    for i, word in enumerate(block["words"]):
+        low = min(max(word["start"] + late, low), end - step * (count - i)) if i else start
+        word.update(start=round(low, 3), end=round(min(end, max(word["end"] + late, low + step)), 3))
+    block.update(source_start=start, source_end=max(w["end"] for w in block["words"]))
 
 
 def ordered(item):
@@ -241,7 +344,7 @@ def shorts(master, layer, limits, *, allow_empty=False):
     if not (0 < lo <= hi and math.isfinite(hi) and type(count) is int and 1 <= count <= 100):
         raise ValueError("Comprueba la cantidad de shorts y sus duraciones.")
     clips, seen = [], set()
-    source = WordIndex(words(master))
+    source, said = WordIndex(words(master)), spoken(master)
     for item in layer["items"]:
         if item["state"] == "disabled":
             continue
@@ -296,7 +399,8 @@ def shorts(master, layer, limits, *, allow_empty=False):
                 reorder_reason=reorder,
                 hook_quote=_phrase(groups[0][1][:14]),
                 segments=parts,
-                captions=captions(groups),
+                captions=captions([(part, rows) for part, rows in zip(parts, heard(said, [
+                    (p["start"], p["end"]) for p in parts]))]),
             )
         )
     if len(clips) > 100 or not clips and not allow_empty:
@@ -305,7 +409,9 @@ def shorts(master, layer, limits, *, allow_empty=False):
 
 
 def short_captions(master, short, program, *, index=None):
-    """Subtítulos de un short sobre lo que suena de verdad, con cada palabra también en segundos del short."""
+    """Subtítulos de un short sobre lo que suena de verdad, con cada palabra también en segundos del short.
+
+    `index` es `spoken(master)`, para no repetirlo en cada short."""
     import editorial_shorts
 
     pieces = editorial_shorts.resolve(short, program)
@@ -316,7 +422,7 @@ def short_captions(master, short, program, *, index=None):
         segments.append(dict(start=round(cursor, 3), end=round(cursor + b - a, 3),
                              source_start=a, source_end=b, role=role))
         cursor += b - a
-    groups = heard(index or WordIndex(words(master)), pieces)
+    groups = heard(index or spoken(master), pieces)
     if any(groups):
         result = captions([(dict(start=a, end=b), rows) for (a, b, _), rows in zip(pieces, groups)])
     else:
@@ -335,7 +441,7 @@ def short_captions(master, short, program, *, index=None):
 def shorts_from(master, document):
     """Los shorts activos para el panel. Lo ajustado a mano manda sobre los límites con los que se buscaron."""
     base = _base(master, "shorts")
-    index, clips, seen, lengths = WordIndex(words(master)), [], {}, []
+    index, clips, seen, lengths = spoken(master), [], {}, []
     for short in document["shorts"]:
         if short["state"] == "disabled":
             continue

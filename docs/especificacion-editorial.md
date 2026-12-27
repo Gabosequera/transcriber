@@ -455,7 +455,7 @@ quitarían del video. Reglas vigentes:
 1. **La heurística solo propone.** `Analizar silencios` busca huecos sin palabras ni
    risas en ninguna pista (colchones alrededor de palabras y risas, hueco mínimo y margen
    conservado configurables) y mide la actividad acústica del hueco por pista. Un hueco
-   con actividad se propone desactivado. Nada se corta.
+   con actividad se propone desactivado. Los activos salen del programa y se pueden deshacer.
 2. **El documento de recortes** `views/trims.json` (`editorial-trims/1`) es la única
    fuente de verdad: identidad por fingerprint del medio; recortes con origen
    silencio/AI/usuario, activado, editado, motivo, evidencia. Los solapes se permiten y

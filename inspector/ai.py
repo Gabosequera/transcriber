@@ -36,11 +36,13 @@ class AIView:
         modes.grid_columnconfigure((0, 1, 2), weight=1, uniform="mode")
         w.direct_buttons = []
         for i, mode in enumerate(("Zonas", "Podcast", "Shorts")):
+            shorts = mode == "Shorts"
             btn = button(
                 modes,
                 mode,
-                lambda m=mode: w.codex.open(m),
-                tip=f"Abre {mode} para revisar las instrucciones antes de enviar.",
+                (lambda: w.shorts.open()) if shorts else (lambda m=mode: w.codex.open(m)),
+                tip="Busca shorts en el episodio ya cortado y los reúne para revisarlos y exportarlos." if shorts
+                else f"Abre {mode} para revisar las instrucciones antes de enviar.",
             )
             btn.grid(row=0, column=i, sticky="ew", padx=2)
             w.direct_buttons.append(btn)
@@ -109,8 +111,10 @@ class AIView:
         if w.ai_button.cget("text") != label:
             w.ai_button.configure(text=label)
         primary_enabled(w.ai_button, state.codex or watching)
-        for btn in (*w.direct_buttons, w.zone_button):
+        *modes, shorts = w.direct_buttons
+        for btn in (*modes, w.zone_button):
             enabled(btn, state.codex)
+        enabled(shorts, state.processed and state.trims_loaded)  # También durante una búsqueda, para seguirla.
         enabled(w.agent_button, state.review)
         enabled(w.timeline_ai_button, state.markdown)
         for control in (self.options, self.copy, w.montage_minutes):

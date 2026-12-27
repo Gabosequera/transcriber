@@ -26,8 +26,9 @@ STATES = ("pending", "running", "waiting", "done", "skipped", "failed", "cancell
 SETTLED = ("done", "skipped")
 STOPPED = ("waiting", "failed", "cancelled")  # Lo que puede parar el flujo, siempre con un mensaje en `error`.
 PACES = {"calm": "Tranquilo", "balanced": "Normal", "lively": "Ágil", "none": "Sin tocar pausas"}
+ABSENT = "No está en la versión abierta"
 SUMMARY = ("operation", "sync", "outsiders", "ignored", "program", "cameras", "voices", "skipped", "reused",
-           "speech_moved")
+           "speech_moved", "gone")
 _VOICES = ("extract_", "focus")  # Lo que prepara el pipeline antes de escribir la primera palabra.
 
 
@@ -35,9 +36,11 @@ class Fact(NamedTuple):
     """Lo que hay ahora en el proyecto para un paso."""
 
     key: str | None = None  # Huella de lo que usaría hoy.
+    made: str | None = None  # Huella con la que se hizo lo que hay, si se sabe. Manda sobre la del registro.
     valid: bool = False  # Su resultado está y corresponde a lo que hay, diga lo que diga el registro.
     found: bool = False  # Su resultado está, hecho a mano o antes de existir este flujo.
     gone: bool = False  # Su resultado no está en la sesión abierta, aunque se hiciera en otra.
+    why: str = ""  # Por qué no vale lo que hay, aunque se diera por hecho.
     skip: str = ""  # Por qué no hace falta.
     state: str = "skipped"  # Cómo queda al saltarlo.
 
@@ -50,7 +53,7 @@ def _now():
 def new(pace="balanced"):
     return {"schema": SCHEMA, "run": None, "created_at": _now(), "updated_at": None, "finished_at": None,
             "options": options({"pace": pace}), "files": [], "media": None, "steps": {step: _row() for step in STEPS},
-            "import": None, "question": None, "error": None, "seen": False}
+            "import": None, "question": None, "looked": None, "kept": None, "least": None, "error": None, "seen": False}
 
 
 def _row():
@@ -82,6 +85,7 @@ def validate(doc):
                 or not all(isinstance(path, str) for path in clean["files"])
                 or not isinstance(clean["media"], (str, type(None)))
                 or not all(isinstance(clean[k], (dict, type(None))) for k in ("import", "question", "error"))
+                or not all(isinstance(mark, str) for name in ("looked", "kept") for mark in clean[name] or ())
                 or clean["question"] and not {"guess", "key"} <= clean["question"].keys()
                 or clean["error"] and clean["error"]["step"] not in STEPS):
             raise ValueError("El archivo del flujo está incompleto.")
@@ -145,6 +149,9 @@ def settled(doc, step, fact):
     if fact.skip:
         row.update(state=fact.state, note=fact.skip, at=_now())
         return True
+    row["key"] = fact.made or row["key"]
+    if fact.why:
+        return False
     if row["state"] == "done" and fact.key is not None and row["key"] == fact.key and not fact.gone:
         return True
     if fact.valid or fact.found and row["key"] is None:
@@ -158,40 +165,38 @@ def following(doc, fact):
     return next(step for step in STEPS if not settled(doc, step, fact(step)))
 
 
-def changed(doc, step, key):
-    """Lo que usaría hoy un paso ya hecho. Si es otro, queda pendiente hasta que alguien decida repetirlo."""
-    row, review = doc["steps"][step], doc["steps"]["review"]
-    if row["key"] is None or row["state"] not in ("done", "pending"):
-        return
-    row["state"] = "done" if row["key"] == key else "pending"
-    if row["state"] == "pending":
-        doc.update(finished_at=None, seen=False)
-    elif missing(doc) == "review" and review["state"] == "done":
-        doc["finished_at"] = review["at"]
+def compare(doc, fact, steps=tuple(STEPS)):
+    """Lo que hay puede ser otra cosa: otra sesión, otro ritmo u otra propuesta. True si algo cambió.
 
-
-def compare(doc, fact):
-    """La sesión abierta puede ser otra. Lo que no está en ella vuelve a faltar y lo que reaparece vuelve a contar.
-
-    Lo que viene después del primer paso que falta salió de él, así que falta también. True si algo cambió."""
-    steps, moved, gone = doc["steps"], False, False
-    for step, row in steps.items():
+    Lo que no está vuelve a faltar y, con ello, lo que viene después, que salió de él. Lo que está y no vale falta
+    solo. Lo que reaparece vuelve a contar."""
+    rows, gone, moved, lost = doc["steps"], False, False, None  # `lost`: el primero que ha dejado de valer.
+    first = None  # El primero que no está.
+    for step in steps:
+        row = rows[step]
         if row["key"] is None or row["state"] == "waiting":
             continue
-        now = None if gone else fact(step)
-        gone = gone or now.gone
-        if gone and row["state"] == "done":
-            row.update(state="pending", note="No está en la versión abierta")
-            moved = True
-        elif not gone and row["state"] == "pending" and (now.valid or now.key == row["key"]):
-            row.update(state="done", key=now.key, note="")
-            moved = True
-    if moved and gone:
-        forget_error(doc)
+        now = Fact(gone=True) if gone else fact(step)
+        row["key"], gone = now.made or row["key"], now.gone
+        first = first or gone and step
+        other = bool(now.why) or now.made not in (None, now.key)
+        if row["state"] == "done" and (gone or other):
+            row.update(state="pending", note=ABSENT if gone else now.why)
+            lost = lost or step
+        elif row["state"] == "pending" and not gone:
+            if not other and (now.valid or now.key == row["key"]):
+                row.update(state="done", key=now.key, note="")
+                moved = True
+            elif row["note"] != now.why:
+                row["note"], moved = now.why, True
+    if lost or moved and gone:
+        order, error = list(STEPS), doc["error"]
+        if error and order.index(error["step"]) >= order.index(lost or first):
+            forget_error(doc)
         doc.update(finished_at=None, seen=False)
-    elif moved and missing(doc) == "review" and steps["review"]["state"] == "done":
-        doc["finished_at"] = steps["review"]["at"]
-    return moved
+    elif moved and missing(doc) == "review" and rows["review"]["state"] == "done":
+        doc["finished_at"] = rows["review"]["at"]
+    return moved or bool(lost)
 
 
 def forget_error(doc):
@@ -250,12 +255,19 @@ def voices_key(rows, embeddings):
     return digest_json([sorted(result, key=digest_json), bool(embeddings)])
 
 
-def target(duration, *known):
-    """La duración mínima ya elegida o, si nadie la eligió, el 60 % del episodio en minutos enteros.
+def least(seconds):
+    """La duración mínima cuando nadie la elige: el 60 %, en minutos enteros.
 
     Es un límite y no una meta: la IA decide cuánto quita, pero sin vaciar el episodio."""
-    chosen = next((t for t in known if type(t) in (int, float) and 0 < t <= duration), None)
-    return chosen or duration * 0.6 // 60 * 60 or round(duration * 0.6, 3)
+    return seconds * 0.6 // 60 * 60 or round(seconds * 0.6, 3)
+
+
+def chosen(duration, mine, *known):
+    """La duración mínima que eligió la persona, o None.
+
+    IA → Podcast recuerda la última que se usó, aunque la pusiera la app. `mine` es la última de la app."""
+    return next((t for t in known if type(t) in (int, float) and 0 < t <= duration
+                 and t not in (mine, least(duration))), None)
 
 
 def choice(catalog, model, effort):

@@ -1,4 +1,5 @@
 import unittest
+from math import ceil, floor
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event
@@ -112,9 +113,9 @@ class RegionTests(unittest.TestCase):
         # Otra pasada ya quita este tramo. No hay nada que discutir ni que duplicar.
         self.assertAside(self.plan(5, 5))
 
-    def test_expanded_overlap_and_protected_zone_cannot_be_removed(self):
+    def test_a_long_word_before_the_range_does_not_block_it_but_a_zone_does(self):
         self.words[1]["t_fin"] = 3.2
-        self.assertAside(self.plan(3, 4), "region")
+        self.assertEqual(self.plan(3, 4).intervals, [[3, 4.4]])
         zones = [{"state": "accepted", "ranges": [{"t_ini": 4, "t_fin": 5}]}]
         self.assertAside(self.plan(4, 4, zones), "zone")
 
@@ -126,7 +127,8 @@ class RegionTests(unittest.TestCase):
         span = edit.span(self.words, {"first": 3, "last": 3}, index)
         self.assertEqual(span, {"t_ini": 2, "t_fin": 5.4})
         self.assertEqual(index.inside(3, 5.2), self.words[2:4])
-        self.assertAside(self.plan(3, 3), "region")
+        # Zonas y Shorts siguen con el bloque entero. Un recorte de Podcast solo quita lo que señala.
+        self.assertEqual(self.plan(3, 3).intervals, [[3, 3.4]])
 
     def test_premiere_context_excludes_active_and_overlapping_cuts(self):
         trims.add_cut(self.doc, 2.2, 4)
@@ -138,6 +140,23 @@ class RegionTests(unittest.TestCase):
             self.assertTrue(
                 cut["junction_note"].startswith("palabra1 → palabra5 palabra6")
             )
+
+    def test_cuts_that_touch_leave_no_frame_between_them_in_premiere(self):
+        """El panel lleva el inicio de cada corte al fotograma siguiente y el final al anterior."""
+        borders = (1, 2.231, 2.96, 4.013), (5, 6.004, 6.11)
+        for row in borders:
+            for a, b in zip(row, row[1:]):
+                trims.add_cut(self.doc, a, b)
+        trims.add_cut(self.doc, 2.958, 3.5)  # Se pisa con el anterior menos de un fotograma.
+        plan = edit.cep.podcast(self.store.master, self.doc, 5)
+        self.assertEqual(len(plan["cuts"]), 6)  # Cada uno conserva su marca y su motivo.
+        for rate in (24000 / 1001, 25, 30000 / 1001, 50, 60):
+            frames = {n for c in plan["cuts"]
+                      for n in range(ceil(c["start"] * rate - 1e-8), floor(c["end"] * rate + 1e-8))}
+            whole = {n for a, *_, b in borders for n in range(ceil(a * rate - 1e-8), floor(b * rate + 1e-8))}
+            self.assertEqual(frames, whole, rate)
+        self.assertEqual(trims.merge_intervals((c["start"], c["end"]) for c in plan["cuts"]),
+                         trims.enabled_intervals(self.doc))
 
     def test_silence_respects_laughter_and_unlisted_interjections_on_other_mics(self):
         self.opts["editorial_pass"] = "Silencios"

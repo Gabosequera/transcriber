@@ -20,7 +20,7 @@ import claude_local
 import codex_editor as edit
 import editorial_shorts as shorts
 import premiere_json as cep
-from agent_process import Update
+from agent_process import LoginRequired, Update
 from editorial_io import digest_json
 from editorial_trims import kept_segments
 from timeline_ai import laughter, voice_key, voice_legend
@@ -41,6 +41,7 @@ MAX_SEGMENTS = 8
 HEAD, TAIL = 0.1, 0.25  # s. Respiro antes de la primera palabra y después de la última.
 ROOM = 4.0  # s. Lo que un borde puede alejarse para no partir una risa o a otra voz.
 REACTION = 0.8  # s. Una risa que llega antes de esto responde a la última frase.
+MISSED = 0.25  # s. Un hueco más corto entre dos palabras no esconde otra que Whisper no escribió.
 
 
 def resolve_choice(catalog, choice):
@@ -63,9 +64,12 @@ def check_choice(catalog, choice):
 
 # ---- lo que lee la IA ----
 class Script:
-    """El programa cortado en palabras numeradas desde 1. No contiene nada de lo eliminado."""
+    """El programa cortado en palabras numeradas desde 1. No contiene nada de lo eliminado.
 
-    def __init__(self, master, program, zones=()):
+    `runs` es {pista: [(inicio, fin)]}, los ratos en que suena cada micro según `pause_analysis.listen`."""
+
+    def __init__(self, master, program, zones=(), runs=None):
+        self.runs = runs or {}
         source = cep.WordIndex(cep.words(master))
         self.program = program
         self.kept = kept_segments(program["cuts"], 0, master["media"]["duration"], min_keep=shorts.MIN_PIECE)
@@ -149,6 +153,10 @@ class Script:
 
     def span(self, first, last):
         """Fuente de un tramo con un respiro a cada lado, sin partir palabras, risas ni zonas prohibidas."""
+        return self.edges(first, last)[:2]
+
+    def edges(self, first, last):
+        """(inicio, fin, si en algún borde sigue sonando algo que la transcripción no recoge)."""
         opening, closing = self.words[first - 1], self.words[last - 1]
         i, j = (bisect_right(self.block_starts, w["t_ini"]) - 1 for w in (opening, closing))
         a, b = self.blocks[i][0], self.blocks[j][1]
@@ -160,15 +168,34 @@ class Script:
                 x < self.blocks[j + 1][1] and b < y for x, y in self.excluded):
             j += 1
             b = self.blocks[j][1]
-        low = next(x for x, y in reversed(self.kept) if x <= a)
-        high = next(y for x, y in self.kept if y >= b)
+        low = max([next(x for x, y in reversed(self.kept) if x <= a), *(y for _, y in self.excluded if y <= a)])
+        high = min([next(y for x, y in self.kept if y >= b), *(x for x, _ in self.excluded if x >= b)])
+        before = max(low, self.blocks[i - 1][1]) if i else low
+        after = min(high, self.blocks[j + 1][0]) if j + 1 < len(self.blocks) else high
+        (a, early), (b, late) = self._until_quiet(opening, a, before, -HEAD), self._until_quiet(closing, b, after, TAIL)
         if i:
             low = max(low, (self.blocks[i - 1][1] + a) / 2)
         if j + 1 < len(self.blocks):
             high = min(high, (b + self.blocks[j + 1][0]) / 2)
-        low = max([low, *(y for _, y in self.excluded if y <= a)])
-        high = min([high, *(x for x, _ in self.excluded if x >= b)])
-        return round(max(low, a - HEAD), 3), round(min(high, b + TAIL), 3)
+        return round(max(low, a - HEAD), 3), round(min(high, b + TAIL), 3), early or late
+
+    def _until_quiet(self, word, edge, limit, rest):
+        """El borde, llevado hasta que calla el micro de esa palabra, y si aun así sigue sonando.
+
+        Whisper se deja palabras y el tramo acabaría a media voz. `limit` es la palabra vecina, un corte o una zona."""
+        side, far, runs = math.copysign(1, rest), edge, self.runs.get(word["track_id"], ())
+        if (limit - edge) * side <= MISSED:
+            return edge, False
+        while True:
+            at = far + side * min(abs(rest), abs(limit - far) / 2)
+            run = next((r for r in runs if r[0] < at < r[1]), None)
+            if run is None:
+                return far, False
+            far = run[side > 0]
+            if abs(far - edge) > ROOM:
+                return edge, True  # No es una palabra suelta. Que lo decida una persona.
+            if (limit - far) * side <= 0:
+                return limit, True
 
 
 def _plain(text):
@@ -195,6 +222,7 @@ class Piece:
     problems: list
     review: dict | None = None
     fate: str = ""  # Por qué no llegó al final.
+    notice: str = ""  # Lo que la persona debe escuchar.
 
     @property
     def seconds(self):
@@ -308,6 +336,8 @@ class Request:
 
     `resume` es el último `checkpoint`: las consultas ya respondidas no se repiten. `previous` es el
     documento anterior: conserva los shorts aceptados, editados o desactivados y no vuelve a proponerlos.
+    `runs` son los ratos en que suena cada micro, para que ningún borde deje voz fuera. Tras `run`, `halted`
+    dice si la IA dejó de responder antes de la última pasada.
     """
 
     master: dict
@@ -318,6 +348,7 @@ class Request:
     choice: dict | None = None
     resume: dict | None = None
     previous: dict | None = None
+    runs: dict | None = None
 
     def run(self, ask, cancel, progress, checkpoint=None):
         self.ask, self.cancel, self.progress, self.checkpoint = ask, cancel, progress, checkpoint
@@ -335,13 +366,14 @@ class Request:
             self.guide = edit.load_guide("Shorts")
         except ValueError as error:
             raise ValueError("Falta la guía de shorts. Vuelve a instalar Transcriptor.") from error
-        self.script = Script(self.master, self.program, self.zones)
+        self.script = Script(self.master, self.program, self.zones, self.runs)
         self.taken = {w["n"] for s in self.document["shorts"] for a, b, _ in shorts.resolve(s, self.program)
                       for w in self.script.index.inside(a, b)}
         saved = self.resume if isinstance(self.resume, dict) and self.resume.get("schema") == RUN else {}
         self.answers = dict(saved.get("answers") or {})
         self.paid, self.calls, self.retries, self.notes = int(saved.get("calls") or 0), 0, 0, []
         self.summary = self.why_few = ""
+        self.halted = self.signed_out = False
         minutes = self.script.seconds / 60
         progress(Update("context", f"Episodio cortado listo · {len(self.script.words)} palabras · {minutes:.0f} min"))
         self.pieces = self._explore(minutes)
@@ -356,6 +388,7 @@ class Request:
         return self._document(chosen)
 
     def _stopped(self, error):
+        self.halted = True
         self.notes.append(f"La búsqueda se detuvo antes de terminar · {error}. Continúa cuando puedas. "
                           "Lo ya respondido no se vuelve a pedir.")
 
@@ -390,7 +423,9 @@ class Request:
             except InterruptedError:
                 raise
             except (OSError, ValueError, RuntimeError) as error:
-                raise _Halt(str(error).rstrip(".")) from error
+                self.signed_out = isinstance(error, LoginRequired)
+                # Este aviso se guarda y se sigue leyendo cuando la persona ya ha vuelto a entrar.
+                raise _Halt("se cerró la sesión de la cuenta" if self.signed_out else str(error).rstrip(".")) from error
             try:
                 _shape(answer, schema)
                 result = check(answer)
@@ -503,10 +538,11 @@ Episodio cortado
                 chosen[-1]["last"] = r["last"]
             else:
                 chosen.append(dict(r))
-        segments, problems = [], []
+        segments, problems, loud = [], [], False
         for r in chosen:
             try:
-                a, b = self.script.span(r["first"], r["last"])
+                a, b, more = self.script.edges(r["first"], r["last"])
+                loud = loud or more
             except ValueError as error:
                 problems.append(str(error))
                 a, b = self.script.words[r["first"] - 1]["t_ini"], self.script.words[r["last"] - 1]["t_fin"]
@@ -515,6 +551,8 @@ Episodio cortado
         pieces = shorts.resolve({"segments": segments}, self.program)
         rows = [w for a, b, _ in pieces for w in self.script.index.inside(a, b)]
         piece = Piece(pid, item, segments, pieces, rows, problems)
+        if loud:
+            piece.notice = "En un borde sigue sonando algo que la transcripción no recoge. Escúchalo antes de exportarlo."
         if not rows:
             piece.problems.append("no contiene palabras")
             piece.fate = "invalid"
@@ -726,6 +764,7 @@ Instrucción del editor en JSON: {edit.compact(self.instruction.strip())}
         try:
             answer = self._ask("select", prompt, SELECT, check)
         except (_Useless, _Halt) as error:
+            self.halted = isinstance(error, _Halt)
             self.notes.append(f"La elección final no terminó · {error}. Se ordenan por la nota de la lectura a ciegas.")
             return self._distinct([(p, p.score, "") for p in ready.values()])
         self.summary, self.why_few = answer["summary"].strip(), answer["shortfall"].strip()
@@ -769,7 +808,7 @@ Instrucción del editor en JSON: {edit.compact(self.instruction.strip())}
                 "reason": reason or item["why"].strip(), "hook": item["hook"], "tone": item["tone"],
                 "critique": " ".join(filter(None, (review.get("critique", "").strip(), review.get("missing", "").strip()))),
                 "score": score, "state": "proposed", "edited": False, "segments": piece.segments,
-                "reorder_reason": item["reorder_reason"].strip(), "notice": unread})
+                "reorder_reason": item["reorder_reason"].strip(), "notice": " ".join(filter(None, (unread, piece.notice)))})
             doc["next_id"] += 1
         found, total = len(chosen), len(self.pieces)
         lost = Counter(p.fate or "unread" for p in self.pieces if p.fate != "chosen")

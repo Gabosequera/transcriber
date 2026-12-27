@@ -1,3 +1,4 @@
+import random
 import tempfile
 import threading
 import unittest
@@ -174,6 +175,50 @@ class Exchange(unittest.TestCase):
                          [24, 25, 30, Fraction(30000, 1001), 50, 12])
         self.assertEqual(medios.nominal_rate("630762000/26309473", "24000/1001"), "24000/1001")
 
+    def test_a_variable_camera_keeps_its_place_as_first_and_as_second(self):
+        self.assertEqual([medios.nominal_rate(v, "30/1") for v in ("240000/1001", "15000/1001", "12/1", "28/1")],
+                         ["240000/1001", "15000/1001", "12/1", "28/1"])
+        ranges = [(0, 7.3), (900, 1000.111), (7000, 7100)]
+        cuts = {"cuts": [{"enabled": True, "t_ini": a, "t_fin": b} for a, b in ranges]}
+        for average, grid in (("1967/66", "30000/1001"), ("24420/991", "25/1")):  # A phone that skips 1 % or 17 %.
+            for camera in (0, 1):
+                with self.subTest(average=average, camera=camera):
+                    info = fixture(25)
+                    clocks = [medios.nominal_rate(average, "30/1"), "25/1"][::-1 if camera else 1]
+                    info["frame_rate"] = clocks[0]
+                    for n, row in enumerate(info["sequence"]["tracks"][:2]):
+                        source, prints = info["_sources"][row["path"]]
+                        info["_sources"][row["path"]] = dict(source, frame_rate=clocks[n], timecode=None), prints
+                    self.assertIn(grid, clocks)
+                    root = ET.fromstring(xml.xmeml(xml.plan(info, cuts=cuts), "Móvil"))
+                    rate = root.find("sequence/rate")
+                    fps = int(rate.findtext("timebase")) * (Fraction(1000, 1001) if rate.findtext("ntsc") == "TRUE" else 1)
+                    for track, row in zip(root.findall(".//video/track"), info["sequence"]["tracks"]):
+                        for clip, start in zip(track.findall("clipitem"), (7.3, 1000.111, 7100)):
+                            self.assertAlmostEqual(float(int(clip.findtext("in")) / fps) + row.get("offset", 0), start,
+                                                   delta=float(1 / fps))
+
+    def test_a_label_outside_the_grid_of_a_variable_camera_does_not_stop_the_export(self):
+        info = fixture(25)
+        path = info["sequence"]["tracks"][1]["path"]
+        source, prints = info["_sources"][path]
+        cuts = {"cuts": [{"enabled": True, "t_ini": 0, "t_fin": 7}]}
+
+        def export(writer, label, fps):  # The phone declares 30, and its average is written at 25.
+            row = dict(source, video=dict(source["video"], fps=fps), frame_rate="25/1", timecode=label)
+            return ET.fromstring(writer(xml.plan(dict(info, _sources={**info["_sources"], path: (row, prints)}), cuts=cuts), "Móvil"))
+
+        for label, string, start in (("01:00:00:27", "00:00:00:00", 0), ("01:00:00;27", "00:00:00:00", 0),
+                                     ("01:00:00:03", "01:00:00:03", 90003)):
+            with self.subTest(label=label):
+                self.assertEqual(export(xml.xmeml, label, 26.167).findall(".//file/timecode/string")[1].text, string)
+                root = export(xml.fcpxml, label, 26.167)
+                self.assertEqual(root.findall(".//asset")[1].get("start"), f"{start}/25s")
+                clip = root.findall(".//asset-clip")[1]
+                self.assertEqual((clip.get("start"), clip.get("tcFormat")), (f"{start + 150}/25s", "NDF"))
+        for writer in (xml.xmeml, xml.fcpxml):  # In a file of constant rate it is still an error.
+            self.assertRaisesRegex(ValueError, "fuera de rango", export, writer, "01:00:00:27", 25.0)
+
     def episode(self):
         """Two microphones as the clock, a camera with drift and another split across two files."""
         info = fixture("630762000/26309473")
@@ -237,6 +282,22 @@ class Exchange(unittest.TestCase):
                     self.assertAlmostEqual(source(track, frame), voice, delta=float(1 / fps))
         ET.fromstring(xml.fcpxml(plan, "Episodio"))
         self.assertNotIn("timeMap", xml.fcpxml(plan, "Episodio"))
+
+    def test_each_clip_starts_where_the_previous_one_ends(self):
+        # Many cuts add up floats, and half a frame used to fall on a different side at each edge.
+        rnd = random.Random(5)
+        for fps in ("24000/1001", "24", "25", "30000/1001", "30", "50", "60"):
+            info = dict(fixture(fps), duracion=1800.0)
+            for case in range(6):
+                cuts, t = [(5.224, 7.99), (12.226, 14.77), (21.96, 22.51)] if not case else [], 30.0
+                while t < 1760:
+                    a = round(t + rnd.uniform(4, 30), 3)
+                    t = round(a + rnd.uniform(.2, 8), 3)
+                    cuts.append((a, t))
+                data = xml.plan(info, None, {"cuts": [{"enabled": True, "t_ini": a, "t_fin": b} for a, b in cuts]})
+                for lane in data["tracks"]:
+                    edges = [(p["start"], p["end"]) for p in lane["pieces"]]
+                    self.assertEqual([b for _, b in edges], [*(a for a, _ in edges[1:]), data["duration"]], (fps, case))
 
     def test_a_drift_under_one_frame_keeps_the_speed(self):
         # Premiere starts a retimed clip one frame late: worse than the 17 ms it would correct here.

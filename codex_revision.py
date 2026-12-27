@@ -154,6 +154,7 @@ def scope(source, items, report, issues, target, *, index=0, area=None, region=N
         windows.extend(_around(spot[i], spot[i], 2 * _GLANCE))
     if free:
         windows.extend(w for i in open_ for w in _around(spot[i], spot[i], _GLANCE // 2))
+        windows = windows or [(1, len(source))]  # Sin cortes ni pausas no hay por dónde empezar: se lee el principio.
     text = _visible(source, windows, region, _TEXT_LIMIT)
     if free:
         touched = set(open_)
@@ -167,8 +168,8 @@ def scope(source, items, report, issues, target, *, index=0, area=None, region=N
 
 
 def reading(source, requested, region):
-    """Tramos que el modelo ha pedido leer, con un máximo por consulta."""
-    windows = [(r["first"], r["last"]) for r in requested if _located(r, len(source))]
+    """Tramos que el modelo ha pedido leer, con un máximo por consulta. No sabe dónde acaba el texto."""
+    windows = [place for r in requested if (place := _located(r, float("inf")))]
     return frozenset(_visible(source, windows, region, _READ_LIMIT))
 
 

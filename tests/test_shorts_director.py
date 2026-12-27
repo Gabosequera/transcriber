@@ -10,6 +10,7 @@ from test_editorial_shorts import FP, episode
 import editorial_shorts as shorts
 import premiere_json as cep
 import shorts_director as director
+from agent_process import LoginRequired
 
 LIMITS = {"min_seconds": 20, "max_seconds": 75, "minimum": 3, "maximum": 5}
 
@@ -210,6 +211,16 @@ class DirectorTests(unittest.TestCase):
         def broken(_):
             raise ValueError("Límite de uso de Claude alcanzado.")
 
+        # Una búsqueda que la IA dejó a medias se distingue de una completa.
+        def expired(_):
+            raise LoginRequired("Inicia sesión.")
+
+        for answers, halted in (({}, False), ({"critic": broken}, True), ({"select": broken}, True),
+                                ({"select": expired}, True), ({"critic": lambda _: {"reviews": []}}, False)):
+            request = director.Request(self.master, shorts.freeze([], 600), limits=LIMITS)
+            request.run(Agent(self.ideas(4), **answers), self.cancel, self.updates.append)
+            self.assertEqual(request.halted, halted, answers)
+            self.assertEqual(request.signed_out, expired in answers.values())
         # Sin crítica no hay nada aprobado. Se entrega lo encontrado, avisando pieza a pieza.
         doc = self.run_with(Agent(self.ideas(4), critic=broken))
         self.assertEqual(len(doc["shorts"]), 4)
@@ -313,6 +324,27 @@ class DirectorTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "La entrada parte una risa"):
             script.span(first, first + 50)
 
+    def test_borders_wait_until_the_microphone_is_quiet(self):
+        # voz40…voz47 las dice B de 20 a 24 s. Whisper no escribió lo que dice antes ni lo que dice después.
+        for track in self.master["tracks"].values():
+            track["words"] = [w for w in track["words"] if not (17 <= w["t_ini"] < 20 or 24 <= w["t_ini"] < 27)]
+        first = 35
+
+        def edges(*runs, **fields):
+            return director.Script(self.master, shorts.freeze(fields.pop("cuts", []), 600), runs={"B": runs}, **fields).edges(
+                first, first + 7)
+
+        self.assertEqual(director.Script(self.master, shorts.freeze([], 600)).words[first - 1]["text"], "voz40")
+        self.assertEqual(edges(), (19.9, 24.15, False))
+        self.assertEqual(edges((19.4, 23.9), (24, 24.9)), (19.3, 25.15, False))
+        self.assertEqual(edges((19.4, 25.4), cuts=[(25, 26)]), (19.3, 25, True), "Un corte del episodio manda.")
+        zones = [{"state": "disabled", "ranges": [{"t_ini": 24.5, "t_fin": 26}]}]
+        self.assertEqual(edges((23, 25.4), zones=zones), (19.9, 24.5, True))
+        self.assertEqual(edges((10, 40)), (19.9, 24.15, True), "Un ruido que no acaba no alarga el short.")
+        # Entre dos palabras seguidas no falta ninguna.
+        self.assertEqual(director.Script(self.master, shorts.freeze([], 600), runs={"A": [(0, 40)]}).edges(3, 5), (0.95, 2.45, False))
+        doc = self.run_with(Agent([idea((35, 94))]), runs={"B": [(10, 40)]})
+        self.assertIn("la transcripción no recoge", doc["shorts"][0]["notice"])
 
     def test_the_laugh_after_the_last_word_belongs_to_the_piece(self):
         self.master = episode(1200, laughs=[(50.3, 52)])

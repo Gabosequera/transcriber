@@ -15,17 +15,22 @@ from test_program_view import Editor
 
 import angle_director
 import app_paths
+import automatico_ui
 import codex_podcast as podcast
+import codex_ui
 import editorial_angles
 import editorial_trims as trims
+import marcas
 import pause_analysis
+import premiere_json as cep
 import review_list
 from agent_process import LoginRequired
 from angles_control import Angles
 from codex_ui import Studio, settings
-from editorial_io import atomic_write_json, read_json
+from editorial_io import atomic_write_json, forget_project, read_json, watch_project
 from editorial_layers import LayerStore
 from editorial_layers_ui import LayersController
+from editorial_montaje_ui import MontageController
 from program_view import ProgramView
 from review_list import ReviewList
 from voice_review import Review
@@ -84,6 +89,7 @@ class Workspace(Episode):
             worker=None, processing=False, cancel=threading.Event(), events=Queue(), transcript=None, inspector=Mock(),
             angles_button=Mock(), pipeline_title=Mock(), f=Mock(), activity=Mock(), log=[], _skip_intervals=[],
             montage=SimpleNamespace(mode="source", doc=None, _after_write=Mock()), set_mode=Mock(),
+            sources=SimpleNamespace(loading=False),
             projects=SimpleNamespace(current=None, pending=None, ready=lambda: True), _refresh_plan_buttons=Mock(),
             _refresh_trims_status=Mock(), _master_path=lambda: self.root / "master.json")
         w._append_log = w.log.append
@@ -134,7 +140,7 @@ class Workspace(Episode):
 
         self.ask.side_effect = reply
         done = Mock()
-        options = {"target_seconds": 5, **({"pauses": "balanced"} if pauses else {})}
+        options = {"target_seconds": 5, **({"pauses": "balanced"} if pauses else {}), **changes.pop("options", {})}
         self.w.codex.propose(options, **{**CHOICE, "pauses": self.measured if pauses else None, "on_done": done, **changes})
         self.pump()
         done.assert_called_once()
@@ -146,9 +152,49 @@ class Workspace(Episode):
         self.w.codex._commit_cuts(document, "corte a mano")
         self.w.layers._after_write()
 
+    def protect(self, a, b, state="accepted"):
+        """Una zona de la persona, o una nota si aún no decide nada."""
+        others = [layer for layer in self.w.layers.all() if layer["layer_id"] != "autor"]
+        zone = {"item_id": "z", "state": state, "label": "Presentación", "comment": "", "ranges": [{"t_ini": a, "t_fin": b}]}
+        self.w.layers.all = lambda: [*others, {"layer_id": "autor", "items": [zone]}]
+        self.w.layers._after_write()
+
+    def arrange(self, *rows):
+        """Varias zonas de la persona, en el orden en que están en memoria."""
+        items = [{"item_id": key, "state": "proposed", "label": key, "comment": "", "ranges": [{"t_ini": a, "t_fin": a + 1}]}
+                 for key, a in rows]
+        others = [layer for layer in self.w.layers.all() if layer["layer_id"] != "autor"]
+        self.w.layers.all = lambda: [*others, {"layer_id": "autor", "items": items}]
+
+    def earlier(self, draft, **changes):
+        """El mismo borrador, guardado cuando no se anotaba lo que se decía."""
+        fields = {k: v for k, v in draft.items() if k not in ("id", "created", "_revision", "_digest", "said")}
+        self.w.codex.archive().create({**fields, **changes})
+
+    def reopen(self):
+        """Cerrar y abrir el proyecto: se pierde el historial y se lee todo del disco."""
+        self.w.layers.history.clear()
+        self.w.trims = trims.load_document(self.w.trims_path) or copy.deepcopy(self.cuts)
+        self.w.codex = Studio(self.w)
+        self.w.codex.catalogs = {"claude": {"opus": ["high"]}}
+        self.review = self.w.codex.review
+        self.review.restore()
+
     def open_version(self, draft):
         """Lo que hace el menú de versiones de la ventana."""
         self.review._preview(self.w.codex.archive().load(draft["id"]), compatible=True)
+
+    def window(self, *drafts, then=lambda: None):
+        """Abrir la ventana, elegir esas versiones en Borradores y cerrarla."""
+        codex, review = self.w.codex, self.review
+        with patch.multiple(codex, win=Mock(), composer=Mock(), show_activity=Mock(), cancel_sign_in=Mock(),
+                            remember_draft=Mock(), create=True), patch("codex_ui.destroy_view"), \
+                patch("codex_review_ui.destroy_view"), \
+                patch.object(review, "_render", lambda *_: setattr(review, "frame", Mock())):
+            for draft in drafts:
+                review.show(version=draft["id"])
+            then()
+            codex.close()
 
     def later(self):
         """Los avisos que esperan a que termine la acción. Devuelve el último que se ve."""
@@ -195,9 +241,12 @@ class AdjustTests(Workspace):
         self.assertEqual(next(r for r in self.review.report.pauses if r["key"] == "p20-21")["reason"], "Se lo piensa.")
 
         document = self.review.proposal
-        self.w.codex = Studio(self.w)
-        self.w.codex.review.restore()
-        self.assertEqual(self.w.codex.review.proposal, document)
+        for announce in (True, False):  # Tras cambiar las pistas manda el mensaje de ese cambio.
+            self.w.editor.said.clear()
+            self.w.codex = Studio(self.w)
+            self.w.codex.review.restore(announce=announce)
+            self.assertEqual(self.w.codex.review.proposal, document)
+            self.assertEqual(any("Borrador guardado" in text for text in self.w.editor.said), announce)
 
     def test_an_edge_stops_at_its_limits_and_the_impossible_is_explained(self):
         self.propose()
@@ -218,6 +267,17 @@ class AdjustTests(Workspace):
         with self.assertRaisesRegex(ValueError, "Espera"):
             self.review.set_keep("w3-5", True)
         self.assertEqual(len(self.w.layers.history), steps)
+
+    def test_a_draft_that_misses_an_original_says_which_one_and_waits_for_it(self):
+        self.propose()
+        note = "No se encuentra un original válido en Cámara 1.mov."
+        with patch("codex_editor.cep.podcast", side_effect=ValueError(note)):
+            self.assertRaisesRegex(ValueError, note, self.review.accept, ask=False)
+            self.review._preview(self.review.current, 0, compatible=True)  # Como al abrir la conversación mientras falta.
+            self.assertIsNone(self.review.report.document)
+            self.assertRaisesRegex(ValueError, note, self.review.accept, ask=False)
+        self.assertEqual(self.w.trims["cuts"], [])
+        self.assertTrue(self.review.accept(ask=False), "Ya está el archivo.")
 
     def test_accept_and_discard_return_everything_with_undo(self):
         draft, _ = self.propose()
@@ -247,6 +307,13 @@ class AdjustTests(Workspace):
         self.w.layers.undo()
         self.assertEqual((set(self.saved()), self.review.pending), ({"w24-26"}, True))
 
+    def test_a_version_that_cannot_be_archived_keeps_its_adjustments(self):
+        self.propose()
+        self.review.set_keep("w24-26", True)
+        with patch("codex_drafts.DraftStore.update", side_effect=OSError("Disco lleno")), self.assertRaises(ValueError):
+            self.review.discard(ask=False)
+        self.assertEqual((self.review.pending, set(self.saved())), (True, {"w24-26"}))
+
     def test_an_older_draft_is_seen_and_applied_as_always(self):
         plain = {k: v for k, v in PROPOSAL.items() if k != "pauses"}
         draft, _ = self.propose(plain, APPROVED, pauses=False)
@@ -260,27 +327,274 @@ class AdjustTests(Workspace):
         self.assertEqual(podcast.choices(self.w.trims), podcast.choices(draft["document"]))
         self.assertNotIn("pauses", self.w.trims)
 
-    def test_other_cuts_hide_the_draft_and_undo_brings_it_back(self):
-        self.propose()
+    def test_own_cuts_and_zones_rebuild_the_draft_and_win(self):
+        draft, _ = self.propose()
         self.review.set_keep("w24-26", True)
-        document = self.review.proposal
-        self.cut_by_hand(1.0, 2.0)
-        self.assertEqual((self.review.proposal, self.w.program.document), (None, self.w.trims))
-        self.assertRegex(self.later(), "se ha ocultado porque han cambiado .* Deshacer lo recupera")
-        self.w.layers.undo()
-        self.assertEqual(podcast.choices(self.review.proposal), podcast.choices(document))
-        said = len(self.w.editor.said)
-        self.later()
-        self.assertEqual(len(self.w.editor.said), said)
+        document, piece = self.review.proposal, self.shown("w3-5")
+        by_hand = (piece["t_ini"] - 0.4, piece["t_ini"] + 0.3)
+        self.cut_by_hand(*by_hand)
+        both = self.review.proposal
+        self.assertEqual((both, self.shown("w24-26")["kept"]), (self.w.program.document, True))
+        removed = trims.enabled_intervals(both)
+        self.assertTrue(any(a <= by_hand[0] and b >= piece["t_fin"] for a, b in removed), removed)
+        self.assertEqual(len(self.w.trims["cuts"]), 1)
+        self.protect(self.start(20), self.end(21), "proposed")
+        self.assertEqual(podcast.choices(self.review.proposal), podcast.choices(both))
+        self.protect(piece["t_fin"] - 0.2, piece["t_fin"] + 1)
+        self.assertTrue(self.review.pending)
+        self.assertFalse(any(b > piece["t_fin"] - 0.2 and a < piece["t_fin"] for a, b in self.review.report.intervals))
+        self.protect(0, 0.1, "proposed")
 
-        self.review.accept(ask=False)
-        self.later()
-        self.assertNotIn("ocultado", self.w.editor.said[-1])
-        self.propose()
-        self.cut_by_hand(1.0, 2.0)
-        self.propose()
+        self.reopen()
+        self.assertEqual(podcast.choices(self.review.proposal), podcast.choices(both))
+        self.assertTrue(self.review.accept(ask=False))
+        self.assertEqual(podcast.choices(self.w.trims), podcast.choices(both))
         self.w.layers.undo()
-        self.assertIn("Rehacer lo recupera", self.later())
+        self.assertEqual((len(self.w.trims["cuts"]), podcast.choices(self.review.proposal)), (1, podcast.choices(both)))
+        self.cut_by_hand(self.start(50), self.end(51))
+        for _ in range(2):
+            self.w.layers.undo()
+            self.assertTrue(self.review.pending)
+        self.assertEqual(self.w.f.after.call_args_list, [])
+        self.w.codex._commit_cuts({**self.w.trims, "cuts": []}, "borrar")
+        self.w.layers._after_write()
+        self.assertEqual(podcast.choices(self.review.proposal)["cuts"], podcast.choices(document)["cuts"])
+        self.assertEqual(self.review._verified()["id"], draft["id"])
+
+    def test_an_own_cut_that_leaves_no_room_for_the_draft_says_so(self):
+        self.propose(options={"target_seconds": self.total - 12})
+        self.assertTrue(self.review.proposal)
+        self.cut_by_hand(self.start(41), self.end(60))
+        self.assertEqual((self.review.pending, self.review.proposal), (True, None))
+        self.assertRegex(self.later(), "no se puede aplicar.*mínim.*otra propuesta en IA → Podcast")
+        self.w.layers.undo()
+        self.assertTrue(self.review.proposal)
+
+    def test_a_draft_that_did_not_note_what_was_said_also_survives_an_own_cut(self):
+        draft, _ = self.propose()
+        self.earlier(draft)
+        self.reopen()
+        self.assertNotIn("said", self.review.current)
+        self.review.set_keep("w24-26", True)
+        for start in (30, 50):
+            self.cut_by_hand(self.start(start), self.end(start + 1))
+            self.assertEqual((self.review.pending, set(self.saved())), (True, {"w24-26"}))
+        self.reopen()
+        self.assertTrue(self.review.accept(ask=False))
+        self.assertGreater(len(self.w.trims["cuts"]), 2)
+
+    def test_zones_marked_out_of_order_do_not_hide_the_draft_on_reopening(self):
+        made, saved = (("m0001", 30.0), ("m0002", 6.0)), (("m0002", 6.0), ("m0001", 30.0))
+        self.arrange(*made)
+        draft, _ = self.propose()
+        codex, timeline = self.w.codex, self.w.layers.all()
+        before = podcast.basis(codex.speech, timeline, self.w.trims, {}, zones=timeline[-1]["items"])
+        self.assertNotEqual(draft["basis"], before)
+        for label, save in (("con lo que se decía", lambda: None), ("sin ello", lambda: self.earlier(draft)),
+                            ("de antes de ordenarlas", lambda: self.earlier(draft, basis=before))):
+            with self.subTest(label):
+                save()
+                self.arrange(*saved)
+                self.reopen()
+                self.assertTrue(self.review.pending)
+                self.assertEqual("said" in self.review.current, label == "con lo que se decía")
+                self.assertEqual(self.w.codex.basis(), draft["basis"])
+                self.arrange(*made)
+
+    def test_an_earlier_draft_stays_when_its_note_cannot_be_saved(self):
+        draft, _ = self.propose()
+        self.earlier(draft)
+        self.reopen()
+        missing = FileNotFoundError("No se encuentra la carpeta del proyecto «Episodio».")
+        with patch.object(podcast, "carry", side_effect=missing):
+            self.protect(self.start(50), self.end(51))
+            self.w.layers.undo()
+        self.assertTrue(self.review.pending)
+        self.assertEqual(self.review._verified(), self.review.current)
+        self.assertNotIn("se ha ocultado", self.later() if self.w.f.after.called else "")
+        self.assertIn(str(missing), self.w.log[-1])
+
+    def test_a_moved_project_is_not_written_where_it_was(self):
+        draft, _ = self.propose()
+        doubt = self.w.review_list.items()[0]["id"]
+        project = self.root / "master.json"
+        watch_project(project)
+        self.addCleanup(forget_project, project)
+        moved = self.root.with_name(self.root.name + "-movido")
+        self.root.rename(moved)
+        self.addCleanup(lambda: moved.rename(self.root))
+        for write in (lambda: self.w.review_list.mark(doubt), lambda: self.earlier(draft),
+                      lambda: marcas._escribir_atomico(self.root / "Secuencia.marcas.json", "{}"),
+                      lambda: self.review.accept(ask=False)):
+            with self.assertRaisesRegex((OSError, ValueError), "^No se encuentra "):
+                write()
+        self.assertFalse(self.root.exists())
+
+    def test_the_draft_stays_while_the_folder_of_the_project_is_missing(self):
+        self.propose()
+        self.w.projects.current = SimpleNamespace(root=self.root, gone=True)
+        with patch.object(self.review, "_inspect", side_effect=FileNotFoundError(2, "No such file", "Secuencia.tseq")):
+            self.protect(self.start(50), self.end(51))
+            self.assertTrue(self.review.pending)
+        self.w.f.after.assert_not_called()
+        self.w.projects.current = None
+        self.w.layers._after_write()  # Ya está: se calcula con la zona nueva.
+        self.assertEqual((self.review.pending, self.review._seen), (True, self.review._state(self.review.current)))
+
+    def test_adjustments_belong_to_the_cut_and_not_to_the_version(self):
+        first, _ = self.propose()
+        self.review.set_keep("w24-26", True)
+        second, _ = self.propose({**PROPOSAL, "items": [item(3, 5, "Inicio"), item(24, 26, "Anécdota"), item(50, 52)]}, APPROVED)
+        self.assertTrue(self.shown("w24-26")["kept"])
+        self.review.set_keep("p40-41", True)
+        self.open_version(first)
+        self.assertEqual(set(self.review.touched()), {"w24-26", "p40-41"})
+        self.review.restore_piece("w24-26")
+        self.open_version(second)
+        self.assertTrue(self.shown("w24-26")["enabled"])
+        self.review.set_keep("w50-52", True)
+        self.open_version(first)
+        with patch("codex_review_ui.messagebox.askyesno") as question:
+            self.review.discard()
+            question.assert_not_called()
+        self.assertEqual((self.review.current["id"], set(self.saved())), (second["id"], {"p40-41", "w50-52"}))
+        # En una pasada de silencios, «w24-26» es el hueco entre esas dos palabras y no lo que dicen.
+        gaps, _ = self.propose({"summary": "Un silencio.", "items": [item(10, 11, "Pausa")]}, APPROVED, pauses=False,
+                               options={"editorial_pass": "Silencios"})
+        self.assertEqual(self.review.touched(), {})
+        self.review.set_keep("w10-11", True)
+        self.open_version(second)
+        self.assertEqual(set(self.review.touched()), {"p40-41", "w50-52"})
+        self.assertTrue(self.review.accept(ask=False))
+        self.open_version(gaps)
+        self.assertEqual(self.review.touched(), {"w10-11": {"keep": True}})
+
+    def test_a_project_version_from_before_applying_has_its_draft_pending_again(self):
+        draft, _ = self.propose()
+        self.review.set_keep("w24-26", True)
+        paths = [self.w.trims_path, self.root / "views/draft-edits.json"]
+        self.cut_by_hand(self.start(50), self.end(51))
+
+        def version():
+            return [path.read_text() for path in paths]
+
+        def recover(saved):
+            for path, text in zip(paths, saved, strict=True):
+                path.write_text(text)
+            self.reopen()
+            return self.review.pending, self.w.codex.archive().load(draft["id"])["status"]
+
+        before, proposal = version(), podcast.choices(self.review.proposal)
+        self.review.accept(ask=False)
+        self.w.layers.undo()
+        undone = version()
+        self.w.layers.undo(redo=True)
+        applied = version()
+        self.assertEqual(recover(undone), (True, "approved"))
+        self.assertEqual(recover(applied), (False, "accepted"))
+        self.assertEqual(recover(before), (True, "approved"))
+        self.assertEqual(podcast.choices(self.review.proposal), proposal)
+        self.assertEqual(recover(applied), (False, "accepted"))
+        document = copy.deepcopy(self.w.trims)
+        document["cuts"] = [c for c in document["cuts"] if not c.get("codex")]
+        self.w.codex._commit_cuts(document, "borrar")
+        self.assertEqual(recover(version()), (False, "accepted"), "Los quitó la persona, no una versión anterior.")
+
+    def test_applying_an_older_version_is_not_undone_by_opening_the_project(self):
+        first, _ = self.propose()
+        second, _ = self.propose()
+        original = copy.deepcopy(self.w.trims)
+        self.open_version(first)
+        self.review.accept(ask=False)
+        self.w.layers.undo()
+        self.assertEqual((self.review.pending, self.review.current["id"]), (True, first["id"]))
+        self.w.layers.undo(redo=True)
+        self.assertFalse(self.review.pending)
+        applied = copy.deepcopy(self.w.trims)
+        for document, pending in ((applied, False), (original, True), (applied, False)):  # Tres versiones del proyecto.
+            atomic_write_json(self.w.trims_path, document)
+            self.reopen()
+            self.assertEqual(self.review.pending, pending)
+        self.assertIn("aplicaste otra versión", self.w.editor.said[-1])
+        self.cut_by_hand(self.start(50), self.end(51))
+        self.assertFalse(self.review.pending)
+        self.window(second)
+        self.assertFalse(self.review.pending)
+        self.open_version(second)
+        self.assertTrue(self.review.accept(ask=False))
+
+    def test_a_version_undone_is_not_taken_as_applied_because_another_shares_its_cuts(self):
+        first, _ = self.propose()
+        second, _ = self.propose()
+        archive, original = self.w.codex.archive(), copy.deepcopy(self.w.trims)
+
+        def recover():  # Una versión del proyecto de antes de aplicar nada.
+            atomic_write_json(self.w.trims_path, original)
+            self.reopen()
+
+        for back in (self.w.layers.undo, recover):
+            self.open_version(second)
+            self.review.accept(ask=False)
+            back()
+            self.open_version(first)
+            self.review.accept(ask=False)
+            self.reopen()
+            self.assertEqual([archive.load(d["id"])["status"] for d in (first, second)], ["accepted", "approved"])
+            recover()
+
+    def test_looking_at_another_version_after_applying_does_not_bring_it_back(self):
+        first, _ = self.propose()
+        second, _ = self.propose()
+        self.window(first)
+        self.assertEqual((self.review.pending, self.review.current["id"]), (True, first["id"]), "Sin nada aplicado, se elige.")
+        self.open_version(second)
+        self.review.accept(ask=False)
+        self.window(first)
+        self.assertEqual((self.review.pending, self.review.lane.lanes()), (False, []))
+        self.window(first, then=lambda: self.review.set_keep("w24-26", True))
+        self.assertEqual((self.review.pending, self.review.current["id"]), (True, first["id"]))
+        self.w.layers.undo()
+        third, _ = self.propose()
+        self.review.set_keep("w24-26", True)
+        for looked in ((), (first,), (third, second, first)):
+            self.window(*looked)
+            self.assertEqual((self.review.pending, self.review.current["id"]), (True, third["id"]))
+
+    def test_applying_uses_up_the_adjustments_of_its_kind(self):
+        draft, _ = self.propose()
+        self.review.set_keep("w24-26", True)
+        self.propose({"summary": "Un silencio.", "items": [item(10, 11, "Pausa")]}, APPROVED, pauses=False,
+                     options={"editorial_pass": "Silencios"})
+        self.review.set_keep("w10-11", True)
+        self.review.restore_piece("w10-11")
+        self.open_version(draft)
+        self.assertEqual(set(self.review.touched()), {"w24-26"})
+        self.review.accept(ask=False)
+        self.propose()
+        self.assertEqual(self.review.touched(), {})
+
+    def test_unreadable_adjustments_are_kept_aside_before_writing(self):
+        path = self.root / "views/draft-edits.json"
+        self.propose()
+        atomic_write_json(path, {"schema": "editorial-draft-edits/2", "speech": "x", "revision": 3, "edits": {}})
+        original = path.read_bytes()
+        self.reopen()
+        self.assertIn("ese archivo se conserva aparte", self.w.editor.said[-1])
+        self.assertEqual(path.read_bytes(), original)
+        self.review.set_keep("w24-26", True)
+        kept, = path.parent.glob("draft-edits-dañado-*.json")
+        self.assertEqual((kept.read_bytes(), set(self.saved())), (original, {"w24-26"}))
+        self.assertIn(kept.name, self.later())
+        self.review.set_keep("w3-5", True)
+        self.assertEqual(len(list(path.parent.glob("draft-edits-dañado-*.json"))), 1)
+
+    def test_the_detail_bar_follows_every_decision(self):
+        self.propose()
+        seen = []
+        self.w.layers.sync_detail = lambda *_: seen.append(self.shown("w24-26")["enabled"])
+        self.review.set_keep("w24-26", True)
+        self.review.restore_piece("w24-26")
+        self.assertEqual((seen[0], seen[-1]), (False, True))
 
     def test_correcting_who_speaks_keeps_the_draft_and_a_false_positive_explains_itself(self):
         draft, _ = self.propose()
@@ -372,6 +686,21 @@ class AdjustTests(Workspace):
         self.later()
         self.assertIn("Rehecho", self.w.editor.said[-1])
 
+    def test_the_draft_that_undo_brings_back_is_the_one_seen_on_reopening(self):
+        first, _ = self.propose()
+        self.review.accept(ask=False)
+        second, _ = self.propose()
+        self.w.layers.undo()
+        for _ in range(2):
+            self.reopen()
+            self.assertEqual((self.review.current["id"], self.review.pending), (first["id"], True))
+        self.review.accept(ask=False)
+        self.w.layers.undo()
+        third, _ = self.propose()
+        self.reopen()
+        self.assertEqual(self.review.current["id"], third["id"], "Una propuesta posterior manda.")
+        self.assertEqual([self.w.codex.archive().load(d["id"])["status"] for d in (first, second)], ["approved"] * 2)
+
     def test_applied_cuts_are_not_reported_as_a_failure_when_the_chat_cannot_be_saved(self):
         self.propose()
         settings(self.w.layers.store).write_text("{roto")
@@ -396,6 +725,51 @@ class RequestTests(Workspace):
         self.assertIsNone(error)
         self.assertEqual((draft["pauses"]["pace"], draft["turn"]["options"]["pauses"]), ("calm", "calm"))
 
+    def test_the_ai_continues_a_draft_after_an_own_cut(self):
+        draft, _ = self.propose()
+        self.cut_by_hand(self.start(50), self.end(51))
+        by_hand = self.w.trims["cuts"][0]["cut_id"]
+        quiet = {"reply": "Todo bien.", "changes": [], "read": [], "pauses": []}
+        change = {**quiet, "pauses": [answer("P004", "keep", "Cierra la idea.")]}
+        for start, replies, status in ((lambda done: self.w.codex.revise(draft, "¿Sobra algo?", done), [quiet], "approved"),
+                                       (lambda done: self.w.codex.revise(draft, "Conserva P004", done), [change, APPROVED],
+                                        "approved"),
+                                       (lambda done: self.w.codex.recheck(draft, done), [APPROVED], "approved")):
+            self.ask.side_effect, done = replies, Mock()
+            start(done)
+            self.pump()
+            after, error = done.call_args.args
+            self.assertEqual((error, after["status"], after["parent"]), (None, status, draft["id"]))
+            self.assertIn(by_hand, [c["cut_id"] for c in after["document"]["cuts"]])
+            self.assertTrue(self.review.pending)
+            self.reopen()
+            self.assertEqual((self.review.current["id"], self.review.pending), (after["id"], True))
+        self.assertTrue(self.review.accept(ask=False))
+        self.assertIn(by_hand, [c["cut_id"] for c in self.w.trims["cuts"]])
+
+    def test_the_second_half_of_a_double_click_does_not_cancel(self):
+        codex = self.w.codex
+        for name in ("mode", "model", "effort", "memory", "use_guide", "feedback"):
+            setattr(codex, name, Mock())
+        codex.mode.get.return_value, codex.agent, codex.options = "Podcast", "claude", dict
+        codex.feedback.get.return_value = ""
+        with patch.object(codex, "_launch", side_effect=lambda *_, **__: setattr(codex, "busy", True)):
+            codex.send()
+        codex.send()
+        self.w.activity.request_cancel.assert_not_called()
+        codex.sent -= 1
+        codex.send()
+        self.w.activity.request_cancel.assert_called_once()
+
+    def test_the_window_starts_with_the_pace_of_the_episode(self):
+        codex = self.w.codex
+        codex.fields, codex.prefs = Mock(), {"pauses": "calm"}
+        for doc, pace, label in (({}, "lively", "lively"), ({}, "none", None), (None, "lively", "calm")):
+            self.w.flow = SimpleNamespace(doc=doc if doc is None else {"options": {}}, pace=pace)
+            with patch("codex_ui.ctk"):
+                codex._pace_menu()
+            codex.pace.set.assert_called_once_with(codex_ui.PACES.get(label, codex_ui.UNTOUCHED))
+
     def test_a_range_seen_with_cuts_is_understood_in_fuente(self):
         self.propose()
         self.assertIsNone(self.w.codex.marked())
@@ -414,6 +788,10 @@ class RequestTests(Workspace):
 
     def test_every_ending_calls_once(self):
         self.assertEqual(self.propose(ValueError("Sin red.")), (None, "Sin red."))
+        full = OSError(28, "No space left on device", "/x/chat.json")
+        self.assertEqual(self.propose(full), (None, "No queda espacio en el disco."))
+        with patch("codex_ui.make_folder", side_effect=full):  # Ni siquiera empieza.
+            self.assertEqual(self.propose(), (None, "No queda espacio en el disco."))
         self.assertFalse(self.w.codex.busy or self.w.processing)
         draft, error = self.propose(effort="max")
         self.assertIsNone(draft)
@@ -540,6 +918,66 @@ class LaneTests(Workspace):
         gesture("release", self.event(piece["t_ini"] - 1), G, 10)
         self.assertEqual(self.saved(), {})
 
+    def test_what_is_chosen_in_the_lane_is_chosen_in_the_list(self):
+        """Los botones del panel actúan sobre lo que se acaba de pulsar."""
+        self.propose()
+        rows, lane = self.w.review_list, self.review.lane
+        rows.go("cut:w3-5")
+        lane.select("w24-26")
+        self.assertEqual(rows.selected, "cut:w24-26")
+        self.w.layers.action("edit.item_next")
+        self.assertEqual((lane.selected, rows.selected, rows.previous()["id"]), ("p40-41", "pause:p40-41", "pause:p30-31"))
+        lane.select("p10-11")
+        self.assertEqual(rows.selected, "pause:p10-11")
+
+    def test_a_voice_or_a_shot_empties_the_detail_of_the_draft(self):
+        self.propose()
+        lane, layers = self.review.lane, self.w.layers
+        layers.detail = Mock()
+        for choose in (lambda: self.w.voices.select("A", self.w.voices.review.row_at("A", 1.0)),
+                       lambda: self.w.angles.lane.select(1.0)):
+            lane.select("p10-11")
+            layers.detail.reset_mock()
+            choose()
+            self.assertIsNone(lane.selected)
+            layers.detail.clear.assert_called()
+
+    def test_a_pause_that_stays_shorter_is_not_said_to_go(self):
+        self.propose()
+        badge = {key: self.review.lane._described(self.shown(key))[1]["state"] for key in ("w3-5", "p10-11")}
+        state = {i["id"]: review_list.STATES[i["state"]] for i in self.w.review_list.items()}
+        self.assertEqual((badge, state["cut:w3-5"], state["pause:p10-11"]),
+                         ({"w3-5": "SE QUITA", "p10-11": "SE ACORTA"}, "Se quita", "Se acorta"))
+        for key, said, why in (("p20-21", "Se quita", "La quitaste tú."), ("p30-31", "Se acorta", "La acortaste tú.")):
+            self.review.lane.select(key)
+            self.review.lane.remove()
+            self.assertEqual(self.w.editor.said[-1], said + " al aplicar · Deshacer lo recupera")
+            self.assertEqual(self.review.lane.chosen()["reason"], why)
+
+    def test_a_cut_set_aside_says_what_it_would_take_with_it(self):
+        """Quien pulsa «Quitar» en la lista no ha abierto la ventana del borrador."""
+        n = [w["text"] for w in cep.words(self.w.layers.store.master)].index("eco1") + 1
+        self.propose({"summary": "", "items": [item(n, n, "Eco")], "pauses": []}, APPROVED)
+        key, rows, lane = f"w{n}-{n}", self.w.review_list, self.review.lane
+        note = self.review.report.problems[0]["note"]
+        self.assertIn("que suena a la vez y se queda", note)
+        said = lambda: (rows.find("cut:" + key)["detail"], lane._described(self.shown(key))[1]["comment"])
+        self.assertEqual((rows.find("cut:" + key)["state"], said()), ("aside", (f"{note} No aporta",) * 2))
+        rows.decide("cut:" + key, "remove")  # Ya está decidido: vuelve a leerse por qué se quita.
+        self.assertEqual((rows.find("cut:" + key)["state"], said()), ("cut", ("No aporta",) * 2))
+
+    def test_removing_what_a_manual_cut_already_covers_says_so(self):
+        """La pieza deja de estar en el carril."""
+        self.propose()
+        piece, lane = self.shown("w24-26"), self.review.lane
+        lane.select("w24-26")
+        lane.keep()
+        self.w.layers.apply_box("trims:main", piece["t_ini"] - 0.3, piece["t_fin"] + 0.3)
+        lane.select("w24-26")
+        lane.remove()
+        self.assertIsNone(lane.chosen())
+        self.assertEqual(self.w.editor.said[-1], "Se quita al aplicar · Deshacer lo recupera")
+
     def test_a_thousand_pieces_draw_no_more_than_the_pixels(self):
         lane = self.review.lane
         pieces = [{"key": f"p{i}-{i + 1}", "type": "pause" if i % 3 else "content", "t_ini": i * 5.0, "t_fin": i * 5.0 + 2,
@@ -557,6 +995,68 @@ class LaneTests(Workspace):
             self.assertLess(time.perf_counter() - started, 0.5)
             self.assertLess(canvas.create_rectangle.call_count, most)
             self.assertGreater(canvas.create_rectangle.call_count, 10)
+
+
+class OpeningTests(Workspace):
+    """Lo que queda en el estado al abrir un proyecto con un borrador guardado."""
+
+    LOST = [{"track": "Micro A", "t": 0.0, "t_fin": 60.0, "voice": "Eva", "text": "hola"}]
+
+    def open(self, apart=False):
+        """Lo mismo que hace la app con lo que leyó del disco. Devuelve el último mensaje."""
+        w = self.w
+        workspace = automatico_ui.AutomaticWorkspace
+        vars(w).update(flow=Mock(), shorts=Mock(), mics=Mock(), listeners={}, montage_changed=Mock(), _poll_counter=0,
+                       sel_cut=None, _opening=True, result=None, review_dialog=None)
+        w.projects.restore = Mock()
+        w._on_trims_loaded = lambda event: workspace._on_trims_loaded(w, event)
+        w.montage = MontageController(w)
+        w.editor.said.clear()
+        w.f.after.reset_mock()
+        try:
+            w.angles.load(self.root, w.info)
+        except ValueError:
+            pass  # La app lo anota en el registro.
+        master = str(w._master_path())
+        store = LayerStore(self.root, w.layers.store.master)
+        w.events.put({"tipo": "layers_loaded", "master": master, "store": store, "voices": Review(self.root, store.master)})
+        if apart:  # Los recortes llegan después, cuando los avisos de las capas ya se han dado.
+            workspace._drain(w)
+            w.editor.said.append("")
+            self.later()
+        w.events.put({"tipo": "trims_loaded", "master": master, "path": str(w.trims_path), "quiet": True,
+                      "doc": trims.load_document(w.trims_path) or copy.deepcopy(self.cuts)})
+        workspace._drain(w)
+        self.assertTrue(self.review.pending)
+        return self.later()
+
+    def test_what_could_not_be_read_is_not_covered_by_the_saved_draft(self):
+        self.propose()
+        self.assertEqual(self.open(), "Podcast · Borrador guardado. Ábrelo en IA para revisarlo.")
+        for name, said in (("angles.json", "No se pudieron leer las cámaras guardadas"),
+                           ("montaje.json", "No se pudo leer el montaje guardado"),
+                           ("voice-review.json", "No se pudieron cargar las correcciones de voz. El archivo está dañado.")):
+            path = self.root / "views" / name
+            path.write_text("{otra versión")
+            for apart in (False, True):
+                with self.subTest(name, apart=apart):
+                    self.assertTrue(self.open(apart).startswith(said), self.w.editor.said)
+            path.unlink()
+
+    def test_lost_voice_corrections_are_told_until_they_are_seen(self):
+        self.propose()
+        review = self.w.voices.review
+        review.lost = self.LOST
+        review.save({})
+        for apart in (False, True):
+            self.assertIn("Revísalas: Micro A", self.open(apart))
+        found = next(i for i in self.w.review_list.items() if i["state"] == "lost")
+        self.w.review_list.mark(found["id"])
+        self.assertEqual(self.open(), "Podcast · Borrador guardado. Ábrelo en IA para revisarlo.")
+        self.w.trims = None  # Las voces se leen antes que los recortes.
+        self.w.editor.said.append("Abriendo…")
+        self.w.voices.load(Review(self.root, self.w.layers.store.master))
+        self.assertEqual(self.later(), "Abriendo…")
 
 
 class CameraTests(Workspace):
@@ -645,6 +1145,80 @@ class ReviewListTests(Workspace):
         pause = self.measured["pauses"][1]
         self.cut_by_hand(pause["t_ini"] + 0.4, pause["t_fin"] - 0.4)
         self.assertEqual([i["id"] for i in rows.items() if i["type"] == "pause"], [])
+
+    def test_what_the_person_decides_stays_seen_and_another_proposal_does_not(self):
+        self.propose()
+        rows, lane = self.w.review_list, self.review.lane
+        lane.select("w3-5")
+        lane.keep()
+        self.assertFalse(rows.find("cut:w3-5")["seen"], "Nadie la había visto.")
+        for item in rows.items():
+            rows.mark(item["id"])
+        for key, decide in (("w24-26", lane.keep), ("p20-21", lane.remove), ("p20-21", lane.restore)):
+            lane.select(key)
+            decide()
+            self.assertEqual(rows.count, 0)
+        self.w.layers.undo()
+        self.assertEqual(rows.count, 0)
+        answers = [*PROPOSAL["pauses"][:3], answer("P004", "keep", "Cierra.")]
+        self.propose({**PROPOSAL, "pauses": answers}, APPROVED)
+        self.assertEqual([i["id"] for i in rows.items() if not i["seen"]], ["pause:p40-41"], "Se vio cuando se quitaba.")
+
+    def test_the_buttons_say_the_same_as_the_keys(self):
+        self.propose()
+        rows, lane = self.w.review_list, self.review.lane
+        lane.select("w24-26")
+        lane.keep()  # Lo último que dijo el teclado.
+        for key, action, key_does in (("pause:p30-31", "remove", lane.remove), ("pause:p30-31", "restore", lane.restore),
+                                      ("cut:w3-5", "keep", lane.keep), ("cut:w3-5", "remove", lane.remove)):
+            rows.go(key)
+            self.w.editor.said.clear()
+            rows._decide(action)
+            self.w.layers.undo()
+            key_does()
+            said, undone, same = self.w.editor.said
+            self.assertEqual((said, undone[:8]), (same, "Deshecho"))
+            self.assertIn("Deshacer lo recupera", said)
+
+    def test_voice_corrections_that_were_lost_wait_in_the_list(self):
+        rows, voices = self.w.review_list, self.w.voices
+        first = voices.review.lanes["A"].rows[0]
+        voices.review.lost = [{"track": "Micro A", "t": first["t_ini"], "voice": "Eva", "text": "hola"},
+                              {"track": "Micro A", "t": self.total - 0.1, "voice": "Eva", "text": "adiós"},
+                              {"track": "Micro C", "t": 3.0, "voice": "Eva", "text": "bien"}]
+        voices.load(voices.review)
+        self.assertIn("Revísalas: Micro A", self.later())
+
+        def lost():
+            return [item for item in rows.items() if item["state"] == "lost"]
+
+        found = lost()
+        self.assertEqual([(i["title"], i["detail"]) for i in found], [("Corregir otra vez · Eva", text)
+                                                                      for text in ("hola", "bien", "adiós")])
+        for item in found:
+            rows.go(item["id"])
+        with patch.object(voices, "dialog") as dialog, patch.object(rows, "_run", lambda change: change()):
+            rows.selected = found[0]["id"]
+            rows._correct()
+            dialog.assert_called_once_with("A", first)
+            rows.selected = found[1]["id"]
+            with self.assertRaisesRegex(ValueError, "Márcalo como visto"):
+                rows._correct()
+        rows.mark(found[1]["id"])
+        self.assertTrue(voices.change(first["word_ids"], "@Eva"))
+        self.assertEqual([(i["id"], i["seen"]) for i in lost()], [(found[1]["id"], True), (found[2]["id"], False)])
+        self.w.layers.undo()
+        self.assertEqual([i["id"] for i in lost()], [i["id"] for i in found])
+
+    def test_what_was_seen_with_the_earlier_format_stays_seen(self):
+        self.propose()
+        rows = self.w.review_list
+        atomic_write_json(rows._path, {"schema": review_list.SCHEMA, "seen": ["cut:w3-5", "pause:p20-21"]})
+        self.assertEqual([i["id"] for i in rows.items() if i["seen"]], ["cut:w3-5", "pause:p20-21"])
+        for seen in (False, True, False):
+            self.assertEqual(rows.mark("cut:w3-5", seen)["seen"], seen)
+            self.assertEqual(ReviewList(self.w).find("cut:w3-5")["seen"], seen)
+        self.assertTrue(rows.find("pause:p20-21")["seen"])
 
     def test_doubtful_shots(self):
         shot = editorial_angles.Shot

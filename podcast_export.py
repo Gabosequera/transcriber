@@ -17,7 +17,7 @@ import medios
 import media_sequence
 import timeline_exchange
 import voice_review
-from editorial_io import atomic_write_json, digest_json, read_json
+from editorial_io import atomic_write_json, digest_json, make_folder, read_json
 
 
 VIDEO_PAD = "pad=ceil(iw/2)*2:ceil(ih/2)*2"
@@ -31,8 +31,13 @@ FORMATS = {
     "h264": dict(label="H.264 (compatible)", container="mp4",
                  video=["-c:v", "libx264", "-preset", "fast", "-crf", "20", "-pix_fmt", "yuv420p"],
                  audio=_AAC,
-                 help="Recodifica en H.264 CRF 20 + AAC: se reproduce en cualquier lado y "
+                 help="Recodifica en H.264 CRF 20 + AAC: se abre en cualquier lado y "
                       "corta en el tiempo exacto."),
+    "share": dict(label="H.264 (para compartir)", container="mp4",
+                  video=["-c:v", "libx264", "-preset", "fast", "-crf", "20", "-pix_fmt", "yuv420p"],
+                  audio=_AAC, mix=True,
+                  help="Como H.264, con todas las voces juntas en una sola pista. Es un archivo final: no crea un "
+                       "proyecto para seguir editándolo."),
     "hevc": dict(label="HEVC (más pequeño)", container="mp4",
                  video=["-c:v", "libx265", "-preset", "fast", "-crf", "22", "-pix_fmt", "yuv420p",
                         "-tag:v", "hvc1"],
@@ -122,27 +127,25 @@ def _picture(info, kept, shots, clock, *, origin=0.0, positions=None, cameras=No
     Only the picture is divided, and each segment keeps the frames it had, so the sound and the
     length of the program do not change. `kept` counts from `origin`, in seconds of Fuente.
     `cameras` has the camera of each clip of Montaje, or None where it follows the shots."""
-    fps = timeline_exchange.rate(clock)
-    origin = Fraction(str(origin))
-    # Half a frame goes up, as in the padding that places each file in the graph.
-    recorded = [[tuple(math.floor((Fraction(str(t)) - origin) * fps + Fraction(1, 2)) for t in span)
-                 for _, *span in media_sequence.spans(video["parts"])] for video in info["videos"]]
+    fps, origin = timeline_exchange.rate(clock), Fraction(str(origin))
+    camera, count = info["sequence"]["camera"], len(info["videos"])
+    lanes = [lane for lane in timeline_exchange._lanes(info, fps, origin) if lane["kind"] == "video"]
+
+    def frame(t):
+        return timeline_exchange.frames(t, fps)
     result = []
     for k, (a, start, end, _) in enumerate(_placed(kept, positions)):
-        first, last = round(start * fps), round(end * fps)
+        b = a + end - start
         own = cameras[k] if cameras else None
-        pieces = [(None, None, own)] if own is not None else editorial_angles.split(
-            shots, float(origin + a), float(origin + a + end - start),
-            shortest=editorial_angles.EDGE if cameras else 0.0)
-        if any(not 0 <= n < len(recorded) for *_, n in pieces):
+        pieces = [(origin + a, origin + b, own)] if own is not None else editorial_angles.split(
+            shots, float(origin + a), float(origin + b), shortest=editorial_angles.EDGE if cameras else 0.0)
+        angles = [(*(frame(start + Fraction(str(t)) - origin - a) for t in span), camera if n is None else n)
+                  for *span, n in pieces]
+        if any(not 0 <= n < count for *_, n in angles):
             raise ValueError("El montaje usa una cámara ausente.")
-        edges = [first, *(round((start + Fraction(str(t)) - origin - a) * fps) for t, *_ in pieces[1:]), last]
-        shift = first - round(a * fps)  # From frames of the source to frames of the program.
-        pictures = [[(max(first, x + shift), min(last, y + shift)) for x, y in spans if y + shift > first
-                     and x + shift < last] for spans in recorded]
-        angles = [(x, y, n) for x, y, (*_, n) in zip(edges, edges[1:], pieces)]
-        result += [(x - shift, x, y, n) for x, y, n in
-                   timeline_exchange.visible(angles, pictures, info["sequence"]["camera"])]
+        shift = frame(start) - frame(a)  # From frames of the source to frames of the program.
+        result += [(x - shift, x, y, n) for x, y, n in timeline_exchange._on_air(
+            angles, timeline_exchange._placed(lanes, start, a, b, frame), count, fps, camera)]
     return result
 
 
@@ -207,17 +210,24 @@ def _linked_filter(kept, n_audio, has_video, cameras, clock, positions, picture=
             raise ValueError("El montaje dura menos de un fotograma.")
         lines.append("".join(clips) + f"concat=n={len(clips)}:v=1:a=0,"
                      f"settb=expr={fps.denominator}/{fps.numerator},setpts=N,{VIDEO_PAD}[vout]")
+    cuts = [(round(source * 48000), round(b * 48000) - round(a * 48000)) for source, a, b, _ in spans]
+    size = math.isqrt(len(spans) - 1) + 1  # Two short levels, as in the picture.
+    groups = [range(k, min(k + size, len(spans))) for k in range(0, len(spans), size)]
     for i in range(n_audio):
         tags = [f"a{i}_{k}" for k in range(len(spans))]
-        lines.append(f"[0:a:{i}]aresample=48000,apad=pad_len=2,asplit={len(tags)}"
-                     + "".join(f"[{tag}]" for tag in tags))
-        for tag, (source, a, b, previous) in zip(tags, spans):
-            start = round(source * 48000)
-            samples = round(b * 48000) - round(a * 48000)
-            gap = round(a * 48000) - round(previous * 48000)
-            pad = f",adelay={gap}S:all=1" if gap else ""
-            lines.append(f"[{tag}]atrim=start_sample={start}:end_sample={start + samples},"
-                         f"asetpts=N/SR/TB{pad}[{tag}t]")
+        lines.append(f"[0:a:{i}]aresample=48000,apad=pad_len=2,asplit={len(groups)}"
+                     + "".join(f"[h{i}_{g}]" for g in range(len(groups))))
+        for g, group in enumerate(groups):
+            # The clips of Montaje may come in any order.
+            begin, stop = min(cuts[k][0] for k in group), max(sum(cuts[k]) for k in group)
+            lines.append(f"[h{i}_{g}]atrim=start_sample={begin}:end_sample={stop},asplit={len(group)}"
+                         + "".join(f"[{tags[k]}]" for k in group))
+            for k in group:
+                (source, samples), (_, a, _, previous) = cuts[k], spans[k]
+                gap = round(a * 48000) - round(previous * 48000)
+                pad = f",adelay={gap}S:all=1" if gap else ""
+                lines.append(f"[{tags[k]}]atrim=start_sample={source - begin}:end_sample={source - begin + samples},"
+                             f"asetpts=N/SR/TB{pad}[{tags[k]}t]")
         lines.append("".join(f"[{tag}t]" for tag in tags)
                      + f"concat=n={len(tags)}:v=0:a=1,asetpts=N/SR/TB[ac{i}]")
     return ";\n".join(lines) + "\n"
@@ -267,6 +277,15 @@ def filter_script(kept, n_audio: int, has_video: bool, *, cameras=None, clock=No
     if has_video:
         lines.append(f"[vc]{VIDEO_PAD}[vout]")
     return ";\n".join(lines) + "\n"
+
+
+def _mixed(graph, count) -> str:
+    """El mismo grafo con las pistas sumadas en una, al volumen de cada micro. El limitador evita que saturen a la vez."""
+    # Una pista de un archivo suelto puede empezar más tarde, y `amix` no mira los tiempos.
+    lines = [f"[ac{i}]aresample=48000:async=1:first_pts=0,aformat=channel_layouts=stereo[in{i}]" for i in range(count)]
+    lines.append("".join(f"[in{i}]" for i in range(count))
+                 + f"amix=inputs={count}:normalize=0,alimiter=limit=0.9:level=disabled[mix]")
+    return graph.rstrip("\n") + ";\n" + ";\n".join(lines) + "\n"
 
 
 @functools.lru_cache(maxsize=1)
@@ -352,8 +371,7 @@ def export_plan(master_path, document, source, output_dir, *, trims=None, fmt=DE
         angle = used.pop()
         if not 0 <= angle < len(info["videos"]):
             raise ValueError("El montaje usa una cámara ausente.")
-    output = Path(output_dir).resolve()
-    output.mkdir(parents=True, exist_ok=True)
+    output = make_folder(Path(output_dir).resolve())
     key = {"plan": plan, "trims": intervals} if intervals else plan
     if fmt != DEFAULT_FORMAT:              # el mismo plan en otro formato es otra carpeta
         key = {"plan": plan, "trims": intervals, "format": fmt}
@@ -375,6 +393,8 @@ def export_plan(master_path, document, source, output_dir, *, trims=None, fmt=DE
     origin = 0.0 if linked else info["t0"] - float(_container_start(source))
     has_video = bool(info.get("video"))
     n_audio = len(info["pistas"])
+    mixed = bool(spec.get("mix")) and n_audio > 1
+    sounds = ["[mix]"] if mixed else [f"[ac{i}]" for i in range(n_audio)]
     frame = 1.0 / ((info.get("video") or {}).get("fps") or 25) if has_video else 0.03
     extension = output_container(spec, source, has_video)
     blocks = [(float(chunk["t_ini"]), float(chunk["t_fin"])) for chunk in plan["chunks"]]
@@ -392,8 +412,10 @@ def export_plan(master_path, document, source, output_dir, *, trims=None, fmt=DE
             if block[1] - block[0] < frame:
                 raise ValueError(f"El bloque {chunk['chunk_id']} queda vacío al mover su inicio "
                                  "al fotograma clave; junta bloques o elige un formato que recodifique.")
-            kept = (editorial_trims.kept_segments(intervals, *block) if intervals
-                    else [block])
+            kept = editorial_trims.kept_segments(intervals, *block) if intervals else [block]
+            if kept and intervals and linked:
+                # The same stretches as its XML and its view with the cuts made, however short.
+                kept = [s for s in editorial_trims.kept_segments(intervals, *block, min_keep=0) if s[1] > s[0]]
             if not kept:
                 if log_cb:
                     log_cb(f"Bloque {chunk['chunk_id']} omitido: queda vacío tras los recortes.")
@@ -414,25 +436,25 @@ def export_plan(master_path, document, source, output_dir, *, trims=None, fmt=DE
             command = ["ffmpeg", "-hide_banner", "-nostdin", "-n",
                        "-ss", f"{origin + block[0]:.6f}"]
             script = None
-            if trimmed or (linked and not copy_mode):
+            if trimmed or mixed or (linked and not copy_mode):
                 script = stage / f"{index + 1:03d}.filters.txt"
                 relative = [(start - block[0], end - block[0]) for start, end in kept]
                 clock = (info.get("frame_rate") or (info.get("video") or {}).get("fps") or 25) if linked else None
                 picture = _picture(info, relative, shots, clock, origin=block[0]) if shots else None
-                script.write_text(filter_script(relative, n_audio, has_video, clock=clock, picture=picture),
-                                  encoding="utf-8")
+                graph = filter_script(relative, n_audio, has_video, clock=clock, picture=picture)
+                script.write_text(_mixed(graph, n_audio) if mixed else graph, encoding="utf-8")
                 # `-t` de ENTRADA: solo se lee el bloque; el script evita el límite de
                 # longitud de la línea de comandos de Windows con cientos de segmentos.
                 if linked:
                     command = command[:-2] + media_sequence.export_inputs(
-                        info, block[0], block_duration, script, hold=bool(picture),
+                        info, block[0], block_duration, script, hold=True,
                         cameras=[run[3] for run in picture] if picture else None)
                 else:
                     command += ["-t", f"{block_duration:.6f}", "-i", str(source)]
                 command += [filter_script_option(), str(script)]
                 if has_video:
                     command += ["-map", "[vout]"]
-                command += [item for i in range(n_audio) for item in ("-map", f"[ac{i}]")]
+                command += [item for sound in sounds for item in ("-map", sound)]
                 command += ["-map_metadata", "0", "-map_chapters", "-1"]
             elif linked:
                 command = command[:-2] + media_sequence.export_inputs(
@@ -472,7 +494,7 @@ def export_plan(master_path, document, source, output_dir, *, trims=None, fmt=DE
             actual = medios.inspeccionar(target)
             tolerance = (max(0.15, 2 * frame) + (len(kept) * frame if trimmed and not linked else 0.0)
                          + (2 * frame if copy_mode else 0.0))   # copia: corte a paquete entero
-            if abs(actual["duracion"] - expected) > tolerance or len(actual["pistas"]) != n_audio:
+            if abs(actual["duracion"] - expected) > tolerance or len(actual["pistas"]) != len(sounds):
                 raise RuntimeError(f"Duración o pistas incorrectas en {filename}; no se publicó la exportación.")
             if bool(actual.get("video")) != has_video:
                 raise RuntimeError(f"Falta el video en {filename}.")
@@ -483,12 +505,13 @@ def export_plan(master_path, document, source, output_dir, *, trims=None, fmt=DE
                             "segments": [[start, end] for start, end in kept]})
             if copy_mode:
                 results[-1].update(requested_t_ini=chunk["t_ini"], shift_seconds=round(shift, 3))
-            import editorial_projects
-            child_root = stage / "projects" / target.stem / "editorial"
-            child = editorial_projects.publish_child(
-                child_root, master, target, kept, parent_path=Path(master_path).resolve(),
-                final_media=destination / filename, layers=layers, lane_order=lane_order)
-            results[-1]["project_master"] = child.relative_to(stage).as_posix()
+            if not mixed:  # Un proyecto necesita la pista de cada voz.
+                import editorial_projects
+                child_root = stage / "projects" / target.stem / "editorial"
+                child = editorial_projects.publish_child(
+                    child_root, master, target, kept, parent_path=Path(master_path).resolve(),
+                    final_media=destination / filename, layers=layers, lane_order=lane_order)
+                results[-1]["project_master"] = child.relative_to(stage).as_posix()
             results[-1]["fingerprint"] = medios.fingerprint(target, actual)
         atomic_write_json(stage / "accepted-plan.json", plan)
         if trims is not None:
@@ -548,8 +571,7 @@ def export_montage(master_path, montage, source, output_dir, *, fmt=DEFAULT_FORM
     pieces = editorial_montaje.program(document)
     if not pieces:
         raise ValueError("El montaje no tiene clips activos.")
-    output = Path(output_dir).resolve()
-    output.mkdir(parents=True, exist_ok=True)
+    output = make_folder(Path(output_dir).resolve())
     segments = [(p["source_ini"], p["source_fin"]) for p in pieces]
     positions = [p["seq_ini"] for p in pieces]
     content = sum(end - start for start, end in segments)
@@ -589,6 +611,8 @@ def export_montage(master_path, montage, source, output_dir, *, fmt=DEFAULT_FORM
     cancel = cancel or threading.Event()
     has_video = bool(info.get("video"))
     n_audio = len(info["pistas"])
+    mixed = bool(spec.get("mix")) and n_audio > 1
+    sounds = ["[mix]"] if mixed else [f"[ac{i}]" for i in range(n_audio)]
     frame = 1.0 / ((info.get("video") or {}).get("fps") or 25) if has_video else 0.03
     extension = output_container(spec, source, has_video)
     if log_cb:
@@ -599,15 +623,16 @@ def export_montage(master_path, montage, source, output_dir, *, fmt=DEFAULT_FORM
         filename = f"montaje.{extension}"
         target = stage / filename
         script = stage / "montaje.filters.txt"
-        script.write_text(filter_script(segments, n_audio, has_video, cameras=cameras, clock=clock,
-                                        positions=positions, picture=picture), encoding="utf-8")
+        graph = filter_script(segments, n_audio, has_video, cameras=cameras, clock=clock,
+                              positions=positions, picture=picture)
+        script.write_text(_mixed(graph, n_audio) if mixed else graph, encoding="utf-8")
         command = ["ffmpeg", "-hide_banner", "-nostdin", "-n"]
-        command += media_sequence.export_inputs(info, 0.0, duration, script, hold=bool(picture),
+        command += media_sequence.export_inputs(info, 0.0, duration, script, hold=True,
                                                 cameras=[run[3] for run in picture] if picture else cameras)
         command += [filter_script_option(), str(script)]
         if has_video:
             command += ["-map", "[vout]"]
-        command += [item for i in range(n_audio) for item in ("-map", f"[ac{i}]")]
+        command += [item for sound in sounds for item in ("-map", sound)]
         command += ["-map_metadata", "0", "-map_chapters", "-1"]
         if has_video:
             command += spec["video"]
@@ -622,12 +647,12 @@ def export_montage(master_path, montage, source, output_dir, *, fmt=DEFAULT_FORM
         script.unlink(missing_ok=True)
         actual = medios.inspeccionar(target)
         tolerance = max(0.15, 2 * frame)
-        if abs(actual["duracion"] - expected) > tolerance or len(actual["pistas"]) != n_audio:
+        if abs(actual["duracion"] - expected) > tolerance or len(actual["pistas"]) != len(sounds):
             raise RuntimeError(f"Duración o pistas incorrectas en {filename}; no se publicó el montaje.")
         if bool(actual.get("video")) != has_video:
             raise RuntimeError(f"Falta el video en {filename}.")
         child = None
-        if master is not None:
+        if master is not None and not mixed:
             import editorial_projects
             child_root = stage / "projects" / "montaje" / "editorial"
             child = editorial_projects.publish_child(
@@ -636,7 +661,7 @@ def export_montage(master_path, montage, source, output_dir, *, fmt=DEFAULT_FORM
                 chronological=False, positions=positions)
         atomic_write_json(stage / "accepted-montage.json", document)
         # El render ya se validó. Un formato de intercambio incompatible no debe descartarlo.
-        fps = (info.get("video") or {}).get("fps") or 25.0
+        fps = float(timeline_exchange.rate(clock))
         from editorial_io import atomic_write_text
         atomic_write_text(stage / "montaje.edl", editorial_montaje.to_cmx3600(document, fps, reel=source.stem[:8]))
         warnings = []

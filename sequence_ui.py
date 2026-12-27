@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import math
 from pathlib import Path
 from tkinter import filedialog, messagebox
 
@@ -16,7 +17,7 @@ import toolbar_ui
 from angles_control import color
 from angles_lane import shade
 from cameras_ui import Cameras
-from editorial_io import atomic_write_json
+from editorial_io import atomic_write_json, explain
 
 AUDIO = " ".join("*" + suffix for suffix in seq.SOUND)
 VIDEO = " ".join("*" + suffix for suffix in seq.PICTURE)
@@ -83,17 +84,26 @@ class Sources:
     def import_episode(self, files=()):
         """Bring a whole recording at once. Microphones set the clock, cameras follow and strangers stay out.
 
-        Without files it syncs what is already on the timeline. True if the work has started: `on_ready`
-        receives the result, and an error leaves the session as it was."""
+        Without files it syncs what is already on the timeline, or only the voices without a place once the
+        episode is transcribed. True if the work has started: `on_ready` receives the result, and an error
+        leaves the session as it was."""
         w = self.w
         files = list(files)
         if self.cameras.available:
             known = {row["path"] for row in seq.tracks(w.info)}
             files = [f for f in files if str(Path(f).resolve()) not in known]
-            if not files:
+            if files:
+                self.add(files, operation="cameras")
+                return self.loading
+            rows = self.snapshot()
+            lost = self.unplaced(rows)
+            if not lost:
                 w.editor.status("Este episodio ya está transcrito y sincronizado.")
                 return False
-            self.add(files, "video", operation="cameras")
+            if any(row.get("locked") for row in rows if row["path"] in lost):
+                w.editor.status("Desbloquea las pistas que faltan por colocar.")
+                return False
+            self.add([], rows=rows, operation="sync", only=lost)
             return self.loading
         if not files and not w.info:
             w.editor.status("Elige los micros y las cámaras del episodio.")
@@ -106,6 +116,14 @@ class Sources:
             return False
         self.add(files, operation="episode")
         return self.loading
+
+    def unplaced(self, rows):
+        """Files of the voices added to a transcribed episode that are still where every import starts."""
+        import sequence_retime
+
+        spoken = sequence_retime.transcribed(self.w.layers.store.master, self.w.info)
+        return {r["path"] for r in rows if spoken and r["kind"] == "audio" and r.get("voice", True)
+                and r["path"] not in spoken and seq.timing(r) == (0, 1)}
 
     def snapshot(self):
         w = self.w
@@ -121,11 +139,24 @@ class Sources:
             )
         return rows
 
-    def add(self, files, kind=None, *, replace=False, rows=None, operation=None, legacy=False):
+    def light(self, rows):
+        """These tracks only change their clocks and nothing hangs from them, so the open session is still good."""
+        w, store = self.w, self.w.layers.store
+        return bool(w.projects.current and store and [*map(seq.key, rows)] == [*map(seq.key, seq.tracks(w.info))]
+                    and not (w.result or store.layers or w.editor.reg and w.editor.reg.marcas or w.trims or w.montage.doc
+                             or w._master_path() or (store.root / "tracks").exists() or w.layers.lane_order))
+
+    def add(self, files, kind=None, *, replace=False, rows=None, operation=None, legacy=False, program=None, only=(),
+            lead=0.0):
         if self.loading:
             self.queue.append((files, kind, replace, operation))
             return
         w = self.w
+        if files and kind != "video" and not (operation or replace or rows or legacy) and self.cameras.available:
+            # What is new looks for its place in a transcribed episode. Only the menu for pictures leaves it by hand.
+            known = {row["path"] for row in seq.tracks(w.info)}
+            if any(str(Path(f).resolve()) not in known for f in files):
+                operation = "cameras"
         episode = operation == "episode"
         if not files and not rows and not episode:
             return
@@ -188,19 +219,20 @@ class Sources:
                 "trims": copy.deepcopy(w.trims),
                 "embeddings": w.mics.embeddings,
                 "processed": bool(w.result),
-                "draft": w.codex.review.pending,
+                "draft": w.codex.review.current if w.codex.review.pending else None,
             }
+        state["adrift"] = list(w.flow.adrift) if w.flow.doc else []
         store, plan, montage = w.layers.store, w.plan, w.montage.doc
-        same = rows is None or [seq.key(row) for row in rows] == [seq.key(row) for row in existing]
-        fast = bool(operation and operation not in ("cameras", "episode") and same and
-                    project is w.projects.current and store and not w.result and
-                    not store.layers and not state["marks"] and not state["trims"] and not montage and
-                    not w._master_path() and not (store.root / "tracks").exists() and not state["order"])
+        fast = bool(operation and rows and self.light(rows))
         if operation:
-            state.update(operation=operation, before=existing, scroll=w.editor.timeline_view.yview()[0])
+            length = ((base or {}).get("sequence") or {}).get("program")
+            state.update(operation=operation, before=existing,
+                         before_program=length or (base["duracion"] if base and w.result else None),
+                         scroll=w.editor.timeline_view.yview()[0])
         if state.get("processed") and base.get("sequence"):
             try:
                 state["drafts"] = w.codex.carried()
+                state["said"] = w.codex.said
             except (OSError, ValueError) as error:
                 w._append_log(f"Borradores de Podcast · {error}")
         self.loading = True
@@ -218,6 +250,7 @@ class Sources:
         w.editor.status(progress)
 
         def work():
+            length = program
             if legacy:
                 path = Path(files[0]).resolve()
                 info = medios.inspeccionar(path)
@@ -233,25 +266,50 @@ class Sources:
                 if episode:
                     result = self.gather(files, existing, state)
                 else:  # Adding the sound of a video on purpose still brings it.
-                    result = rows or seq.collect(files, existing, kind, w.cancel, guides=kind != "audio")
+                    chosen = self.unique(files, existing, state) if operation == "cameras" else files
+                    result = rows or seq.collect(chosen, existing, kind, w.cancel, guides=kind != "audio")
+                    if operation == "cameras" and not kind:  # Next to a transcribed voice, a camera is a picture.
+                        pictures = {r["path"] for r in result if r["kind"] == "video"} - {r["path"] for r in existing}
+                        result = [r for r in result if r["kind"] == "video" or r["path"] not in pictures]
                 if w.cancel.is_set():
                     raise InterruptedError("Importación cancelada.")
                 first = Path(base["path"] if base else result[0]["path"])
-                program = state.get("program") or ((base or {}).get("sequence") or {}).get("program")
-                if program is None and carried and any(row["kind"] == "video" for row in result):
-                    # From here on pictures adapt to the episode, never the other way around.
-                    program = base["duracion"]
+                if operation not in ("undo", "redo"):  # These two bring back the length of that moment.
+                    length = state.get("program") or ((base or {}).get("sequence") or {}).get("program")
+                if length is None and carried and (operation in ("sync", "cameras") or
+                                                   any(row["kind"] == "video" for row in result)):
+                    # From here on what is added adapts to the episode, never the other way around.
+                    length = base["duracion"]
                 current = (base or {}).get("video_path") or str(first)
                 if operation in ("sync", "cameras"):
-                    # Once the microphones hold the clock of the episode, only the cameras move.
+                    # Once some microphones hold the clock of the episode, only the rest moves.
                     fixed = (sequence_retime.transcribed(store.master, base) if carried else
-                             seq.microphones(result) if program is not None else set())
+                             seq.microphones(result) if length is not None else set())
                     result = self.align(result, existing, seq.camera_index(result, current), fixed,
-                                        program is not None, state)
+                                        length is not None, state, mixes=not kind, only=only)
                     if operation == "sync" and [(seq.timing(r), r.get("group")) for r in existing] == [
                             (seq.timing(r), r.get("group")) for r in result]:
                         w.events.put({"tipo": "already_synced", "skipped": state["skipped"]})
                         return
+                moved = lead  # Only to undo one of these or to do it again.
+                if operation in ("sync", "cameras", "move"):
+                    if voice := sequence_retime.early(result, existing):
+                        moved = sequence_retime.make_room(result, voice, state.get("sync", ()), state["adrift"])
+                        state["early"] = voice["label"]
+                        length = length and round(length + moved, 6)
+                elif not operation and rows and carried:
+                    # Without a transcribed voice there will be another import, and that one goes back.
+                    spoken = sequence_retime.transcribed(store.master, base) <= {row["path"] for row in rows}
+                    if spoken and (room := sequence_retime.take_room(rows, existing, state["adrift"])):
+                        sequence_retime.bring_forward(state, store, montage, room)
+                        length = length and round(length - room, 6)
+                if moved < 0 and sequence_retime.stranded(state, store, montage, -moved):
+                    raise ValueError("Al deshacer, el episodio vuelve a empezar "
+                                     f"{sequence_retime.tell(-moved)} más tarde. Quita antes las marcas, las zonas y los "
+                                     "cortes que hayas puesto en ese rato, y quita o recorta los clips de Montaje que "
+                                     "empiecen en él.")
+                if moved:
+                    sequence_retime.shift(state, moved)
                 camera = seq.camera_index(result, current)
                 folder = project.new_folder()
                 before = {seq.key(row) for row in existing}
@@ -262,12 +320,24 @@ class Sources:
                 path = Path(base["path"]) if fast else folder / "Secuencia.tseq"
                 doc = {"schema":seq.SCHEMA, "tracks":result, "camera":camera,
                        "embeddings":self.voiceprint(added, state.get("embeddings", True)), "empty":empty}
-                if program is not None:
-                    doc["program"] = program
+                if length is not None:
+                    doc["program"] = length
                 info = seq.compose(path, doc, cached=base)
-                end = self.added_voice_end(info, existing)
-                if program is not None and end > program:
-                    info = seq.compose(path, dict(doc, program=end), cached=info)
+                end = self.voice_end(info, () if operation in ("move", "sync") else existing)
+                placed = sequence_retime.placed_end(state, store, montage)
+                if length is not None:
+                    # Without words to keep, a move may also shorten the episode, but never leave out a mark or a zone.
+                    if operation != "move" or carried or not end:
+                        end = max(end, length)
+                    if placed > round(end, 3):
+                        end = math.ceil(round(placed * 1000, 3)) / 1000
+                    if end != length:
+                        info = seq.compose(path, dict(doc, program=end), cached=info)
+                elif base and base.get("sequence") and placed > round(info["duracion"], 3) + 0.001:
+                    # Before the episode is prepared, only its tracks say where it ends.
+                    clock = editorial_layers.clock
+                    raise ValueError(f"Con ese cambio el episodio acabaría en {clock(info['duracion'])} y hay marcas, zonas "
+                                     f"o cortes hasta {clock(placed)}. Quítalos o muévelos antes.")
                 if episode:
                     self.summarize(info, state)
                 elif not operation and not kind:
@@ -301,6 +371,7 @@ class Sources:
 
     def gather(self, files, existing, state):
         """Worker. The recordings of an episode, synced to its microphones, and why the others stay out."""
+        import sequence_retime
         from voice_sync import align_episode
 
         w, report, outsiders = self.w, [], []
@@ -312,13 +383,25 @@ class Sources:
         if ignored:
             log("No son grabaciones y se ignoran · " + ", ".join(path.name for path in ignored))
         # The tracks already here go first: a camera imported only for its picture may have to lend its voice.
-        rows = seq.collect([*dict.fromkeys(row["path"] for row in existing), *files], existing,
-                           cancel=w.cancel, rejected=outsiders)
+        here = list(dict.fromkeys(row["path"] for row in existing))
+        # Of two equal files, the one that is marked as a voice stays.
+        mute = {row["path"] for row in existing if not row.get("voice", True)}
+        copied = self.copied(sorted([*here, *files], key=lambda f: f in mute), w.cancel)
+        outsiders += [{k: entry[k] for k in ("path", "label", "reason")} for entry in copied.values()]
+        rows = seq.collect([f for f in (*here, *files) if str(Path(f).resolve()) not in copied],
+                           [row for row in existing if row["path"] not in copied], cancel=w.cancel, rejected=outsiders)
         if not rows:
             raise ValueError(f"{outsiders[0]['label']} · {outsiders[0]['reason']}" if outsiders else
                              "Ningún archivo elegido es un audio o un video.")
-        rows, strangers = align_episode(seq.without_guides(rows), report=report, cancel=w.cancel, log=log)
+        # What came back after an earlier sync was brought back on purpose.
+        keep = here if ((w.info or {}).get("sequence") or {}).get("program") is not None else ()
+        rows, strangers = align_episode(seq.without_guides(rows), keep=keep, report=report, cancel=w.cancel, log=log)
         outsiders += strangers
+        report += copied.values()
+        mics = [row for row in rows if row["kind"] == "audio" and row["path"] in seq.microphones(rows)]
+        spoken = [row for row in mics if row.get("voice", True)]
+        if len(spoken) == 1:
+            spoken[0].pop("focus", None)  # The ones it was going to be compared with are not here.
         for entry in outsiders:
             log(f"Apartado · {entry['label']} · {entry['reason']}")
         sources = {path: medios.inspeccionar(path) for path in dict.fromkeys(row["path"] for row in rows)}
@@ -326,6 +409,15 @@ class Sources:
         lead = next((e for e in report if e["status"] == "reference" and e.get("role") != "mic"), None)
         if lead:
             seq.lead_voice(rows, lead["path"], lead["stream"])
+        # A voice that started earlier pushes the others, and what somebody placed on the timeline goes along.
+        starts = {seq.key(row): seq.timing(row)[0] for row in existing if row["kind"] == "audio"}
+        moves = [seq.timing(row)[0] - starts[seq.key(row)] for row in rows if seq.key(row) in starts]
+        moved = moves[0] if moves else 0.0
+        if moved < 0:  # Without the voice that started earlier, the others go back to the beginning.
+            if max(moves) - min(moves) <= 0.05:  # Or else nothing says which one the decisions follow.
+                sequence_retime.bring_forward(state, w.layers.store, w.montage.doc, -moved)
+        elif moved:
+            sequence_retime.shift(state, moved)
         ends = []
         for row in rows:
             if row["kind"] == "audio" and row.get("voice", True):
@@ -363,37 +455,83 @@ class Sources:
             {"label": p["titulo"], "path": p["source_path"], "offset": p["offset"], "duration": p["duracion"]}
             for p, row in zip(info["pistas"], audio) if row.get("voice", True)]
 
-    def align(self, rows, existing, camera, fixed, keep_origin, state):
-        """Worker. Sync by sound and give a single lane to a camera split across files."""
-        from voice_sync import align_tracks
+    def align(self, rows, existing, camera, fixed, keep_origin, state, *, mixes=True, only=()):
+        """Worker. Sync by sound and give a single lane to a camera split across files. `only` these files move."""
+        from voice_sync import align_added, align_tracks, recorder_mixes
 
         w, report = self.w, []
-        new = {r["path"] for r in rows} - {r["path"] for r in existing}
         adding = state["operation"] == "cameras"
-        try:
-            rows, skipped = align_tracks(
-                rows, camera, fixed=fixed, only=new if adding else None, keep_origin=keep_origin,
-                report=report, cancel=w.cancel, log=lambda text: w.events.put({"tipo": "log", "message": text}))
-        except ValueError as error:
-            if not adding or not any(r["status"] == "failed" for r in report):
-                raise
-            raise ValueError("Ningún archivo comparte sonido con el episodio, así que no se ha añadido nada. "
-                             "Comprueba que son de esa grabación y que la cámara grabó audio.") from error
-        failed = {r["path"] for r in report if r["status"] == "failed"}
-        if adding:
-            # A picture without a known position would reach Premiere out of sync.
-            rows = [r for r in rows if r["path"] not in failed]
+        heard = dict(report=report, cancel=w.cancel, log=lambda text: w.events.put({"tipo": "log", "message": text}))
+        if fixed:
+            new = set(only) or {r["path"] for r in rows} - ({r["path"] for r in existing} if adding else fixed)
+            rows, failed = align_added(rows, new, fixed, camera, **heard)
+            # A picture without a known position would reach Premiere out of sync. A voice is still wanted.
+            strays = set(failed) - seq.microphones(rows) if adding else set()
+            if new and strays == new:
+                raise ValueError("Ningún archivo comparte sonido con el episodio, así que no se ha añadido nada. "
+                                 "Comprueba que son de esa grabación y que la cámara grabó audio. Para colocar una "
+                                 "cámara a mano usa Secuencia → Añadir pistas de video.")
+            if new and not adding and not only and new == set(failed):
+                raise ValueError("Sin coincidencias fiables. Revisa el sonido de las cámaras o alinea las pistas a mano.")
+            if adding and mixes:
+                mics = {}
+                for row in rows:
+                    if row["path"] in seq.microphones(rows):
+                        mics.setdefault(row["path"], []).append(row)
+                mixed, alike = recorder_mixes(mics, new, cancel=w.cancel, log=heard["log"])
+                if new and set(mixed) == new:
+                    raise ValueError("No hay nada que añadir. " + " ".join(
+                        f"{mics[path][0]['label']}: {reason}" for path, reason in mixed.items()))
+                for entry in report:
+                    if entry["path"] in alike:
+                        entry["parts"] = alike[entry["path"]]
+                    if entry["path"] in mixed:
+                        entry.update(status="mix", reason=mixed[entry["path"]])
+                        state["outsiders"].append({k: entry[k] for k in ("path", "label", "reason")})
+                strays |= set(mixed)
+            rows = [r for r in rows if r["path"] not in strays]
+            skipped = [r["label"] for r in report if r["status"] in ("failed", "mismatch", "unplaced")]
+        else:
+            rows, skipped = align_tracks(rows, camera, keep_origin=keep_origin, **heard)
+            failed = [r["path"] for r in report if r["status"] == "failed"]
         known = (self.w.info or {}).get("_sources", {})
         sources = {r["path"]: known[r["path"]][0] if r["path"] in known else medios.inspeccionar(r["path"])
                    for r in rows if r["kind"] == "video"}
-        state.update(skipped=skipped, sync=report)
-        return seq.join_splits(rows, sources, set(sources) - failed)
+        state.update(skipped=skipped, sync=report + state.get("sync", []))
+        return seq.join_splits(rows, sources, set(sources) - set(failed))
 
     @staticmethod
-    def added_voice_end(info, existing):
-        """A longer recording added on purpose extends the program. The sound of a camera does not."""
-        known = {r["path"] for r in existing} | {p["path"] for v in info["videos"] for p in v["parts"]}
-        return max((p["delta"] + p["duracion"] for p in info["pistas"] if p["source_path"] not in known), default=0.0)
+    def copied(files, cancel):
+        """What the report says of every file that repeats another one."""
+        paths = dict.fromkeys(str(Path(f).resolve()) for f in files)
+        return {path: dict(path=path, label=Path(path).stem, status="copy",
+                           reason=f"Es una copia de {Path(original).name}, de la carpeta {Path(original).parent.name}.")
+                for path, original in seq.copies(paths, cancel).items()}
+
+    def unique(self, files, existing, state):
+        """Worker. The files that are not a copy of a track or of one another."""
+        here = {row["path"] for row in existing}
+        copied = self.copied([*here, *files], self.w.cancel)
+        copied = {path: entry for path, entry in copied.items() if path not in here}
+        files = [f for f in files if str(Path(f).resolve()) not in copied]
+        if not files:
+            raise ValueError("No hay nada que añadir. " + " ".join(
+                f"{entry['label']}: {entry['reason']}" for entry in copied.values()))
+        state["sync"] = list(copied.values())
+        state["outsiders"] = [{k: entry[k] for k in ("path", "label", "reason")} for entry in copied.values()]
+        return files
+
+    @staticmethod
+    def voice_end(info, existing=()):
+        """Where the last voice ends. A longer recording added on purpose extends the program.
+
+        With `existing`, only the added ones count, and not the sound of a camera."""
+        known = {r["path"] for r in existing}
+        if known:
+            known |= {p["path"] for v in info["videos"] for p in v["parts"]}
+        audio = (row for row in info["sequence"]["tracks"] if row["kind"] == "audio")
+        return max((p["delta"] + p["duracion"] for p, row in zip(info["pistas"], audio)
+                    if row.get("voice", True) and p["source_path"] not in known), default=0.0)
 
     def reposition(self, event):
         """Keep live widgets, original waveforms and worker generation on clock-only edits."""
@@ -436,6 +574,11 @@ class Sources:
     def receive(self, event):
         self.loading = True
         self.pending = event["state"]
+        if draft := self.pending.pop("later_draft", None):
+            try:
+                self.w.codex.archive().create(draft)
+            except (OSError, ValueError) as error:
+                self.w._append_log(f"Borrador de Podcast · Se queda en la versión anterior. {explain(error)}")
         project = event.get("project")
         if project is not self.w.projects.current:
             self.w.projects.activate(project)
@@ -496,6 +639,9 @@ class Sources:
                  _count(len(state["cameras"]), "cámara", "cámaras")]
         if state["outsiders"]:
             parts.append(_count(len(state["outsiders"]), "archivo apartado", "archivos apartados"))
+        lost = sum(entry["status"] == "unplaced" for entry in state["sync"])
+        if lost:
+            parts.append(_count(lost, "micro sin colocar", "micros sin colocar"))
         text = " · ".join(parts)
         self.w.pipeline_title.configure(text=parts[0])
         self.w.editor.status(text)
@@ -540,6 +686,8 @@ class Sources:
         w.editor._set_playhead(state["position"])
         if state.get("angles_lost"):
             w._append_log("El archivo de cámaras elegidas está dañado y no pasa a esta versión. La anterior lo conserva.")
+        if state.get("gone"):
+            w._append_log(state["gone"])
         if errors:
             messagebox.showwarning(
                 "Ediciones en la secuencia anterior",
@@ -547,8 +695,14 @@ class Sources:
             )
         elif state.get("removed_voice"):
             w._append_log("Se retiró una voz transcrita. La transcripción se conserva en la versión anterior. "
-                          "Procesa las voces restantes antes de pedir nuevas propuestas.")
+                          "Procesa las voces restantes antes de pedir nuevas propuestas. "
+                          "Para volver, usa Archivo → Recuperar versión.")
         elif not state.get("operation") and state.get("reused"):
+            if state.get("lead"):
+                from sequence_retime import tell
+
+                w._append_log(f"Sin la voz que empezaba antes, el episodio empieza {tell(-state['lead'])} más tarde. "
+                              "Los recortes, las zonas y las marcas se han movido con las voces.")
             w._append_log("Se conserva la transcripción existente. Procesa las pistas para incluir voces nuevas.")
         elif not state.get("operation"):
             w._append_log("Pistas actualizadas. Procesa las voces para actualizar la transcripción.")
@@ -607,9 +761,11 @@ class Sources:
         w.tracks_button.configure(text=f"Pistas  {total_v}V  {total_a}A" if info or self.empty else "Pistas")
         self.name_pictures()
         if info:
-            w.project_status.configure(
-                text=f"{editorial_layers.clock(info['duracion'])}   /   {v} video   ·   {a} audio"
-            )
+            length = editorial_layers.clock(info["duracion"])
+            if info["duracion"] >= 3600:  # There is room for about twenty characters.
+                length = length.partition(".")[0]
+            media = _count(v, "cámara", "cámaras") if v else _count(a, "audio", "audios")
+            w.project_status.configure(text=f"{length}  ·  {media}")
 
     def name_pictures(self):
         self.w.add_track_buttons[1].configure(text="＋ Cámaras" if self.cameras.available else "＋ Video")
@@ -784,7 +940,7 @@ class Sources:
                     6,
                     center,
                     anchor="w",
-                    text=names.get(name, name)[:32],
+                    text=(names.get(name) or lane.get("title", name))[:32],
                     font=("TkDefaultFont", 11, "bold"),
                     fill="#dbad70" if name == "autor" else "#adbacd",
                 )

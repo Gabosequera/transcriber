@@ -284,6 +284,26 @@ class ProposalTests(unittest.TestCase):
             self.assertEqual(len(again["cuts"]), len(merged["cuts"]))
 
 
+class DecidedSilenceTests(unittest.TestCase):
+    def test_reanalysis_never_removes_what_someone_kept_or_protected(self):
+        master = master_fixture()
+        document = editorial_trims.new_document(FINGERPRINT, 60.0)
+        gaps = [(c["t_ini"], c["t_fin"]) for c in editorial_trims.analyze_silences(master)["cuts"]]
+        (a, b), (c, d), (e, f) = [pair for pair in gaps if pair[1] - pair[0] > 3][:3]
+        editorial_trims.add_cut(document, a, b, origin="ai", enabled=False)                 # pausa conservada al aplicar
+        editorial_trims.apply_silence_analysis(document, editorial_trims.analyze_silences(master), [(c + 1, c + 2)])
+        off = next(cut for cut in document["cuts"] if cut["t_ini"] == e)
+        off["enabled"] = False                                                              # apagado por el usuario
+        wider = editorial_trims.analyze_silences(master, params={"keep_before": 0.1, "keep_after": 0.1})
+        editorial_trims.apply_silence_analysis(document, wider, [(c + 1, c + 2)])
+        out = editorial_trims.enabled_intervals(document)
+        for start, end in ((a, b), (c + 1, c + 2), (e, f)):
+            self.assertFalse([pair for pair in out if pair[0] < end and pair[1] > start], (start, end))
+        until, = [cut["t_fin"] for cut in wider["cuts"] if cut["t_ini"] < c + 1 and cut["t_fin"] >= d]
+        self.assertIn((c + 2, until), out)                                                  # el resto del hueco sí
+        editorial_trims.validate_document(document)
+
+
 class ReviewPackageTests(unittest.TestCase):
     def test_review_marks_enabled_cuts_and_request_carries_the_rules(self):
         master = master_fixture()
@@ -377,6 +397,34 @@ class TrimExportTests(unittest.TestCase):
             self.assertGreater(np.abs(wrong - actual).mean(), 6)
             self.assertFalse(list(output.glob("*.filters.txt")))
             self.assertTrue(any("segmentos" in line for line in logs))
+
+    def test_a_file_to_share_has_every_voice_in_its_only_track(self):
+        """Fuera de la app solo suena la primera pista. La segunda empieza 0,4 s más tarde y no se adelanta."""
+        import editorial_montaje
+        import numpy as np
+
+        def tones(file, start, end):
+            raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(file), "-map", "0:a:0", "-ac", "1", "-ar", "8000",
+                                  "-f", "f32le", "-"], capture_output=True, check=True, **medios.flags_subprocess()).stdout
+            sound = np.frombuffer(raw, "<f4")[round(start * 8000):round(end * 8000)]
+            at = np.arange(len(sound)) / 8000
+            return [abs((sound * np.exp(-2j * np.pi * hertz * at)).mean()) > 0.01 for hertz in (440, 880)]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source, info, master_path, master = self.synthetic(root)
+            trims = editorial_trims.new_document(master["media"]["fingerprint"], info["duracion"])
+            editorial_trims.add_cut(trims, 1.0, 2.0)
+            montage, _ = editorial_montaje.add_clip(
+                editorial_montaje.new_document(master["media"]["fingerprint"], info["duracion"]), 0.0, 3.0)
+            for output, name in ((podcast_export.export_plan(master_path, None, source, root / "out", trims=trims,
+                                                             fmt="share"), "001.mp4"),
+                                 (podcast_export.export_montage(master_path, montage, source, root / "out",
+                                                                fmt="share"), "montaje.mp4")):
+                self.assertEqual(len(medios.inspeccionar(output / name)["pistas"]), 1)
+                self.assertEqual((tones(output / name, 0.05, 0.35), tones(output / name, 0.6, 2)),
+                                 ([True, False], [True, True]))
+                self.assertIsNone(editorial_io.read_json(output / "exports.json")["files"][0].get("project_master"))
 
     def test_cut_across_block_boundary_and_plain_export_stays_untouched(self):
         with tempfile.TemporaryDirectory() as tmp:

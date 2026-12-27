@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import copy
 import math
-from tkinter import simpledialog
+from tkinter import messagebox, simpledialog
 
 import media_sequence as seq
 
@@ -152,7 +152,8 @@ class TimelineSync:
             lowest = drag["lowest"]
             if lowest is not None and (drag["locked"] or drag["anchored"]):
                 delta = max(lowest, delta)
-            lead = 0.0 if drag["anchored"] else max(0.0, lowest - delta)
+            lead = 0.0 if drag["anchored"] else math.ceil(round(max(0.0, lowest - delta) * 1000, 3)) / 1000
+            drag["lead"] = lead  # The other tracks make room, with what somebody placed on them.
             drag["positions"] = [round(value + lead + (delta if i in drag["moving"] else 0), 6)
                                  for i, value in enumerate(drag["starts"])]
             self.preview = {}
@@ -177,7 +178,7 @@ class TimelineSync:
                 rows = self.w.sources.snapshot()
                 for row, pos in zip(rows, positions):
                     seq.retime(row, pos, seq.timing(row)[1])
-                self.w.sources.add([], rows=rows, operation="move")
+                self.w.sources.add([], rows=rows, operation="move", lead=drag["lead"])
         return True
 
     def cancel(self):
@@ -237,14 +238,38 @@ class TimelineSync:
         if self.busy():
             return True
         rows = self.w.sources.snapshot()
-        clocks = {seq.key(row): seq.timing(row) for row in stack[-1]}
+        saved, program, lead = stack[-1]
+        clocks = {seq.key(row): seq.timing(row) for row in saved}
         if any(r.get("locked") and seq.timing(r) != clocks.get(seq.key(r)) for r in rows):
             self.w.editor.status(
                 "Desbloquea la pista para recuperar la posición anterior."
             )
             return True
-        self.w.sources.add([], rows=restored(rows, stack[-1]), operation="redo" if redo else "undo")
+        if not redo and not self.confirmed(rows, saved):
+            self.w.editor.status("No se ha deshecho nada más.")
+            return True
+        self.w.sources.add([], rows=restored(rows, saved), operation="redo" if redo else "undo", program=program,
+                           lead=lead)
         return True
+
+    def confirmed(self, rows, saved):
+        """Undoing a change of tracks opens the earlier session. Ask first if that loses something."""
+        import sequence_retime
+
+        w, kept = self.w, {seq.key(row) for row in saved}
+        gone = [row for row in rows if seq.key(row) not in kept]
+        losses = []
+        if w.layers.history.can_redo() and not w.sources.light(saved):  # Moving a track may not open another session.
+            losses.append("Lo que acabas de deshacer ya no se podrá rehacer.")
+        files = {row["path"] for row in gone} - {row["path"] for row in saved}
+        if w.result and files & sequence_retime.transcribed(w.layers.store.master, w.info):
+            losses.append("Con su voz se va la transcripción de esta versión, y habrá que volver a procesar las pistas.")
+        if not losses:
+            return True
+        what = (f"quita {', '.join(dict.fromkeys(row['label'] for row in gone))}" if gone else
+                "devuelve las pistas a su posición anterior")
+        return messagebox.askokcancel("Deshacer un cambio de pistas", f"⌘Z {what}. " + " ".join(losses),
+                                      parent=w.f.winfo_toplevel())
 
     def loaded(self, state):
         self.drag = None
@@ -254,15 +279,17 @@ class TimelineSync:
             self.undo.clear()
             self.redo.clear()
             return
+        lead = state.get("lead", 0.0)
+        before = state["before"], state.get("before_program"), -lead
         if operation == "undo":
             self.undo.pop()
-            self.redo.append(state["before"])
+            self.redo.append(before)
         else:
             if operation == "redo":
                 self.redo.pop()
             else:
                 self.redo.clear()
-            self.undo.append(state["before"])
+            self.undo.append(before)
             self.undo = self.undo[-60:]
         self.w.editor.timeline_view.yview_moveto(state["scroll"])
         skipped = state.get("skipped")
@@ -271,17 +298,32 @@ class TimelineSync:
         elif operation == "sync":
             label = "Pistas sincronizadas por audio"
         elif operation == "cameras":
-            label = "Cámaras añadidas y sincronizadas"
+            label = "Pistas añadidas y sincronizadas"
         else:
             label = {
                 "move": "Posición guardada",
                 "undo": "Cambio de pistas deshecho",
                 "redo": "Cambio de pistas rehecho",
             }[operation]
-        self.w.pipeline_title.configure(text=label[:37])
+        if state.get("early"):
+            from sequence_retime import tell
+
+            label += f" · El episodio empieza ahora {tell(lead)} antes, con {state['early']}"
+        if operation in ("undo", "redo"):
+            old, new = ({row["path"]: row["label"] for row in rows} for rows in
+                        (state["before"], seq.tracks(self.w.info)))
+            changes = [f"{verb} {', '.join(names)}" for verb, names in (
+                ("se quita", [old[p] for p in old if p not in new]), ("vuelve", [new[p] for p in new if p not in old]))
+                if names]
+            label = " · ".join([label, *changes])
+        if operation in ("undo", "redo") or state.get("early"):
+            self.w.editor._info_line = label  # A plain status would not outlive the loading of the waveforms.
+            self.w.editor._refrescar_status()
+        self.w.pipeline_title.configure(text=label.partition(" · ")[0])
         self.w._append_log(label)
         if state.get("reused") and not state.get("speech_moved"):
-            self.w._append_log("La transcripción, los recortes, las zonas y las marcas siguen en su sitio.")
+            self.w._append_log("La transcripción, los recortes, las zonas y las marcas "
+                               + ("se han movido con las voces." if lead else "siguen en su sitio."))
         elif state.get("reused"):
             self.w._append_log(
                 "Voces realineadas sin inferencia. Revisa los cortes, las zonas y los solapes."

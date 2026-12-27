@@ -120,7 +120,7 @@ class EditingView:
         keep = (doc or {}).get("keep_gaps", True)
         if bool(w.keep_gaps.get()) != keep:
             (w.keep_gaps.select if keep else w.keep_gaps.deselect)()
-        enabled(w.keep_gaps, doc and not w.processing)
+        enabled(w.keep_gaps, doc and not w.processing and not w.montage.lent)  # Un short se guarda siempre sin huecos.
         if clips:
             target = float(doc.get("target_seconds") or 0)
             tracks = summary["tracks"] - 1 or 1
@@ -148,9 +148,9 @@ class EditingView:
                 f"Silencio {origins['silence']} · IA {origins['ai']} · Manual {origins['user']}"
             )
             if stale:
-                text += "\nRevisión de IA desactualizada."
+                text += "\nEl pedido para otro agente es anterior a estos recortes."
         elif self.w.result:
-            text = "Analiza silencios o arrastra en el carril Recortes."
+            text = "Analiza silencios o arrastra en el carril Recortes con la herramienta Corte (C)."
         else:
             text = "Procesa las voces para detectar silencios."
         self.w.trims_status.configure(text=text)

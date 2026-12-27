@@ -25,6 +25,7 @@ LIMITS = {"min_seconds": 20, "max_seconds": 75, "minimum": 10, "maximum": 15}
 MIN_PIECE = 0.2  # s. Lo que un corte deja por debajo de esto no se ve ni se entiende.
 MIN_SEGMENT = montaje.MIN_CLIP_SECONDS
 ROLE = "Fragmento"
+UNRECOVERED = "El episodio cortó"  # Así empieza el aviso de `from_montage`. Con otros cortes deja de ser verdad.
 _ID = re.compile(r"short-\d{3,}\Z")
 
 
@@ -52,6 +53,8 @@ def refresh(document, cuts):
         return doc
     doc["program"] = new
     for short in doc["shorts"]:
+        if short.get("notice", "").startswith(UNRECOVERED):
+            short["notice"] = ""
         before, after = (merge_intervals((a, b) for a, b, _ in resolve(short, p)) for p in (old, new))
         if before != after:
             short["notice"] = _changed(before, after, doc["limits"], seconds(short, new)) or short.get("notice", "")
@@ -214,6 +217,11 @@ def with_state(document, short_id, state):
     return with_short(document, dict(short, state=state, notice=notice))
 
 
+def unread(short):
+    """La búsqueda se detuvo antes de que nadie leyera este short. Su cero no es una nota."""
+    return not short["score"] and not short["critique"]
+
+
 def decided(short):
     """Lo que el usuario ya ha tocado. Una búsqueda nueva no lo reemplaza."""
     return short.get("edited") or short.get("state") != "proposed"
@@ -265,5 +273,5 @@ def from_montage(short, montage_doc, program):
     return {**copy.deepcopy(short), "segments": segments, "edited": True,
             "reorder_reason": (short.get("reorder_reason") or "Orden elegido en el timeline.")
             if starts != sorted(starts) else "",
-            "notice": f"El episodio cortó {_decimal(lost)} s de lo que has añadido y no se recuperan. "
+            "notice": f"{UNRECOVERED} {_decimal(lost)} s de lo que has añadido y no se recuperan. "
                       "Cambia el corte del episodio si los quieres." if lost > 0.05 else ""}

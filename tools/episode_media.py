@@ -626,6 +626,82 @@ def build(folder, *, seed=7, fps=25, quick=False):
     return truth
 
 
+# ---- los mismos medios, como llegan otras veces ----
+def _excerpt(source, path, a, b, fps):
+    """Un rato de un micro o el principio de una cámara, sin recodificar. Devuelve lo que dura."""
+    import soundfile as sf
+
+    if source.suffix == ".wav":
+        sound, rate = sf.read(source, start=round(a * RATE), stop=round(b * RATE), dtype="int32")
+        sf.write(path, sound, rate, subtype="PCM_24")
+        return len(sound) / rate
+    seconds = float(round(b * fps) / fps)
+    _run(["ffmpeg", "-v", "error", "-y", "-i", source, "-t", f"{seconds:.6f}", "-c", "copy", "-map_metadata", "-1",
+          "-fflags", "+bitexact", path], f"No se puede recortar «{source.name}»")
+    return seconds
+
+
+def cases(folder, truth):
+    """Trozos de los medios cortos con lo que ellos no tienen: {caso: la ruta de su verdad}.
+
+    «partidos» trae cada micro en dos archivos y una cámara que los cubre. «anadido», un micro, otro que no recogió
+    ninguna voz, la cámara y el micro que faltaba, que empezó a grabar después. En «antes», el que faltaba es el que
+    empezó primero."""
+    import soundfile as sf
+
+    folder, files = Path(folder).resolve(), {Path(row["ruta"]).name: row for row in truth["archivos"]}
+    fps = Fraction(truth["parametros"]["fps"])
+    middle = {p["tipo"]: round((p["ini"] + p["fin"]) / 2, 3) for p in truth["pausas"]}
+    phrases = truth["frases"]
+    end = round(next(p["ini"] for p in phrases if p["tema"] == "opinion" and p["voz"] == "B") - 0.2, 3)
+    half, late = middle["tras_pregunta"], middle["aire_muerto"]
+    camera = "Camara 1.mov"
+    wanted = {
+        "partidos": [(f"Micro {who} {n}.wav", f"Micro {who}.wav", a, b)
+                     for who in "AB" for n, (a, b) in enumerate(((0.0, half), (half, end)), 1)] + [(camera, camera, 0.0, end)],
+        "anadido": [("Micro B.wav", "Micro B.wav", 0.0, half), ("Micro C.wav", None, 0.0, half),
+                    (camera, camera, 0.0, half), ("Micro A.wav", "Micro A.wav", late, half)],
+        "antes": [("Micro B.wav", "Micro B.wav", late, half), (camera, camera, 0.0, half),
+                  ("Micro A.wav", "Micro A.wav", 0.0, half)],
+    }
+    result = {}
+    for name, rows in wanted.items():
+        place = folder / name
+        result[name], settings = place / TRUTH, {**truth["parametros"], "trozos": [list(row) for row in rows]}
+        if _saved(place, settings):
+            continue
+        shutil.rmtree(place, ignore_errors=True)
+        place.mkdir(parents=True)
+        made = []
+        for new, source, a, b in rows:
+            path = place / new
+            if source is None:  # Solo el ruido de su previo.
+                noise = _noise(_rng(truth["parametros"]["seed"], new), round((b - a) * RATE), -72)
+                sf.write(path, noise, RATE, subtype="PCM_24")
+                made.append(_file(path, "micro", "C", b - a, a, 1.0))
+                continue
+            old = files[source]
+            if old["tipo"] == "camara":
+                seconds = _excerpt(Path(old["ruta"]), path, 0.0, (b - old["offset"]) / old["escala"], fps)
+                made.append(_file(path, "camara", old["voz"], seconds, old["offset"], old["escala"], camara=1, parte=1))
+            else:
+                seconds = _excerpt(Path(old["ruta"]), path, a, b, fps)
+                made.append(_file(path, "micro", old["voz"], seconds, a, 1.0))
+        last = max(row[3] for row in rows)
+        # Solo cuenta lo que se dice entero delante de un micro de quien lo dice.
+        heard = {who: min(r["offset"] for r in made if r["voz"] == who and r["tipo"] == "micro") for who in "AB"}
+
+        def inside(row):
+            return row["fin"] <= last and row["ini"] >= heard[row["voz"]]
+
+        atomic_write_json(place / TRUTH, {
+            "schema": SCHEMA, "parametros": settings, "duracion": last, "archivos": made,
+            "frases": [p for p in phrases if inside(p)], "risas": [r for r in truth["risas"] if inside(r)],
+            "pausas": [p for p in truth["pausas"] if p["fin"] <= last],
+            "pisadas": [p for p in truth["pisadas"] if p["fin"] <= last]})
+    return result
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Genera los medios inventados de un episodio y su verdad.")
     parser.add_argument("carpeta", type=Path)

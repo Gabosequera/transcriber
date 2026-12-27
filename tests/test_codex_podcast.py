@@ -259,7 +259,8 @@ class PodcastTests(unittest.TestCase):
         topics = {"layer_id": "temas", "items": [{"item_id": "t1"}]}
         self.assertEqual(self.basis([topics]), self.basis())
         self.assertEqual(self.basis([{"layer_id": "autor", "items": []}]), self.basis())
-        self.assertNotEqual(self.basis([{"layer_id": "autor", "items": [{"item_id": "z1"}]}]), self.basis())
+        zone = {"item_id": "z1", "ranges": [{"t_ini": 1, "t_fin": 2}]}
+        self.assertNotEqual(self.basis([{"layer_id": "autor", "items": [zone]}]), self.basis())
         self.assertNotEqual(self.basis(voices={"1": "!false-positive"}), self.basis())
 
     def test_old_drafts_open_after_an_undone_edit_but_not_after_a_real_one(self):

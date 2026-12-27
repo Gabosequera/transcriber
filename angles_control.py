@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 import editorial_angles as angles
+from editorial_io import keep_aside
 
 COLORS = ("#4d8fe0", "#e08a4d", "#57b884", "#b27be0", "#d9b64a", "#4dbac4", "#e06b8b", "#8b98a8")
 PACES = {"calm": "Tranquilo", "balanced": "Normal", "lively": "Ágil"}
@@ -22,6 +23,7 @@ class Angles:
 
         self.w = workspace
         self.doc = self.path = self.window = None
+        self.damaged = False  # The saved file could not be read. It is kept aside before another takes its place.
         self.pinned = None  # Camera picked by hand to look at. None while the monitor shows the shots.
         self._key = self._voice_key = None
         self._track, self._voices, self._activity = angles.Track([]), [], {}
@@ -35,7 +37,7 @@ class Angles:
     def reset(self):
         self.close()
         self.lane.reset()
-        self.pinned = None
+        self.pinned, self.damaged = None, False
         self.doc = self.path = self._key = self._voice_key = None
         self._track, self._voices, self._activity = angles.Track([]), [], {}
 
@@ -43,27 +45,43 @@ class Angles:
         """Read the decisions of this session. The caller reports a damaged file."""
         self.path = Path(root) / "views" / angles.FILE
         self.doc = self._key = None
+        self.damaged = True
         self.doc = angles.load_document(self.path, fingerprint=info["sequence_fp"], duration=info["duracion"])
+        self.damaged = False
 
     def restore(self, snapshot):
-        """Undo and redo through the same path that saves. None means there were no decisions."""
+        """Undo and redo leave exactly what there was. None means there were no decisions."""
         if snapshot is None:
             if self.path:
                 self.path.unlink(missing_ok=True)
             self.doc = self._key = None
         else:
-            self.save(copy.deepcopy(snapshot))
+            self._write(copy.deepcopy(snapshot))
 
     def save(self, document):
         if self.path is None:
             raise ValueError("Abre o crea un proyecto antes de elegir cámaras.")
         if self.voices:
             angles.remember(document, self.w.info, self.master, self.w.layers.store.source_digest)
+        self._write(document)
+
+    def _write(self, document):
+        kept = keep_aside(self.path) if self.damaged else ""
         angles.save_document(self.path, document)
-        self.doc, self._key = document, None
+        self.doc, self._key, self.damaged = document, None, False
+        if kept:
+            text = f"No se pudieron leer las cámaras guardadas. Ese archivo se conserva aparte · {kept}"
+            self.w._append_log(text)
+            self._tell(text)
+
+    def _tell(self, text):
+        """After the message of what is being done, which would cover it."""
+        self.w.f.after(1, self.w.editor.status, text)
 
     def follow_voices(self, *, save=False):
         """Another transcript, or a corrected voice, may have changed the ids of the same people."""
+        if self.damaged and not save:
+            self._tell("No se pudieron leer las cámaras guardadas. Si eliges otras, ese archivo se conserva aparte.")
         if self.doc is None or not self.voices:
             return
         document = angles.follow(self.doc, self.w.info, self.master, self.w.layers.store.source_digest)
@@ -72,6 +90,8 @@ class Angles:
         if save:
             self.save(document)
         else:
+            # The notes go with the new ids. With the old ones, the next follow would translate them again.
+            angles.remember(document, self.w.info, self.master, self.w.layers.store.source_digest)
             self.doc, self._key = document, None
 
     def change(self, label, document):

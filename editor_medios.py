@@ -49,6 +49,7 @@ import marcas as marcas_mod
 import media_sequence
 import medios
 import program_view
+from editorial_io import explain
 
 PREVIEW_H = 240                                # altura INICIAL del preview (después es responsivo)
 RULER_H = 20                                   # altura del ruler del timeline
@@ -138,6 +139,7 @@ class EditorMedios:
         self.view = [0.0, 0.0]                 # [t0, span] visible del timeline
         self.reg: marcas_mod.Registro | None = None   # marcas del autor del video actual
         self.sel_marca: dict | None = None
+        self._nota: str | None = None          # la que se cargó en el campo
         self._pend_in: float | None = None     # in pendiente (tecla i)
         self._drag_marca = None                # gesto activo sobre el carril de marcas
         self._tiles: OrderedDict = OrderedDict()      # (pista,nivel,idx) → env (LRU)
@@ -240,6 +242,8 @@ class EditorMedios:
         self.btn_menu = toolbar_ui.tool_button(self.fr_transporte, "⋮", "menu", lambda a: self._menu_contextual(),
                                                width=30, tooltip="Todas las acciones y sus atajos (también con click derecho en el timeline)")
         self.btn_menu.grid(row=0, column=6, padx=(0, 2))
+        self._transport_width = 0              # lo que pide la fila con todos sus botones
+        self.fr_transporte.bind("<Configure>", self._fit_transport)
         self.menu_contextual = True            # el dueño puede apagarlo si tiene el suyo
         self.menu_extra = None                 # hook: menu_extra(e, menu) → True si añadió entradas
         self.acciones_soportadas = None        # hook: () → ids que el dueño atiende
@@ -362,6 +366,17 @@ class EditorMedios:
 
         self.f.after(80, self._pump)
 
+    def _fit_transport(self, _e=None):
+        """En una ventana estrecha, «−½» y «+½» dejan su sitio al reloj y a ⋮. Siguen en el menú y en su tecla."""
+        steps = [self.botones[action] for action in ("nav.step_prev", "nav.step_next")]
+        shown = bool(steps[0].winfo_manager())
+        if shown:
+            self._transport_width = self.fr_transporte.winfo_reqwidth()
+        fits = self.fr_transporte.winfo_width() >= self._transport_width
+        if fits != shown:
+            for button in steps:
+                button.grid() if fits else button.grid_remove()
+
     def _status_wrap(self, _e=None):
         w = max(200, self.lbl_status.winfo_width() - 8)
         if abs(w - self._status_wrap_w) > 12:
@@ -460,6 +475,12 @@ class EditorMedios:
         if self.reg is not None and self.sel_marca is not None \
                 and self.sel_marca not in self.reg.marcas:
             self._seleccionar(None)
+        elif self.sel_marca is not None and self._nota_escrita() == self._nota:
+            self._cargar_nota()                # deshacer la cambia; lo que se está escribiendo se respeta
+        if self.reg is not None and self.reg.apartado:         # después del mensaje de la edición
+            self.f.after(1, self.status, "No se pudieron leer las zonas y las notas anteriores. "
+                                         f"Ese archivo se conserva aparte · {self.reg.apartado}")
+            self.reg.apartado = ""
         if self.info:
             self._dibujar_timeline()
 
@@ -1179,11 +1200,11 @@ class EditorMedios:
         return (self._reverse is not None or self._vses is not None or self._video_clock or self.repro.playing()
                 or self._warmup is not None or self._gap_until is not None)
 
-    def _stop_preview(self, audio=True):
+    def _stop_preview(self, audio=True, sigue=False):
         """Rutina ÚNICA de apagado del preview (r1.13/r2.13): invalida el tick y el
         epoch, cancela los debounce del preview, mata stream + prefetch y (opcional)
         el audio. La llaman: play/stop/replay, cambio de video, desactivar() y el
-        cierre de la app."""
+        cierre de la app. Con `sigue` se reanuda enseguida y el estado no cambia."""
         if self._reverse:
             self._reverse.close()
             self._reverse = None
@@ -1211,6 +1232,8 @@ class EditorMedios:
             self._prefetch_after = None
         if audio:
             self.repro.stop()
+        if not sigue and self.lbl_status.cget("text").startswith(("Reproduciendo", "Retroceso visual")):
+            self._refrescar_status()
 
     def _dims_preview(self, monitor=None):
         """(W,H) objetivo del preview = rect del letterbox EXACTO en pares (r2.8), con
@@ -1275,9 +1298,14 @@ class EditorMedios:
     def _sonar(self, pistas, src):
         """Arranca el audio de la sesión: los tramos encadenados, con el reloj de la línea de
         tiempo, o el medio desde `src`."""
-        if self._chain:
-            return self.repro.play_pieces(self.info["path"], pistas, self._chain, self.t_play, rate=self.rate)
-        return self.repro.play(self.info["path"], pistas, src, rate=self.rate)
+        try:
+            if self._chain:
+                if media_sequence.is_sequence(self.info["path"]):
+                    media_sequence.read(self.info["path"])  # Los tramos se abren en otro hilo, que no puede avisar.
+                return self.repro.play_pieces(self.info["path"], pistas, self._chain, self.t_play, rate=self.rate)
+            return self.repro.play(self.info["path"], pistas, src, rate=self.rate)
+        except (OSError, ValueError) as error:  # Un original que ya no está.
+            return explain(error)
 
     def _fcache_hit(self, t):
         """Frame prefeteado más cercano al playhead (±1 celda del grid) con las dims
@@ -2123,7 +2151,7 @@ class EditorMedios:
             if r > 0.002:                      # cuerpo RMS simétrico, más brillante
                 dr.line([(px, mid - r * amp), (px, mid + r * amp)], fill="#4ade80")
         if gan > 1.05:
-            dr.text((ancho - 30, 3), f"×{gan:.0f}", fill="#777")
+            dr.text((ancho - 30, 3), f"x{gan:.0f}", fill="#777")  # Esa letra no tiene «×».
         ph = ImageTk.PhotoImage(img)           # ref VIVA en self._wave_imgs (si no: blanco)
         self._wave_imgs[fila] = ph
         self._wave_keys[fila] = clave
@@ -2342,6 +2370,7 @@ class EditorMedios:
     def _seleccionar(self, m, foco_prompt=False):
         """Selección NO MODAL: el panel aparece/desaparece; el foco queda en el timeline
         salvo pedido explícito (doble click / Enter) — consenso r2 h.8."""
+        self._marca_prompt()                   # el clic que cambia de marca llega antes que el FocusOut
         self.sel_marca = m
         if m is None:
             self.f_marca.grid_forget()
@@ -2350,12 +2379,22 @@ class EditorMedios:
                  else f"[{m['t_ini']:.1f}–{m['t_fin']:.1f}s]")
         self.lbl_marca.configure(text=f"{m['id'].upper()} {rango}")
         self.seg_marca.set(m.get("decision") or "nota")
-        self.e_prompt.delete(0, "end")
-        if m.get("prompt"):
-            self.e_prompt.insert(0, m["prompt"])
+        self._cargar_nota()
         self.f_marca.grid(row=3, column=0, sticky="ew", padx=4, pady=(0, 2))
         if foco_prompt:
             self.e_prompt.focus_set()
+
+    def _nota_escrita(self):
+        return self.e_prompt.get().strip() or None
+
+    def _cargar_nota(self):
+        state = self.e_prompt.cget("state")    # con el campo bloqueado, Tk tampoco deja cambiarlo desde aquí
+        self.e_prompt.configure(state="normal")
+        self.e_prompt.delete(0, "end")
+        if self.sel_marca.get("prompt"):
+            self.e_prompt.insert(0, self.sel_marca["prompt"])
+        self.e_prompt.configure(state=state)
+        self._nota = self._nota_escrita()
 
     def _tx(self, label, fn):
         """Escritura de marcas desde el editor: pasa por el historial del dueño si lo
@@ -2364,10 +2403,20 @@ class EditorMedios:
             return self.transaccion(label, ["autor"], fn)
         return fn()
 
+    def _tx_o_aviso(self, label, fn):
+        """Como `_tx`. Si el dueño no admite el cambio ahora, lo dice y devuelve False."""
+        try:
+            return self._tx(label, fn)
+        except ValueError as err:
+            self.status(f"⚠ {err}")
+            return False
+
     def _marca_punto(self):
         if self.reg is None:
             return
-        m = self._tx("marca puntual", lambda: self.reg.agregar_punto(self.t_play))
+        m = self._tx_o_aviso("marca puntual", lambda: self.reg.agregar_punto(self.t_play))
+        if m is False:
+            return
         self._seleccionar(m, foco_prompt=True)
         self._dibujar_timeline()
 
@@ -2375,12 +2424,14 @@ class EditorMedios:
         if self.reg is None or self._pend_in is None:
             return
         t0, t1 = self._pend_in, self.t_play
-        self._pend_in = None
         if abs(t1 - t0) < 0.05:
             self.status("⚠ IN y OUT casi iguales — región descartada.")
         else:
-            m = self._tx("región IN/OUT", lambda: self.reg.agregar_region(t0, t1))
+            m = self._tx_o_aviso("región IN/OUT", lambda: self.reg.agregar_region(t0, t1))
+            if m is False:
+                return
             self._seleccionar(m, foco_prompt=True)
+        self._pend_in = None
         self._dibujar_timeline()
 
     def _marca_bajo_playhead(self):
@@ -2415,6 +2466,7 @@ class EditorMedios:
         try:
             self._tx("decisión de la marca", do)
         except ValueError as err:
+            self.seg_marca.set(m.get("decision") or "nota")
             self.status(f"⚠ {err}")
             return
         self._seleccionar(m)
@@ -2426,19 +2478,22 @@ class EditorMedios:
             self._aplicar_decision(self.sel_marca, None if valor == "nota" else valor)
 
     def _marca_prompt(self):
-        if self.sel_marca is None or self.reg is None:
+        """Guarda la nota del panel si la persona la ha cambiado."""
+        if self.reg is None or self.sel_marca not in self.reg.marcas:
             return
-        txt = self.e_prompt.get().strip() or None
-        if txt != self.sel_marca.get("prompt"):
+        txt = self._nota_escrita()
+        if txt != self._nota:
             m = self.sel_marca
             self._tx("prompt de la marca", lambda: self.reg.editar(m, prompt=txt))
+            self._nota = txt
             self._dibujar_timeline()
 
     def _marca_borrar(self):
         m = self.sel_marca or self._marca_bajo_playhead()
         if m is None or self.reg is None:
             return
-        self._tx("borrar marca", lambda: self.reg.borrar(m))
+        if self._tx_o_aviso("borrar marca", lambda: self.reg.borrar(m)) is False:
+            return
         self._seleccionar(None)
         self._dibujar_timeline()
 
@@ -2451,7 +2506,7 @@ class EditorMedios:
         try:
             n = self.reg.adoptar(self.reg.conflicto_pendiente)
         except Exception as e:
-            self.status(f"✗ no pude adoptar las marcas de la copia: {e}")
+            self.status(f"✗ no pude adoptar las marcas de la copia: {explain(e)}")
             return
         self.btn_adoptar.grid_forget()
         self.status(f"✓ adoptadas las marcas de la copia divergente: {n} marca(s) "
@@ -2536,14 +2591,7 @@ class EditorMedios:
             self._play_metrics = dict(start=t0,rate=self.rate,
                                       first_frame_ms=round(pf*1000,1) if pf else None,
                                       audio_spawn_ms=round(audio_ms,1),audio_clock_ms=None)
-            self.status(f"▶ {int(t0 // 60)}:{t0 % 60:04.1f} · pistas "
-                        + ("+".join(str(p + 1) for p in pistas))
-                        + (f" · video {self._vses.fps * self._vses.rate:g}fps@{self._vses.w}px"
-                           + (f", 1er frame {pf * 1000:.0f}ms" if pf is not None else "")
-                           if self._vses else " · sin pista de video")
-                        + f" · audio spawn {audio_ms:.0f}ms"
-                        + (f" · ×{self.rate:g}" if abs(self.rate - 1.0) > 1e-9 else "")
-                        + (" (audio mudo)" if self.repro.mudo else ""))
+            self.status("Reproduciendo")
         # ---- fase playback ----
         if not self._video_clock and not self.repro.playing():
             self._stop_preview(audio=False)    # baja stream/prefetch; epoch nuevo
@@ -2590,9 +2638,6 @@ class EditorMedios:
             self.t_play = clock_position
         if not self._video_clock and self._play_metrics.get("audio_clock_ms") is None:
             self._play_metrics["audio_clock_ms"] = round(self.repro.clock.first_clock_s*1000,1)
-            self.status(f"▶ reloj de audio · 1er frame {self._play_metrics.get('first_frame_ms')} ms"
-                        f" · audio spawn {self._play_metrics.get('audio_spawn_ms')} ms"
-                        f" · audio listo {self._play_metrics['audio_clock_ms']} ms")
             import json, app_paths
             try:
                 app_paths.LOGS_DIR.mkdir(parents=True,exist_ok=True)
@@ -2722,7 +2767,7 @@ class EditorMedios:
                 self.status("fin del montaje: no hay más clips desde aquí")
                 return
             if self.mapa_tiempo.keep_gaps and following["seq_ini"] > t:
-                self._stop_preview()
+                self._stop_preview(sigue=True)
                 self._piece = None
                 self._gap_until = following["seq_ini"]
                 self._video_clock = True
@@ -2733,7 +2778,7 @@ class EditorMedios:
                 self.f.after(20, self._anim_tick, self._anim_tok)
                 return
             t, src, piece = following["seq_ini"], following["source_t"], following
-        self._stop_preview()                   # sesión anterior (si reiniciar) + epoch
+        self._stop_preview(sigue=True)         # sesión anterior (si reiniciar) + epoch
         tok = self._anim_tok
         self.t_play = t
         self._piece = piece

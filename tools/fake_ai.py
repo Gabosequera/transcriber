@@ -45,8 +45,8 @@ MODELS = {  # Primero el razonamiento de fábrica, como los catálogos reales.
     "codex": {"codex-simulado": ["medium", "low", "high"]},
 }
 # Los mismos mensajes que dan los transportes reales.
-SIGNED_OUT = {"claude": (LoginRequired, "Inicia sesión en Claude para usar tu cuenta desde Transcriptor."),
-              "codex": (ValueError, "Se necesita la sesión de ChatGPT en Codex. Ejecuta codex login en Terminal.")}
+SIGNED_OUT = {"claude": "Inicia sesión en Claude para usar tu cuenta desde Transcriptor.",
+              "codex": "Inicia sesión en ChatGPT para usar Codex desde Transcriptor."}
 BUSY = {"claude": "Claude está saturado ahora mismo. Espera un momento y vuelve a intentarlo.",
         "codex": "Codex no completó el turno. Comprueba conexión, modelo y sesión de ChatGPT."}
 NO_MODEL = {**BUSY, "claude": "Tu cuenta de Claude no puede usar este modelo. Elige otro."}
@@ -687,8 +687,7 @@ class Fake:
 
     def _account(self, agent):
         if not (self.connected if isinstance(self.connected, bool) else agent in self.connected):
-            error, text = SIGNED_OUT[agent]
-            raise error(text)
+            raise LoginRequired(SIGNED_OUT[agent])
 
     def _models(self, agent):
         self._account(agent)

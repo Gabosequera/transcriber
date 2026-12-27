@@ -25,7 +25,7 @@ nvidia-cudnn-cu12==9.24.0.43      #   idem
 silero-vad==6.2.1
 pyannote.audio==4.0.4            # diarización local Community-1
 torchcodec==0.7.0               # compatible con Torch 2.8 / Python 3.13
-torch==2.8.0                    # evita upgrades transitivos que eliminan forced_align
+torch==2.8.0                    # la versión probada; un upgrade transitivo rompe la pareja con torchaudio
 torchaudio==2.8.0
 soundfile==0.14.0
 psutil==7.2.2                     # deteccion de hardware (pestana Ajustes)

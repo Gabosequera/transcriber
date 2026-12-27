@@ -1,6 +1,10 @@
 import unittest
 from dataclasses import replace
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
 
+from inspector.ai import AIView
+from inspector.export import ExportView
 from inspector.state import DEFAULT_WIDTH, MIN_WIDTH, Availability, fitted_width
 
 
@@ -58,3 +62,56 @@ class InspectorTests(unittest.TestCase):
         self.assertFalse(replace(copy, synchronized=True).blocks)
         self.assertFalse(replace(self.ready, trims_loaded=False).codex)
         self.assertFalse(replace(self.ready, conversation=False).markdown)
+
+    def export(self, state, *, pending=False, lent=None):
+        """Lo que se lee en Salida y si «Exportar con recortes» está encendido, sin ventana."""
+        view = object.__new__(ExportView)
+        w = view.w = MagicMock(exchange_buttons={}, angles=SimpleNamespace(active=False))
+        w.codex.review.pending, w.montage.lent = pending, lent
+        w.montage.doc = {"keep_gaps": lent is None}
+        view._view, view._render_format = None, MagicMock()
+        for name in ("sequence", "render", "cuts", "clips", "blocks"):
+            setattr(view, name, MagicMock())
+        view.refresh(state)
+        said = [label.configure.call_args.kwargs["text"] for label in (view.sequence, view.cuts, view.clips)]
+        return *said, w.trim_export_button.configure.call_args.kwargs["state"]
+
+    def test_a_file_with_several_microphones_says_that_only_one_may_be_heard(self):
+        """Cada micro sale en su pista. El reproductor del sistema solo toca la primera."""
+        view = ExportView.__new__(ExportView)
+        w = view.w = MagicMock()
+        view.destination = MagicMock()
+        for fmt in ("h264", "share", "hevc", "prores"):
+            for video in ({}, None):
+                w._export_format.return_value = fmt
+                for count, expected in ((1, False), (3, fmt != "share")):
+                    w.info = {"path": "Episodio.tseq", "video": video and {"codec": "h264"}, "pistas": [{}] * count}
+                    w.format_help.cget.return_value = ""
+                    view._render_format(self.ready)
+                    said = w.format_help.configure.call_args.kwargs["text"]
+                    self.assertEqual("suele sonar solo la primera" in said, expected, (fmt, video, count))
+
+    def test_export_tells_a_pending_draft_and_an_open_short(self):
+        sequence, cuts, _, button = self.export(replace(self.ready, active_cuts=False), pending=True)
+        self.assertIn("Hay cortes propuestos sin aplicar", sequence)
+        self.assertIn("Hay cortes propuestos sin aplicar", cuts)
+        self.assertEqual(button, "normal")
+        self.assertEqual(self.export(replace(self.ready, active_cuts=False))[3], "disabled")
+        self.assertEqual(self.export(replace(self.ready, busy=True), pending=True)[3], "disabled")
+        shown = replace(self.ready, montage_view=True)
+        self.assertIn("Montaje · Clips activos", self.export(shown)[0])
+        sequence, _, clips, _ = self.export(shown, lent=SimpleNamespace(title="Una idea"))
+        self.assertIn("Short «Una idea» · Clips activos", sequence)
+        self.assertEqual(clips, "Un archivo con el short, sin huecos.")
+
+    def test_the_shorts_button_opens_their_window(self):
+        w, made = MagicMock(), {}
+        with patch.multiple("inspector.ai", ctk=MagicMock(), Tooltip=MagicMock(), Disclosure=MagicMock(), note=MagicMock(),
+                            heading=MagicMock(), hardware=MagicMock(load=dict),
+                            button=lambda _, text, command, **__: made.setdefault(text, (command, MagicMock()))[1]):
+            AIView(w, MagicMock())
+        made["Shorts"][0]()
+        w.shorts.open.assert_called_once_with()
+        w.codex.open.assert_not_called()
+        made["Podcast"][0]()
+        w.codex.open.assert_called_once_with("Podcast")

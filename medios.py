@@ -21,10 +21,12 @@ Principios (spec: three-brain-out/2026-07-16-tab-unificada/DISENO-final.md):
 """
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import os
 import subprocess
+import sys
 import threading
 import time
 from collections import deque
@@ -139,7 +141,6 @@ def _popen(cmd, **kw) -> subprocess.Popen:
             err = ctypes.get_last_error()      # leer INMEDIATAMENTE tras el fallo
             if not ok and not _JOB_AVISADO:
                 _JOB_AVISADO = True
-                import sys
                 print(f"[medios] AssignProcessToJobObject falló (GetLastError={err}): "
                       f"los subprocesos no quedan atados a la app — pueden sobrevivir "
                       f"si la GUI muere.", file=sys.stderr)
@@ -172,6 +173,91 @@ def ffplay_disponible() -> bool:
     return _FFPLAY_OK
 
 
+# --------------------------------------------------------------------- macOS: sin fork --
+def _sin_fork(fork_exec):
+    """El `fork_exec` de subprocess, con posix_spawn. Lo que no sabe hacer lo sigue haciendo el original.
+
+    Con Tcl 9 cargado, todo hijo de un `fork` arranca el hilo de eventos de Tcl. Python cierra después lo
+    heredado, también la tubería en la que ese hilo espera, y a veces ese `close` no vuelve nunca. Quien
+    llamó a Popen se queda parado sin que valgan `timeout` ni cancelar. posix_spawn no ejecuta nada de la
+    app en el hijo. subprocess ya sabe usarlo, pero no con `cwd` ni `start_new_session`, y solo con
+    close_fds=False, que deja a un hijo la tubería de otro y cuelga su lectura. Aquí no se hereda nada."""
+    import ctypes
+    import fcntl
+    import signal
+
+    libc = ctypes.CDLL(None)  # Suelta el GIL: la primera vez que se abre un programa macOS puede tardar.
+    signals = ctypes.c_uint32(sum(1 << (s - 1) for s in (signal.SIGPIPE, signal.SIGXFSZ)))  # Python los ignora.
+    SETSIGDEF, SETSID, CLOEXEC_DEFAULT = 0x0004, 0x0400, 0x4000  # <sys/spawn.h>
+
+    def check(error):
+        if error:
+            raise OSError(error, os.strerror(error))
+
+    def strings(values):
+        return (ctypes.c_char_p * (len(values) + 1))(*values, None)
+
+    def is_open(fd):
+        try:
+            return fcntl.fcntl(fd, fcntl.F_GETFD) >= 0
+        except OSError:
+            return False
+
+    def launch(*call):
+        if len(call) != 23:  # Otra versión de Python.
+            return fork_exec(*call)
+        (args, paths, close_fds, keep, cwd, env, stdin, _, _, stdout, _, stderr, _, errors, restore_signals,
+         new_session, *others, _) = call
+        args, ends = [os.fsencode(arg) for arg in args], (stdin, stdout, stderr)
+        env = [k + b"=" + v for k, v in os.environb.items()] if env is None else env
+        if (others != [-1, None, None, None, -1, None]  # Grupo, usuario, umask o preexec_fn.
+                or any(0 <= fd < n and ends[fd] not in (-1, fd) for n, fd in enumerate(ends))  # Ya estaría pisado.
+                or b"\0" in b"".join([*args, *paths, *env, os.fsencode(cwd or "")])):
+            return fork_exec(*call)
+        actions, attributes, pid = ctypes.c_void_p(), ctypes.c_void_p(), ctypes.c_int()
+        check(libc.posix_spawn_file_actions_init(ctypes.byref(actions)))
+        try:
+            check(libc.posix_spawnattr_init(ctypes.byref(attributes)))
+            try:
+                check(libc.posix_spawnattr_setflags(ctypes.byref(attributes), ctypes.c_short(
+                    CLOEXEC_DEFAULT * bool(close_fds) | SETSID * bool(new_session) | SETSIGDEF * bool(restore_signals))))
+                check(libc.posix_spawnattr_setsigdefault(ctypes.byref(attributes), ctypes.byref(signals)))
+                for n, fd in enumerate(ends):
+                    if fd not in (-1, n):
+                        check(libc.posix_spawn_file_actions_adddup2(ctypes.byref(actions), fd, n))
+                    elif is_open(n):
+                        check(libc.posix_spawn_file_actions_addinherit_np(ctypes.byref(actions), n))
+                for fd in keep:
+                    if fd > 2 and fd != errors:
+                        check(libc.posix_spawn_file_actions_addinherit_np(ctypes.byref(actions), fd))
+                if cwd is not None:
+                    check(libc.posix_spawn_file_actions_addchdir_np(ctypes.byref(actions), os.fsencode(cwd)))
+                argv, envp, reason = strings(args), strings(env), 0
+                for path in paths:  # Los candidatos del PATH, en orden.
+                    error = libc.posix_spawn(ctypes.byref(pid), path, ctypes.byref(actions),
+                                             ctypes.byref(attributes), argv, envp)
+                    if not error:
+                        return pid.value
+                    if not reason or reason in (errno.ENOENT, errno.ENOTDIR):
+                        reason = error
+            finally:
+                libc.posix_spawnattr_destroy(ctypes.byref(attributes))
+        finally:
+            libc.posix_spawn_file_actions_destroy(ctypes.byref(actions))
+        if cwd is not None:
+            os.close(os.open(cwd, os.O_DIRECTORY))  # Si lo que falta es la carpeta, el error la nombra.
+        name = os.fsdecode(paths[0])
+        raise OSError(reason, os.strerror(reason), os.path.basename(name) if len(paths) > 1 else name)
+
+    return launch
+
+
+if sys.platform == "darwin":  # En toda la app, también lo que lanzan las bibliotecas y multiprocessing.
+    import _posixsubprocess
+
+    _posixsubprocess.fork_exec = subprocess._fork_exec = _sin_fork(_posixsubprocess.fork_exec)
+
+
 # ------------------------------------------------------------------------- inspección --
 FRAME_RATES = tuple(Fraction(n, d) for n, d in (
     (24000, 1001), (24, 1), (25, 1), (30000, 1001), (30, 1), (48000, 1001), (48, 1), (50, 1),
@@ -187,12 +273,18 @@ def standard_rate(value) -> Fraction | None:
 
 def nominal_rate(average, declared) -> str | None:
     """El promedio delata una tasa variable. Si apenas se aparta de una normalizada, esa es
-    la tasa del clip: 630762000/26309473 es 24000/1001. La declarada solo suple su falta."""
+    la tasa del clip: 630762000/26309473 es 24000/1001. La declarada solo suple su falta.
+    Un archivo de fotogramas variables cuenta en la normalizada más próxima: todo lo que se
+    exporta comparte esa cuadrícula y Premiere no admite otra."""
     values = [v for v in (average, declared) if v and v.split("/")[0] != "0" and v.split("/")[-1] != "0"]
     if not values:
         return None
-    rate = standard_rate(values[0])
-    return f"{rate.numerator}/{rate.denominator}" if rate else values[0]
+    fps = Fraction(values[0])
+    rate = standard_rate(fps)
+    if not rate:
+        whole = fps in (round(fps), Fraction(round(fps) * 1000, 1001))
+        rate = fps if whole else min(FRAME_RATES, key=lambda r: abs(r - fps))
+    return f"{rate.numerator}/{rate.denominator}"
 
 
 def inspeccionar(path) -> dict:

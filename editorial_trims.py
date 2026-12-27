@@ -572,17 +572,26 @@ def analyze_silences(master: dict, *, audio_paths: dict[str, str | Path] | None 
     return result
 
 
-def apply_silence_analysis(document: dict, analysis: dict) -> dict:
+def apply_silence_analysis(document: dict, analysis: dict, protected=()) -> dict:
     """Incorpora un análisis nuevo: reemplaza los recortes de silencio que el usuario NO
     tocó, conserva los editados/creados por él y por la AI, y mantiene el estado
-    activado/desactivado (y el id) de los huecos idénticos al análisis anterior."""
-    previous = {(cut["t_ini"], cut["t_fin"]): cut for cut in document["cuts"]
-                if cut["origin"] == "silence" and not cut.get("edited")}
-    kept = [cut for cut in document["cuts"] if cut["origin"] != "silence" or cut.get("edited")]
-    edited_silence = [cut for cut in kept if cut["origin"] == "silence"]
+    activado/desactivado (y el id) de los huecos idénticos al análisis anterior.
+    Nunca propone quitar lo que alguien dejó desactivado, sea del origen que sea, ni lo
+    que hay en `protected`, los pares (inicio, fin) de las zonas protegidas."""
+    def replaceable(cut):
+        # Uno desactivado sin actividad que revisar lo apagó el usuario: esa pausa se queda.
+        return (cut["origin"] == "silence" and not cut.get("edited")
+                and (cut["enabled"] or bool((cut.get("evidence") or {}).get("active_tracks"))))
+
+    previous = {(cut["t_ini"], cut["t_fin"]): cut for cut in document["cuts"] if replaceable(cut)}
+    kept = [cut for cut in document["cuts"] if not replaceable(cut)]
+    edited_silence = [cut for cut in kept if cut["origin"] == "silence" and cut.get("edited")]
+    walls = [*protected, *((cut["t_ini"], cut["t_fin"]) for cut in kept if not cut["enabled"])]
+    proposals = [(proposal, piece) for proposal in analysis["cuts"]
+                 for piece in kept_segments(walls, proposal["t_ini"], proposal["t_fin"], min_keep=min(
+                     analysis["params"]["min_cut"], proposal["t_fin"] - proposal["t_ini"]))]
     added = []
-    for proposal in analysis["cuts"]:
-        start, end = float(proposal["t_ini"]), float(proposal["t_fin"])
+    for proposal, (start, end) in proposals:
         if any(cut["t_ini"] < end and cut["t_fin"] > start for cut in edited_silence):
             continue                       # el usuario ya decidió sobre ese hueco
         old = previous.get((round(start, 3), round(end, 3)))

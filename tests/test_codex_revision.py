@@ -1,6 +1,7 @@
 """Conversación sobre un borrador guardado, con respuestas del modelo buenas, parciales y erróneas."""
 
 import json
+import re
 import unittest
 from copy import deepcopy
 from pathlib import Path
@@ -77,7 +78,7 @@ class Conversation(unittest.TestCase):
 
     def protect(self, start, end):
         self.timeline = [{"layer_id": "autor", "items": [
-            {"state": "accepted", "label": "Presentación", "ranges": [{"t_ini": start, "t_fin": end}]}]}]
+            {"item_id": "m0001", "state": "accepted", "label": "Presentación", "ranges": [{"t_ini": start, "t_fin": end}]}]}]
 
 
 class RecoveryTests(Conversation):
@@ -92,6 +93,21 @@ class RecoveryTests(Conversation):
         self.assertEqual((checked["status"], checked["parent"]), ("approved", parent["id"]))
         self.assertEqual(checked["result"], self.result)
         self.assertEqual(len(cep.podcast(self.store.master, checked["document"], 2700)["cuts"]), 62)
+
+    def test_older_drafts_and_their_versions_keep_their_exact_times(self):
+        for old in ({}, {"resolver": 1}, {"resolver": 2}):
+            with self.subTest(old):
+                parent = self.save(**old)
+                before = self.inspect(parent)
+                self.assertEqual((before.ranges[6], before.ranges[7]), ((503.954, 521.441), (504.134, 522.901)))
+                self.assertEqual(before.intervals[5:8], [[503.954, 522.901], [580.0, 580.4], [581.0, 581.4]])
+                child = self.send(parent, reply(change([1])), target="all")
+                self.assertEqual((child["resolver"], child["intervals"]), (2, before.intervals[1:]))
+                self.assertEqual(self.inspect(child).intervals, child["intervals"])
+        broken = self.save(status="warning", document={"cuts": [], "duration": 3600}, intervals=[], resolver=2)
+        self.assertRaisesRegex(ValueError, "no coincide", self.inspect, broken)
+        new = self.inspect(self.save(resolver=3))
+        self.assertEqual((new.ranges[6], new.ranges[7]), ((503.954, 504.774), (520.834, 522.901)))
 
     def test_result_without_summary_or_with_a_broken_cut_is_recovered(self):
         del self.result["summary"]
@@ -213,6 +229,16 @@ class ContextTests(Conversation):
         self.assertNotIn("605:palabra605", self.prompt(0))
         self.assertIn("605:palabra605", self.prompt(1))
         self.assertEqual(child["reply"], "La respuesta posterior lo explica.")
+
+    def test_a_draft_without_cuts_sends_the_conversation(self):
+        self.result = {**self.result, "items": []}
+        parent = self.save()
+        with patch.multiple(revision, _TEXT_LIMIT=40, _READ_LIMIT=30):
+            self.send(parent, reply(read=[(41, 10**6), (0, 9), (10**6, 10**6 + 1)]), reply(text="No hay nada que recuperar."),
+                      target="all")
+        first, second = (len(re.findall(r"\b\d+:\S", self.prompt(call).split("Transcripción de los pasajes")[1]))
+                         for call in (0, 1))
+        self.assertEqual((first, second), (40, 70))
 
     def test_long_cut_shows_both_edges_and_the_middle_on_request(self):
         self.result["items"] = [item(10, 1090, "Bloque"), item(2, 3, "Inicio")]

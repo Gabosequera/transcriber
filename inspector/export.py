@@ -98,9 +98,11 @@ class ExportView:
 
     def refresh(self, state: Availability):
         w = self.w
+        pending, lent = w.codex.review.pending, w.montage.lent
         for action in w.exchange_buttons.values():
             enabled(action, state.timeline)
-        enabled(w.trim_export_button, state.trimmed)
+        # Con un borrador pendiente, el botón pregunta qué hacer con él.
+        enabled(w.trim_export_button, state.trimmed or pending and state.review and not state.copy)
         enabled(w.montage_export_button, state.render_montage)
         enabled(w.accept_button, state.blocks)
         enabled(w.open_export_button, not state.busy)
@@ -112,7 +114,10 @@ class ExportView:
             return
 
         if state.montage_view:
-            self._view = "Montaje · Clips activos" if state.montage else "Montaje · Activa o añade clips"
+            what = f"Short «{lent.title}»" if lent else "Montaje"
+            self._view = f"{what} · " + ("Clips activos" if state.montage else "Activa o añade clips")
+        elif pending:
+            self._view = "Fuente · Hay cortes propuestos sin aplicar"
         else:
             self._view = "Fuente · Con recortes activos" if state.active_cuts else "Fuente completa"
         self.show_view()
@@ -121,6 +126,8 @@ class ExportView:
         cuts = "Activa algún recorte en Fuente."
         if not state.processed:
             cuts = "Procesa las pistas antes de aplicar recortes."
+        elif pending:
+            cuts = "Hay cortes propuestos sin aplicar. Al exportar eliges si entran."
         elif state.active_cuts:
             cuts = (
                 "Un archivo por bloque con contenido."
@@ -131,7 +138,7 @@ class ExportView:
         gaps = "conservando huecos" if (w.montage.doc or {}).get("keep_gaps", True) else "sin huecos"
         _set_text(
             self.clips,
-            f"Un archivo en orden de montaje, {gaps}."
+            f"Un archivo {'con el short' if lent else 'en orden de montaje'}, {gaps}."
             if state.montage
             else "Añade o activa un clip en Montaje.",
         )
@@ -169,6 +176,9 @@ class ExportView:
                 help_text = (
                     "Solo bloques. Conserva el códec y ajusta cada inicio al fotograma clave anterior."
                 )
-        elif not w.info.get("video"):
+        elif not w.info.get("video") and not spec.get("mix"):
             help_text = "Solo audio · AAC en M4A con cualquier formato de recodificación."
+        if not (state.copy or spec.get("mix")) and len(w.info["pistas"]) > 1:
+            help_text += (" Cada micro va en su pista y fuera de la app suele sonar solo la primera. "
+                          f"Para compartirlo, elige «{podcast_export.FORMATS['share']['label']}».")
         _set_text(w.format_help, help_text)

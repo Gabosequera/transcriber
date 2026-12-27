@@ -11,6 +11,7 @@ from tkinter import messagebox
 
 import customtkinter as ctk
 
+import codex_podcast
 import dialogs
 import editorial_chunks
 import editorial_layers
@@ -20,13 +21,13 @@ import hardware
 import medios
 import podcast_export
 import timeline_ai
-from editorial_io import format_time, parse_time, read_json
+from editorial_io import explain, format_time, keep_aside, parse_time, read_json
 from editor_medios import EditorMedios
 from inspector.activity import Activity
 from inspector.components import enabled
 from inspector.panel import Inspector
 from inspector.state import Availability
-from inspector.theme import ACCENT, ACCENT_HOVER, BG, BORDER, MUTED, SUCCESS, SURFACE, SURFACE_RAISED, TEXT, WARNING
+from inspector.theme import ACCENT, ACCENT_HOVER, BG, BORDER, ERROR, MUTED, SUCCESS, SURFACE, SURFACE_RAISED, TEXT, WARNING
 
 
 class ChunkReviewDialog(ctk.CTkToplevel):
@@ -140,7 +141,7 @@ class ChunkReviewDialog(ctk.CTkToplevel):
                                                  persist_selection=True)
                 result.put(None)
             except Exception as error:
-                result.put(str(error))
+                result.put(explain(error))
         def poll():
             try:
                 error = result.get_nowait()
@@ -213,6 +214,15 @@ class ResumeDialog(ctk.CTkToplevel):
         self.focus_set()
         self.wait_window()
         return self.choice
+
+
+def read_master(path):
+    """La transcripción guardada. Si no se puede leer, dice cómo rehacerla."""
+    try:
+        return read_json(path)
+    except ValueError as error:
+        raise ValueError("La transcripción guardada está dañada. Pulsa «Procesar pistas» en Audio: "
+                         "aprovecha lo ya hecho y conserva los cortes.") from error
 
 
 class AutomaticWorkspace:
@@ -308,9 +318,9 @@ class AutomaticWorkspace:
             height=20, font=ctk.CTkFont(size=14, weight="bold"))
         self.project_title.grid(row=0, column=0, sticky="w")
         self.project_status = ctk.CTkLabel(
-            head, text="EDICIÓN POR TRANSCRIPCIÓN", height=14, text_color=MUTED,
+            head, text="EDICIÓN POR TRANSCRIPCIÓN", height=14, text_color=MUTED, anchor="w",
             font=ctk.CTkFont(size=10, weight="bold"))
-        self.project_status.grid(row=1, column=0, sticky="w", pady=(2, 0))
+        self.project_status.grid(row=1, column=0, sticky="ew", pady=(2, 0))
         self.prepare_button = ctk.CTkButton(head, text="Preparar episodio", height=28, width=132,
             fg_color=SURFACE_RAISED, hover_color=BORDER, command=lambda: self.flow.prepare())
         self.prepare_button.grid(row=0, column=1, rowspan=2, padx=(8, 0))
@@ -372,7 +382,7 @@ class AutomaticWorkspace:
         self.editor.canvas.configure(bg="#0b0d10")
         # las marcas que escribe el editor (M, I/O, X, prompt, arrastre) entran al
         # historial de deshacer del proyecto (diseño §4)
-        self.editor.transaccion = self.layers.transact
+        self.editor.transaccion = self.layers.transact_marks
         # Segunda fila de herramientas bajo el transporte.
         # Selección / Corte con tooltip (atajo vigente), botones de edición y capas
         import toolbar_ui
@@ -610,8 +620,11 @@ class AutomaticWorkspace:
             return
 
         def work():
+            kept = keep_aside(self.montage.path) if self.montage.damaged else ""
             merged, validated, message = editorial_montaje.import_proposal(
                 master.parent, store.master, snapshot, doc, proposal, topics_layer=topics)
+            if kept:
+                message += f" El montaje anterior no se pudo leer y se conserva aparte · {kept}"
             self.events.put({"tipo": "montage_imported", "before": before, "message": message,
                              "master": str(master)})
         self._background(work, label="import:montage")
@@ -821,6 +834,8 @@ class AutomaticWorkspace:
                 continue
             label = widget["label"].get().strip() or f"Voz {len(selected) + 1}"
             selected.append({"stream_index": widget["idx"], "label": label, **self.mics.options(widget["idx"])})
+        if len(selected) == 1:
+            selected[0]["focus"] = False  # Un micro solo no tiene con quién compararse.
         return selected
 
     def _set_processing(self, active: bool):
@@ -834,6 +849,8 @@ class AutomaticWorkspace:
         if active:
             self.mics.close()
         enabled(self.output_entry, not (active or self.projects.current))
+        # Mientras cambian las pistas no se guardan ediciones, y lo escrito aquí desaparecería al abrir la versión nueva.
+        enabled(self.editor.e_prompt, not (active and self.sources.loading))
         self.output_button.configure(text="Guardar como…" if self.projects.current else "Elegir carpeta…")
         for control in (self.prepare_button, self.import_button, self.tracks_button, *self.add_track_buttons,
                         self.mics.launcher, self.output_button, self.open_project_button,
@@ -874,8 +891,6 @@ class AutomaticWorkspace:
         tracks = self._selected_tracks()
         if not tracks:
             raise ValueError("Marca al menos una pista como VOZ.")
-        if any(t["focus"] for t in tracks) and len(tracks) < 2:
-            raise ValueError("Marca dos o más pistas VOZ o desactiva el filtro de micrófonos.")
         return tracks
 
     def process(self, *, rebuild=False):
@@ -900,9 +915,7 @@ class AutomaticWorkspace:
                 "chunking": {"mode": "external"}}
         self.cancel = threading.Event()
         self.progress.set(0)
-        self.result = None
-        self.plan = None
-        self.editor.refrescar_layout()
+        # La transcripción y los bloques de antes siguen valiendo hasta que haya otros: se puede cancelar o fallar.
         self._worker_label = "pipeline"
         self._set_processing(True)
         for label in self.stage_labels.values():
@@ -920,7 +933,7 @@ class AutomaticWorkspace:
                     spec, event_cb=lambda event: self.events.put(event), cancel=self.cancel)
                 self.events.put({"tipo": "ui_done", "result": result})
             except Exception as error:
-                self.events.put({"tipo": "ui_error", "error": str(error)})
+                self.events.put({"tipo": "ui_error", "error": explain(error)})
 
         self.worker = threading.Thread(target=work, daemon=True, name="editorial-pipeline")
         self.worker.start()
@@ -944,7 +957,18 @@ class AutomaticWorkspace:
         self.log.see("end")
         self.log.configure(state="disabled")
 
+    def _say(self, message):
+        """En el registro y en la barra de estado, para que ahí no quede lo que contó el trabajo anterior."""
+        self._append_log(message)
+        self.editor.status(message)
+
     def _pump(self):
+        try:
+            self._drain()
+        finally:  # Si falla la respuesta a un aviso, por ejemplo con el disco lleno, los demás siguen llegando.
+            self._pump_timer = self.f.after(100, self._pump)
+
+    def _drain(self):
         try:
             for _ in range(200):
                 event = self.events.get_nowait()
@@ -979,6 +1003,7 @@ class AutomaticWorkspace:
                     self.pipeline_title.configure(text=label[:37])
                     self.editor.status(label)
                     self._append_log(label)
+                    self.flow.observe(event)
                 elif kind == "timing_ready":
                     self.sources.reposition(event)
                 elif kind == "media_ready":
@@ -997,6 +1022,7 @@ class AutomaticWorkspace:
                     self._refresh_plan_buttons()
                     self._load_trims_async()
                     self._append_log(f"Listo: {self.result['master']}")
+                    self.editor.status("Transcripción lista.")
                     self.flow.observe(event)
                 elif kind == "review_ready":
                     self._background_done()
@@ -1010,21 +1036,27 @@ class AutomaticWorkspace:
                                                    {"plan": self.plan},
                                                    {"plan": self.layers._doc_revision("plan")})
                     self._review_stale = bool(self.trims and self.trims["cuts"])
+                    self._last_import_error = None
                     self.editor.refrescar_layout()
                     self._background_done()
                     self._refresh_trims_status()
-                    self._append_log(f"Propuesta lista: {len(self.plan['chunks'])} bloques. Revisa el carril de colores antes de aceptar.")
+                    self._say(f"Propuesta lista: {len(self.plan['chunks'])} bloques. Revisa el carril de colores antes de aceptar.")
                 elif kind == "edits_load_failed":
                     if event["master"] == str(self._master_path()):
                         self._append_log("Recortes · " + event["error"])
                         self.projects.pending = None
+                        self.activity.error(False)
                         self.editor.status("No se pudieron cargar las ediciones. Revisa el registro o recupera una versión.")
                         self.flow.observe(event)
                 elif kind == "trims_loaded":
                     self._on_trims_loaded(event)
                     if event.get("quiet") and event.get("master") == str(self._master_path()):
+                        opening = self._opening
                         self.projects.restore()
-                        self.codex.review.restore()
+                        lost = self.voices.review and (self.voices.review.error or self.voices.waiting())
+                        # Que el borrador sigue ahí no tapa el aviso de lo que no se pudo leer o conservar.
+                        self.codex.review.restore(announce=opening and not (
+                            self.angles.damaged or self.montage.damaged or lost))
                         self.shorts.load()
                         self._refresh_plan_buttons()
                         self.flow.observe(event)
@@ -1044,12 +1076,16 @@ class AutomaticWorkspace:
                             self.montage.load(event["master"], event["store"].master)
                         except (ValueError, OSError) as error:
                             self._append_log(f"Montaje: {error}")
+                            self.f.after(1, self.editor.status, "No se pudo leer el montaje guardado. Si haces otro, "
+                                         "ese archivo se conserva aparte.")
                         self.editor.refrescar_layout()
                         self._refresh_plan_buttons()
                 elif kind in ("layers_imported", "topics_imported"):
                     # Publish validated layer changes on Tk, never mutate a live lane
                     # while the pointer is hit-testing the previous layout.
                     if event["original"] is not self.layers.store:
+                        self._background_done()
+                        self._say("El proyecto se volvió a cargar mientras se importaba. Importa la respuesta otra vez.")
                         continue
                     self.layers.store.layers = event["updated"].layers
                     self.layers.store.stamps = event["updated"].stamps
@@ -1060,7 +1096,7 @@ class AutomaticWorkspace:
                         if event.get("pass") == 2:
                             self._record_layers(event.get("before") or {}, "importar temas de la AI")
                         self.editor.refrescar_layout()
-                        self._append_log(event["message"])
+                        self._say(event["message"])
                         self._refresh_cycle_label()
                         continue
                     self._last_import_error = None
@@ -1077,16 +1113,16 @@ class AutomaticWorkspace:
                         self.montage.load(event["master"], self.layers.store.master)
                         self._record_layers(event.get("before") or {}, "importar montaje de la AI")
                         self.montage._after_write()
-                    self._append_log(event["message"])
+                    self._say(event["message"])
                     self._refresh_cycle_label()
                 elif kind == "review_written":
                     self._review_stale = False
                     self._background_done()
                     self._refresh_trims_status()
                     self._append_log("Revisión para la AI lista: " + str(event["request"]))
-                    self._append_log(event.get("hint") or
-                                     "Pide a la AI la Tarea 2 de la skill transcriptor; su "
-                                     "trims.proposed.json se importa solo al aparecer.")
+                    self._say(event.get("hint") or
+                              "Pide a la AI la Tarea 2 de la skill transcriptor; su "
+                              "trims.proposed.json se importa solo al aparecer.")
                     self._refresh_cycle_label()
                 elif kind == "ai_timeline_done":
                     self.codex.timeline_done(event)
@@ -1094,14 +1130,20 @@ class AutomaticWorkspace:
                     self._set_processing(False)
                     self.pipeline_title.configure(text="Secuencia editable exportada")
                     self._append_log(f"Timeline editable · {event['path']}")
-                    self.editor.status(f"Timeline exportado · {event['path'].name}")
+                    said, names = f"Timeline exportado · {event['path'].name}", [f"«{n}»" for n in event["missing"]]
+                    if names:  # El archivo vale: los enlaza donde estaban.
+                        said += (". Falta el original " if len(names) == 1 else ". Faltan los originales ") + ", ".join(
+                            names[:3]) + (f" y {len(names) - 3} más" if len(names) > 3 else "") + "."
+                    self.editor.status(said)
                 elif kind == "export_done":
                     self._background_done()
                     self.inspector.export.show_result(False)
                     self._export_child = None
                     self.progress.set(1)
                     self._append_log(f"Videos exportados: {event['path']}")
-                    self.pipeline_title.configure(text="Montaje exportado" if event.get("montage") else "Archivos exportados")
+                    title = "Montaje exportado" if event.get("montage") else "Archivos exportados"
+                    self.pipeline_title.configure(text=title)
+                    self.editor.status(f"{title} · {Path(event['path']).name}")
                     if event.get("trimmed"):
                         self._offer_open_export(Path(event["path"]))
                 elif kind == "project_loaded":
@@ -1123,7 +1165,7 @@ class AutomaticWorkspace:
                     self.editor.refrescar_layout()
                     self._load_trims_async(event.get("data"))
                     self._refresh_plan_buttons()
-                    self.pipeline_title.configure(text="Proyecto recuperado")
+                    self.pipeline_title.configure(text=event.get("title", "Proyecto recuperado"))
                     self.progress.set(1)
                     for stage in ("extract", "whisper", "master"):
                         self.stage_labels[stage].configure(text="Cargado", text_color=SUCCESS)
@@ -1155,12 +1197,18 @@ class AutomaticWorkspace:
                     cancelled = self.cancel.is_set()
                     self._set_processing(False)
                     self.activity.error(cancelled)
+                    for label in self.stage_labels.values():  # La etapa a medias ya no está en curso.
+                        if label.cget("text") == "En curso":
+                            label.configure(text="Cancelado" if cancelled else "Error",
+                                            text_color=MUTED if cancelled else ERROR)
                     self._append_log(("Cancelado: " if cancelled else "ERROR: ") + event["error"])
                     self.editor.status("Operación cancelada." if cancelled else event["error"])
                     if not cancelled and str(self._worker_label or "").startswith("import"):
                         self._last_import_error = event["error"]
                     self._refresh_cycle_label()
                     self.flow.observe(event)
+                    if event.get("title"):
+                        self.f.after(1, lambda e=event: messagebox.showerror(e["title"], e["error"]))
         except queue.Empty:
             pass
         if self.codex.busy:
@@ -1178,7 +1226,6 @@ class AutomaticWorkspace:
             self._poll_proposal(views / "topics.proposed.json", "_last_topics_stamp", self._import_topics)
             self._poll_proposal(views / "montaje.proposed.json", "_last_montage_stamp", self._import_montage)
             self._refresh_cycle_label()
-        self._pump_timer = self.f.after(100, self._pump)
 
     def _poll_proposal(self, path: Path, attribute: str, action):
         """La AI escribe su JSON fuera de la app: se importa solo cuando aparece o cambia."""
@@ -1265,7 +1312,7 @@ class AutomaticWorkspace:
             proposal = read_json(path)
             schema = proposal.get("schema")
         except Exception as error:
-            messagebox.showerror("JSON inválido", str(error))
+            messagebox.showerror("JSON inválido", explain(error))
             return
         if schema == timeline_ai.SCHEMA:
             self.codex.import_timeline(proposal)
@@ -1294,7 +1341,7 @@ class AutomaticWorkspace:
             try:
                 work()
             except Exception as error:
-                self.events.put({"tipo": "ui_error", "error": str(error)})
+                self.events.put({"tipo": "ui_error", "error": explain(error)})
         self.worker = threading.Thread(target=guarded, daemon=True)
         self.worker.start()
 
@@ -1303,8 +1350,6 @@ class AutomaticWorkspace:
         if master:
             self._mark_imported(path, "_last_plan_stamp")
             plan_before = copy.deepcopy(self.plan)
-            self.plan = None
-            self.editor.refrescar_layout()
             def work():
                 plan = editorial_pipeline.apply_agent_chunks(master, path, reuse_proposal=reuse_proposal)
                 self.events.put({"tipo": "plan_loaded", "plan": plan, "history": "importar bloques",
@@ -1349,6 +1394,11 @@ class AutomaticWorkspace:
             ctk.CTkButton(window,text=candidate['name']+' · '+candidate['path'],command=choose).pack(
                 fill="x",padx=12,pady=6)
 
+    @property
+    def _opening(self):
+        """Se abre un proyecto. Añadir, mover o deshacer pistas también recarga todo, y ahí manda lo que dice ese cambio."""
+        return self.projects.pending is not None or not self.projects.current
+
     def _load_project(self, path):
         # El medio debe estar cargado: la comparación por fingerprint permite mover
         # carpetas entre Windows y Linux sin confiar en rutas absolutas antiguas.
@@ -1360,8 +1410,9 @@ class AutomaticWorkspace:
             messagebox.showwarning("Otro proyecto", "Abre el proyecto que contiene este máster desde Archivo.")
             return
         generation=self.editor._gen
+        said = {} if self._opening else {"title": self.pipeline_title.cget("text")}
         def work():
-            master = read_json(path)
+            master = read_master(path)
             if master.get("schema") != "editorial-master/1":
                 raise ValueError("El archivo no es un master editorial.")
             if not podcast_export.source_matches(master, source, medios.inspeccionar(source)):
@@ -1370,7 +1421,7 @@ class AutomaticWorkspace:
             plan = editorial_chunks.validate_plan(read_json(saved), master) if saved.is_file() else None
             self.events.put({"tipo": "project_loaded", "plan": plan,
                              "generation":generation, "derived": bool(master.get("derivation")),
-                             "tracks": list(master["tracks"].values()), "data": master,
+                             "tracks": list(master["tracks"].values()), "data": master, **said,
                              "result": {"master": path, "source": source, "chunk_planner": "external"}})
         self._background(work, label="load:project")
 
@@ -1378,6 +1429,8 @@ class AutomaticWorkspace:
         if self.processing or self._is_child() or not self.plan or not self.info or not self.result:
             return
         master, plan, source = self._master_path(), self.plan, self.info["path"]
+        if not self.projects.ready() or not self.projects.flush():
+            return
         fmt = self._export_format()
         output = self.projects.exports('Render') or dialogs.open_dir("Carpeta para los videos cortados", remember="podcast_exports")
         if not output:
@@ -1408,7 +1461,7 @@ class AutomaticWorkspace:
 
         def work():
             try:
-                data = loaded or read_json(master)
+                data = loaded or read_master(master)
                 duration = float(data["media"]["duration"])
                 fingerprint = data["media"].get("fingerprint") or {}
                 document = editorial_trims.load_document(path, fingerprint=fingerprint,
@@ -1424,7 +1477,7 @@ class AutomaticWorkspace:
                 self.events.put({"tipo": "trims_loaded", "master": str(master), "path": str(path),
                                  "doc": document, "index": index, "quiet": True})
             except Exception as error:
-                self.events.put({"tipo": "edits_load_failed", "master": str(master), "error": str(error)})
+                self.events.put({"tipo": "edits_load_failed", "master": str(master), "error": explain(error)})
         threading.Thread(target=work, daemon=True, name="trims-load").start()
 
     def _record_layers(self, before: dict, label: str):
@@ -1471,7 +1524,7 @@ class AutomaticWorkspace:
         else:
             self._refresh_plan_buttons()
         if event.get("message"):
-            self._append_log(event["message"])
+            self._say(event["message"])
 
     def _reindex_trims(self):
         cuts = self.trims["cuts"] if self.trims else []
@@ -1487,7 +1540,10 @@ class AutomaticWorkspace:
         self.angles.edited()  # También rehace Con cortes y la lista «Por revisar».
 
     def _refresh_trims_status(self):
-        self.inspector.editing.show_trims(editorial_trims.stats(self.trims), self._review_stale)
+        # Solo envejece la revisión que se pidió fuera de la app: la de este archivo.
+        stale = self._review_stale and bool(self.trims_path) and (
+            self.trims_path.parent / "trim-agent-request.md").is_file()
+        self.inspector.editing.show_trims(editorial_trims.stats(self.trims), stale)
 
     def _commit_trims(self, *, message: str | None = None):
         """Persiste tras cada mutación del usuario (JSON chico, escritura atómica)."""
@@ -1523,7 +1579,8 @@ class AutomaticWorkspace:
             messagebox.showwarning("Parámetros", f"Revisa mín/margen: {error}")
             return
         path = master.parent / "views" / "trims.json"
-        plan = self.plan
+        protected = [(r["t_ini"], r["t_fin"]) for zone in codex_podcast.author_zones(self.layers.all())
+                     if zone["state"] == "accepted" for r in zone["ranges"]]
         self.progress.set(0)
         self._append_log(f"Analizando huecos sin voz (mín {params['min_gap']:.1f}s, "
                          f"margen {params['keep_before']:.1f}s)…")
@@ -1545,17 +1602,22 @@ class AutomaticWorkspace:
                 progress_cb=lambda fraction: self.events.put({"tipo": "overall", "fraction": fraction}),
                 log_cb=lambda message: self.events.put({"tipo": "log", "message": message}))
             trims_before = copy.deepcopy(document)
-            editorial_trims.apply_silence_analysis(document, analysis)
-            editorial_trims.save_document(path, document)
-            editorial_trims.write_review_package(master.parent, data, plan, document)
+            editorial_trims.apply_silence_analysis(document, analysis, protected)
+            known = trims_before.get("silence")
+            same = known and known["params"] == document["silence"]["params"] and document["cuts"] == trims_before["cuts"]
+            if same:
+                document = trims_before  # El mismo análisis otra vez, como con un doble clic. No hay nada que deshacer.
+            else:
+                editorial_trims.save_document(path, document)
             index = editorial_trims.BoundaryIndex(data)
-            summary = analysis["stats"]
+            cuts = [cut for cut in document["cuts"] if cut["origin"] == "silence"]
+            active = sum(cut["enabled"] for cut in cuts)
             self.events.put({"tipo": "trims_loaded", "master": str(master), "path": str(path),
-                             "doc": document, "index": index, "quiet": False, "review_stale": False,
+                             "doc": document, "index": index, "quiet": False, "review_stale": True,
                              "history": "analizar silencios", "trims_before": trims_before,
-                             "message": (f"Silencios: {summary['cuts']} recortes propuestos, "
-                                         f"{summary['enabled']} activos. Nada se cortó: revisa el "
-                                         "carril «recortes» y ajusta con el mouse.")})
+                             "message": f"Silencios: {len(cuts)} recortes, " + (
+                                 f"{active} activos y ya fuera del programa."
+                                 + ("" if same else " ⌘Z los deshace.") if active else "ninguno activo.")})
         self._background(work, label="silence")
 
     def _import_trims(self, path):
@@ -1618,14 +1680,26 @@ class AutomaticWorkspace:
     def _export_trims(self):
         if self.processing or not self.info or not self.result or self.trims is None:
             return
-        if not editorial_trims.stats(self.trims)["enabled"]:
-            messagebox.showinfo("Sin recortes activos", "Activa o crea al menos un recorte.")
-            return
         fmt = self._export_format()
         if fmt == "copy":
             messagebox.showinfo("Copia exacta", "La copia sin recodificar no puede aplicar recortes: "
                                 "elige otro formato de salida, o usa «Aceptar y exportar cortes» "
                                 "para partir en bloques sin recortar.")
+            return
+        if not self.projects.ready() or not self.projects.flush():
+            return
+        if self.codex.review.pending:
+            draft = self.projects.ask_draft(video=True)
+            if not draft:
+                return
+            if draft == "apply":
+                try:
+                    self.codex.review.accept(ask=False)
+                except ValueError as error:
+                    messagebox.showerror("Exportar con recortes", str(error))
+                    return
+        if not editorial_trims.stats(self.trims)["enabled"]:
+            messagebox.showinfo("Sin recortes activos", "Activa o crea al menos un recorte.")
             return
         master, plan, trims, source = self._master_path(), self.plan, self.trims, self.info["path"]
         output = self.projects.exports('Render') or dialogs.open_dir("Carpeta para los videos recortados", remember="podcast_exports")
@@ -1684,7 +1758,7 @@ class AutomaticWorkspace:
         if not video.is_file():
             messagebox.showerror("No existe", f"No encuentro {video}")
             return
-        if not self.projects.flush():
+        if not self.projects.ready() or not self.projects.flush():
             return
         self._pending_child_master = child_master
         self.inspector.export.show_result(False)
@@ -1751,7 +1825,7 @@ class AutomaticWorkspace:
                 raise ValueError("Se esperaba un objeto JSON de capas.")
             ids = [layer["layer_id"] for layer in editorial_layers.proposal_layers(proposal)]
         except (OSError, ValueError, KeyError, TypeError) as error:
-            self._last_import_error = f"Respuesta de capas inválida · {error}"
+            self._last_import_error = f"Respuesta de capas inválida · {explain(error)}"
             self.editor.status(self._last_import_error)
             return
         if editorial_layers.zone_response_imported(self.layers.store, proposal):
@@ -1776,7 +1850,7 @@ class AutomaticWorkspace:
             self._last_import_error = None
             self._refresh_cycle_label()
         except (ValueError, OSError) as error:
-            self.editor.status(str(error))
+            self.editor.status(explain(error))
             return
         self.editor.status("Pedido copiado · Pégalo en tu agente para revisar tus zonas. La respuesta aparecerá en otro carril.")
         self._append_log(f"Pedido de zonas listo · {path}")
@@ -1856,9 +1930,9 @@ class AutomaticWorkspace:
         snapshot = self.layers.snapshot()
         editorial_topics.prepare(self.layers.store.root,self.layers.store.master,snapshot,scope=scope)
         self._last_topics_stamp = None
-        self._append_log("Tarea 3 lista: views/topics-agent-request.md. "
-                         + ("Ámbito: bloque seleccionado." if scope else "Ámbito: medio completo.")
-                         + " Pide a la AI ambas pasadas; la app valida el mapa entre ellas.")
+        self._say("Tarea 3 lista: views/topics-agent-request.md. "
+                  + ("Ámbito: bloque seleccionado." if scope else "Ámbito: medio completo.")
+                  + " Pide a la AI ambas pasadas; la app valida el mapa entre ellas.")
         self._refresh_cycle_label()
 
     def _prepare_editorial(self):
@@ -1887,7 +1961,6 @@ class AutomaticWorkspace:
             self.events.put({"tipo": "review_written", "request": path,
                              "hint": "Pide a la AI la Tarea 4 de la skill transcriptor (temas en dos "
                                      "pasadas y después recortes); cada respuesta se importa sola."})
-        self._review_stale = False
         self._background(work, label="prepare:editorial")
 
     def _import_topics(self, path):

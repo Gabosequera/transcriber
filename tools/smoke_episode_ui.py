@@ -9,10 +9,12 @@ Codex puede lanzarse: si algo lo intenta, el ensayo falla.
     HF_HUB_OFFLINE=1 .venv/bin/python tools/smoke_episode_ui.py --full               # todo, con los medios largos
     HF_HUB_OFFLINE=1 .venv/bin/python tools/smoke_episode_ui.py --model large-v3-turbo # con otro modelo de Whisper
 
-Partes, en orden: directo, cierres, pausas, revision, vista, exportar, shorts. `directo` deja el proyecto listo para
-revisar, `revision` lo deja ajustado a mano y `exportar`, con esos cortes aplicados. Las demás parten de una copia de
-uno de los tres, así que al corregir solo se repite la parte que falla. Si falta la copia, se prepara antes. Las copias
-no se enteran de que el código cambió: para eso está `--fresh`.
+Partes, en orden: directo, cierres, partidos, anadido, antes, pausas, revision, mano, vista, exportar, shorts.
+`directo` deja el proyecto listo para revisar, `revision` lo deja ajustado a mano y `exportar`, con esos cortes
+aplicados. `cierres`, `partidos` (cada micro en dos archivos), `anadido` (un micro sin voz y otro que llega después) y
+`antes` (el que llega después empezó a grabar antes) hacen su propio proyecto. Las demás parten de una copia de uno de
+los tres, así que al corregir solo se repite la parte que falla. Si falta la copia, se prepara antes. Las copias no se
+enteran de que el código cambió: para eso está `--fresh`.
 
 `--media`, `--logs` y `--work` eligen la carpeta de los medios, la de los registros y la de los proyectos. Por
 defecto van a la carpeta temporal del sistema, nunca al repositorio. En los registros queda, por cada vez que se
@@ -61,6 +63,8 @@ HEAR = 8000  # Hz. Basta para comparar dos sonidos.
 LATE = 0.020  # s. Desfase admitido entre lo que suena y lo que se grabó.
 ALIKE = 0.98  # Un micro contra sí mismo da 1,00. Con un poco del otro o de una cámara, menos.
 QUICK = 0.3  # s. Más que eso ya no es «al instante».
+SEEN = 3.0  # s. Por menos, al director no le compensan los dos cambios de cámara del ritmo de fábrica.
+CENTERED = 0.025  # s. Al cortar por fotogramas cada tramo se va hasta uno, a un lado o al otro. La media no se va.
 PICTURE = 0.10  # s. Dos fotogramas y medio entre una imagen y el instante que le toca.
 MOVING = 0.25  # s. En marcha, el monitor puede ir además un poco por detrás del sonido.
 MODEL = "small"  # El menor de los modelos de Whisper que la app ya tiene descargados.
@@ -168,8 +172,9 @@ def cuadros(path, t, reach=0.0):
     """[(segundos de diferencia, imagen)] de un vídeo, desde `reach` segundos antes de `t` hasta otros tantos después."""
     first, last = max(0, math.floor((t - reach) * FPS + 1e-6)), math.floor((t + reach) * FPS + 1e-6)
     data = subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-ss", f"{max(0.0, (first - 0.5) / FPS):.3f}", "-i", str(path),
-                           "-frames:v", str(last - first + 1), "-vf", "scale=80:45:flags=area", "-f", "rawvideo",
-                           "-pix_fmt", "gray", "-"], capture_output=True).stdout
+                           "-frames:v", str(last - first + 1), "-fps_mode", "passthrough",  # Sin esto repite el primero.
+                           "-vf", "scale=80:45:flags=area", "-f", "rawvideo", "-pix_fmt", "gray", "-"],
+                          capture_output=True).stdout
     rows = np.frombuffer(data[:len(data) // 3600 * 3600], np.uint8).reshape(-1, 45, 80)
     return [((first + n) / FPS - t, limpia(row)) for n, row in enumerate(rows)]
 
@@ -180,7 +185,8 @@ def procesos(columna, valor):
     found = []
     for row in rows.splitlines():
         pid, other, command = row.split(None, 2)
-        if int(other) == valor and int(pid) != valor and not re.search(r"^/bin/ps -axo|multiprocessing\.resource_tracker", command):
+        ours = re.search(r"^/bin/ps -axo|multiprocessing\.resource_tracker", command)
+        if int(other) == valor and int(pid) != valor and not ours:
             found.append(f"{pid} {command[:140]}")
     return found
 
@@ -197,6 +203,7 @@ class Sesion:
         self.state = order["state"]  # Lo que una sesión deja dicho a la siguiente de su misma parte.
         self.checks, self.failures, self.times, self.notes, self.errors = 0, [], [], [], []
         self.dialogs, self.answers, self.forbidden, self.loose = [], {}, [], []
+        self.slow = {}  # {trabajo: segundos} que tarda de más, para poder cerrar la app mientras lo hace.
         self.app = self.w = self.ed = self.fake = None
         self.jobs = self.logs / f"{order['part']}-trabajo.jsonl"
         self._stack = contextlib.ExitStack()
@@ -314,6 +321,7 @@ class Sesion:
                 row = {"sesion": self.name, "trabajo": f"{module.__name__}.{name}", "pista": subject}
                 start = time.monotonic()
                 self._anota({**row, "estado": "empieza"})
+                time.sleep(self.slow.get(row["trabajo"], 0))
                 try:
                     result = real(*args, **kwargs)
                 except BaseException as error:
@@ -339,9 +347,19 @@ class Sesion:
         rows = [json.loads(line) for line in self.jobs.read_text(encoding="utf-8").splitlines()]
         return [(r["trabajo"], r["pista"]) for r in rows if r["sesion"] == (session or self.name) and r["estado"] == state]
 
+    def antes(self):
+        """{(trabajo, pista)} que ya terminaron las sesiones anteriores de esta parte."""
+        rows = [json.loads(line) for line in self.jobs.read_text(encoding="utf-8").splitlines()]
+        return {(r["trabajo"], r["pista"]) for r in rows if r["sesion"] != self.name and r["estado"] == "hecho"}
+
+    def sin_repetir(self, when):
+        self.igual(sorted(self.antes() & set(self.trabajo(state="empieza"))), [], f"Trabajo repetido {when}")
+
     def _ventanas(self):
-        """Los diálogos del sistema se contestan aquí. Uno que nadie esperaba es un fallo."""
+        """Los diálogos se contestan aquí. Uno que nadie esperaba es un fallo."""
         from tkinter import filedialog, messagebox
+
+        import project_ui
 
         def fake(name, default):
             def ask(*args, **kwargs):
@@ -361,6 +379,14 @@ class Sesion:
                               ("askquestion", "no"), ("askretrycancel", False), ("showerror", "ok"),
                               ("showwarning", "ok"), ("showinfo", "ok")):
             self._stack.enter_context(patch.object(messagebox, name, fake(name, default)))
+
+        def question(dialog):
+            self.dialogs.append(("pregunta", dialog.title()))
+            self.failures.append(f"Pregunta inesperada: {dialog.title()} · {self.textos(dialog)}"[:300])
+            dialog.destroy()
+
+        self.pregunta = project_ui.Question.ask  # La de verdad, para la parte que la contesta con sus botones.
+        self._stack.enter_context(patch.object(project_ui.Question, "ask", question))
 
     def responde(self, name, value):
         self.answers.setdefault(name, []).append(value)
@@ -498,6 +524,11 @@ class Sesion:
         return self.ed._tl_geo()
 
     # ---- proyecto ----
+    def caso(self, name):
+        """Esta parte usa otros archivos: los de un caso de `episode_media.cases`."""
+        self.truth = leer(Path(self.order["cases"]) / name / "verdad.json")
+        return [row["ruta"] for row in self.truth["archivos"]]
+
     def abrir_proyecto(self):
         from project_store import NAME
 
@@ -605,8 +636,8 @@ def directo(s):
     s.igual([name for name, _ in s.dialogs], ["askopenfilenames", "askdirectory"], "Diálogos desde el botón hasta el final")
 
     asked = s.state.get("preguntas", 0)
-    if s.full:
-        s.igual(asked, 0, "Preguntas de cámaras con los medios largos")
+    if s.full:  # Con el modelo menor puede dudar, y entonces pregunta una vez.
+        s.comprueba(asked <= 1, "Preguntas de cámaras con los medios largos", "una como mucho", asked)
     else:
         s.igual(asked, 1, "Preguntas de cámaras con los medios cortos")
     text = s.franja()
@@ -666,6 +697,9 @@ def contestar_camaras(s):
     s.state["preguntas"] = s.state.get("preguntas", 0) + 1
     window = w.flow.window
     s.igual(len(window.marks), 2, "Cámaras en la pregunta")
+    right = [window.answer == reparto(s)] if s.full else [not any(window.answer), window.answer == reparto(s)]
+    s.comprueba(any(right), "Lo que propone la pregunta de las cámaras",
+                reparto(s) if s.full else f"nada, o {reparto(s)}", window.answer)
     s.nota("La pregunta de las cámaras propone " + json.dumps(window.answer))
     for i, marks in enumerate(window.marks):
         for voice, mark in marks.items():
@@ -700,19 +734,30 @@ def importacion(s):
 
     got = [[Path(p["path"]).name for p in camera["parts"]] for camera in w.info["videos"]]
     s.igual(sorted(got), sorted([parts(1), parts(2)]), "Partes de cada cámara")
-    worst = 0.0
-    for row in {row["path"]: row for row in rows}.values():
+    colocados(s)
+
+
+def colocados(s, desde=0.0, nuevo=""):
+    """2. Cada archivo del timeline está en su segundo, también si se grabó en trozos o empezó tarde.
+
+    `desde` es dónde empieza el episodio mientras falta el micro que empezó antes. Cuando llega ese, `nuevo`, los demás
+    se mueven milisegundos enteros, así que no cae justo en 0."""
+    import media_sequence as seq
+
+    truth, worst = s.archivos(), 0.0
+    for row in {row["path"]: row for row in seq.tracks(s.w.info)}.values():
         name = Path(row["path"]).name
         offset, scale = (float(v) for v in seq.timing(row))
         real = truth[name]
-        if real["tipo"] == "micro":
+        begins = real["offset"] - desde
+        if real["tipo"] == "micro" and not begins and name != nuevo:
             s.igual((offset, scale), (0.0, 1.0), f"Desfase y escala de {name}")
             continue
         for local in (0.0, real["duracion"]):
-            wanted = real["offset"] + local * real["escala"]
+            wanted = begins + local * real["escala"]
             worst = max(worst, abs(offset + local * scale - wanted))
             s.cerca(offset + local * scale, wanted, SYNC, f"Tiempo del segundo {local:.1f} de {name}")
-    s.nota(f"Desfase mayor de las cámaras: {worst * 1000:.1f} ms")
+    s.nota(f"Desfase mayor de lo que hubo que colocar: {worst * 1000:.1f} ms")
 
 
 def audio_de_camara(s):
@@ -749,7 +794,8 @@ def transcripcion(s):
                 (f"que duran más de {WORD_LONG} s", [w for w in words if w["t_fin"] - w["t_ini"] > WORD_LONG]),
                 ("que empiezan antes que la anterior", [y for x, y in zip(words, words[1:]) if y["t_ini"] < x["t_ini"]]),
                 ("mientras su dueño calla", [w for w in words if not habla(s, voice, w["t_ini"], w["t_fin"])])):
-            s.igual([f"«{w['text']}» {w['t_ini']:.2f}–{w['t_fin']:.2f}" for w in rows], [], f"Palabras del micro {voice} {what}")
+            s.igual([f"«{w['text']}» {w['t_ini']:.2f}–{w['t_fin']:.2f}" for w in rows], [],
+                    f"Palabras del micro {voice} {what}")
 
 
 def habla(s, voice, a, b):
@@ -760,9 +806,8 @@ def habla(s, voice, a, b):
 
 def frase(s, phrase):
     """Palabras transcritas en el micro de quien habla mientras suena una frase."""
-    tid = next(t for t in s.w.voices.master["tracks"] if s.micro(t) == phrase["voz"])
-    return [w for w in s.w.voices.master["tracks"][tid]["words"]
-            if phrase["ini"] - 0.35 <= w["t_ini"] < phrase["fin"] - 0.02]
+    words = [w for t, track in s.w.voices.master["tracks"].items() if s.micro(t) == phrase["voz"] for w in track["words"]]
+    return sorted((w for w in words if phrase["ini"] - 0.35 <= w["t_ini"] < phrase["fin"] - 0.02), key=lambda w: w["t_ini"])
 
 
 def camaras(s):
@@ -775,7 +820,8 @@ def camaras(s):
     owner = {voice: i for i, row in enumerate(reparto(s)) for voice in row}
     voices = {s.micro(row["id"].partition("-")[0]): row["id"] for row in angles.voices}
     right, total, never = 0.0, 0.0, []
-    for phrase in s.truth["frases"]:
+    gone = quitados(s)  # El director solo reparte lo que queda en el programa.
+    for phrase in (p for p in s.truth["frases"] if p["tema"] not in gone):
         t, before = phrase["ini"] + 0.5, right  # El corte de cámara llega un poco después de la voz.
         while t < phrase["fin"]:
             if not any(p["voz"] != phrase["voz"] and p["ini"] <= t < p["fin"] for p in s.truth["frases"]):
@@ -784,7 +830,7 @@ def camaras(s):
             t += 0.1
         alone = not any(p["voz"] != phrase["voz"] and pisan(p["ini"], p["fin"], phrase["ini"], phrase["fin"])
                         for p in s.truth["frases"])
-        if alone and phrase["fin"] - phrase["ini"] > 2 and right == before:
+        if alone and phrase["fin"] - phrase["ini"] > SEEN and right == before:
             row = phrase["id"], phrase["ini"], phrase["fin"]
             # El director no da un plano más corto que `shortest`, y una cámara recién encendida no llega a tenerlo.
             fresh = [c["offset"] for c in s.truth["archivos"] if c["voz"] == phrase["voz"] and c["tipo"] == "camara"
@@ -798,42 +844,76 @@ def camaras(s):
     least = 0.75 if s.full else 0.85  # Lo medido es 81 y 91 %. El resto son planos de quien escucha.
     s.comprueba(right >= least * total, "Tiempo de voz con su cámara en antena", f"al menos el {least:.0%}",
                 f"{right / total:.0%}")
-    s.igual(never, [], "Frases de más de 2 s, sin nadie encima, que pasan enteras con la otra cámara")
+    s.igual(never, [], f"Frases de más de {SEEN:.0f} s, sin nadie encima, que pasan enteras con la otra cámara")
     s.nota(f"Quien habla está en antena el {right / total:.0%} del tiempo")
 
 
 # ---------------------------------------------------------------- cierres ----
-def cierre_transcripcion(s):
-    """4. La app se cierra cuando un micro ya está transcrito y queda el resto."""
+def cierre_sincronia(s):
+    """4. La app se cierra mientras coloca los micros y las cámaras, antes de que haya nada en el timeline."""
     files = [row["ruta"] for row in s.truth["archivos"]]
     random.Random(9).shuffle(files)
     s.abrir()
+    s.slow = {"voice_sync.align_episode": 2}
     s.responde("askopenfilenames", tuple(files))
     s.responde("askdirectory", str(s.folder))
     s.pulsa(s.w.prepare_button)
+    preparar(s, hasta=lambda: ("voice_sync.align_episode", "") in s.trabajo(state="empieza"))
+    s.gira(0.3)
+    s.exige(s.w.sources.loading and not s.w.info, "La sincronía terminó antes de poder cerrar la app a la mitad.")
+    s.cerrar(working=True)
+
+
+def continuar(s, when, step):
+    """Abre un proyecto a medias. No trabaja hasta que se pulsa «Continuar», y dice en qué paso se quedó."""
+    from project_store import NAME
+
+    s.abrir()
+    s.w.projects.open(s.folder / NAME)
+    s.listo(lambda: s.w.projects.current and s.w.flow.doc, 90, "el proyecto abierto")
+    s.gira(1.0)
+    s.igual(s.trabajo(state="empieza"), [], f"Trabajo al reabrir tras cerrar {when}, antes de pulsar «Continuar»")
+    s.igual(s.w.flow.state["step"], step, f"Paso que falta tras cerrar {when}")
+    s.comprueba(s.ofrece("resume"), f"La franja ofrece «Continuar» tras cerrar {when}")
+
+
+def cierre_transcripcion(s):
+    """4. Al continuar no pide otra vez los archivos. Se cierra cuando un micro ya está transcrito y queda el resto."""
+    continuar(s, "durante la sincronía", "import")
+    s.comprueba(not s.w.info, "Una importación a medias no deja nada en el timeline")
+    s.pulsa(s.w.flow.strip.actions["resume"])
     preparar(s, hasta=lambda: s.trabajo().count(("core.transcribe", "A")) + s.trabajo().count(("core.transcribe", "B")) == 1
              and s.w.processing)
     s.gira(0.4)
     s.exige(s.w.processing, "La transcripción terminó antes de poder cerrar la app a la mitad.")
     s.igual(s.w.flow.state["step"], "transcript", "Paso en el que se cierra la app")
+    importacion(s)
+    s.cerrar(working=True)
+
+
+def cierre_pausas(s):
+    """4. Al continuar no se repite la sincronía ni el micro ya hecho. Se cierra mientras mide las pausas."""
+    continuar(s, "a mitad de la transcripción", "transcript")
+    s.slow = {"pause_analysis.measure": 2}
+    s.pulsa(s.w.flow.strip.actions["resume"])
+    preparar(s, hasta=lambda: ("pause_analysis.measure", "") in s.trabajo(state="empieza"))
+    s.gira(0.3)
+    s.exige(("pause_analysis.measure", "") not in s.trabajo(), "Las pausas se midieron antes de poder cerrar la app a la mitad.")
+    s.igual(s.w.flow.state["step"], "pauses", "Paso en el que se cierra la app")
+    s.sin_repetir("al continuar la transcripción")
     s.cerrar(working=True)
 
 
 def cierre_propuesta(s):
-    """4. Al continuar no se repite nada de lo hecho. La app se vuelve a cerrar con la IA respondiendo."""
-    s.abrir_proyecto()
+    """4. Al continuar solo se miden las pausas. La app se vuelve a cerrar con la IA respondiendo."""
+    continuar(s, "mientras medía las pausas", "pauses")
     w = s.w
-    s.gira(1.0)
-    s.igual(s.trabajo(state="empieza"), [], "Trabajo al reabrir, antes de pulsar «Continuar»")
-    s.comprueba(s.ofrece("resume"), "La franja ofrece «Continuar» tras cerrar a mitad de la transcripción")
     s.fake.delay = 20
     s.pulsa(w.flow.strip.actions["resume"])
     preparar(s, hasta=lambda: w.codex.busy and w.flow.state["step"] == "proposal")
     s.gira(1.5)
     s.exige(w.codex.busy, "La propuesta terminó antes de poder cerrar la app a la mitad.")
-    done = {row for row in s.trabajo("cierre_transcripcion")}
-    s.igual(sorted(done & set(s.trabajo(state="empieza"))), [], "Trabajo repetido al continuar la transcripción")
-    s.state["segunda"] = sorted(map(list, s.trabajo()))
+    s.igual(s.trabajo(), [("pause_analysis.measure", "")], "Trabajo al continuar en las pausas")
     s.sin_aplicar("con la propuesta a medias")
     s.cerrar(working=True)
 
@@ -879,6 +959,7 @@ def cierre_fallos(s):
     if w.flow.doc["error"]:
         draft = w.codex.review.current or {}
         s.comprueba(draft.get("document"), "Los cortes ya propuestos se conservan si falla la lectura de continuidad")
+        s.gira(0.6)  # La IA simulada falla al momento, y otro clic tan seguido cuenta como doble clic.
         s.pulsa(w.flow.strip.actions["retry"])
         preparar(s, hasta=looking)
         s.igual([c["kind"] for c in s.fake.calls].count("podcast"), asked,
@@ -886,14 +967,13 @@ def cierre_fallos(s):
     else:
         s.nota("Un fallo en la lectura de continuidad no detiene el flujo: " + w.flow.message()[0])
     s.comprueba(w.codex.review.pending and w.codex.review.report, "Tras reintentar hay un borrador que revisar")
-    done = {tuple(row) for row in s.state["segunda"]} | set(s.trabajo("cierre_transcripcion"))
-    s.igual(sorted(done & set(s.trabajo(state="empieza"))), [], "Trabajo repetido al continuar la propuesta")
+    s.sin_repetir("al continuar la propuesta")
     after = hecho(s)
     s.igual(sorted(n for n in before if before[n] != after.get(n)), [], "Resultados de la transcripción reescritos")
     s.sin_aplicar("antes de aplicar")
     s.exige(w.flow.running and s.trabajo().count(("camera_people.deduce", "")) == 0,
             "Las cámaras terminaron antes de poder cortar la app a la mitad.")
-    s.state.update(antes=after, hecho=sorted(map(list, done | set(s.trabajo()))), borrador=w.codex.review.current["id"])
+    s.state.update(antes=after, borrador=w.codex.review.current["id"])
     s.matar()
 
 
@@ -913,8 +993,7 @@ def cierre_camaras(s):
         contestar_camaras(s)
     s.comprueba(("camera_people.deduce", "") in s.trabajo(), "Las cámaras se miran al continuar")
     s.igual([c["kind"] for c in s.fake.calls], [], "Consultas a la IA al continuar en las cámaras")
-    s.igual(sorted({tuple(row) for row in s.state["hecho"]} & set(s.trabajo(state="empieza"))), [],
-            "Trabajo repetido tras la salida forzada")
+    s.sin_repetir("tras la salida forzada")
     after = hecho(s)
     s.igual(sorted(n for n, at in s.state["antes"].items() if at != after.get(n)), [],
             "Resultados reescritos tras la salida forzada")
@@ -925,6 +1004,228 @@ def cierre_camaras(s):
     audio_de_camara(s)
     camaras(s)
     s.cerrar()
+
+
+# ---------------------------------------------------------------- otros archivos ----
+def importar_y_preparar(s, files):
+    """Del botón «Preparar episodio» hasta el final, sin que salga ninguna pregunta de cámaras."""
+    s.responde("askopenfilenames", tuple(files))
+    s.responde("askdirectory", str(s.folder))
+    s.pulsa(s.w.prepare_button)
+    preparar(s)
+    text = s.franja()
+    s.comprueba(text.startswith("Listo para revisar"), "La franja al terminar", "«Listo para revisar…»", f"«{text}»")
+    s.comprueba(not s.w.flow.window and not s.w.flow.question, "Con una sola cámara no se pregunta quién sale")
+
+
+def puesto(s):
+    """[[archivo, desfase, escala]] y cuántas palabras tiene cada micro, para comparar antes y después de reabrir."""
+    import media_sequence as seq
+
+    rows = [[Path(row["path"]).name, *map(float, seq.timing(row))] for row in seq.tracks(s.w.info)]
+    return {"pistas": sorted(rows), "palabras": palabras_por_micro(s)}
+
+
+def palabras_por_micro(s):
+    sounds = s.w.info["pistas"]
+    return {Path(sounds[t["stream_index"]].get("source_path") or "").name: len(t["words"])
+            for t in s.w.voices.master["tracks"].values()}
+
+
+def partidos(s):
+    """Cada micro llega en dos archivos. La cámara dice dónde va cada uno y nunca suenan dos momentos a la vez."""
+    files = s.caso("partidos")
+    random.Random(4).shuffle(files)
+    s.abrir()
+    importar_y_preparar(s, files)
+    s.igual([o["path"] for o in s.w.flow.outsiders], [], "Archivos apartados con los micros partidos")
+    colocados(s)
+    audio_de_camara(s)
+    transcripcion(s)
+    s.state.update(puesto(s))
+    s.comprueba(s.w.projects.save(), "El proyecto se guarda")
+    s.cerrar()
+
+
+def partidos_reabrir(s):
+    """Al reabrir, los cuatro trozos siguen en su sitio, también en Premiere."""
+    s.caso("partidos")
+    s.abrir_listo()
+    s.igual(puesto(s), s.state, "Pistas y palabras al reabrir con los micros partidos")
+    s.igual(s.trabajo(state="empieza"), [], "Trabajo al reabrir")
+    s.igual(s.fake.calls, [], "Consultas a la IA al reabrir")
+    truth = s.archivos()
+    clips = [clip for track in leer_xml(exportar_xml(s, "Exportar solo lo aplicado"))[0]["audio"] for clip in track]
+    s.igual(sorted({Path(c.path).name for c in clips}), sorted(n for n, r in truth.items() if r["tipo"] == "micro"),
+            "Archivos de audio del XML")
+    for clip in clips:
+        name = Path(clip.path).name
+        s.cerca((clip.start - clip.first) / FPS, truth[name]["offset"], MARGIN / FPS, f"Sitio de {name} en el XML")
+    s.cerrar()
+
+
+def mudo(s):
+    """Un micro que no recogió ninguna voz no detiene el episodio, y se dice."""
+    files = [f for f in s.caso("anadido") if Path(f).name != "Micro A.wav"]
+    s.abrir()
+    importar_y_preparar(s, files)
+    colocados(s)
+    counts = palabras_por_micro(s)
+    s.igual(counts.get("Micro C.wav"), 0, "Palabras del micro que no recogió ninguna voz")
+    s.comprueba(counts.get("Micro B.wav", 0) > 20, "Palabras del otro micro", "más de 20", counts)
+    log = s.w.log.get("1.0", "end")
+    s.comprueba("Micro C · No se detectó voz" in log, "El Registro dice qué micro no tiene voz",
+                "«Micro C · No se detectó voz…»", log[-600:])
+    s.state.update(puesto(s))
+    s.comprueba(s.w.projects.save(), "El proyecto se guarda")
+    s.cerrar()
+
+
+def anadir(s):
+    """El micro que faltaba llega con todo transcrito y busca su sitio solo. Lo que se cortó y anotó no se mueve.
+
+    La app se cierra antes de transcribirlo."""
+    files = {Path(f).name: f for f in s.caso("anadido")}
+    s.abrir_listo()
+    w = s.w
+    s.igual(puesto(s), s.state, "Pistas y palabras al reabrir con un micro sin voz")
+    s.igual(s.trabajo(state="empieza"), [], "Trabajo al reabrir")
+    s.comprueba(w.flow.doc["finished_at"], "«Preparar episodio» sigue terminado al reabrir con un micro sin voz")
+    phrase = max((p for p in s.truth["frases"] if p["voz"] == "B"), key=lambda p: p["fin"] - p["ini"])
+    cortar(s, phrase["ini"] + 0.5, phrase["ini"] + 1.2)
+    zona(s, phrase["ini"] + 1.5, phrase["ini"] + 2, "Revisar esto", "Nota")
+    mine = suyo(s)
+    s.exige(len(mine["cortes"]) == len(mine["zonas"]) == 1, f"Esperaba un corte y una nota y hay {mine}.")
+    s.responde("askopenfilenames", (files["Micro A.wav"],))
+    s.pulsa(w.import_button)
+    s.listo(lambda: "Micro A.wav" in {Path(p.get("source_path") or "").name for p in w.info["pistas"]}, 60, "el micro añadido")
+    s.gira(1.2)
+    colocados(s)
+    s.igual({n: k for n, k in palabras_por_micro(s).items() if n != "Micro A.wav"}, s.state["palabras"],
+            "Palabras de los demás tras añadir un micro")
+    s.igual(suyo(s), mine, "Lo hecho a mano tras añadir un micro")
+    s.comprueba(s.ofrece("resume"), "La franja ofrece «Continuar» para el micro añadido")
+    s.state["suyo"] = mine
+    s.comprueba(w.projects.save(), "El proyecto se guarda")
+    s.cerrar()
+
+
+def anadido(s):
+    """Al continuar se transcribe y se propone contando con el micro añadido. Lo de la persona sigue en su sitio."""
+    s.caso("anadido")
+    s.abrir_listo()
+    w = s.w
+    s.gira(1.0)
+    colocados(s)
+    s.igual(suyo(s), s.state["suyo"], "Lo hecho a mano al reabrir con un micro por transcribir")
+    s.igual(s.trabajo(state="empieza"), [], "Trabajo al reabrir con un micro por transcribir")
+    s.comprueba(s.ofrece("resume"), "La franja ofrece «Continuar» al reabrir con un micro por transcribir")
+    s.pulsa(w.flow.strip.actions["resume"])
+    preparar(s)
+    # Lo que cada micro oye del otro ya se puede separar, así que los de antes se comparan y se leen otra vez.
+    transcripcion(s)
+    colocados(s)
+    s.igual(suyo(s), s.state["suyo"], "Lo hecho a mano con el micro añadido ya transcrito")
+    s.igual(palabras_por_micro(s).get("Micro C.wav"), 0, "Palabras del micro que no recogió ninguna voz, al final")
+    s.comprueba(w.codex.review.pending, "Hay una propuesta que cuenta con el micro añadido")
+    text = s.franja()
+    s.comprueba(text.startswith("Listo para revisar"), "La franja al terminar con el micro añadido", "«Listo para revisar…»",
+                f"«{text}»")
+    s.cerrar()
+
+
+def tarde(s):
+    """Falta el micro que empezó a grabar antes, así que el episodio empieza con el otro."""
+    files = [f for f in s.caso("antes") if Path(f).name != "Micro A.wav"]
+    s.abrir()
+    importar_y_preparar(s, files)
+    colocados(s, desde=s.archivos()["Micro B.wav"]["offset"])
+    s.state.update(puesto(s))
+    s.comprueba(s.w.projects.save(), "El proyecto se guarda")
+    s.cerrar()
+
+
+def antes(s):
+    """Llega el micro que empezó antes. Queda al principio y todo lo demás, también lo hecho a mano, se mueve con él.
+
+    Se deshace, se rehace y la app se cierra antes de transcribirlo."""
+    files, lead = {Path(f).name: f for f in s.caso("antes")}, s.archivos()["Micro B.wav"]["offset"]
+    s.abrir_listo()
+    w = s.w
+    phrase = max((p for p in s.truth["frases"] if p["voz"] == "B"), key=lambda p: p["fin"] - p["ini"])
+    start = phrase["ini"] - lead
+    cortar(s, start + 0.5, start + 1.2)
+    zona(s, start + 1.5, start + 2, "Revisar esto", "Nota")
+    mine = suyo(s)
+    s.exige(len(mine["cortes"]) == len(mine["zonas"]) == 1, f"Esperaba un corte y una nota y hay {mine}.")
+    here = {"dicho": dicho(s), "suyo": mine, "borrador": s.w.codex.review.report.intervals}
+
+    def espera(there, what):
+        s.listo(lambda: ("Micro A.wav" in {Path(p.get("source_path") or "").name for p in w.info["pistas"]}) == there, 60, what)
+        s.gira(1.2)
+
+    def movido(when):
+        colocados(s, nuevo="Micro A.wav")
+        moved = next(row[1] for row in puesto(s)["pistas"] if row[0] == "Micro B.wav")
+        s.comprueba(w.codex.review.pending, f"La propuesta sigue abierta {when}")
+        got = {"dicho": dicho(s), "suyo": suyo(s), "borrador": w.codex.review.report and w.codex.review.report.intervals}
+        s.igual(redondo(got), redondo(here, moved), f"Lo dicho, lo hecho a mano y la propuesta {when}")
+
+    s.responde("askopenfilenames", (files["Micro A.wav"],))
+    s.pulsa(w.import_button)
+    espera(True, "el micro añadido")
+    status = str(s.ed.lbl_status.cget("text"))
+    s.comprueba("empieza ahora" in status and "Micro A" in status, "El estado dice que el episodio empieza antes",
+                "«El episodio empieza ahora … antes, con Micro A»", f"«{status}»")
+    movido("tras añadir el micro que empezó antes")
+    w.sources.cameras.close()
+    s.comando("z")
+    espera(False, "el micro quitado al deshacer")
+    s.igual(redondo({"dicho": dicho(s), "suyo": suyo(s), "borrador": w.codex.review.report.intervals}), redondo(here),
+            "Lo dicho, lo hecho a mano y la propuesta tras deshacer")
+    s.igual(puesto(s), s.state, "Pistas y palabras tras deshacer")
+    s.ed.ejecutar("edit.redo")
+    espera(True, "el micro que vuelve al rehacer")
+    movido("tras rehacer")
+    s.comprueba(s.ofrece("resume"), "La franja ofrece «Continuar» para el micro añadido")
+    s.state["suyo"] = suyo(s)
+    s.comprueba(w.projects.save(), "El proyecto se guarda")
+    s.cerrar()
+
+
+def antes_seguir(s):
+    """Al reabrir sigue todo en su sitio, y al continuar aparece lo que se dijo antes de que empezara el otro."""
+    s.caso("antes")
+    s.abrir_listo()
+    w = s.w
+    s.gira(1.0)
+    colocados(s, nuevo="Micro A.wav")
+    s.igual(suyo(s), s.state["suyo"], "Lo hecho a mano al reabrir con el micro que empezó antes")
+    s.igual(s.trabajo(state="empieza"), [], "Trabajo al reabrir con el micro que empezó antes")
+    s.pulsa(w.flow.strip.actions["resume"])
+    preparar(s)
+    transcripcion(s)
+    first = min(s.truth["frases"], key=lambda p: p["ini"])
+    text = " ".join(x["text"] for x in frase(s, first))
+    s.comprueba(first["fin"] < s.archivos()["Micro B.wav"]["offset"] and parecido(text, first["texto"]) >= 0.6,
+                "Lo que se dijo antes de que empezara el otro micro", f"«{first['texto']}»", f"«{text}»")
+    colocados(s, nuevo="Micro A.wav")
+    s.igual(suyo(s), s.state["suyo"], "Lo hecho a mano con todo transcrito")
+    s.cerrar()
+
+
+def dicho(s):
+    """Lo que ya está transcrito: cada palabra y cuándo se dice."""
+    return [[w["text"], w["t_ini"], w["t_fin"]] for t in s.w.voices.master["tracks"].values() for w in t["words"]]
+
+
+def redondo(value, more=0.0):
+    """Los mismos datos con los segundos al milisegundo, `more` más tarde."""
+    if isinstance(value, dict):
+        return {k: redondo(v, more) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [redondo(v, more) for v in value]
+    return round(value + more, 3) if isinstance(value, (int, float)) else value
 
 
 # ---------------------------------------------------------------- pausas ----
@@ -1155,6 +1456,235 @@ def revisar(s):
     s.cerrar()
 
 
+# ---------------------------------------------------------------- a mano ----
+def zona(s, a, b, text, state):
+    """Arrastra en el carril de la persona y rellena la ventana que sale."""
+    import customtkinter as ctk
+
+    w, ed = s.w, s.ed
+    g = s.encuadra(a - 3, b + 3)
+    top, high = s.carril("autor")
+    s.arrastra(ed._t2x(a, g), ed._t2x(b, g), top + high / 2)
+    window = w.layers.window
+    s.exige(window is not None and window.winfo_exists(),
+            f"Al arrastrar en el carril de la persona con «{w.layers.tool}» no se abre la ventana de la zona.")
+    s.gira(0.2)
+    controls = window.winfo_children()
+    next(c for c in controls if isinstance(c, ctk.CTkTextbox)).insert("1.0", text)
+    s.pulsa(next(c for c in controls if isinstance(c, ctk.CTkSegmentedButton))._buttons_dict[state])
+    s.pulsa(s.boton(window, "Guardar zona"))
+    s.gira(0.3)
+
+
+def herramienta(s, key, name):
+    """Elige una herramienta con su tecla. Otra app puede quitar el foco en ese momento, así que se insiste un poco."""
+    end = time.monotonic() + 2
+    while s.w.layers.tool != name and time.monotonic() < end:
+        s.ed.tl.focus_force()
+        s.gira(0.05)
+        s.ed.tl.event_generate("<KeyPress>", keysym=key)
+        s.gira(0.05)
+    s.exige(s.w.layers.tool == name, f"La tecla {key.upper()} no elige su herramienta: sigue «{s.w.layers.tool}».")
+
+
+def cortar(s, a, b):
+    """La herramienta Corte, con su tecla y arrastrando en el carril de los recortes."""
+    ed = s.ed
+    herramienta(s, "c", "cut")
+    g = s.encuadra(a - 4, b + 4)
+    top, high = s.carril("trims:main")
+    s.arrastra(ed._t2x(a, g), ed._t2x(b, g), top + high / 2)
+    herramienta(s, "v", "select")
+    s.gira(0.3)
+    return 1.5 * ed.view[1] / g[1] + 0.002
+
+
+def suyo(s):
+    """Lo que la persona puso encima de la propuesta: sus cortes, sus zonas y sus notas."""
+    import codex_podcast
+
+    return {"cortes": [[c["t_ini"], c["t_fin"]] for c in s.cortes() if c["enabled"]],
+            "zonas": [[z["state"], z["comment"], z["ranges"][0]["t_ini"], z["ranges"][0]["t_fin"]]
+                      for z in codex_podcast.author_zones(s.w.layers.all())]}
+
+
+def quita(s, a, b):
+    """Segundos de un rato que se quitan ahora mismo, entre lo aplicado y lo propuesto."""
+    import editorial_trims
+
+    report = s.w.codex.review.report
+    cuts = editorial_trims.enabled_intervals(report.document if report else s.w.trims)
+    return sum(pisan(x, y, a, b) for x, y in cuts)
+
+
+def respeta(s, when):
+    """La propuesta cuenta con lo que decidió la persona, sea la que sea."""
+    review, mine = s.w.codex.review, s.state["mio"]
+    (a, b), (c, d) = mine["corte"], mine["zona"]
+    s.comprueba(quita(s, a, b) > b - a - 0.01, f"El corte a mano de {a:.2f} a {b:.2f}, {when}", "quitado",
+                f"se quitan {quita(s, a, b):.2f} s")
+    s.comprueba(quita(s, c, d) < TOUCH, f"La zona protegida de {c:.2f} a {d:.2f}, {when}", "entera",
+                f"se quitan {quita(s, c, d):.2f} s")
+    kept = review.find(mine["conservada"])
+    s.comprueba(kept and kept["kept"] and not kept["enabled"], f"La pausa que se conservó, {when}", "conservada",
+                kept and (kept["kept"], kept["enabled"]))
+    moved = review.find(mine["movido"])
+    s.cerca(moved and moved["t_ini"], mine["borde"], mine["margen"], f"El borde que se movió, {when}")
+
+
+def a_mano(s):
+    """Con la propuesta abierta la persona corta, protege y anota. La propuesta sigue ahí y cuenta con ello."""
+    s.abrir_listo()
+    w, review, lista = s.w, s.w.codex.review, s.w.review_list
+    s.exige(review.pending and review.report, "No hay ningún borrador que revisar en el proyecto preparado.")
+    draft, first = review.current["id"], [dict(p) for p in review.report.pieces if p["enabled"]]
+    gone = quitados(s)
+
+    def about(topic):  # El corte que propone quitar un tema.
+        return next(p for p in first if p["type"] == "content" and pisan(p["t_ini"], p["t_fin"], *gone[topic]) > 1)
+    moved, shielded = about("digresion"), about("repeticion")
+    kept = max((p for p in first if p["type"] == "pause" and 1 < p["t_ini"] and p["t_fin"] < s.truth["duracion"] - 1),
+               key=lambda p: p["t_fin"] - p["t_ini"])
+    phrase = max((p for p in s.truth["frases"] if p["tema"] not in gone and not quita(s, p["ini"], p["fin"])),
+                 key=lambda p: p["fin"] - p["ini"])
+
+    s.pulsa(w.flow.strip.actions["review"])
+    s.gira(0.3)
+    lista.go("pause:" + kept["key"])
+    s.gira(0.2)
+    s.pulsa(lista.buttons["keep"][0])
+    lista.go("cut:" + moved["key"])
+    margin = 1.5 * tirar(s, "codex:draft", moved["t_ini"], moved["t_fin"], "t_ini", moved["t_ini"] + 0.6) + 0.002
+
+    def stays(when):
+        s.comprueba(review.pending and review.current["id"] == draft and review.lane.lanes(),
+                    f"La propuesta sigue abierta {when}", "abierta y en el timeline", s.ed.lbl_status.cget("text"))
+
+    with s.paso("cortar a mano"):
+        a, b = phrase["ini"] + 1, phrase["ini"] + 2.5
+        near = cortar(s, a, b)
+        stays("al cortar a mano")
+        mine = suyo(s)["cortes"]
+        s.exige(len(mine) == 1, f"Al cortar a mano esperaba un corte y hay {mine}.")
+        s.cerca(mine[0][0], a, near, "Principio del corte a mano")
+        s.cerca(mine[0][1], b, near, "Final del corte a mano")
+    with s.paso("proteger una zona y dejar una nota"):
+        x, y = gone["repeticion"]
+        zona(s, x - 0.1, y + 0.1, "Esto se queda", "Incluir")
+        stays("al proteger una zona")
+        before = quita(s, 0, s.truth["duracion"])
+        c = phrase["ini"] + 3
+        zona(s, c, c + 1, "Subir el volumen aquí", "Nota")
+        stays("al dejar una nota")
+        s.cerca(quita(s, 0, s.truth["duracion"]), before, 0.001, "Lo que se quita tras dejar una nota")
+    zones = suyo(s)["zonas"]
+    s.igual([[z[0], z[1]] for z in zones], [["proposed", "Subir el volumen aquí"], ["accepted", "Esto se queda"]],
+            "Zonas guardadas")
+    shield = next((z[2:] for z in zones if z[0] == "accepted"), None)
+    s.exige(shield, "La zona protegida no se ha guardado.")
+    s.comprueba(shielded["key"] not in {p["key"] for p in review.report.pieces if p["enabled"]},
+                "El corte propuesto encima de la zona protegida se aparta")
+    s.state["mio"] = {"corte": mine[0], "zona": shield, "conservada": kept["key"], "movido": moved["key"],
+                      "borde": moved["t_ini"] + 0.6, "margen": margin}
+    respeta(s, "con la propuesta abierta")
+
+    s.pulsa(w.program.button._buttons_dict["Con cortes"])
+    pieces = w.program.map.pieces
+    s.cerca(sum(p["source_fin"] - p["source_ini"] for p in pieces), s.truth["duracion"] - quita(s, 0, s.truth["duracion"]),
+            0.01, "Duración de Con cortes con lo propuesto y lo cortado a mano")
+    s.pulsa(w.program.button._buttons_dict["Original"])
+    with s.paso("deshacer y rehacer lo hecho a mano"):
+        after = suyo(s), foto(s)
+        for _ in range(3):
+            s.comando("z")
+        s.igual(suyo(s), {"cortes": [], "zonas": []}, "Lo hecho a mano tras deshacerlo")
+        stays("al deshacer lo hecho a mano")
+        for _ in range(3):
+            s.ed.ejecutar("edit.redo")
+        s.gira(0.3)
+        s.igual((suyo(s), foto(s)), after, "Lo hecho a mano tras rehacerlo")
+    s.state.update(suyo=after[0], foto=after[1], borrador=draft, quita=quita(s, 0, s.truth["duracion"]))
+    s.comprueba(w.projects.save(), "El proyecto se guarda")
+    s.cerrar()
+
+
+def igual_que_antes(s, when):
+    review = s.w.codex.review
+    s.comprueba(review.pending and review.report and review.current["id"] == s.state["borrador"],
+                f"La propuesta sigue abierta al reabrir {when}")
+    s.igual((suyo(s), foto(s)), (s.state["suyo"], s.state["foto"]), f"Lo decidido al reabrir {when}")
+    s.igual(s.trabajo(state="empieza"), [], f"Trabajo al reabrir {when}")
+    s.igual(s.fake.calls, [], f"Consultas a la IA al reabrir {when}")
+
+
+def otro_ritmo(s):
+    """Todo sigue ahí al reabrir. Se pide la propuesta con otro ritmo y la app se cierra con la IA respondiendo."""
+    import episode_flow
+
+    s.abrir_listo()
+    s.gira(1.0)
+    igual_que_antes(s, "con un corte, una zona y una nota")
+    strip = s.w.flow.strip
+    label = "Ritmo · " + episode_flow.PACES["lively"]
+    s.comprueba(not s.oculto(strip.pace), "La franja enseña el ritmo")
+    s.comprueba(label in strip.pace.cget("values"), "El menú tiene el ritmo ágil", label, strip.pace.cget("values"))
+    strip.pace._dropdown_callback(label)
+    s.gira(0.3)
+    text = s.franja()
+    s.comprueba("El ritmo ahora es" in text, "La franja al elegir otro ritmo", "«El ritmo ahora es…»", f"«{text}»")
+    s.comprueba(s.ofrece("resume") and strip.actions["resume"].cget("text") == "Pedir otra propuesta",
+                "La franja ofrece «Pedir otra propuesta»")
+    s.igual(foto(s), s.state["foto"], "La propuesta de antes al elegir otro ritmo")
+    s.igual(s.fake.calls, [], "Consultas a la IA al elegir otro ritmo")
+    s.fake.delay = 20
+    s.pulsa(strip.actions["resume"])
+    s.hasta(lambda: s.w.codex.busy and s.fake.calls, 60, "la consulta a la IA")
+    s.gira(0.5)
+    s.exige(s.w.codex.busy, "La propuesta terminó antes de poder cerrar la app a la mitad.")
+    s.cerrar(working=True)
+
+
+def otra_propuesta(s):
+    """La propuesta nueva usa el otro ritmo y conserva lo decidido. Al aplicarla sale todo junto."""
+    s.abrir_listo()
+    s.gira(1.0)
+    igual_que_antes(s, "con otra propuesta a medias")
+    w, review = s.w, s.w.codex.review
+    s.exige(s.ofrece("resume"), "La franja no deja continuar la propuesta que se quedó a medias.")
+    s.pulsa(w.flow.strip.actions["resume"])
+    preparar(s)
+    s.igual([job for job in s.trabajo(state="empieza") if job[0] != "pause_analysis.measure"], [],
+            "Trabajo repetido al pedir otra propuesta")
+    s.exige(review.pending and review.report, "La propuesta nueva no se puede revisar.")
+    s.comprueba(review.current["id"] != s.state["borrador"], "Hay una propuesta nueva")
+    s.igual(review.current["turn"]["options"].get("pauses"), "lively", "Ritmo de la propuesta nueva")
+    s.igual(suyo(s), s.state["suyo"], "Cortes, zonas y notas con la propuesta nueva")
+    respeta(s, "en la propuesta nueva")
+    total = quita(s, 0, s.truth["duracion"])
+    s.comprueba(total > s.state["quita"], "Lo que quita la propuesta ágil", f"más de {s.state['quita']:.2f} s", f"{total:.2f} s")
+    respetar(s, review.report.intervals, "Cortes de la propuesta nueva")
+
+    with s.paso("aplicar desde la franja"):
+        for item in w.review_list.items():
+            w.review_list.mark(item["id"])
+        s.gira(1.2)
+        s.exige(s.ofrece("apply"), f"La franja no ofrece «Aplicar cortes»: «{s.franja()}»")
+        s.pulsa(w.flow.strip.actions["apply"])
+        s.gira(0.5)
+    s.comprueba(not review.pending, "La propuesta deja de estar pendiente al aplicarla")
+    respeta_aplicado(s, total)
+    s.igual(suyo(s)["zonas"], s.state["suyo"]["zonas"], "Zonas y notas tras aplicar")
+    s.comprueba(w.projects.save(), "El proyecto se guarda")
+    s.cerrar()
+
+
+def respeta_aplicado(s, total):
+    (a, b), (c, d) = s.state["mio"]["corte"], s.state["mio"]["zona"]
+    s.cerca(quita(s, 0, s.truth["duracion"]), total, 0.01, "Lo que se quita al aplicar")
+    s.comprueba(quita(s, a, b) > b - a - 0.01, "El corte a mano, aplicado con la propuesta", "quitado", f"{quita(s, a, b):.2f} s")
+    s.comprueba(quita(s, c, d) < TOUCH, "La zona protegida, tras aplicar", "entera", f"se quitan {quita(s, c, d):.2f} s")
+
+
 def tramos(cuts, end):
     """Los tramos que quedan al quitar unos cortes, calculados aquí y no por la app."""
     pieces, at, line = [], 0.0, 0.0
@@ -1194,8 +1724,9 @@ def fotograma(path, t):
     """Una imagen de un vídeo, muy pequeña: basta para saber de qué cámara es."""
     from PIL import Image
 
-    data = subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-ss", f"{max(0.0, t):.3f}", "-i", str(path), "-frames:v", "1",
-                           "-vf", "scale=16:9:flags=area", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], capture_output=True).stdout
+    data = subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-ss", f"{max(0.0, t):.3f}", "-i", str(path),
+                           "-frames:v", "1", "-vf", "scale=16:9:flags=area", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
+                          capture_output=True).stdout
     return Image.frombytes("RGB", (16, 9), data) if len(data) == 16 * 9 * 3 else None
 
 
@@ -1234,7 +1765,7 @@ def de_quien(s, image):
 def vista(s):
     """8. Original y Con cortes en el mismo punto, y la reproducción de una unión con sus cámaras."""
     s.abrir_listo()
-    w, ed, program = s.w, s.ed, s.w.program
+    ed, program = s.ed, s.w.program
     switch = program.button._buttons_dict
     s.igual(program.on, False, "La vista al abrir")
     kept = [(p["source_ini"], p["source_fin"]) for p in program.map.pieces]
@@ -1432,26 +1963,7 @@ def exportar(s):
     extent = wanted[-1]["seq_fin"]
 
     with s.paso("aplicar y exportar el XML"):
-        target = w.projects.exports("XML") / "Episodio.xml"
-        target.parent.mkdir(parents=True, exist_ok=True)
-        s.responde("asksaveasfilename", str(target))
-        import project_ui
-
-        real = project_ui.DraftDialog.ask
-
-        def ask(dialog):
-            def press():
-                button = s.boton(dialog, "Aplicar y exportar")
-                s.comprueba(button and not s.oculto(button), "El aviso ofrece «Aplicar y exportar»")
-                button.invoke()
-            dialog.after(250, press)
-            return real(dialog)
-
-        w.inspector.select("Salida")
-        s.gira(0.2)
-        with patch.object(project_ui.DraftDialog, "ask", ask):
-            s.pulsa(w.exchange_buttons[".xml"])
-        s.listo(lambda: target.is_file(), 60, "el XML de Premiere")
+        target = exportar_xml(s, "Aplicar y exportar")
     s.comprueba(not w.codex.review.pending, "El borrador deja de estar pendiente al aplicarlo")
     applied = s.cortes()
     parejo(s, activos(), hand["cortes"], margin, "Cortes de trims.json tras aplicar")
@@ -1499,6 +2011,31 @@ def exportar(s):
     s.cerrar()
 
 
+def exportar_xml(s, answer):
+    """Exporta a Premiere con un borrador sin aplicar y contesta el aviso con uno de sus botones."""
+    import project_ui
+
+    w = s.w
+    target = w.projects.exports("XML") / "Episodio.xml"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    s.responde("asksaveasfilename", str(target))
+
+    def ask(dialog):
+        def press():
+            button = s.boton(dialog, answer)
+            s.comprueba(button and not s.oculto(button), f"El aviso ofrece «{answer}»")
+            button.invoke()
+        dialog.after(250, press)
+        return s.pregunta(dialog)
+
+    w.inspector.select("Salida")
+    s.gira(0.2)
+    with patch.object(project_ui.DraftDialog, "ask", ask):
+        s.pulsa(w.exchange_buttons[".xml"])
+    s.listo(lambda: target.is_file(), 60, "el XML de Premiere")
+    return target
+
+
 def ajustar_aplicado(s, activos):
     """Un corte ya aplicado también se arrastra, en su carril. ⌘Z lo devuelve."""
     w, program = s.w, s.w.program
@@ -1544,12 +2081,15 @@ def mirar_render(s, path, pieces, cameras, extent):
                 if (found := de_quien(s, fotograma(path, line))) != camera:
                     wrong.append((round(line, 2), found, camera))
                     continue
-                shifts.append((round(line, 2), instante(s, camera, source, cuadros(path, line)[0][1])))
+                late, image = cuadros(path, line)[0]  # El fotograma empezó un poco antes de `line`.
+                shifts.append((round(line, 2), instante(s, camera, source + late, image), camera))
     s.igual(wrong, [], "Planos del render con otra cámara (posición, la que sale, la que toca)")
     off = [row for row in shifts if row[1] is None or abs(row[1]) > PICTURE]
     s.comprueba(shifts and not off, f"Imágenes del render a menos de {PICTURE} s de su instante, de {len(shifts)}", "todas", off)
-    mean = np.mean([d for _, d in shifts if d is not None] or [0])
-    s.nota(f"La imagen del render va {mean:+.3f} s de media respecto a los micros")
+    for camera in sorted({row[2] for row in shifts}):
+        mean = np.mean([d for _, d, n in shifts if n == camera and d is not None] or [0])
+        s.cerca(mean, 0, CENTERED, f"Desfase medio de la cámara {camera + 1} del render respecto a los micros")
+        s.nota(f"La cámara {camera + 1} del render va {mean:+.3f} s de media respecto a los micros")
 
 
 def saltar_recortes(s):
@@ -1715,7 +2255,8 @@ def shorts(s):
                 [len(r["segments"]) for r in state["shorts"]])
     for short in state["shorts"]:
         s.comprueba(limits["min_seconds"] - 0.05 <= short["seconds"] <= limits["max_seconds"] + 0.05,
-                    f"Duración de «{short['title']}»", f"{limits['min_seconds']}–{limits['max_seconds']} s", short["seconds"])
+                    f"Duración de «{short['title']}»", f"{limits['min_seconds']}–{limits['max_seconds']} s",
+                    short["seconds"])
         for a, b, _ in short["pieces"]:
             for x, y in w._skip_intervals:
                 s.comprueba(not pisan(a, b, x, y, 0.001), f"«{short['title']}» no recupera lo cortado", "0 s",
@@ -1770,8 +2311,9 @@ def temas(s, rows):
     found = set()
     for short in rows:
         shared = {t: sum(pisan(a, b, *r) for a, b, _ in short["pieces"]) for t, r in ranges.items()}
-        found.add(max(shared, key=shared.get))
-        s.nota(f"Short «{short['title']}» · {short['seconds']:.1f} s · {len(short['pieces'])} tramos · {max(shared, key=shared.get)}")
+        topic = max(shared, key=shared.get)
+        found.add(topic)
+        s.nota(f"Short «{short['title']}» · {short['seconds']:.1f} s · {len(short['pieces'])} tramos · {topic}")
     s.comprueba(found & {"anecdota", "opinion", "respuesta_corta"}, "Temas de los shorts",
                 "la anécdota, la opinión o la respuesta corta", sorted(found))
 
@@ -1794,7 +2336,8 @@ def ajustar_short(s, window):
         s.igual(w.montage.mode, "montage", "Vista con un short abierto")
         s.cerca(ed._dur(), row["seconds"], 0.05, "Duración del timeline con el short")
         clips = sorted(w.montage.doc["clips"], key=lambda c: c["seq_ini"])
-        s.igual([[c["source_ini"], c["source_fin"]] for c in clips], [[a, b] for a, b, _ in row["pieces"]], "Tramos en el timeline")
+        s.igual([[c["source_ini"], c["source_fin"]] for c in clips], [[a, b] for a, b, _ in row["pieces"]],
+                "Tramos en el timeline")
 
         last = clips[-1]
         g, trim = s.encuadra(0, ed._dur()), min(0.8, (last["source_fin"] - last["source_ini"]) / 3)
@@ -1804,7 +2347,8 @@ def ajustar_short(s, window):
         s.arrastra(edge - 1, edge - 1 - trim * g[1] / ed.view[1], y)
         w.montage.snap = snap
         new = next(r for r in controller.snapshot()["shorts"] if r["short_id"] == row["short_id"])
-        s.cerca(new["seconds"], row["seconds"] - trim, 3 * ed.view[1] / g[1] + 0.01, "Duración del short tras arrastrar su final")
+        s.cerca(new["seconds"], row["seconds"] - trim, 3 * ed.view[1] / g[1] + 0.01,
+                "Duración del short tras arrastrar su final")
         disk = leer(s.sequence / "editorial" / "views" / "shorts.json") or {"shorts": []}
         saved = next((r for r in disk["shorts"] if r["short_id"] == row["short_id"]), None)
         s.igual(saved and saved["segments"], new["segments"], "Tramos del short en shorts.json")
@@ -1903,6 +2447,8 @@ def exportar_shorts(s, window, shown):
 
 def subtitulos(s, row, doc, sequence):
     """Lo que se lee en el .json es lo que se dice, en su orden, y suena donde dice, según el XML del short y verdad.json."""
+    import premiere_json
+
     name, blocks, total = row["title"], doc["blocks"], doc["duration_seconds"]
     s.cerca(total, sequence["duracion"] / FPS, 1.01 / FPS, f"Duración de los subtítulos de «{name}»")
     words = [w for block in blocks for w in block["words"]]
@@ -1911,6 +2457,7 @@ def subtitulos(s, row, doc, sequence):
             f"Tramos de los subtítulos de «{name}»")
     s.igual([w["short_start"] for w in words], sorted(w["short_start"] for w in words), f"Orden de los subtítulos de «{name}»")
     ids = [(w["track_id"], w["word_id"]) for w in words]
+    said_at = {w["word_id"]: w["t_ini"] for w in premiere_json.spoken(s.w.layers.store.master).rows}
     s.igual(sorted({x for x in ids if ids.count(x) > 1}), [], f"Palabras repetidas en los subtítulos de «{name}»")
     s.igual([(w["text"], w["short_start"], w["short_end"]) for w in words if w["short_end"] - w["short_start"] > WORD_LONG], [],
             f"Palabras de «{name}» de más de {WORD_LONG} s")
@@ -1921,10 +2468,10 @@ def subtitulos(s, row, doc, sequence):
     bad = []
     for block, following in zip(blocks, [*blocks[1:], None]):
         segment = doc["segments"][block["segment_index"] - 1]
-        until = {round(following["start"] if following else total, 2), round(segment["end"], 2)}
+        until = {following["start"] if following else total, segment["end"]}
         first, said = block["words"][0]["short_start"], " ".join(w["text"] for w in block["words"])
-        if block["text"].split() != said.split() or abs(block["start"] - first) > 0.005 or round(block["end"], 2) not in until:
-            bad.append((round(block["start"], 2), round(block["end"], 2), block["text"], first, sorted(until), said))
+        if block["text"].split() != said.split() or abs(block["start"] - first) > 0.005 or min(abs(block["end"] - t) for t in until) > 0.006:
+            bad.append((block["start"], block["end"], block["text"], first, sorted(until), said))
     s.igual(bad[:4], [], f"Bloques de «{name}» con otro texto u otros tiempos que sus palabras "
             "(empieza, acaba, texto, y lo que toca)")
 
@@ -1944,7 +2491,7 @@ def subtitulos(s, row, doc, sequence):
             if y - x < 0.3:
                 continue
             said = [w for w in words if s.micro(w["track_id"]) == phrase["voz"] and a - 0.05 <= w["start"] < b
-                    and phrase["ini"] - 0.35 <= w["start"] < phrase["fin"] - 0.02]
+                    and phrase["ini"] - 0.35 <= said_at[w["word_id"]] < phrase["fin"] - 0.02]
             text = " ".join(w["text"] for w in said)
             if x > phrase["ini"] + 0.05 or y < phrase["fin"] - 0.05:  # Solo un trozo de la frase.
                 want, got, share = palabras(phrase["texto"]), palabras(text), (y - x) / (phrase["fin"] - phrase["ini"])
@@ -1957,7 +2504,11 @@ def subtitulos(s, row, doc, sequence):
                 off.append((phrase["id"], "texto", text[:60]))
                 continue
             starts, ends = (segment["start"] + phrase[k] - a for k in ("ini", "fin"))
-            if abs(said[0]["short_start"] - starts) > WORD_START or abs(said[-1]["short_end"] - ends) > WORD_END:
+            # Lo que se dice a la vez se lee seguido: cada voz cede a la otra, como mucho, lo que se pisan.
+            crossed = sum(pisan(p["ini"], p["fin"], phrase["ini"], phrase["fin"])
+                          for p in s.truth["frases"] if p["voz"] != phrase["voz"])
+            if (abs(said[0]["short_start"] - starts) > WORD_START + crossed
+                    or abs(said[-1]["short_end"] - ends) > WORD_END + crossed):
                 off.append((phrase["id"], round(said[0]["short_start"] - starts, 2), round(said[-1]["short_end"] - ends, 2)))
     s.comprueba(checked, f"Alguna frase entera de «{name}» que comprobar", "al menos una", "ninguna")
     s.comprueba(len(off) <= (0.1 * checked if s.full else 0), f"Frases de «{name}» con sus subtítulos en la voz "
@@ -1979,7 +2530,8 @@ def cambiar_episodio(s, window):
         s.exige(lane and w.layers.selected_items(), "No se puede seleccionar el corte en su carril.")
         ed.ejecutar("edit.toggle")
         s.gira(0.8)
-        s.comprueba(not next(c for c in s.cortes() if c["cut_id"] == cut["cut_id"])["enabled"], "El corte del episodio se desactiva")
+        s.comprueba(not next(c for c in s.cortes() if c["cut_id"] == cut["cut_id"])["enabled"],
+                    "El corte del episodio se desactiva")
         s.comprueba(controller.stale, "Los shorts saben que el episodio cambió")
         texts = [text for text in s.textos(window) if text]
         s.comprueba(any("El episodio cambió" in text for text in texts), "Aviso de la ventana de shorts",
@@ -2010,9 +2562,14 @@ def shorts_reabrir(s):
 # parte: (sesiones, copia de la que parte, copia que deja)
 PARTS = {
     "directo": ((directo,), None, "listo"),
-    "cierres": ((cierre_transcripcion, cierre_propuesta, cierre_fallos, cierre_camaras), None, None),
+    "cierres": ((cierre_sincronia, cierre_transcripcion, cierre_pausas, cierre_propuesta, cierre_fallos, cierre_camaras),
+                None, None),
+    "partidos": ((partidos, partidos_reabrir), None, None),
+    "anadido": ((mudo, anadir, anadido), None, None),
+    "antes": ((tarde, antes, antes_seguir), None, None),
     "pausas": ((pausas,), "listo", None),
     "revision": ((revisar, reabrir), "listo", "revisado"),
+    "mano": ((a_mano, otro_ritmo, otra_propuesta), "listo", None),
     "vista": ((vista,), "listo", None),
     "exportar": ((exportar,), "revisado", "aplicado"),
     "shorts": ((shorts_cierre, shorts, shorts_reabrir), "aplicado", None),
@@ -2127,6 +2684,9 @@ def main():
 
     start = time.monotonic()
     episode_media.build(media, quick=not args.full)
+    short = media.with_name("corto")  # Los casos sueltos se recortan siempre de los medios cortos.
+    if {"partidos", "anadido", "antes"} & set(chosen):
+        episode_media.cases(short, episode_media.build(short, quick=True))
     say(f"{time.monotonic() - start:7.1f} s · medios en {media}")
     # Una parte que necesita una copia que no existe la prepara antes.
     order = []
@@ -2160,7 +2720,8 @@ def main():
         begun, fine = time.monotonic(), True
         for fn in sessions:
             data = lanzar(part, {"part": part, "session": fn.__name__, "full": args.full, "model": args.model,
-                                 "truth": str(media / "verdad.json"), "logs": str(logs), "work": str(work), "project": str(folder), "state": state,
+                                 "truth": str(media / "verdad.json"), "cases": str(short), "logs": str(logs), "work": str(work),
+                                 "project": str(folder), "state": state,
                                  "state_dir": str(work / f"{part}-estado")}, 3600 if args.full else 1200)
             state, checks = data["state"], checks + data["checks"]
             say(f"{data['seconds']:7.1f} s · {fn.__name__} · {data['checks']} comprobaciones, {len(data['failures'])} fallos")

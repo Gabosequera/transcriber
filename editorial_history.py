@@ -21,8 +21,7 @@ DEPTH = 50
 
 class Stale(Exception):
     def __init__(self, entry, doc_id, expected, actual):
-        super().__init__(f"«{entry.label}»: {doc_id} cambió por fuera "
-                         f"(revisión {actual}, se esperaba {expected})")
+        super().__init__(f"«{entry.label}»: {doc_id} cambió por fuera")
         self.entry, self.doc_id, self.expected, self.actual = entry, doc_id, expected, actual
 
 
@@ -116,8 +115,15 @@ class HistoryStack:
         las revisiones que la entrada esperará la próxima vez."""
         entry.expect = {doc: revisions_now.get(doc) for doc in entry.before}
 
+    def give_back(self, entry: Entry):
+        """La restauración falló y todo volvió a como estaba: la entrada regresa a la pila de
+        la que salió y se puede repetir."""
+        redone = bool(self._undo) and self._undo[-1] is entry
+        source, target = (self._undo, self._redo) if redone else (self._redo, self._undo)
+        target.append(source.pop())
+
     def discard(self, entry: Entry):
-        """Una restauración que falló a medias: la entrada no vuelve a intentarse."""
+        """Una entrada que nunca se podrá restaurar: no vuelve a intentarse."""
         for stack in (self._undo, self._redo):
             if entry in stack:
                 stack.remove(entry)

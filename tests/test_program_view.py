@@ -251,16 +251,39 @@ class SwitchTests(unittest.TestCase):
         self.assertLess(elapsed, .5)  # Around 40 ms. The margin is for a busy machine.
 
 
+class TransportTests(unittest.TestCase):
+    def test_a_narrow_row_gives_the_half_second_steps_to_the_clock_and_the_menu(self):
+        ed = workspace(episode()).editor
+        shown = []
+
+        class Step:
+            def winfo_manager(self):
+                return "grid" if self in shown else ""
+
+            def grid(self):
+                shown.append(self)
+
+            def grid_remove(self):
+                shown.remove(self)
+
+        ed.botones = {"nav.step_prev": Step(), "nav.step_next": Step()}
+        shown += ed.botones.values()
+        ed._transport_width, ed.fr_transporte = 0, Mock(**{"winfo_reqwidth.side_effect": lambda: 729 if shown else 653})
+        for width, both in ((820, True), (729, True), (728, False), (660, False), (728, False), (729, True), (660, False)):
+            ed.fr_transporte.winfo_width.return_value = width
+            ed._fit_transport()
+            self.assertEqual(len(shown), 2 if both else 0, width)
+
+
 class SameProgramTests(unittest.TestCase):
     """What is seen is what the XML and the render receive."""
 
     def test_stretches_and_cameras_match_on_every_frame(self):
         rnd = random.Random(11)
-        for rate in ("24000/1001", "25", "30000/1001"):
-            info = episode(rate)
+        for rate in ("24000/1001", "24", "25", "30000/1001", "30", "50", "60"):
             fps = xml.rate(rate)
-            files = [part["offset"] + t for video in info["videos"] for part in video["parts"] for t in (0, part["duration"])]
-            for _ in range(6):
+            for gap in (.0002, 0, .04, .1234567, .4, .9):
+                info = episode(rate, gap=gap)
                 times = sorted(rnd.uniform(0, 90) for _ in range(14))
                 shots = changes((0, 0), *((t, rnd.randrange(3)) for t in times), end=90)
                 document = cut(*scattered(rnd, 90.0))
@@ -275,9 +298,7 @@ class SameProgramTests(unittest.TestCase):
                     rendered.update(dict.fromkeys(range(first, last), camera))
                 for f, on in enumerate(screen):
                     line = float((f + Fraction(1, 2)) / fps)
-                    # Where a file of a camera starts or ends, the render can round to the next frame.
-                    if all(abs(view.to_source(line) - t) > 1.6 / fps for t in files):
-                        self.assertEqual(on, [rendered[f]] if f in rendered else [], (rate, f))
+                    self.assertEqual(on, [rendered[f]] if f in rendered else [], (rate, gap, f))
                     if on and line < view.map.extent:
                         self.assertEqual(view.camera(view.to_source(line)), on[0], (rate, f))
 

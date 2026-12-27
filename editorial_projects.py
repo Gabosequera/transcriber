@@ -8,7 +8,7 @@ from pathlib import Path
 import editorial_chunks
 import editorial_master
 import medios
-from editorial_io import atomic_write_json, finite_time, read_json, validate_range
+from editorial_io import atomic_write_json, finite_time, make_folder, read_json, validate_range
 
 
 def time_map(segments, duration, *, chronological=True, positions=None):
@@ -263,7 +263,7 @@ def ensure_track_audio(master_path, source, *, cancel=None):
             saved = read_json(checkpoint)
             reusable = saved.get("key") == key and saved.get("sha256") == medios.hash_archivo(target)
         if not reusable:
-            target.parent.mkdir(parents=True, exist_ok=True)
+            make_folder(target.parent)
             temporary = target.with_name(".audio.partial.flac")
             try:
                 stream = next(p for p in info["pistas"] if p["idx"] == track["stream_index"])

@@ -2,6 +2,7 @@
 import copy
 import json
 import queue
+import random
 import tempfile
 import threading
 import types
@@ -15,6 +16,7 @@ from agent_process import LoginRequired
 from editorial_io import read_json
 
 STEPS = list(flow.STEPS)
+STRIP = episode_flow_ui.Strip
 WORK = ("import", "transcript", "pauses", "proposal", "cameras")  # Los pasos que lanzan un trabajo.
 
 
@@ -58,7 +60,7 @@ class Angles:
         return self.w.info["videos"]
 
     def ensure(self):
-        return {"cameras": [[] for _ in self.cameras], "pace": "balanced"}
+        return copy.deepcopy(self.doc) or {"cameras": [[] for _ in self.cameras], "pace": "balanced"}
 
     def change(self, _label, document):
         self.doc = document
@@ -75,15 +77,18 @@ class Workspace:
         self.chosen, self.model, self.transcripts = [0, 1], "large-v3-turbo", 0
         self.info = self.fingerprint = self.trims = None
         self.drafts, self.work = [], []
+        self.lost = ()  # Los micros que la sincronía no sabe dónde van.
+        self.gone = ""  # Lo que se queda fuera al cambiar el principio.
+        self.heard = {}  # {archivo: lo que además se midió de él}
         label = types.SimpleNamespace(configure=lambda **k: None, cget=lambda _k: "No se pudo empezar.")
         self.pipeline_title = label
         self.editor = types.SimpleNamespace(status=self.log.append, lbl_status=label)
         self.timing = types.SimpleNamespace(busy=lambda: self.processing)
         self.projects = types.SimpleNamespace(current=types.SimpleNamespace(root=Path(folder)), pending=None,
                                               keep=mock.Mock())
-        self.activity = types.SimpleNamespace(request_cancel=lambda: self.cancel.set())
+        self.activity = types.SimpleNamespace(request_cancel=lambda: self.cancel.set(), update_progress=mock.Mock())
         self.mics = types.SimpleNamespace(embeddings=True)
-        self.sources = types.SimpleNamespace(import_episode=self.import_episode, on_ready=None,
+        self.sources = types.SimpleNamespace(import_episode=self.import_episode, on_ready=None, loading=False,
                                              cameras=types.SimpleNamespace(available=False, show=mock.Mock()))
         self.layers = types.SimpleNamespace(store=None)
         self.voices = types.SimpleNamespace(master=None)
@@ -93,11 +98,40 @@ class Workspace:
             win=None, store=None, busy=False, signed_out=set(), propose=self.propose, recheck=self.recheck,
             catalogs={"codex": {"modelo-a": ["Auto", "high"], "modelo-b": ["high"]}},
             ready=lambda: self.layers.store is not None and self.trims is not None,
-            archive=lambda: types.SimpleNamespace(list_recent=lambda: self.drafts),
-            review=types.SimpleNamespace(pending=False, current=None))
+            archive=lambda: types.SimpleNamespace(
+                list_recent=lambda: self.drafts, load=lambda i: next(d for d in self.drafts if d["id"] == i)),
+            compatible=lambda draft: draft.get("fits", True),
+            review=types.SimpleNamespace(pending=False, current=None, report=None, accept=self.accept))
 
     def _append_log(self, text):
         self.log.append(text)
+
+    def draft(self, status="approved", **options):
+        """Una propuesta de la IA, pedida aquí o en Podcast."""
+        found = {"id": f"d{len(self.drafts)}", "status": status, "note": "Sin avisos.", "turn": {"options": options},
+                 "document": {"cuts": [{"codex": True}]}}
+        self.drafts.insert(0, found)
+        self.codex.review.pending, self.codex.review.current = True, found
+        return found
+
+    def accept(self):
+        review = self.codex.review
+        pace, revision = review.current["turn"]["options"].get("pauses"), self.trims.get("revision", 0) + 1
+        self.trims = dict(self.trims, cuts=[{"codex": True, "enabled": True, "t_ini": 100.0, "t_fin": 200.0}],
+                          revision=revision, **{"pauses": {"pace": pace}} if pace else {})
+        review.current["applied"] = {"revision": revision}
+        self.hide("accepted")
+
+    def hide(self, status=None):
+        """El borrador deja de verse: porque se archiva o porque ya no encaja."""
+        draft = self.codex.review.current
+        draft.update({"status": status} if status else {"fits": False})
+        self.codex.review.pending = False
+
+    def buttons(self):
+        """Lo que ofrece la franja, sin lo que siempre está."""
+        found = STRIP.visible(types.SimpleNamespace(flow=self.flow))
+        return [name for name, on in found.items() if on and name not in ("outsiders", "hide")]
 
     # ---- lo que hace la app ----
     def media(self, moved=0.0, **program):
@@ -110,6 +144,10 @@ class Workspace:
             "_sources": {f"/medios/{n}": ({}, {"size": len(n), "hash_muestreado": n, "inventario_sha256": n})
                          for n in paths}}
 
+    def report(self, names):
+        return [{"path": f"/medios/{n}", "label": n, "role": "mic", "status": "unplaced" if n in self.lost else "same",
+                 "offset": 0.0, **self.heard.get(n, {})} for n in names]
+
     def transcribed(self):
         self.transcripts += 1
         master = {"media": {"duration": 3600.0}, "tracks": {str(i): {"stream_index": i} for i in self.chosen},
@@ -120,7 +158,8 @@ class Workspace:
 
     def session(self, *, empty=False, **program):
         """Otra sesión del proyecto, sin transcripción ni borradores, como al quitar un micro y volver a ponerlo."""
-        before = self.layers.store, self.voices.master, self.trims, self.drafts, self.angles.doc, self.info
+        before = (self.layers.store, self.voices.master, self.trims, self.drafts, self.angles.doc, self.info,
+                  self.codex.review.pending)
         self.layers.store = self.trims = self.angles.doc = self.info = None
         self.drafts, self.sources.cameras.available, self.codex.review.pending = [], False, False
         self.work, self.voices.master = [], {}  # El contexto del medio, sin nada dicho.
@@ -129,7 +168,8 @@ class Workspace:
         return before
 
     def back(self, before):
-        self.layers.store, self.voices.master, self.trims, self.drafts, self.angles.doc, self.info = before
+        (self.layers.store, self.voices.master, self.trims, self.drafts, self.angles.doc, self.info,
+         self.codex.review.pending) = before
         self.sources.cameras.available = True
 
     def _master_path(self):
@@ -166,12 +206,24 @@ class Workspace:
             raise ValueError(self.fail[step])
 
     def import_episode(self, files=()):
+        if self.sources.cameras.available and not files:  # Ya transcrito, solo coloca los micros sin sitio.
+            return bool(self.flow.adrift) and self.place()
+
         def work():
             self.calls.append("import" if files else "sync")
             self.imported = [Path(f).name for f in files]
             self._problem("import")
             self.events.put({"tipo": "imported"})
         self._background(work, label="media")
+        return True
+
+    def place(self):
+        def work():
+            self.calls.append("sync")
+            self._problem("sync")
+            self.events.put({"tipo": "already_synced", "skipped": [Path(name).stem for name in self.lost]})
+        self._background(work, label="sync")
+        self.sources.loading = True
         return True
 
     def process(self):
@@ -184,12 +236,12 @@ class Workspace:
             self.events.put({"tipo": "ui_done"})
         self._background(work, label="pipeline")
 
-    def _ask(self, name, done, draft):
+    def _ask(self, name, done, options):
         def work():
             self.calls.append(name)
             try:
                 self._problem("proposal")
-                answer = draft, None
+                answer = self.draft(**options), None
             except (ValueError, InterruptedError) as error:
                 answer = None, str(error)
             self.events.put({"tipo": "answer", "done": done, "answer": answer})
@@ -198,10 +250,10 @@ class Workspace:
 
     def propose(self, options, *, agent, model, effort, pauses=None, on_done):
         self.asked = dict(options, agent=agent, model=model, effort=effort, measured=pauses)
-        self._ask("proposal", on_done, {"status": "approved", "note": "Sin avisos."})
+        self._ask("proposal", on_done, options)
 
     def recheck(self, draft, on_done):
-        self._ask("recheck", on_done, dict(draft, status="approved"))
+        self._ask("recheck", on_done, draft["turn"]["options"])
 
     # ---- el bucle ----
     def turn(self):
@@ -218,18 +270,15 @@ class Workspace:
             elif kind == "imported":
                 self.processing = False
                 self.media(program=3600.0)
-                self.sources.on_ready({"operation": "episode", "sync": [], "ignored": ["notas.txt"], "cameras": [],
-                                       "voices": [], "outsiders": [{"path": "/x", "label": "otro.mov", "reason": "r"}]})
+                self.sources.on_ready({"operation": "episode", "sync": self.report(self.sound), "ignored": ["notas.txt"], "cameras": [],
+                                       "voices": [], "outsiders": [{"path": "/x", "label": "otro.mov", "reason": "r"}],
+                                       "gone": self.gone})
             elif kind == "answer":
                 self.codex.busy = self.processing = False
-                draft = event["answer"][0]
-                if draft:
-                    self.codex.review.pending, self.codex.review.current = True, draft
-                    self.drafts.append(draft)
                 event["done"](*event["answer"])
             else:
-                if kind in ("ui_done", "ui_error"):
-                    self.processing = False
+                if kind in ("ui_done", "ui_error", "already_synced"):
+                    self.processing = self.sources.loading = False
                 self.flow.observe(event)
                 if kind == "ui_done":
                     self.transcribed()
@@ -281,6 +330,11 @@ class LogicTests(unittest.TestCase):
         facts["transcript"] = flow.Fact("k")  # La versión que sí la tenía.
         self.assertTrue(flow.compare(doc, facts.get))
         self.assertEqual((flow.missing(doc), doc["finished_at"]), ("review", ended))
+        # Un micro sin sitio sigue contado aunque la transcripción tarde en abrirse.
+        flow.start(doc, "sync")
+        flow.close(doc, "sync", "waiting", message="No se sabe dónde va «b».")
+        flow.compare(doc, dict(facts, transcript=flow.Fact("k", gone=True)).get)
+        self.assertEqual((flow.missing(doc), doc["error"]["message"]), ("sync", "No se sabe dónde va «b»."))
 
     def test_saved_state_survives_a_crash_and_a_damaged_file_is_reported(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -308,7 +362,9 @@ class LogicTests(unittest.TestCase):
         self.assertNotEqual(flow.voices_key([(fp, 0, 0.0, 1.0, voice)], True),
                             flow.voices_key([(fp, 0, 0.0, 1.0, dict(voice, focus=False))], True))
         self.assertEqual(flow.media_key([1, 2]), flow.media_key([2, 1]))
-        self.assertEqual((flow.target(3600.0), flow.target(3600.0, None, 1500), flow.target(50.0)), (2160.0, 1500, 30.0))
+        self.assertEqual((flow.least(3600.0), flow.least(50.0)), (2160.0, 30.0))
+        self.assertEqual(flow.chosen(3600.0, 1200.0, None, 2160.0, 1200.0, 7200, 1500), 1500)  # Las otras son de la app.
+        self.assertIsNone(flow.chosen(3600.0, None, None, 2160.0))
         self.assertEqual(flow.choice({"a": ["Auto", "high"]}, None, None), ("a", "Auto"))
         with self.assertRaisesRegex(ValueError, "ya no ofrece"):
             flow.choice({"a": ["high"]}, "b", "high")
@@ -491,11 +547,8 @@ class FlowTests(unittest.TestCase):
         w.media(moved=2.0)  # Un micro ajustado a mano no obliga a transcribir.
         self.assertEqual(again(), ["review"])
         w.model = "large-v3"
-        w.codex.review.pending = False
+        w.hide()
         self.assertEqual(again(), ["transcript", "pauses", "proposal", "review"])
-        w.pictures.append("e.mov")
-        w.media()
-        self.assertEqual(again(), ["review"])  # Las cámaras ya estaban decididas.
 
     def test_an_episode_transcribed_by_hand_goes_on_from_the_pauses(self):
         w = self.w
@@ -644,6 +697,7 @@ class FlowTests(unittest.TestCase):
             self.assertEqual((w.flow.state["state"], w.flow.state["step"]), ("waiting", "proposal"))
             self.assertTrue(w.flow.snapshot()["pending"]["account"])
             self.assertIn("Conecta tu cuenta", w.flow.message()[0])
+            self.assertEqual(w.buttons(), ["skip", "connect"])
             self.assertNotIn("proposal", w.calls)
             account.models = mock.Mock(return_value={"modelo-a": ["Auto"]})
             w.flow.connect()
@@ -772,8 +826,8 @@ class FlowTests(unittest.TestCase):
         w = self.w
         w.flow.start(self.files)
         w.run(until=lambda: w.codex.busy)
-        draft = {"status": "failed", "note": "Revisión incompleta", "document": {"cuts": []},
-                 "turn": {"options": {"pauses": "balanced"}}}
+        draft = w.draft("failed", pauses="balanced")
+        draft["note"] = "Revisión incompleta"
         w.task = lambda: w.events.put({"tipo": "answer", "answer": (draft, None), "done": self.last_done(w)})
         w.run()
         self.assertEqual(w.flow.state["state"], "failed")
@@ -821,6 +875,524 @@ class FlowTests(unittest.TestCase):
         w.projects.current = types.SimpleNamespace(root=self.root / "otro")
         w.flow.reset()
         self.assertEqual(self.open(w).flow.pace, "none")
+
+    def test_the_minimum_of_the_app_counts_what_the_person_leaves(self):
+        """Con más del 40 % cortado a mano, el 60 % del episodio no lo cumpliría ninguna propuesta."""
+        w = self.prepared()
+        self.assertEqual(w.asked["target_seconds"], 2160)  # 60 % de una hora.
+        self.prefs["target_seconds"] = 2160  # IA → Podcast recuerda lo último que se pidió.
+        cut = lambda a, b, **more: {"t_ini": a, "t_fin": b, "enabled": True, "origin": "user", **more}
+
+        def again(cuts, applied=None):
+            w.trims = {"cuts": cuts, "target_seconds": applied}
+            w.flow.set_pace("calm" if w.flow.pace == "lively" else "lively")
+            w.flow.resume()
+            w.run()
+            self.prefs["target_seconds"] = w.asked["target_seconds"]
+            return w.asked["target_seconds"]
+
+        self.assertEqual(again([cut(100, 1900), cut(3000, 3600, codex=True)]), 1080)  # Lo de la IA se decide otra vez.
+        self.assertEqual(again([cut(100, 1900), cut(1900, 2600)], applied=1080), 660)
+        self.assertEqual(again([]), 2160)
+        self.prefs["target_seconds"] = 1500  # Una mínima elegida se respeta aunque ya no quepa.
+        self.assertEqual(again([cut(100, 2600)]), 1500)
+        self.check_clean()
+
+    def prepared(self):
+        """Un episodio listo para revisar."""
+        self.setUp()
+        self.w.flow.start(self.files)
+        self.w.run()
+        self.w.calls.clear()
+        return self.w
+
+    def test_the_pace_is_the_one_of_the_cuts_there_are(self):
+        w = self.w
+        w.media()
+        w.transcribed()
+        w.draft(pauses="calm")  # Pedida en Podcast antes de usar este flujo.
+        w.flow.start()
+        w.run()
+        self.assertEqual((w.calls, w.flow.pace, w.buttons()), (["pauses", "cameras", "review"], "calm", ["review"]))
+        for step in ("propuestos", "aplicados"):
+            with self.subTest(step):
+                w.flow.set_pace("lively")
+                self.assertIn("El ritmo ahora es Ágil. Pide otra propuesta", w.flow.message()[0])
+                self.assertEqual((w.buttons(), w.flow.again), (["resume", "review"], True))
+                w.flow.set_pace("calm")
+                self.assertEqual((w.flow.state["state"], w.buttons()), ("done", ["review"]))
+            w.accept()
+            w.turn()
+        # Otra pedida en Podcast con el ritmo elegido aquí es la que faltaba.
+        w.flow.set_pace("lively")
+        w.draft(pauses="lively")
+        w.turn()
+        self.assertEqual((w.flow.state["state"], w.calls.count("proposal")), ("done", 0))
+        # Y con otro distinto, falta la del ritmo elegido.
+        w.draft(pauses="balanced")
+        w.turn()
+        self.assertTrue(w.flow.outpaced)
+        w.flow.go_on()
+        w.run()
+        self.assertEqual((w.flow.state["state"], w.asked["pauses"]), ("done", "lively"))
+        # Sin tocar pausas también es un ritmo. Elegirlo aquí no la vuelve a pedir.
+        w.calls.clear()
+        w.draft()
+        w.turn()
+        self.assertTrue(w.flow.outpaced)
+        w.flow.set_pace("none")
+        self.assertEqual((w.flow.state["state"], w.buttons(), w.calls), ("done", ["review"], []))
+        self.check_clean()
+
+    def test_a_proposal_for_a_part_does_not_change_the_pace_of_the_episode(self):
+        for applied in (False, True):
+            for options in ({}, {"pauses": "lively"}):
+                with self.subTest(applied=applied, options=options):
+                    w = self.prepared()
+                    if applied:
+                        w.accept()
+                    w.draft(region=[5.0, 60.0], **options)
+                    w.turn()
+                    self.assertEqual((w.flow.state["state"], w.flow.pace, w.buttons()),
+                                     ("done", "balanced", ["review"]))
+
+    def test_cuts_removed_by_hand_are_not_asked_again(self):
+        w = self.w
+        w.flow.set_pace("none")  # Con un ritmo, los recortes recuerdan las pausas aunque no quede ninguno.
+        w.flow.start(self.files)
+        w.run()
+        w.calls.clear()
+        w.accept()
+        w.turn()
+        before = w.trims
+        w.trims = dict(before, cuts=[], revision=before["revision"] + 1)
+        w.turn()
+        self.assertEqual((w.flow.state["state"], w.buttons()), ("done", ["review"]))
+        w.flow.start()
+        w.run()
+        self.assertEqual((w.flow.state["state"], w.calls), ("done", ["review"]))
+        w.trims = dict(before, cuts=[], revision=before["revision"] - 1)  # Una versión de antes de aplicarlos.
+        w.turn()
+        self.assertIn("Los cortes que aplicaste no están en esta versión", w.flow.message()[0])
+        self.check_clean()
+
+    def test_without_ai_another_pace_is_not_an_unread_proposal(self):
+        w = self.prepared()
+        w.accept()
+        w.flow.set_pace("lively")
+        w.flow.skip_ai()
+        w.run()
+        self.assertEqual((w.flow.state["state"], w.calls), ("done", ["review"]))
+        self.assertIn("El ritmo ahora es Ágil. Pide otra propuesta para usarlo. Si la pides", w.flow.message()[0])
+        self.assertNotIn("continuidad", w.flow.message()[0])
+        self.assertIn("ai", w.buttons())
+        w.flow.use_ai()
+        w.run()
+        self.assertEqual((w.asked["pauses"], w.buttons()), ("lively", ["review"]))
+
+    def test_with_everything_reviewed_it_says_how_to_go_on(self):
+        w = self.prepared()
+        w.codex.review.report = types.SimpleNamespace(
+            document={"cuts": []}, pieces=[{"enabled": True, "type": "content"}],
+            pauses=[{"covered": False, "action": a, "seconds": 2.0, "left": 1.0} for a in ("cut", "keep")])
+        self.assertEqual((w.buttons(), w.flow.snapshot()["pending"]["cuts"]), (["review"], 2))
+        w.review_list.count = 0
+        self.assertEqual((w.flow.message()[0], w.buttons()),
+                         ("Todo revisado. Faltan por aplicar 2 cortes", ["apply"]))
+        w.flow.apply()
+        self.assertEqual((w.flow.message()[0], w.buttons()), ("Todo revisado. Para exportar, abre Salida", []))
+        w.processing = True
+        with self.assertRaisesRegex(ValueError, "Espera"):
+            w.flow.apply()
+        w.trims = None  # Mientras se abre no se sabe qué queda.
+        self.assertEqual(w.flow.message()[0], "Listo para revisar")
+
+    def test_after_stopping_the_ai_the_header_ends_well(self):
+        w = self.w
+        w.fail["proposal"] = "Sin conexión."
+        w.flow.start(self.files)
+        w.run()
+        w.pipeline_title.configure = mock.Mock()
+        w.flow.skip_ai()
+        w.run()
+        self.assertEqual(w.pipeline_title.configure.call_args[1]["text"], "Episodio listo para revisar")
+
+    def test_while_it_stops_there_is_nothing_else_to_press(self):
+        w = self.w
+        w.flow.start(self.files)
+        w.run(until=lambda: w.codex.busy)
+        self.assertEqual(w.buttons(), ["skip", "cancel"])
+        w.flow.cancel()
+        self.assertEqual(w.buttons(), ["cancel"])
+        with self.assertRaisesRegex(ValueError, "Espera"):
+            w.flow.skip_ai()
+        w.run()
+        self.assertEqual((w.flow.state["state"], w.buttons()), ("cancelled", ["skip", "resume"]))
+
+    def test_a_microphone_without_a_place_stops_the_synchrony(self):
+        for way in ("continue", "move", "camera", "move and camera"):
+            with self.subTest(way):
+                self.setUp()
+                w = self.w
+                w.lost = ["b.wav"]
+                w.flow.start(self.files)
+                w.run()
+                found = w.flow.snapshot()
+                self.assertEqual((found["state"], found["step"], found["pending"]["microphones"]),
+                                 ("waiting", "sync", ["b"]))
+                self.assertFalse(found["pending"]["account"])
+                self.assertIn("No se sabe dónde va «b»", w.flow.message()[0])
+                self.assertEqual((w.calls, w.buttons()), (["import"], ["resume"]))
+                self.reopen()
+                self.assertIn("«b»", w.flow.message()[0])
+                if "camera" in way:  # Ahora se sabe por ella. Y ella también necesita su sitio.
+                    w.pictures.append("e.mov")
+                    w.lost = ()
+                    w.media(program=3600.0)
+                    w.sources.on_ready({"operation": "cameras", "sync": []})
+                if "move" in way:
+                    w.info["pistas"][1]["offset"] = 1800.0
+                    w.lost = ()  # Un micro puesto a mano conserva su sitio.
+                w.flow.go_on()
+                w.run()
+                self.assertEqual((w.flow.state["state"], w.calls[0]),
+                                 ("done", "transcript" if way == "continue" else "sync"))
+                w.calls.clear()
+                w.flow.start()
+                w.run()
+                self.assertEqual(w.calls, ["review"])
+                self.check_clean()
+
+    def test_a_microphone_added_later_is_not_taken_for_synchronised(self):
+        def added(lost=()):
+            w = self.prepared()
+            w.sound.append("n.wav")
+            w.chosen, w.lost = [0, 1, 2], lost
+            w.media()
+            w.sources.on_ready({"operation": "cameras", "sync": w.report(lost)})
+            w.flow.observe({"tipo": "trims_loaded"})
+            self.assertEqual((w.flow.state["state"], w.flow.state["step"]), ("pending", "sync"))
+            self.assertIn("«n» no tiene su sitio", w.flow.message()[0])
+            w.flow.go_on()
+            return w
+
+        w = added()  # De la misma grabadora: ya estaba donde va.
+        w.run()
+        self.assertEqual((w.flow.state["state"], w.calls[:2]), ("done", ["sync", "transcript"]))
+        w = added(["n.wav"])
+        w.run()
+        self.assertEqual((w.flow.state["state"], w.calls, w.buttons()), ("waiting", ["sync"], ["resume"]))
+        w.info["pistas"][2]["offset"] = 12.0
+        w.flow.go_on()
+        w.run()
+        self.assertEqual((w.flow.state["state"], w.calls[:2]), ("done", ["sync", "transcript"]))
+        # Nada se parece a nada. La persona puede decir que está bien así.
+        w = added(["n.wav"])
+        w.fail["sync"] = "Sin coincidencias fiables."
+        w.run()
+        self.assertIn("Sin coincidencias fiables. No se sabe dónde va «n»", w.flow.message()[0])
+        w.flow.go_on()
+        w.run()
+        self.assertEqual((w.flow.state["state"], w.calls.count("sync")), ("done", 1))
+        self.check_clean()
+
+    def test_a_clock_that_drifts_is_told_and_does_not_stop(self):
+        w = self.w
+        w.heard = {"b.wav": {"drift": 0.123}}
+        w.flow.start(self.files)
+        w.run()
+        self.assertEqual((w.flow.state["state"], self.doc()["steps"]["sync"]["note"]),
+                         ("done", "1 archivo apartado\nEl reloj de b.wav se separa 0,12 s"))
+        self.assertIn("El reloj de b.wav se separa 0,12 s a lo largo de la toma. Revisa el principio y el final. "
+                      "Si se nota, ajusta la velocidad de esa pista en Premiere.", w.log)
+        self.assertIn("b.wav no va a la vez toda la toma", w.flow.message()[0])
+        w.flow.doc["import"]["outsiders"] = []
+        self.assertTrue(STRIP.visible(types.SimpleNamespace(flow=w.flow))["outsiders"])  # «Ver sincronía».
+        w.sound.remove("b.wav")
+        w.chosen = [0]
+        w.media()
+        self.assertEqual(w.flow.drifting, [])
+        self.check_clean()
+
+    def blend(self, *parts, name="z.wav"):
+        """Otro micro que parece sumar los de esos archivos."""
+        w = self.w
+        w.sound.append(name)
+        w.chosen = [*range(len(w.sound))]
+        w.heard[name] = {"parts": [{"path": f"/medios/{n}", "label": n[0].upper()} for n in parts]}
+
+    def test_what_looks_like_a_mix_is_asked_only_once(self):
+        w = self.w
+        self.blend("a.wav", "b.wav")
+        w.flow.start(self.files)
+        w.run()
+        asked = "«z.wav» parece la mezcla de «A» y «B». Quítala en «Pistas», o pulsa «Continuar» si es otra voz."
+        found = w.flow.snapshot()
+        self.assertEqual((found["state"], found["step"], found["pending"]["mixes"], w.calls, w.buttons()),
+                         ("waiting", "sync", ["z.wav"], ["import"], ["resume"]))
+        self.assertEqual(w.flow.message()[0], asked)
+        self.reopen()
+        self.assertEqual(w.flow.message()[0], asked)
+        w.flow.go_on()
+        w.run()
+        self.assertEqual((w.flow.state["state"], w.calls[0], w.flow.snapshot()["pending"]["mixes"]),
+                         ("done", "transcript", []))
+        self.assertEqual(self.doc()["steps"]["sync"]["note"], "1 archivo apartado")
+        self.reopen()  # Ya contestó. Ni al abrir otra vez ni con más pistas se vuelve a preguntar.
+        w.sound.append("n.wav")
+        w.chosen = [0, 1, 2, 3]
+        w.media()
+        w.sources.on_ready({"operation": "cameras", "sync": w.report(["n.wav"])})
+        w.flow.observe({"tipo": "trims_loaded"})
+        w.flow.go_on()
+        w.run()
+        self.assertEqual(w.flow.state["state"], "done")
+        self.check_clean()
+
+    def test_removing_the_mix_answers_the_question(self):
+        w = self.w
+        self.blend("a.wav")
+        w.flow.start(self.files)
+        w.run()
+        self.assertIn("«z.wav» suena casi igual que «A». Quítala", w.flow.message()[0])
+        w.sound.remove("z.wav")
+        w.chosen = [0, 1]
+        w.media()
+        w.flow.look()
+        self.assertNotIn("z.wav", w.flow.message()[0])
+        w.flow.go_on()
+        w.run()
+        self.assertEqual((w.flow.state["state"], w.calls[-1]), ("done", "review"))
+        self.assertFalse(self.doc()["kept"])  # Si vuelve a añadirla, se pregunta.
+        self.check_clean()
+
+    def test_a_mix_and_a_microphone_without_a_place_are_asked_together(self):
+        w = self.w
+        self.blend("a.wav", "b.wav")
+        w.lost = ["b.wav"]
+        w.flow.start(self.files)
+        w.run()
+        said = w.flow.message()[0]
+        self.assertIn("No se sabe dónde va «b»", said)
+        self.assertIn("«z.wav» parece la mezcla de «A» y «B»", said)
+        w.flow.go_on()
+        w.run()
+        self.assertEqual((w.flow.state["state"], w.calls), ("done", ["import", "transcript", "pauses", "proposal", "cameras",
+                                                                     "review"]))
+        self.check_clean()
+
+    def test_the_question_only_names_what_is_still_to_be_answered(self):
+        w = self.w
+        self.blend("a.wav", "b.wav")
+        w.lost = ["b.wav"]
+        w.flow.start(self.files)
+        w.run()
+        both = w.flow.message()[0]
+        w.chosen = [0, 1]  # Sin la casilla VOZ ya no es una voz, y nadie avisa de ese cambio.
+        w.turn()
+        self.assertEqual(w.flow.message()[0], episode_flow_ui.unplaced(["b"]))
+        w.chosen = [0, 1, 2]
+        w.turn()
+        self.assertEqual(w.flow.message()[0], both)
+        w.info["pistas"][1]["offset"] = 12.0  # Movido, falta que la persona diga que está bien.
+        w.turn()
+        self.assertEqual(w.flow.message()[0], both)
+        w.chosen = [0, 2]
+        w.lost = ()
+        w.turn()
+        self.assertEqual((w.flow.message()[0], self.doc()["steps"]["sync"]["note"]),
+                         ("Falta «Voces». Lo anterior se conserva.", "1 archivo apartado"))
+        w.flow.go_on()
+        w.run()
+        self.assertEqual((w.flow.state["state"], w.calls[1]), ("done", "transcript"))
+        self.check_clean()
+
+    def test_what_the_new_start_leaves_out_is_noted(self):
+        w = self.w
+        w.gone = "En el rato que desaparece había 1 short."
+        w.flow.start(self.files)
+        w.run()
+        self.assertEqual(self.doc()["steps"]["sync"]["note"], "1 archivo apartado\n" + w.gone)
+        w.sources.on_ready({"operation": "cameras", "sync": []})  # Lo que llega después no lo repite.
+        self.assertNotIn(w.gone, w.flow._remarks())
+        self.check_clean()
+
+    def test_a_mix_added_to_a_transcribed_episode_is_asked_without_comparing_again(self):
+        w = self.prepared()
+        self.blend("a.wav", "b.wav")
+        w.media()
+        w.sources.on_ready({"operation": "cameras", "sync": w.report(["z.wav"])})
+        w.flow.observe({"tipo": "trims_loaded"})
+        self.assertEqual((w.flow.state["state"], w.flow.state["step"]), ("pending", "sync"))
+        self.assertIn("«z.wav» parece la mezcla de «A» y «B»", w.flow.message()[0])
+        w.flow.go_on()  # Continuar ya es la respuesta.
+        w.run()
+        self.assertEqual((w.flow.state["state"], w.calls[0]), ("done", "transcript"))
+        self.check_clean()
+
+    def test_a_damaged_transcript_is_not_ready_to_review(self):
+        w = self.prepared()
+        self.assertEqual(w.flow.state["state"], "done")
+        w.layers.store = None
+        w.flow.observe({"tipo": "ui_error", "error": "La transcripción guardada está dañada."})
+        self.assertEqual((w.flow.state["state"], w.flow.state["step"]), ("failed", "review"))
+        self.assertIn("dañada", w.flow.message()[0])
+
+    def test_a_new_camera_is_asked_and_an_empty_one_is_respected(self):
+        w = self.prepared()
+        w.angles.change("a mano", {"cameras": [["A", "B"], []], "active": False, "pace": "calm"})
+        w.turn()
+        self.assertEqual((w.flow.state["state"], w.flow.assigned), ("done", True))  # Vacía a propósito.
+        w.pictures.append("e.mov")
+        w.media()
+        w.angles.doc = dict(w.angles.doc, cameras=[["A", "B"], [], []])  # Así la deja «＋ Video».
+        w.turn()
+        self.assertIn("Falta «Cámaras». Hay una cámara nueva", w.flow.message()[0])
+        w.flow.go_on()
+        with mock.patch("camera_people.deduce", lambda *_a, **_k: {
+                "cameras": [["B"], ["A"], ["B"]], "sure": True, "why": "", "evidence": []}):
+            w.run()
+        self.assertEqual((w.angles.doc["cameras"], w.angles.doc["active"], w.angles.doc["pace"]),
+                         ([["A", "B"], [], ["B"]], False, "calm"))
+        self.assertEqual((w.flow.state["state"], w.calls), ("done", ["review"]))
+        # Un proyecto anterior, sin esa anotación, ya lo tenía decidido.
+        w.angles.doc["cameras"][2] = []
+        w.flow.doc["looked"] = None
+        w.flow._save()
+        self.reopen().look()
+        self.assertEqual((w.flow.state["state"], w.flow.unseen), ("done", []))
+        self.check_clean()
+
+    def test_a_question_about_other_cameras_is_not_kept(self):
+        w = self.w
+        w.sure = False
+        w.flow.start(self.files)
+        w.run()
+        w.pictures.append("e.mov")
+        w.media()
+        w.flow.look()
+        self.assertEqual((w.flow.state["step"], w.buttons()), ("cameras", ["resume"]))
+        self.windows[0].destroy.assert_called_once()
+        w.flow.go_on()
+        w.run()
+        self.assertEqual((len(self.windows), w.buttons()), (2, ["cameras", "review"]))
+
+    def test_a_proposal_that_is_not_there_is_told_apart_from_a_discarded_one(self):
+        cases = (("dismissed", None), ("accepted", "Los cortes que aplicaste no están en esta versión"),
+                 (None, "La última propuesta ya no encaja con el episodio"))
+        for status, why in cases:
+            with self.subTest(status):
+                w = self.prepared()
+                w.hide(status)
+                w.turn()
+                if not why:
+                    self.assertEqual((w.flow.state["state"], w.flow.again), ("done", False))
+                    continue
+                self.assertIn(f"Falta «Cortes». {why}. Lo anterior se conserva.", w.flow.message()[0])
+                self.assertEqual((w.buttons(), w.flow.again), (["skip", "resume"], True))
+                w.back(w.session(program=3600.0))
+                w.flow.go_on()
+                w.run()
+                self.assertEqual((w.flow.state["state"], w.calls), ("done", ["proposal", "review"]))
+                # Deshacer lo que la escondió también la da por buena.
+                w.hide()
+                w.turn()
+                w.codex.review.current["fits"] = w.codex.review.pending = True
+                w.turn()
+                self.assertEqual((w.flow.state["state"], w.buttons()), ("done", ["review"]))
+                self.check_clean()
+
+    def test_the_transcription_moves_forward_inside_each_track(self):
+        w, seen = self.w, []
+        w.flow.start(self.files)
+        w.run(until=lambda: w.task and w.flow.state["steps"]["voices"] == "running")
+
+        def said(kind, **event):
+            w.flow.observe({"tipo": kind, **event})
+            seen.append(w.flow.snapshot()["progress"] or 0)
+
+        said("progress", step="extract_A", fraction=0.5)
+        for done, step in ((0.1, "extract_B"), (0.2, "whisper_A"), (0.3, "whisper_B"), (0.4, "master")):
+            said("overall", fraction=done)
+            said("step", step=step, label=step, status="running")
+            for part in (0.0, 0.5, 0.2, 1.0):
+                said("progress", step=step, fraction=part)
+        self.assertEqual(seen, sorted(seen))
+        self.assertEqual((round(seen[1], 3), round(seen[10], 3), round(seen[-1], 3)), (0.1, 0.25, 0.5))
+        self.assertIn("50 %", w.flow.message()[0])
+
+    def test_the_second_click_of_a_double_click_is_for_nobody(self):
+        strip, clock, one, other = object.__new__(STRIP), mock.Mock(return_value=10.0), mock.Mock(), mock.Mock()
+        strip.flow, strip._clicked = types.SimpleNamespace(press=lambda action: action()), -1.0
+        one.side_effect = lambda: setattr(clock, "return_value", 13.0)  # Lo que tarda la acción no cuenta.
+        with mock.patch("episode_flow_ui.time.monotonic", clock):
+            strip._click(one)
+            clock.return_value = 13.3
+            strip._click(other)
+            other.assert_not_called()
+            clock.return_value = 13.6
+            strip._click(other)
+        one.assert_called_once_with()
+        other.assert_called_once_with()
+
+    def test_the_strip_always_offers_a_way_to_go_on(self):
+        for seed in range(30):
+            with self.subTest(seed=seed):
+                self.setUp()
+                self.wander(random.Random(seed))
+
+    def wander(self, chance, steps=14):
+        """Pulsa y cambia cosas al azar. Con el flujo parado, cada botón hace algo y solo faltan si está todo hecho."""
+        w, trail, versions = self.w, [], []
+        w.codex.review.report = types.SimpleNamespace(
+            document={"cuts": []}, pauses=[], pieces=[{"enabled": True, "type": "content"}])
+        w.flow.start(self.files)
+        for _ in range(steps):
+            w.fail = {step: "Falla." for step in WORK if chance.random() < 0.12}
+            w.sure, w.review_list.count = chance.random() < 0.6, chance.choice((0, 3))
+            w.lost = chance.choice(((), (), ("b.wav",)))
+            for _ in range(chance.randrange(12)):
+                w.turn()
+            if w.flow.running and chance.random() < 0.4:
+                {"cancel": w.flow.cancel, "skip": w.flow.skip_ai}[chance.choice(w.buttons())]()
+            w.run()
+            w.turn()
+            on, text, state = w.buttons(), w.flow.message()[0], w.flow.state["state"]
+            trail.append((state, w.flow.state["step"], text, on))
+            if not on:
+                self.assertTrue(text.startswith("Todo revisado"), trail)
+                self.assertFalse(w.flow.unapplied, trail)
+            what = chance.choice([*on, *on, "pace", "draft", "misfit", "discard", "undo", "start", "reopen", "version"])
+            trail.append(what)
+            review = w.codex.review
+            if what in on:
+                {"cameras": w.flow.ask, "skip": w.flow.skip_ai, "connect": w.flow.connect, "retry": w.flow.retry,
+                 "resume": w.flow.go_on, "ai": w.flow.use_ai, "review": w.review_list.open,
+                 "apply": w.flow.apply}[what]()
+                if what == "cameras":
+                    self.windows[-1].answer(chance.choice((None, [["A"], ["B"]])))
+                elif what not in ("review", "apply"):
+                    self.assertTrue(w.flow.running or w.flow.state["state"] in ("done", "failed", "waiting"), trail)
+            elif what == "pace":
+                w.flow.set_pace(chance.choice(list(flow.PACES)))
+            elif what == "start":
+                w.flow.start(options=chance.choice((None, {"ai": True}, {"pace": "calm"})))
+            elif what == "reopen":
+                self.reopen()
+                w.flow.look()
+            elif what == "version" and w.info:
+                versions.append(w.session(program=3600.0))
+                if len(versions) > 1 and versions[-2][0]:
+                    w.back(versions[-2])
+                w.sources.on_ready({})
+                w.flow.look()
+            elif w.codex.ready() and what == "draft":
+                w.draft(chance.choice(("approved", "failed")), pauses=chance.choice(("calm", "lively", None)))
+            elif w.codex.ready() and what == "undo":
+                w.trims = {"cuts": [], "target_seconds": None}
+            elif review.pending and what in ("misfit", "discard"):
+                w.hide("dismissed" if what == "discard" else None)
+        self.check_clean()
 
     def test_leaving_the_project_stops_first_and_ignores_what_arrives_late(self):
         w = self.w

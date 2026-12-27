@@ -268,7 +268,7 @@ class FakeTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Límite de uso"):
                 self.request()
         self.fake.fail("shorts_blind", LoginRequired("La sesión de Claude ya no es válida."))
-        self.assertIn("La sesión de Claude ya no es válida", self.search()["notice"])
+        self.assertIn("se cerró la sesión", self.search()["notice"])
         for reason, text in (("overloaded", fake_ai.BUSY["claude"]), ("model_not_found", fake_ai.NO_MODEL["claude"])):
             self.assertEqual(str(claude_local._failure({}, reason, {})), text)
         with self.assertRaisesRegex(ValueError, "shorts_explore"):
@@ -302,12 +302,11 @@ class FakeTests(unittest.TestCase):
         claude_local.login(self.cancel)
         self.assertTrue(claude_local.models())
         self.fake.connected = False
-        with self.assertRaisesRegex(ValueError, "sesión de ChatGPT"):
+        with self.assertRaisesRegex(LoginRequired, "Inicia sesión en ChatGPT"):
             self.request()
         self.assertEqual(self.kinds, [])
 
     def test_it_takes_the_place_of_the_accounts_and_gives_it_back(self):
-        self.assertFalse(hasattr(codex_local, "login"), "La simulación no añade lo que un transporte no tiene.")
         for call in (claude_local.binary, claude_local._check_login, codex_local.binary, codex_local._check_login):
             with self.assertRaisesRegex(AssertionError, "no se lanza ningún programa"):
                 call()
@@ -320,7 +319,7 @@ class FakeTests(unittest.TestCase):
         self.fake.remove()
         self.fake.remove()
         for module in (claude_local, codex_local):
-            for name in ("ask", "models", "binary", "_check_login"):
+            for name in ("ask", "models", "login", "binary", "_check_login"):
                 self.assertEqual(getattr(module, name).__module__, module.__name__)
 
     # ---- peticiones ----

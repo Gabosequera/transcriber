@@ -65,12 +65,21 @@ class SequenceTests(unittest.TestCase):
                 medios.comando_mezcla(path, [0], start), **medios.flags_subprocess()
             )
             with wave.open(io.BytesIO(raw), "rb") as f:
-                data = f.readframes(16000)
-            self.assertEqual(len(data), int((info["duracion"] - start) * 16000))
+                data = f.readframes(96000)
+            self.assertEqual(len(data), int((info["duracion"] - start) * 96000))
             self.assertEqual(data[-1000:], bytes(1000))
         out = self.root / "extracted.flac"
         medios.extraer_pista(path, info["pistas"][1], out, mono=True, sample_rate=8000)
         self.assertEqual(medios.inspeccionar(out)["duracion"], 2)
+
+    def test_the_mix_keeps_its_clock_before_and_after_a_late_microphone(self):
+        rows = sequence.collect([self.a, self.b])
+        sequence.retime(rows[1], 0.5, 1.0)
+        path, _ = sequence.publish(rows, self.root, "Secuencia")
+        for start in (0.0, 0.7):
+            raw = subprocess.check_output(medios.comando_mezcla(path, [0, 1], start), **medios.flags_subprocess())
+            with wave.open(io.BytesIO(raw), "rb") as f:
+                self.assertEqual(f.getframerate(), 48000, start)
 
     def test_add_picture_and_sound_from_same_file_independently(self):
         cam = self.root / "Cámara.mkv"
@@ -334,3 +343,58 @@ class SequenceTests(unittest.TestCase):
         for n in range(-3, 4):  # No black frame around the join.
             pixel = medios.frame_preview(target, 12 + n / 30).getpixel((9, 9))
             self.assertGreater(max(pixel[0], pixel[2]), 200, n)
+
+    def test_a_file_that_starts_in_the_middle_of_a_frame_leaves_no_black(self):
+        import podcast_export as export
+
+        take = [self.root / f"{color}.mov" for color in ("red", "blue")]
+        for path in take:
+            subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"color={path.stem}:size=64x48:rate=25:d=3",
+                            "-c:v", "mpeg4", str(path)], check=True, **medios.flags_subprocess())
+        rows = sequence.collect(take)
+        rows[0]["group"] = rows[1]["group"] = "cam-1"
+        script = self.root / "graph.txt"
+        for start in (0.5, 0.58):  # Frames 12.5 and 14.5, which floats put just before the half.
+            sequence.retime(rows[1], start, 1)
+            info = sequence.compose(self.root / "x.tseq", {"schema": sequence.SCHEMA, "tracks": rows, "camera": 0,
+                                                           "program": 2.0})
+            script.write_text(export.filter_script([(0, 2)], 0, True, clock="25"))
+            inputs = sequence.export_inputs(info, 0, 2, script, hold=True)
+            raw = subprocess.check_output(
+                ["ffmpeg", "-v", "error", *inputs, export.filter_script_option(), str(script), "-map", "[vout]",
+                 "-pix_fmt", "rgb24", "-f", "rawvideo", "-"], **medios.flags_subprocess())
+            size = 64 * 48 * 3
+            frames = [max(raw[at:at + 3]) for at in range(0, len(raw), size)]
+            self.assertEqual(len(frames), 50)
+            self.assertGreater(min(frames), 200, (start, frames))
+
+    def test_a_render_that_starts_inside_a_file_shows_each_picture_at_its_time(self):
+        import podcast_export as export
+
+        script = self.root / "graph.txt"
+        for name, rate in (("25", 25), ("30000/1001", 30000 / 1001)):
+            # Cada fotograma lleva su número en el brillo. La segunda parte de la toma sigue la cuenta de la primera.
+            take = [self.root / f"{round(rate)}-{n}.mov" for n in (0, 1)]
+            for n, path in enumerate(take):
+                subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+                                f"color=black:size=64x48:rate={name},format=gray,geq=lum=4*(N+{30 * n})",
+                                "-frames:v", "30", "-c:v", "png", str(path)], check=True, **medios.flags_subprocess())
+            for split, offset, cameras in ((False, 0, None), (False, 0, [0]), (False, 0.2, None), (True, 0.2, None)):
+                rows = sequence.collect(take[:1 + split])
+                for n, row in enumerate(rows):
+                    sequence.retime(row, offset + n * 30 / rate, 1)
+                    row["group"] = "cam-1"
+                info = sequence.compose(self.root / "x.tseq", {"schema": sequence.SCHEMA, "tracks": rows, "camera": 0,
+                                                               "program": 2.0 if split else 0.9})
+                start = offset + 10.3 / rate  # Entre dos fotogramas, más cerca del que ya pasó.
+                length = info["duracion"] - start
+                script.write_text(export.filter_script([(0, length)], 0, True, clock=name))
+                inputs = sequence.export_inputs(info, start, length, script, cameras=cameras, hold=True)
+                raw = subprocess.check_output(
+                    ["ffmpeg", "-v", "error", *inputs, export.filter_script_option(), str(script), "-map", "[vout]",
+                     "-pix_fmt", "gray", "-f", "rawvideo", "-"], **medios.flags_subprocess())
+                shown = [round(raw[at] / 4) for at in range(0, len(raw), 64 * 48)]
+                late = [n - 10.3 - i for i, n in enumerate(shown)]
+                with self.subTest(rate=name, split=split, offset=offset, cameras=cameras):
+                    self.assertAlmostEqual(len(shown), length * rate, delta=1)
+                    self.assertLess(max(map(abs, late[1:])), 0.6, shown)  # El primero ya no puede ser el que pasó.

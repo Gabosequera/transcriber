@@ -20,12 +20,14 @@ import customtkinter as ctk
 
 import ai_agents
 import app_paths
+import cameras_ui
 import editorial_pipeline
 import episode_flow as flow
 import media_sequence as seq
 from agent_process import LoginRequired
-from editorial_io import atomic_write_json, digest_json, read_json
-from editorial_trims import identity
+from codex_ui import DOUBLE_CLICK
+from editorial_io import atomic_write_json, digest_json, explain, read_json
+from editorial_trims import enabled_intervals, identity, removed_seconds
 from inspector.components import button, enabled, grid_when, menu, note
 from inspector.theme import ACCENT, ACCENT_HOVER, ERROR, MUTED, SUCCESS, SURFACE, TEXT, WARNING
 from toolbar_ui import Tooltip
@@ -36,6 +38,8 @@ DOING = {
     "cameras": "Mirando quién sale en cada cámara", "review": "Preparando la revisión",
 }
 SETTLE = 60.0  # s. Lo que se espera a que se abra la sesión cuando ya no hay nada trabajando.
+READ = ("pending", "warning", "approved")  # Los estados de un borrador con la continuidad leída.
+LOST = ("unplaced", "failed")  # Cómo cuenta la sincronía que no sabe dónde va un archivo.
 NOTICE = 6.0  # s. Lo que dura en la franja la respuesta a un botón que no pudo hacer su trabajo.
 
 
@@ -50,6 +54,33 @@ def count(n, one, many):
     return f"{n} {one if n == 1 else many}"
 
 
+def named(names):
+    """«A», «B» y «C»."""
+    *rest, last = [f"«{name}»" for name in names]
+    return f"{', '.join(rest)} y {last}" if rest else last
+
+
+def unplaced(names):
+    """La sincronía no ha podido colocar esos micros. Qué puede hacer la persona."""
+    one = len(names) == 1
+    return (f"No se sabe dónde va{'' if one else 'n'} {named(names)}. Muéve{'lo' if one else 'los'} a su sitio en el "
+            f"timeline o añade una cámara que {'lo' if one else 'los'} cubra. "
+            f"Cuando {'esté' if one else 'estén'} bien, pulsa «Continuar».")
+
+
+def drifted(entry):
+    return f"El reloj de {entry['label']} se separa {f'{entry["drift"]:.2f}'.replace('.', ',')} s"
+
+
+def blended(entries):
+    """Esos archivos parecen sumar los de otros micros. Solo la persona sabe si son otra voz."""
+    seem = [f"«{e['label']}» " + (f"parece la mezcla de {named(names)}" if len(names) > 1 else
+                                  f"suena casi igual que {named(names)}")
+            for e in entries for names in [[part["label"] for part in e["parts"]]]]
+    return ". ".join(seem) + (". Quítala en «Pistas», o pulsa «Continuar» si es otra voz." if len(seem) == 1 else
+                              ". Quítalas en «Pistas», o pulsa «Continuar» si son otras voces.")
+
+
 class Flow:
     def __init__(self, workspace):
         self.w = workspace
@@ -60,6 +91,7 @@ class Flow:
         self.ended = set()  # Pasos terminados en esta marcha.
         self.keys = {}  # Con qué se lanzó el trabajo, por si algo cambia mientras tanto.
         self.fraction, self.detail, self.since = None, "", 0.0
+        self.base = self.width = 0.0  # Lo que llevan los pasos ya hechos del trabajo y lo que pesa cada uno.
         self.analysis = None  # (transcripción, medición de pausas)
         self.window = None  # Pregunta de las cámaras.
         self.signing = None  # Acceso a la cuenta pendiente de aprobar en el navegador.
@@ -67,9 +99,11 @@ class Flow:
         self.opening = False  # Hay una transcripción nueva y la app aún enseña la anterior.
         self._timer = self._clock = self._idle = None
         self._speech = self._pauses = (None, None)
+        self._edition = None  # Cómo estaban el borrador, los cortes y las cámaras al mirarlos por última vez.
         self.strip = Strip(self, workspace.f)
         workspace.sources.on_ready = self.imported
         workspace.listeners["flow"] = self.event
+        workspace.listeners["progress"] = self.observe
 
     # ---- proyecto ----
     def load(self):
@@ -111,9 +145,67 @@ class Flow:
         """El proyecto puede enseñar otra sesión: otra versión, otras pistas. Lo que no está en ella vuelve a faltar."""
         if self.doc is None or self.running:
             return
-        if flow.compare(self.doc, self._fact):
+        before, self._edition = copy.deepcopy(self.doc), self._signature()
+        self._answered_apart()
+        if self.w.codex.ready():
+            self._solved()
+            self._outdated()
+        flow.compare(self.doc, self._fact)
+        if self.w.codex.ready():
+            self._decided()
+        if self.doc != before:
             self._save()
         self._tick()
+
+    def _solved(self):
+        """Una propuesta pedida en Podcast vale igual y trae su ritmo, aunque la de aquí hubiera fallado."""
+        doc, row = self.doc, self.doc["steps"]["proposal"]
+        if row["key"] is None and self.cuts == "read":
+            doc["options"]["pace"] = self.used or doc["options"]["pace"]
+            row["key"] = self._proposal_key()
+        if doc["error"] and doc["error"]["step"] == "proposal" and self._fact("proposal").valid:
+            flow.forget_error(doc)
+
+    def _outdated(self):
+        """La pregunta pendiente era sobre otras cámaras u otras voces. Hay que mirarlas otra vez."""
+        doc, question = self.doc, self.question
+        if question and question["key"] != self._cameras_key():
+            self._close_question()
+            doc["steps"]["cameras"].update(state="pending", note="")
+            doc.update(question=None, finished_at=None, seen=False)
+
+    def _answered_apart(self):
+        """Quitar un archivo o desmarcar VOZ también contesta lo que preguntó la sincronía. Lo demás sigue en pie."""
+        if not self._outworn():
+            return
+        doc, media = self.doc, self._media_key()
+        if asked := self._asked:
+            doc["error"]["message"] = asked
+            return
+        flow.forget_error(doc)
+        if doc["steps"]["sync"]["key"] == media:  # Con otros archivos hay que sincronizar otra vez.
+            flow.close(doc, "sync", "done", key=media, note="\n".join(self._remarks()))
+
+    def _outworn(self):
+        """La franja pregunta por la sincronía y ya no es eso lo que falta."""
+        error = self.doc["error"] or {}
+        if (error.get("step"), error.get("state")) != ("sync", "waiting") or not self.w.info:
+            return False
+        asked, said = self._asked, error["message"]  # Cada pregunta nombra el botón una vez. Delante puede ir el motivo.
+        return not asked or asked not in said or asked.count("«Continuar»") != said.count("«Continuar»")
+
+    def _follow(self):
+        """El borrador, los cortes, las cámaras y las voces también cambian fuera de aquí, al pedir, aplicar o deshacer."""
+        w = self.w
+        if (not self.running and not w.timing.busy() and not w.codex.busy
+                and (self._outworn() or w.codex.ready() and self._edition != self._signature())):
+            self.look()
+
+    def _signature(self):
+        """Cómo están el borrador, los cortes y las cámaras."""
+        review, trims, cameras = self.w.codex.review, self.w.trims or {}, self.w.angles.doc or {}
+        return (id(review.current), review.pending, id(trims), trims.get("revision"), id(cameras),
+                cameras.get("revision"))
 
     def _save(self):
         try:
@@ -124,6 +216,7 @@ class Flow:
     def _emit(self, result):
         """El único final de un paso: hecho, detenido o fallido."""
         self._save()
+        self._edition = self._signature()
         if result["state"] == "done":
             self.ended.add(result["step"])
         project = self.w.projects.current
@@ -148,7 +241,7 @@ class Flow:
         """Continúa un flujo que se quedó a medias, también tras cerrar la app."""
         if self.doc is None:
             raise ValueError("Este proyecto no tiene nada a medias. Pulsa «Preparar episodio».")
-        return self._go()
+        return self._go(placed=True)
 
     def retry(self):
         """Repite el paso que falló. Los anteriores se conservan."""
@@ -172,6 +265,8 @@ class Flow:
         """Sigue sin pedir la propuesta de cortes. La transcripción no sale del Mac."""
         if self.doc is None or self.doc["finished_at"]:
             raise ValueError("No hay ninguna propuesta pendiente.")
+        if self.stopping:
+            raise ValueError("Espera a que termine de detenerse.")
         self.doc["options"]["ai"] = False
         if not self.running:
             return self._go()
@@ -214,8 +309,9 @@ class Flow:
                 analysis = pause_analysis.retime(self.analysis[1], name)
                 pause_analysis.save(self._pauses_file(), analysis)
                 self.analysis = self.analysis[0], analysis
-            if self.doc["steps"]["proposal"]["key"] and self.w.codex.ready():
-                flow.changed(self.doc, "proposal", self._proposal_key())
+            if self.w.codex.ready():
+                self._solved()
+                flow.compare(self.doc, self._fact, ["proposal"])
             self._save()
         self._tick()
         return self.snapshot()
@@ -272,7 +368,10 @@ class Flow:
                 "seconds": round(time.monotonic() - self.since) if self.running else None,
                 "detail": self.detail if self.running else "",
                 "pending": {"cameras": bool(self.question),
-                            "account": bool(error and error["state"] == "waiting"), "review": self.count},
+                            "account": bool(error and error["state"] == "waiting" and error["step"] == "proposal"),
+                            "microphones": list(self.adrift.values()) if error and error["step"] == "sync" else [],
+                            "mixes": [entry["label"] for entry in self.mixed],
+                            "review": self.count, "cuts": self.unapplied},
                 "outsiders": copy.deepcopy(self.outsiders)}
 
     @property
@@ -280,37 +379,85 @@ class Flow:
         return ((self.doc or {}).get("import") or {}).get("outsiders") or []
 
     @property
+    def reviewing(self):
+        """El episodio está listo y abierto. Con otro ritmo elegido, lo que ya hay se puede seguir revisando."""
+        return bool(self.doc and not self.running and self.w.codex.ready()
+                    and (self.doc["finished_at"] or self.outpaced))
+
+    @property
     def count(self):
-        """Cuántas cosas hay por revisar, cuando el episodio ya está listo y abierto."""
-        return self.w.review_list.count if self.doc and self.doc["finished_at"] and self.w.codex.ready() else 0
+        """Cuántas cosas hay por revisar."""
+        return self.w.review_list.count if self.reviewing else 0
+
+    @property
+    def unapplied(self):
+        """Cuántos cortes del borrador vigente faltan por llevar al timeline."""
+        report = self.w.codex.review.report if self.reviewing and self.w.codex.review.pending else None
+        if not report or not report.document:
+            return 0
+        import codex_editor
+
+        tally = codex_editor.tally(report)
+        return tally["content"] + tally["pauses"]
 
     @property
     def assigned(self):
-        """Ya se sabe quién sale en alguna cámara. Lo decidido a mano manda sobre lo que se deduzca."""
+        """Ya se sabe quién sale en cada cámara. Lo decidido a mano manda sobre lo que se deduzca."""
         document = self.w.angles.doc
-        return bool(document and any(document["cameras"]))
+        return bool(document and any(document["cameras"]) and not self.unseen)
+
+    @property
+    def unseen(self):
+        """Las cámaras sin nadie que llegaron después de decidir las demás. No están las vacías a propósito."""
+        document, looked = self.w.angles.doc, self.doc and self.doc["looked"]
+        if not document or looked is None:
+            return []
+        seen = document["cameras"]
+        return [i for i, camera in enumerate(self.w.angles.cameras)
+                if not any(seen[i:i + 1]) and not set(looked) & set(self._marks(camera))]
 
     @property
     def question(self):
-        """La pregunta de las cámaras, mientras nadie las haya asignado."""
-        return self.doc["question"] if self.doc and not self.assigned else None
+        """La pregunta de las cámaras, mientras nadie las haya asignado y haya voces entre las que elegir."""
+        return self.doc["question"] if self.doc and self.w.angles.available and not self.assigned else None
+
+    @property
+    def draft(self):
+        """El borrador vigente, si tiene cortes que enseñar."""
+        review = self.w.codex.review
+        if not review.pending:
+            return None
+        status = review.current["status"]
+        usable = status in READ or status in ("failed", "checking") and review.current.get("document")
+        return review.current if usable else None
 
     @property
     def cuts(self):
         """Los cortes de la IA que hay en el proyecto: `read`, `unread` si nadie leyó su continuidad, o None."""
-        review = self.w.codex.review
-        if review.pending and review.current["status"] in ("pending", "warning", "approved"):
-            return "read"
-        if review.pending and review.current["status"] in ("failed", "checking") and review.current.get("document"):
-            return "unread"
-        return "read" if any(cut.get("codex") for cut in (self.w.trims or {}).get("cuts", ())) else None
+        if draft := self.draft:
+            return "read" if draft["status"] in READ else "unread"
+        trims = self.w.trims or {}
+        return "read" if trims.get("pauses") or any(cut.get("codex") for cut in trims.get("cuts", ())) else None
+
+    @property
+    def whole(self):
+        """El borrador vigente, si es de todo el episodio. El de una zona no dice el ritmo de lo demás."""
+        draft = self.draft
+        return draft if draft and not draft["turn"]["options"].get("region") else None
+
+    @property
+    def used(self):
+        """El ritmo con el que se pidieron los cortes que hay, estén aplicados o no. None si no lo dicen."""
+        if draft := self.whole:
+            return draft["turn"]["options"].get("pauses") or "none"
+        return ((self.w.trims or {}).get("pauses") or {}).get("pace")
 
     @property
     def without_ai(self):
         """Se terminó sin la IA y todavía le queda algo que hacer."""
         doc = self.doc
         return bool(doc and doc["finished_at"] and doc["steps"]["proposal"]["state"] == "skipped"
-                    and self.w.codex.ready() and self.cuts != "read")
+                    and self.w.codex.ready() and (self.cuts != "read" or self.outpaced))
 
     @property
     def paced(self):
@@ -319,13 +466,79 @@ class Flow:
 
     @property
     def outpaced(self):
-        """La propuesta se pidió con otro ritmo o con otras palabras."""
-        key = self.doc["steps"]["proposal"]["key"]
-        return bool(key and flow.missing(self.doc) == "proposal" and self.w.codex.ready()
-                    and key != self._proposal_key())
+        """Los cortes que hay se pidieron con otro ritmo."""
+        doc = self.doc
+        if not doc or self.running or not self.w.codex.ready():
+            return False
+        if not doc["finished_at"] and flow.missing(doc) != "proposal":
+            return False
+        return self._made() not in (None, self._proposal_key())
+
+    @property
+    def again(self):
+        """Ya hubo una propuesta y hace falta otra."""
+        doc = self.doc
+        return bool(doc and doc["options"]["ai"] and flow.missing(doc) == "proposal"
+                    and (doc["steps"]["proposal"]["note"] not in ("", flow.ABSENT) or self.outpaced))
+
+    @property
+    def drifting(self):
+        """Micros con un reloj que se separa del de los demás. Se oyen antes o después al principio y al final."""
+        here = {row["path"] for row in seq.tracks(self.w.info)} if self.w.info else ()
+        return [e for e in ((self.doc or {}).get("import") or {}).get("sync") or () if "drift" in e and e["path"] in here]
+
+    @property
+    def adrift(self):
+        """{ruta: nombre} de los micros que nadie ha colocado: su sonido no dice dónde van y siguen donde cayeron."""
+        return self._lost()
+
+    def _lost(self, *, moved=False):
+        """Con `moved`, también los que la persona ha movido desde entonces. Falta que diga que están bien."""
+        w = self.w
+        if "sequence" not in (w.info or {}):
+            return {}
+        spoken = self._transcribed_files()
+        report = {entry["path"]: entry for entry in (self.doc["import"] or {}).get("sync") or ()}
+        names = {}
+        for track in w._selected_tracks():
+            sound = w.info["pistas"][track["stream_index"]]
+            entry, here = report.get(sound["source_path"]), seq.timing(sound)
+            if sound["source_path"] in (spoken or ()):
+                continue  # Sus palabras ya están en el episodio. Moverlo es cosa de la persona.
+            if entry is None:  # Llegó después de transcribir. Antes, la sincronía mira siempre todo lo que hay.
+                lost = spoken is not None and here == (0, 1)
+            else:
+                lost = entry["status"] in LOST and (moved or abs(here[0] - (entry.get("offset") or 0.0)) < 0.001)
+            if lost:
+                names[sound["source_path"]] = track.get("label") or Path(sound["source_path"]).stem
+        return names
+
+    @property
+    def mixed(self):
+        """Los micros que parecen la mezcla de otros y nadie ha dicho que sean otra voz. Se pregunta una vez por archivo."""
+        w, seem = self.w, [e for e in ((self.doc or {}).get("import") or {}).get("sync") or () if "parts" in e]
+        if not seem or "sequence" not in (w.info or {}):
+            return []
+        voices = {w.info["pistas"][track["stream_index"]]["source_path"] for track in w._selected_tracks()}
+        fresh, kept = voices - (self._transcribed_files() or set()), self.doc["kept"] or ()
+        return [e for e in seem if e["path"] in fresh and voices.issuperset(part["path"] for part in e["parts"])
+                and self._mark(e["path"]) not in kept]
+
+    @property
+    def _asked(self):
+        """Lo que la persona tiene que contestar de la sincronía, o vacío si no queda nada."""
+        lost, mixed = self._lost(moved=True), self.mixed
+        return " ".join(([unplaced(lost.values())] if lost else []) + ([blended(mixed)] if mixed else []))
+
+    def _transcribed_files(self):
+        """Los archivos con sus palabras ya en el episodio, o None si aún no hay transcripción."""
+        import sequence_retime
+
+        master = self._master()
+        return sequence_retime.transcribed(master, self.w.info) if master.get("tracks") else None
 
     # ---- marcha ----
-    def _go(self, files=None, options=None):
+    def _go(self, files=None, options=None, *, placed=False):
         w = self.w
         if self.running:
             raise ValueError("El episodio ya se está preparando.")
@@ -333,12 +546,17 @@ class Flow:
             raise ValueError("Crea o abre un proyecto antes de preparar el episodio.")
         if w.timing.busy() or w.codex.busy or w.projects.pending:
             raise ValueError("Espera a que termine la operación actual.")
-        doc = flow.begin(copy.deepcopy(self.doc) if self.doc else flow.new(self.pace), files, options,
-                         media=self._media_key() if w.info else None)
+        if self.doc and w.codex.ready():
+            self._solved()
+        doc = copy.deepcopy(self.doc) if self.doc else flow.new(self.used or self.pace)
+        media = self._media_key() if w.info else None
+        if placed:
+            self._place(doc, media)
+        flow.begin(doc, files, options, media=media)
         try:
             flow.save(self.path, doc)
         except OSError as error:
-            raise ValueError(f"No se puede escribir en la carpeta del proyecto · {error}") from error
+            raise ValueError(f"No se puede escribir en la carpeta del proyecto · {explain(error)}") from error
         w.cancel.clear()  # El aviso de una cancelación anterior no vale para lo que empieza ahora.
         self.doc, self.running, self.stopping, self.opening = doc, True, False, False
         self.fraction, self.detail, self.since, self._idle = None, "", time.monotonic(), None
@@ -346,6 +564,29 @@ class Flow:
         self._tick()
         self._next()
         return self.snapshot()
+
+    def _place(self, doc, media):
+        """«Continuar» tras avisar de un micro sin sitio: la persona ya lo ha colocado o dice que está bien ahí.
+
+        Con otros archivos, como una cámara que lo cubra, no hace falta creerlo: se sincroniza otra vez."""
+        error = doc["error"] or {}
+        waiting = (error.get("step"), error.get("state")) == ("sync", "waiting")
+        if waiting or not error and flow.missing(doc) == "sync":  # La franja estaba preguntando por ellos.
+            doc["kept"] = sorted({*(doc["kept"] or ()), *(self._mark(entry["path"]) for entry in self.mixed)})
+        if not waiting or doc["steps"]["import"]["key"] != media:
+            return
+        report = {entry["path"]: entry for entry in (doc["import"] or {}).get("sync") or ()}
+        lost = self.adrift
+        if not self.w.sources.cameras.available and any(
+                entry["status"] in LOST and entry.get("role") == "mic" and path not in lost
+                for path, entry in report.items()):
+            doc["steps"]["sync"]["key"] = ""  # Se repite: una cámara que solo oye ese micro tiene que ir con él.
+            return
+        for path, name in lost.items():
+            report[path] = {"path": path, "label": name, "role": "mic", **report.get(path, {}), "status": "placed"}
+        doc["import"] = {**(doc["import"] or {}), "sync": list(report.values())}
+        notes = (["Colocado a mano"] if lost else []) + self._remarks()
+        flow.close(doc, "sync", "done", key=media, note="\n".join(notes))
 
     def _busy(self):
         """Hay un trabajo en marcha o la sesión todavía se está abriendo."""
@@ -357,7 +598,7 @@ class Flow:
             return False
         self._idle = self._idle or time.monotonic()
         if time.monotonic() - self._idle > SETTLE:
-            raise ValueError("No se pudo abrir la transcripción. Mira el Registro y vuelve a abrir el proyecto.")
+            raise ValueError("No se pudo abrir la transcripción. Pulsa «Procesar pistas» en Audio. Lo hecho no se repite.")
         return True
 
     def _next(self):
@@ -374,10 +615,10 @@ class Flow:
             return
         self._idle = None
         step = flow.following(self.doc, self._fact)
-        gone = step in self.ended and self._fact(step).gone
+        fact = self._fact(step) if step in self.ended else flow.Fact()
         self._begin(step)
-        if gone:  # Repetirlo daría lo mismo, sin fin y quizá gastando uso de la IA.
-            raise ValueError("Su resultado no aparece en el proyecto. Mira el Registro.")
+        if fact.gone or fact.why:  # Repetirlo daría lo mismo, sin fin y quizá gastando uso de la IA.
+            raise ValueError(fact.why or "Su resultado no aparece en el proyecto. Mira el Registro.")
         getattr(self, "_do_" + step)()
 
     def _begin(self, step):
@@ -391,7 +632,7 @@ class Flow:
         try:
             action(*args)
         except Exception as error:
-            message = str(error)
+            message = explain(error)
             if not isinstance(error, (OSError, ValueError)):
                 self.w.f._root().report_callback_exception(*sys.exc_info())
                 message = f"Error inesperado de la app ({type(error).__name__}: {error})"
@@ -400,6 +641,7 @@ class Flow:
 
     def _launched(self):
         self.job = uuid.uuid4().hex
+        self.fraction, self.base, self.width = None, 0.0, 0.0
         return self.job
 
     def _finished(self, step, key, text=""):
@@ -417,8 +659,12 @@ class Flow:
         self._next()
 
     def _failed(self, message):
-        cancelled = self.stopping or self.w.cancel.is_set()
-        self._stop("cancelled" if cancelled else "failed", "" if cancelled else message)
+        if self.stopping or self.w.cancel.is_set():
+            self._stop("cancelled")
+        elif flow.running(self.doc) == "sync" and self.w.sources.cameras.available and self.adrift:
+            self._stop("waiting", f"{message.rstrip('.')}. {self._asked}")  # Quizá ya esté en su sitio.
+        else:
+            self._stop("failed", message)
 
     def _stop(self, state, message=""):
         self.running = self.stopping = False
@@ -461,7 +707,11 @@ class Flow:
         # Una pista movida a mano o por «Sincronizar» ya tiene quien decidió su sitio.
         valid = w.sources.cameras.available
         placed = "program" in w.info.get("sequence", {}) or any(seq.timing(row) != (0, 1) for row in rows)
-        return flow.Fact(self._media_key(), valid=valid, found=placed, gone=not (valid or placed))
+        lost = list(self.adrift.values())
+        why = [f"{named(lost)} no {'tiene' if len(lost) == 1 else 'tienen'} su sitio"] if lost else []
+        if mixed := self.mixed:
+            why.append(blended(mixed).rstrip("."))
+        return flow.Fact(self._media_key(), valid=valid, found=placed, gone=not (valid or placed), why=". ".join(why))
 
     def _fact_voices(self):
         fact = self._spoken(self._voices_key())
@@ -471,9 +721,12 @@ class Flow:
     def _fact_transcript(self):
         return self._spoken(self._transcript_key())
 
+    def _master(self):
+        """La transcripción de la sesión abierta, o {}."""
+        return self.w.layers.store.master if self.w._master_path() and self.w.layers.store else {}
+
     def _spoken(self, key):
-        w = self.w
-        master = w.layers.store.master if w._master_path() and w.layers.store else {}
+        w, master = self.w, self._master()
         ready = {track["stream_index"] for track in master.get("tracks", {}).values()}
         wanted = {track["stream_index"] for track in w._selected_tracks()}
         valid, found = bool(master.get("derivation")), bool(ready) and wanted <= ready
@@ -487,9 +740,38 @@ class Flow:
     def _fact_proposal(self):
         if not self.doc["options"]["ai"]:
             return flow.Fact(skip="Sin IA")
-        # Una propuesta descartada sigue en el archivo de la sesión y no se vuelve a pedir.
-        gone = not self.cuts and not self.w.codex.archive().list_recent()
-        return flow.Fact(self._proposal_key(), found=self.cuts == "read", gone=gone)
+        key, made, cuts = self._proposal_key(), self._made(), self.cuts
+        gone = not cuts and not self.w.codex.archive().list_recent()
+        return flow.Fact(key, made, valid=cuts == "read" and made == key, found=cuts == "read", gone=gone,
+                         why="" if cuts or gone else self._misfit())
+
+    def _made(self):
+        """La huella de los cortes que hay, los pidiera quien los pidiera. None si no se sabe con qué se hicieron."""
+        known, used = self.doc["steps"]["proposal"]["key"], self.used
+        keys = {pace: self._proposal_key(pace) for pace in flow.PACES}
+        # El borrador vigente habla de estas palabras. De los cortes ya aplicados lo dice el registro.
+        if used and (self.whole or known is None or known in keys.values()):
+            return keys[used]
+        return known if known in keys.values() else None
+
+    def _misfit(self):
+        """Por qué no vale la última propuesta. Si la persona la descartó no falta nada, y no se vuelve a pedir."""
+        w = self.w
+        try:
+            archive = w.codex.archive()
+            draft = archive.load(archive.list_recent()[0]["id"])
+        except (OSError, ValueError):
+            return "No se puede leer la última propuesta"
+        cuts = (draft.get("document") or {}).get("cuts", ())
+        if draft["status"] == "accepted":
+            if (draft.get("applied") or {}).get("revision", float("inf")) <= w.trims.get("revision", 0):
+                return ""  # Los quitó la persona después de aplicarlos.
+            return "Los cortes que aplicaste no están en esta versión" if any(c.get("codex") for c in cuts) else ""
+        if draft["status"] == "dismissed":
+            return ""
+        if not draft.get("document"):
+            return "La última propuesta no terminó"
+        return "" if w.codex.compatible(draft) else "La última propuesta ya no encaja con el episodio"
 
     def _fact_cameras(self):
         angles, question = self.w.angles, self.doc["question"]
@@ -498,11 +780,15 @@ class Flow:
         key = self._cameras_key()
         if self.assigned:
             self.doc["question"] = None
+            self._decided()
             return flow.Fact(key, valid=True)
         if question and question["key"] == key:
             return flow.Fact(skip="Falta decir quién sale en cada una", state="waiting")
         self.doc["question"] = None  # Era sobre otras cámaras u otras voces.
-        return flow.Fact(key, gone=angles.doc is None)
+        new = len(self.unseen)
+        return flow.Fact(key, gone=angles.doc is None, why="" if not new else
+                         "Hay una cámara nueva sin nadie asignado" if new == 1 else
+                         f"Hay {new} cámaras nuevas sin nadie asignado")
 
     def _fact_review(self):
         return flow.Fact()
@@ -533,18 +819,30 @@ class Flow:
             self._pauses = master, pause_analysis.fingerprint(master)
         return self._pauses[1]
 
-    def _proposal_key(self):
+    def _proposal_key(self, pace=None):
         import codex_podcast
 
         store = self.w.layers.store
         if self._speech[0] is not store:
             self._speech = store, codex_podcast.speech(store.master)
-        return digest_json([self._speech[1], self.doc["options"]["pace"]])
+        return digest_json([self._speech[1], pace or self.doc["options"]["pace"]])
 
     def _cameras_key(self):
         w = self.w
         files = [[self._print(part["path"]) for part in camera["parts"]] for camera in w.angles.cameras]
         return digest_json([files, [row["id"] for row in w.angles.voices]])
+
+    def _mark(self, path):
+        return digest_json(self._print(path))
+
+    def _marks(self, camera):
+        return [self._mark(part["path"]) for part in camera["parts"]]
+
+    def _decided(self, *, asked=False):
+        """Anota las cámaras ya decididas. Una sin nadie queda así a propósito y una nueva se pregunta."""
+        if asked or self.assigned:
+            marks = {mark for camera in self.w.angles.cameras for mark in self._marks(camera)}
+            self.doc["looked"] = sorted(marks.union(self.doc["looked"] or ()))
 
     # ---- importar y sincronizar ----
     def _do_import(self):
@@ -556,29 +854,78 @@ class Flow:
         self._gather(self.doc["files"])
 
     def _do_sync(self):
-        self._gather(())
+        # Con el episodio transcrito, lo añadido ya se comparó: puede que solo falte la respuesta.
+        if not self.w.sources.cameras.available or self.adrift or not self._held():
+            self._gather(())
 
     def _gather(self, files):
-        self.w.projects.keep()
+        w = self.w
+        w.projects.keep()
         self._launched()
-        if not self.w.sources.import_episode(files):
-            raise ValueError(self.w.editor.lbl_status.cget("text") or "No se pudo empezar la importación.")
+        if w.sources.import_episode(files):
+            return
+        raise ValueError(w.editor.lbl_status.cget("text") or "No se pudo empezar la importación.")
 
     def imported(self, state):
         """Final de cualquier importación, también al abrir un proyecto o una versión."""
         if state.get("lost"):
             self.w._append_log("No se pudo leer y se queda en la versión anterior: " + ", ".join(state["lost"]) + ".")
-        if self.job and state.get("operation") in ("episode", "cameras"):
+        if self.job and state.get("operation") in ("episode", "cameras", "sync"):
             self._guard(self._gathered, state)
-        elif not self.w._master_path():  # Con transcripción se mira cuando haya terminado de abrirse.
+            return
+        if self.doc and "sync" in state:  # «＋ Audio», «＋ Video» o «Sincronizar».
+            self._note(state)
+            self._save()
+        if not self.w._master_path():  # Con transcripción se mira cuando haya terminado de abrirse.
             self._guard(self.look)
 
+    def _note(self, state):
+        """Guarda cómo ha quedado cada archivo. Lo que se añade después se suma a lo que ya se sabía."""
+        found = {k: copy.deepcopy(state[k]) for k in flow.SUMMARY if k in state}
+        known = self.doc["import"]
+        # Lo que ya estaba no se vuelve a medir, así que sigue pareciendo una mezcla.
+        parts = {entry["path"]: entry["parts"] for entry in (known or {}).get("sync") or () if "parts" in entry}
+        for entry in found.get("sync", ()):
+            if entry["path"] in parts:
+                entry.setdefault("parts", parts[entry["path"]])
+        if known and state.get("operation") != "episode":
+            here = {row["path"] for row in seq.tracks(self.w.info)}
+            sync, outsiders = ({entry["path"]: entry for entry in (*known.get(name, ()), *found.get(name, ()))}
+                               for name in ("sync", "outsiders"))
+            found = {**known, "gone": found.get("gone", ""), "sync": list(sync.values()),
+                     "outsiders": [entry for path, entry in outsiders.items() if path not in here]}
+        self.doc["import"] = found
+
     def _gathered(self, state):
-        self.doc.update({"files": [], "import": {k: copy.deepcopy(state[k]) for k in flow.SUMMARY if k in state}})
-        key, apart = self._media_key(), len(self.outsiders)
+        self.doc["files"] = []
+        self._note(state)
         if flow.running(self.doc) == "import":
-            self._emit(flow.close(self.doc, "import", "done", key=key))
-        self._finished("sync", key, count(apart, "archivo apartado", "archivos apartados") if apart else "")
+            self._emit(flow.close(self.doc, "import", "done", key=self._media_key()))
+        for late in map(drifted, self.drifting):
+            self.w._append_log(f"{late} a lo largo de la toma. {cameras_ui.DRIFTED}")
+        if not self._held():
+            self._finished("sync", self._media_key(), "\n".join(self._remarks()))
+
+    def _held(self):
+        """Se para si falta que la persona diga dónde va un micro o si una mezcla es otra voz."""
+        asking = bool(self.adrift or self.mixed)
+        if asking:  # Seguir dejaría dos momentos distintos, o dos veces lo mismo, sonando a la vez.
+            flow.start(self.doc, "sync")
+            self.doc["steps"]["sync"]["key"] = self._media_key()  # Con otros archivos hay que sincronizar otra vez.
+            self._stop("waiting", self._asked)
+        return asking
+
+    def _remarks(self):
+        """Lo que conviene saber de la sincronía aunque haya terminado bien."""
+        apart, gone = len(self.outsiders), (self.doc["import"] or {}).get("gone")
+        return ([count(apart, "archivo apartado", "archivos apartados")] if apart else []) + [
+            *map(drifted, self.drifting), *([gone] if gone else [])]
+
+    def _unmoved(self, event):
+        """«Sincronizar» no ha movido nada. Un micro que no está entre los dudosos ya estaba en su sitio."""
+        self._gathered({"operation": "sync", "sync": [
+            {"path": path, "label": name, "role": "mic", "status": "same", "offset": 0.0}
+            for path, name in self.adrift.items() if name not in event["skipped"]]})
 
     # ---- transcribir ----
     def _do_transcript(self):
@@ -592,7 +939,9 @@ class Flow:
         """El pipeline dice qué hace. Las voces terminan cuando empieza la primera transcripción."""
         if flow.running(self.doc) == "voices" and flow.stage(event.get("step", "")) == "transcript":
             self._emit(flow.close(self.doc, "voices", "done", key=self.keys["voices"]))
+            fraction = self.fraction
             self._begin("transcript")
+            self.fraction = fraction  # Es el mismo trabajo.
         if event.get("status") == "running":
             self.detail = event.get("label") or ""
             self.strip.refresh()
@@ -609,7 +958,7 @@ class Flow:
         # «Procesar pistas» también cuenta como hecho, y da por buenas las pistas y su sitio.
         media = self._media_key()
         keys = {"import": media, "sync": media, "voices": self._voices_key(), "transcript": self._transcript_key()}
-        if self.doc["error"] and self.doc["error"]["step"] in keys:
+        if self.doc["error"] and self.doc["error"]["step"] in (*keys, "review"):  # La revisión falla si no se abre.
             flow.forget_error(self.doc)
         for step, key in keys.items():
             self.doc["steps"][step].update(state="done", key=key, note="")
@@ -705,7 +1054,8 @@ class Flow:
             self._account(agent)
             return
         model, effort = flow.choice(catalog, model, effort)
-        if pace != "none" and not (self.analysis and self.analysis[0] is w.voices.master):
+        if pace != "none" and not (self.analysis and self.analysis[0] is w.voices.master
+                                   and self.analysis[1]["pace"] == pace):
             self._measure()
             return
         self.keys = {"proposal": self._proposal_key(), "agent": agent}
@@ -718,13 +1068,26 @@ class Flow:
         if self.cuts == "unread" and draft["turn"]["options"].get("pauses", "none") == pace:
             w.codex.recheck(draft, done)  # Los cortes ya están pagados. Solo falta leer la continuidad.
             return
-        options = {"editorial_pass": "General", "target_seconds": flow.target(
-            float(w.layers.store.master["media"]["duration"]), self.doc["options"]["target_seconds"],
-            w.trims.get("target_seconds"), prefs.get("target_seconds"))}
+        options = {"editorial_pass": "General"}
         if pace != "none":
             options["pauses"] = pace
+        options["target_seconds"] = self._minimum(options, prefs)
         w.codex.propose(options, agent=agent, model=model, effort=effort,
                         pauses=self.analysis[1] if pace != "none" else None, on_done=done)
+
+    def _minimum(self, options, prefs):
+        """La duración mínima elegida o la de la app, que se mide sobre lo que dejan los cortes de la persona.
+
+        Si no, quien ya ha quitado mucho pagaría una propuesta tras otra sin poder aplicar ninguna."""
+        from codex_editor import preserve
+
+        cuts, total = self.w.trims, float(self.w.layers.store.master["media"]["duration"])
+        minimum = flow.chosen(total, self.doc["least"], self.doc["options"]["target_seconds"], cuts.get("target_seconds"),
+                              prefs.get("target_seconds"))
+        if not minimum:
+            own = enabled_intervals({**cuts, "cuts": [cut for cut in cuts["cuts"] if preserve(cut, options)]})
+            minimum = self.doc["least"] = flow.least(total - removed_seconds(own, 0, total))
+        return minimum
 
     def _account(self, agent, *, sign_in=False):
         """Pregunta a la cuenta qué modelos tiene. No gasta uso."""
@@ -807,7 +1170,8 @@ class Flow:
         w.pipeline_title.configure(text="Mirando quién sale en cada cámara…")
 
     def _deduced(self, event):
-        guess, assigned = event["guess"], self.assigned
+        assigned = self.assigned
+        guess = dict(event["guess"], cameras=self._merged(event["guess"]["cameras"]))
         known = assigned or guess["sure"]
         self.w.pipeline_title.configure(text="Cámaras asignadas" if known else "Falta asignar las cámaras")
         if known:
@@ -820,18 +1184,30 @@ class Flow:
             self._again()
 
     def _assign(self, cameras):
-        """Guarda quién sale en cada cámara y enciende el director. Se puede deshacer."""
+        """Guarda quién sale en cada cámara y, la primera vez, enciende el director. Se puede deshacer."""
         angles, pace = self.w.angles, (self.doc or {}).get("options", {}).get("pace")
-        document = angles.ensure()
-        document.update(cameras=cameras, active=True)
-        if pace and pace != "none":
-            document["pace"] = pace
+        document, first = angles.ensure(), not (angles.doc and any(angles.doc["cameras"]))
+        document["cameras"] = cameras
+        if first:
+            document["active"] = True
+            if pace and pace != "none":
+                document["pace"] = pace
         angles.change("quién sale en cada una", document)
+        if self.doc:
+            self._decided(asked=True)
+
+    def _merged(self, cameras):
+        """Lo deducido, sin tocar lo que ya estaba decidido: solo rellena las cámaras nuevas."""
+        document, new = self.w.angles.doc, self.unseen
+        if not new or not any(document["cameras"]):
+            return cameras
+        known = document["cameras"] + [[]] * len(cameras)
+        return [row if i in new else list(known[i]) for i, row in enumerate(cameras)]
 
     def ask(self):
         """Abre la pregunta pendiente de las cámaras."""
         question = self.question
-        if not question or not self.w.angles.available:
+        if not question:
             raise ValueError("No hay ninguna pregunta pendiente sobre las cámaras.")
         if question["key"] != self._cameras_key():
             raise ValueError("Han cambiado las cámaras o las voces. Pulsa «Preparar episodio» para mirarlas otra vez.")
@@ -869,6 +1245,8 @@ class Flow:
         self.running = False
         self._emit(flow.close(self.doc, "review", "done"))
         self.w.editor.status("Episodio listo para revisar.")
+        if self.doc["steps"]["proposal"]["state"] == "skipped":  # El fallo o la cancelación de la IA ya no cuentan.
+            self.w.pipeline_title.configure(text="Episodio listo para revisar", text_color=SUCCESS)
         if self.question and not self.question["asked"]:
             self.press(self.ask)
 
@@ -894,11 +1272,21 @@ class Flow:
         elif self.running and kind == "edits_load_failed":
             self._guard(self._stop, "failed", event["error"])
         elif not self.job:
-            return
+            if kind == "ui_error" and self.doc and self.doc["finished_at"] and not self.w.codex.ready():
+                self.doc["finished_at"] = None  # Sin la transcripción no hay nada que revisar.
+                self._emit(flow.close(self.doc, "review", "failed", message=event["error"]))
         elif kind == "overall":
-            self.fraction = event.get("fraction")
+            done = event.get("fraction") or 0.0
+            self.base, self.width = done, done - self.base
+            self.fraction = max(self.fraction or 0.0, done)
+        elif kind == "progress":  # Lo que lleva el paso en curso. Todos pesan lo mismo en el total.
+            if self.width:
+                self.fraction = max(self.fraction or 0.0, self.base + self.width * event["fraction"])
+                self.w.activity.update_progress(self.fraction)
         elif kind == "step":
             self._guard(self._worked, event)
+        elif kind == "already_synced":
+            self._guard(self._unmoved, event)
         elif kind == "ui_error":
             self._guard(self._failed, event["error"])
 
@@ -908,8 +1296,8 @@ class Flow:
         try:
             return action()
         except (OSError, ValueError) as error:
-            self.w.editor.status(str(error))
-            self.strip.say(str(error))
+            self.w.editor.status(explain(error))
+            self.strip.say(explain(error))
 
     def prepare(self):
         """El botón «Preparar episodio»: elige los archivos si hacen falta y empieza."""
@@ -933,6 +1321,13 @@ class Flow:
             self.resume()
         else:
             self.prepare()
+
+    def apply(self):
+        """El botón «Aplicar cortes». Si quedan avisos, pregunta antes."""
+        if self.w.timing.busy() or self.w.codex.busy:
+            raise ValueError("Espera a que termine la operación actual.")
+        self.w.codex.review.accept()
+        self.look()
 
     def show_outsiders(self):
         if not self.w.info:
@@ -978,6 +1373,7 @@ class Flow:
     def _beat(self):
         self._clock = None
         self._guard(self._answered_elsewhere)
+        self._guard(self._follow)
         self._tick()
 
     def message(self):
@@ -1009,19 +1405,32 @@ class Flow:
             return error["message"] + sends, WARNING
         if error:
             return f"«{title}» no ha terminado · {error['message'].rstrip('.')}.{kept}{sends}", ERROR
+        paced = f"El ritmo ahora es {flow.PACES[self.pace]}. Pide otra propuesta para usarlo"
         if not doc["finished_at"]:
+            why = doc["steps"][step]["note"]
+            if why and why != flow.ABSENT:
+                return f"Falta «{title}». {why}.{kept}{sends}", WARNING
             if self.outpaced:
-                return f"El ritmo ahora es {flow.PACES[self.pace]}. Pide otra propuesta para usarlo.{sends}", WARNING
+                return f"{paced}.{sends}", WARNING
             return f"Falta «{title}».{kept}{sends}", MUTED
-        left = self.count
-        parts = [f"Listo para revisar · {count(left, 'cosa', 'cosas')}" if left else
-                 "Todo revisado" if self.w.codex.ready() else "Listo para revisar"]
+        left, cuts = self.count, self.unapplied
+        if left or not self.w.codex.ready():
+            parts = ["Listo para revisar" + (f" · {count(left, 'cosa', 'cosas')}" if left else "")]
+        else:
+            parts = ["Todo revisado"]
+            if cuts:
+                parts.append(f"Falta{'' if cuts == 1 else 'n'} por aplicar {count(cuts, 'corte', 'cortes')}")
+            elif self.cuts:
+                parts.append("Para exportar, abre Salida")
         if self.question:
             parts.append("Falta decir quién sale en cada cámara")
+        if late := self.drifting:
+            parts.append(f"{late[0]['label']} no va a la vez toda la toma" if len(late) == 1 else
+                         f"{len(late)} micros no van a la vez toda la toma")
         if self.without_ai:
             said = self._privacy()
-            parts.append("La IA no ha revisado la continuidad de los cortes propuestos" if self.cuts else
-                         "Sin propuesta de cortes de la IA")
+            parts.append("Sin propuesta de cortes de la IA" if not self.cuts else paced if self.outpaced else
+                         "La IA no ha revisado la continuidad de los cortes propuestos")
             parts.append(f"Si la pides, {said[0].lower()}{said[1:-1]}")
         return ". ".join(parts), WARNING if self.question else SUCCESS
 
@@ -1050,7 +1459,7 @@ class Strip:
         Tooltip(self.pace, "Cuánto se acortan las pausas de la propuesta.")
         self.actions = {}
         for i, (name, title, action, primary, tip) in enumerate((
-            ("outsiders", "Ver apartados", owner.show_outsiders, False, "Archivos que no se pudieron colocar y por qué."),
+            ("outsiders", "Ver apartados", owner.show_outsiders, False, "Cómo encaja cada archivo, cuáles se apartaron y por qué."),
             ("cameras", "Elegir cámaras", owner.ask, False, "Di quién sale en cada cámara."),
             ("skip", "Seguir sin IA", owner.skip_ai, False,
              "La transcripción no sale del Mac. No habrá propuesta de cortes."),
@@ -1059,17 +1468,25 @@ class Strip:
             ("resume", "Continuar", owner.go_on, True, "Sigue desde el primer paso que falta."),
             ("ai", "Pedir a la IA", owner.use_ai, False, "Pide la propuesta de cortes, o termina de revisarla."),
             ("review", "Revisar", lambda: owner.w.review_list.open(), True, "Abre la lista «Por revisar»."),
+            ("apply", "Aplicar cortes", owner.apply, True, "Lleva al timeline los cortes propuestos. ⌘Z lo deshace."),
             ("cancel", "Cancelar", owner.cancel, False, "Detiene el paso. Lo terminado se conserva."),
             ("hide", "✕", owner.dismiss, False, "Quitar esta franja. No borra nada."),
         )):
-            control = self.actions[name] = button(frame, title, lambda a=action: owner.press(a), tip=tip)
+            control = self.actions[name] = button(frame, title, lambda a=action: self._click(a), tip=tip)
             if primary:
                 control.configure(fg_color=ACCENT, hover_color=ACCENT_HOVER)
             control.place_at = dict(row=0, column=3 + i, padx=(6, 0), pady=4)
-        ctk.CTkFrame(frame, width=6, height=1, fg_color="transparent").grid(row=0, column=14)
+        ctk.CTkFrame(frame, width=6, height=1, fg_color="transparent").grid(row=0, column=15)
+        self._clicked = -1.0
         self._drawn = None  # Lo último que se pintó. Cada segundo se mira y casi nunca cambia.
         self._said = None  # (aviso, cómo estaba el flujo al darlo, hasta cuándo se ve)
         frame.bind("<Configure>", lambda _e: self._fit())
+
+    def _click(self, action):
+        """El segundo clic de un doble clic cae en el botón que ha ocupado ese sitio, y nadie lo ha pedido."""
+        if time.monotonic() - self._clicked > DOUBLE_CLICK:
+            self.flow.press(action)
+            self._clicked = time.monotonic()
 
     def _about(self, step):
         doc = self.flow.doc
@@ -1087,18 +1504,22 @@ class Strip:
         """Qué botones tocan ahora."""
         owner, doc = self.flow, self.flow.doc
         error = doc["error"] or {}
-        proposal = doc["steps"]["proposal"]["state"]
+        stopped, step = error.get("state"), error.get("step")
         ended = bool(doc["finished_at"])
+        # Lo siguiente es pedir la propuesta. Con cortes de otro ritmo no hay nada que saltarse: siguen ahí.
+        asking = flow.missing(doc) == "proposal" and bool(error or not owner.cuts or not owner.outpaced)
         return {
-            "outsiders": bool(owner.outsiders),
+            "outsiders": bool(owner.outsiders or owner.drifting),
             "cameras": bool(owner.question) and not owner.running and not error,
-            "skip": doc["options"]["ai"] and not ended and proposal not in flow.SETTLED
-            and (owner.running or error.get("step") == "proposal"),
-            "connect": error.get("state") == "waiting",
-            "retry": error.get("state") == "failed",
-            "resume": not owner.running and not ended and error.get("state") in (None, "cancelled"),
+            "skip": doc["options"]["ai"] and not owner.stopping and not ended
+            and doc["steps"]["proposal"]["state"] not in flow.SETTLED and (owner.running or asking),
+            "connect": stopped == "waiting" and step == "proposal",
+            "retry": stopped == "failed",
+            "resume": not owner.running and not ended
+            and (stopped in (None, "cancelled") or stopped == "waiting" and step != "proposal"),
             "ai": owner.without_ai,
-            "review": ended and owner.count > 0,
+            "review": owner.count > 0,
+            "apply": not owner.count and owner.unapplied > 0,
             "cancel": owner.running,
             "hide": not owner.running,
         }
@@ -1114,7 +1535,7 @@ class Strip:
             if self._said and (self._said[1] != self._now() or time.monotonic() > self._said[2]):
                 self._said = None
             message = (self._said[0], WARNING) if self._said else owner.message()
-            look = message, states, owner.pace, self.visible(), owner.outpaced, owner.stopping
+            look = message, states, owner.pace, self.visible(), owner.again, owner.stopping
         fresh = look and look != self._drawn
         if fresh:
             self._draw(*look)
@@ -1131,6 +1552,7 @@ class Strip:
         enabled(self.pace, not self.flow.paced)
         for name, on in visible.items():
             grid_when(self.actions[name], on, **self.actions[name].place_at)
+        self.actions["outsiders"].configure(text="Ver apartados" if self.flow.outsiders else "Ver sincronía")
         self.actions["resume"].configure(text="Pedir otra propuesta" if again else "Continuar")
         enabled(self.actions["cancel"], not stopping)
 
@@ -1147,8 +1569,8 @@ class Strip:
             return
         self.below = below
         if below:
-            self.text.grid(row=1, column=0, columnspan=15, padx=(10, 188), pady=(0, 4))
-            self.pace.grid(row=1, column=1, columnspan=14, padx=(0, 6), pady=(0, 4), sticky="e")
+            self.text.grid(row=1, column=0, columnspan=16, padx=(10, 188), pady=(0, 4))
+            self.pace.grid(row=1, column=1, columnspan=15, padx=(0, 6), pady=(0, 4), sticky="e")
         else:
             self.text.grid(row=0, column=1, columnspan=1, padx=0, pady=4)
             self.pace.grid(row=0, column=2, columnspan=1, padx=(8, 0), pady=4, sticky="")

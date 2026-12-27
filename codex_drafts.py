@@ -16,7 +16,7 @@ from datetime import datetime
 from pathlib import Path
 from threading import Lock
 
-from editorial_io import atomic_write_text, json_bytes
+from editorial_io import atomic_write_text, json_bytes, make_folder
 
 _ID = re.compile(r"[0-9]{20}-[0-9a-f]{32}")
 _CLOSED = {"accepted", "dismissed", "stale"}
@@ -96,7 +96,7 @@ class DraftStore:
                     "La ruta de borradores contiene un enlace o un tramo no válido."
                 )
             if create and not path.exists():
-                path.mkdir(mode=0o700, exist_ok=True)
+                make_folder(path, 0o700)
 
     def _ids(self):
         self._check_directory()

@@ -108,6 +108,17 @@ class ModelTests(unittest.TestCase):
             montaje.ripple_trim(doc, "clip-000001", "end", 6)
         self.assertEqual(spans(doc)[0], (0, 5))
 
+    def test_an_edge_that_grows_pushes_the_others_away(self):
+        doc = doc_with((10, 15), (40, 45), (60, 62))
+        for edge, delta, source in (("start", -3, (37, 45)), ("end", 4, (40, 49)), ("start", 2, (42, 45)),
+                                    ("start", -99, (0, 45))):
+            grown, clip = montaje.trim_edge(doc, "clip-000002", edge, delta, ripple=True)
+            end = 5 + source[1] - source[0]
+            self.assertEqual((clip["source_ini"], clip["source_fin"]), source)
+            self.assertEqual(spans(grown), [(0, 5), (5, end), (end, end + 2)], (edge, delta))
+        _, clip = montaje.trim_edge(doc, "clip-000002", "start", -3)
+        self.assertEqual(clip["source_ini"], 40, "En el Montaje no se aparta nadie.")
+
     def test_half_open_edits_hidden_track_and_locks(self):
         doc = doc_with((10, 15), (40, 45))
         doc, _ = montaje.add_clip(doc, 70, 75, track="V2", at=3)
@@ -353,7 +364,8 @@ class Workspace:
         editor._dur.side_effect = lambda: editor.mapa_tiempo.extent if editor.mapa_tiempo else 100.0
         editor._set_playhead.side_effect = lambda t: setattr(editor, "t_play", t)
         self.worker, self.trims, self.inspector, self.shown = None, None, Mock(), []
-        self.projects, self.f = Mock(), Mock()
+        self.projects, self.f = Mock(current=None), Mock()
+        self.sources = SimpleNamespace(loading=False)
         layers = self.layers = object.__new__(LayersController)
         layers.w, layers.documents, layers.history = self, {}, editorial_history.HistoryStack()
         layers.detail = layers.selected = None
@@ -404,6 +416,13 @@ class LoanTests(unittest.TestCase):
 
     def open(self, key="S1"):
         self.m.open_document(self.shorts[key], key=key, title="Short " + key[1:], save=self.save(key), history="shorts")
+
+    def drag(self, a, *to):
+        """Un arrastre en V1 con la herramienta Selección, a 10 px por segundo."""
+        self.w.layers.tool, self.ed.video_height = "select", 60
+        self.ed._x2t, self.ed._t2x = (lambda x, g: x / 10), (lambda t, g: t * 10)
+        for phase, t in (("press", a), *(("motion", t) for t in to), ("release", to[-1])):
+            self.m.gesture("V1", phase, SimpleNamespace(x=t * 10, y=20, state=0), (0, 1000), 10)
 
     def ranges(self, doc=None):
         return spans(self.m.doc if doc is None else doc, "source")
@@ -491,6 +510,77 @@ class LoanTests(unittest.TestCase):
         self.open()
         self.m.reset()
         self.assertEqual((self.m.external, self.m.own, self.m.mode, self.m.has_clips()), (None, None, "source", False))
+
+    def test_a_montage_of_a_newer_version_is_kept_aside(self):
+        newer = self.mine.replace(b'"editorial-montaje/1"', b'"editorial-montaje/9"')
+        self.assertNotEqual(newer, self.mine)
+        self.file.write_bytes(newer)
+        with self.assertRaises(ValueError):
+            self.m.load(self.file.parents[1] / "master.json", self.w.master())
+        self.assertEqual((self.m.own, self.file.read_bytes()), (None, newer))
+        self.m.add_range(10, 30)
+        self.m.add_range(40, 50)
+        kept, = self.file.parent.glob("montaje-dañado-*.json")
+        self.assertEqual((kept.read_bytes(), len(self.m.own["clips"])), (newer, 2))
+        told, = self.w.f.after.call_args_list
+        self.assertIn(kept.name, told.args[2])
+
+    def test_dragging_during_a_job_says_when_it_will_be_possible(self):
+        self.w.worker = Mock()
+        self.ed.status.reset_mock()
+        for phase in ("press", "motion", "release"):
+            self.assertTrue(self.m.gesture("V1", phase, None, (4, 1000), 0))
+        self.ed.status.assert_called_once_with("Podrás editar cuando termine la operación en curso.")
+
+    def test_gaps_are_not_kept_in_a_loan(self):
+        self.w.keep_gaps = Mock(get=lambda: 1)
+        self.shorts["S1"]["keep_gaps"] = False
+        self.open()
+        self.m.set_gap_policy()
+        self.assertEqual((self.saved, self.m.doc["keep_gaps"]), ([], False))
+        self.assertIs(self.w.shown[-1], self.m.doc, "La casilla vuelve a su sitio.")
+
+    def test_a_short_grows_from_any_edge(self):
+        """El primero está en 0, así que su inicio se arrastra hacia antes del principio."""
+        self.open()
+        self.drag(0, -2)
+        self.assertEqual((self.ranges(), spans(self.m.doc)), ([(58, 70), (75, 80)], [(0, 12), (12, 17)]))
+        self.drag(12, 13)  # Su fin, que toca al segundo.
+        self.assertEqual((self.ranges(), spans(self.m.doc)), ([(58, 71), (75, 80)], [(0, 13), (13, 18)]))
+
+    def test_a_drag_says_how_it_ended(self):
+        self.open()
+        self.ed.status.reset_mock()
+        for a, b in ((5, 5.1), (0, 0.1)):  # Un clic que tiembla, en el clip y en su borde.
+            self.drag(a, b)
+        self.ed.status.assert_not_called()
+        self.drag(5, 8, 5)  # Va y vuelve.
+        self.ed._refrescar_status.assert_called_once_with()
+        for to, said, ranges in ((6, "Todo sigue en su sitio.", [(60, 70), (75, 80)]),
+                                 (10, "Clip movido · Deshacer lo recupera", [(75, 80), (60, 70)])):
+            self.drag(5, to)
+            self.assertEqual((self.ed.status.call_args.args[0], self.ranges()), (said, ranges))
+
+    def test_each_side_of_a_union_is_the_edge_of_its_clip(self):
+        self.open()
+        self.ed._t2x = lambda t, g: t * 10
+        for chosen, sides in ((None, "12"), ("clip-000001", "11"), ("clip-000002", "22")):  # Elegido, vale desde ambos lados.
+            self.m.selected = chosen
+            hits = [self.m.hit("V1", x, None) for x in (96, 104)]
+            self.assertEqual([(clip["clip_id"], mode) for clip, mode in hits],
+                             [("clip-00000" + n, {"1": "end", "2": "start"}[n]) for n in sides])
+
+    def test_the_start_at_the_playhead_leaves_the_playhead_there(self):
+        self.open()
+        self.ed._mover_playhead.side_effect = lambda t: setattr(self.ed, "t_play", t)
+        self.m.select(["clip-000001"])
+        self.ed.t_play = 4.0
+        self.m._trim_to_playhead("start")
+        self.assertEqual((self.ranges(), self.ed.t_play), ([(64, 70), (75, 80)], 0.0))
+
+    def test_the_lanes_have_a_name_to_read(self):
+        self.ed.video_height = 60
+        self.assertEqual([row["title"] for row in self.m.lanes()], ["V2", "V1", "Temas"])
 
     def test_a_failed_save_changes_nothing(self):
         def fail(doc):

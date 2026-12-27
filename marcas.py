@@ -43,6 +43,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import app_paths
+from editorial_io import explain, keep_aside, make_folder
 
 SCHEMA = 1
 TIMEBASE = "media_elapsed_v1"
@@ -160,6 +161,8 @@ class Registro:
         self.marcas: list[dict] = []           # solo las VÁLIDAS
         self.cuarentena: list[dict] = []       # [{marca, motivo}]
         self.avisos: list[str] = []            # para el banner de la UI
+        self.ilegible = False                  # hay un sidecar que no se entiende: se aparta antes de escribir
+        self.apartado = ""                     # nombre de la copia apartada, hasta que la UI lo diga
         self.origen: str | None = None         # "sidecar" | "store" | None
         self.next_id = 1
         self.revision = 0
@@ -210,6 +213,9 @@ class Registro:
     def _cargar(self):
         cands = []
         sc = _leer(sidecar_path(self.video))
+        self.ilegible = sc is None and sidecar_path(self.video).is_file()
+        if self.ilegible:
+            self.avisos.append("no se pudieron leer. Si creas otras, ese archivo se conserva aparte.")
         st = None if self.local else _leer(store_path(self.fp))
         if sc is not None:
             if _identidad_ok(sc, self.fp):
@@ -465,7 +471,9 @@ class Registro:
         sp = sidecar_path(self.video)
         try:
             try:
+                kept = keep_aside(sp) if self.ilegible else ""
                 _escribir_atomico(sp, datos)
+                self.ilegible, self.apartado = False, kept or self.apartado
                 destino = "sidecar"
                 # espejo: si el store existe, que nunca quede con una revisión más nueva
                 stp = store_path(self.fp)
@@ -484,7 +492,7 @@ class Registro:
                     self.avisos.append(f"La carpeta del video no es escribible — las "
                                        f"marcas se guardan en {stp}.")
         except Exception as e:
-            self.estado_error = f"no pude guardar las marcas: {e}"
+            self.estado_error = f"no pude guardar las marcas: {explain(e)}"
             raise
         self.estado_error = None
         self.origen = destino
@@ -498,7 +506,7 @@ def _escribir_atomico(path: Path, texto: str):
     los reintentos sigue bloqueado, la excepción SUBE (y guardar() recién ahí cae al
     store). Mismo patrón que pipeline._replace_retry."""
     import time
-    path.parent.mkdir(parents=True, exist_ok=True)
+    make_folder(path.parent)
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_text(texto, encoding="utf-8")
     for i in range(4):

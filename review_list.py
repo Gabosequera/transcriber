@@ -15,9 +15,9 @@ import codex_editor
 import editorial_trims as trims
 from angle_director import PACES
 from angles_lane import SWATCH
-from codex_lane import CUT, PAUSE
+from codex_lane import CUT, DONE, PAUSE
 from codex_ui import MEASURED
-from editorial_io import atomic_write_json, read_json
+from editorial_io import atomic_write_json, explain, read_json
 from editorial_layers import clock, elide
 from inspector.components import button, enabled, grid_when, heading, menu, note
 from inspector.theme import DISABLED, INSET, MUTED, SELECTED, SURFACE, SURFACE_RAISED, TEXT
@@ -27,7 +27,8 @@ SCHEMA = "editorial-review-seen/1"
 FILE = "revisado.json"
 KINDS = {"voice": "Voces", "cut": "Cortes", "pause": "Pausas", "camera": "Cámaras"}
 COLORS = {"voice": "#ffbe5b", "cut": CUT, "pause": PAUSE, "camera": SWATCH}
-STATES = {"cut": "Se quita", "kept": "Se queda", "aside": "Apartado", "doubt": "Por confirmar", "overlap": "A la vez"}
+STATES = {"cut": "Se quita", "shorter": "Se acorta", "kept": "Se queda", "aside": "Apartado", "doubt": "Por confirmar",
+          "overlap": "A la vez", "lost": "No se conservó"}
 ALL = "Todo"
 SHARED = 0.7  # s. Un «sí» o una risa encima de otra voz no es algo que revisar.
 BRIEF = "Pausa breve"  # Así empieza el motivo de las pausas naturales, que no se revisan.
@@ -62,6 +63,13 @@ def voice_items(review):
     return result
 
 
+def lost_items(review):
+    """Las correcciones que no pasaron a la transcripción nueva. Salen hasta que la persona corrige ese tramo."""
+    return [_item("voice", f"lost-{tid}-{round(lost['t'] * 1000)}", lost["t"],
+                  max(lost["t"], row["t_fin"]) if row else lost["t"],
+                  f"Corregir otra vez · {lost['voice']}", lost["text"], "lost") for lost, tid, row in review.unsolved()]
+
+
 def natural(measured):
     """Claves de las pausas breves que forman parte del ritmo al hablar. No necesitan que nadie las mire."""
     import pause_analysis
@@ -72,7 +80,8 @@ def natural(measured):
 def draft_items(report, brief=()):
     """Cada corte propuesto y cada pausa que se decide."""
     result = [_item(("cut" if p["type"] == "content" else "pause"), p["key"], p["t_ini"], p["t_fin"], p["title"],
-                    p["reason"], "cut" if p["enabled"] else "kept" if p["kept"] else "aside") for p in report.pieces]
+                    p["reason"], ("shorter" if p["action"] == "tighten" else "cut") if p["enabled"] else
+                    "kept" if p["kept"] else "aside") for p in report.pieces]
     shown = {p["key"] for p in report.pieces}
     return result + kept_items((p for p in report.pauses if p["action"] == "keep" and not p["covered"]
                                 and p["key"] not in shown), brief)
@@ -143,13 +152,20 @@ class ReviewList:
         if self._cached[0] is None or any(a is not b for a, b in zip(self._cached[0], key, strict=True)):
             self._cached = key, self._collect()
         seen = self._read()
-        return [{**item, "seen": item["id"] in seen} for item in self._cached[1]]
+        # Antes se anotaba la fila sin lo que decidía.
+        return [{**item, "seen": not seen.isdisjoint((self._decision(item), item["id"]))} for item in self._cached[1]]
+
+    @staticmethod
+    def _decision(item):
+        """Lo que se guarda al verlo. Otra propuesta que decide lo contrario sobre ese corte vuelve a estar sin ver."""
+        state = "cut" if item["state"] == "shorter" else item["state"]  # Quitarla o acortarla se anota igual.
+        return f"{item['id']}:{state}" if item["type"] in ("cut", "pause") else item["id"]
 
     def _collect(self):
         w = self.w
         review, angles, found = w.codex.review, w.angles, []
         if w.voices.review:
-            found += voice_items(w.voices.review)
+            found += lost_items(w.voices.review) + voice_items(w.voices.review)
         measured = None
         if review.pending and review.report:
             measured = review.current.get("pauses")
@@ -203,10 +219,10 @@ class ReviewList:
     # ---- acciones ----
     def mark(self, identifier, seen=True):
         """Marca una fila como vista o sin ver. No entra en el historial, porque no cambia el episodio."""
-        self._known(identifier)
-        ids = set(self._read())
-        (ids.add if seen else ids.discard)(identifier)
-        self._path.parent.mkdir(parents=True, exist_ok=True)
+        ids, mark = set(self._read()), self._decision(self._known(identifier))
+        ids -= {identifier, mark}
+        if seen:
+            ids.add(mark)
         atomic_write_json(self._path, {"schema": SCHEMA, "seen": sorted(ids)})
         self._seen = self._path, ids
         self._update()
@@ -228,6 +244,18 @@ class ReviewList:
             raise ValueError("Elige keep, remove o restore.")
         return self.mark(identifier) if self.find(identifier) else None
 
+    def stay_seen(self, key, change):
+        """Aplica lo que la persona decide en el timeline sobre un corte. Si ya lo había visto, sigue visto."""
+        def row():
+            return next((item for item in self.items() if item["type"] in ("cut", "pause")
+                         and item["id"].partition(":")[2] == key), None)
+
+        before = row()
+        change()
+        after = row()
+        if before and before["seen"] and after and not after["seen"]:
+            self.mark(after["id"])
+
     def go(self, identifier):
         """Lleva el cabezal a una fila y selecciona en el timeline lo que señala."""
         item, w = self._known(identifier), self.w
@@ -240,6 +268,16 @@ class ReviewList:
         self._select(item)
         self._update(show=True)
         return item
+
+    def point(self, key):
+        """Lo que se elige en el carril del borrador es lo elegido aquí. Sin fila, nada queda elegido."""
+        item = next((i for i in self.items() if i["type"] in ("cut", "pause") and i["id"].partition(":")[2] == key), None)
+        if (item and item["id"]) == self.selected:
+            return
+        self.selected = item and item["id"]
+        if item:
+            self._place = list(KINDS).index(item["type"]), item["t"]
+        self._update(show=True)
 
     def _frame(self, item):
         """Mueve la vista solo si lo señalado queda fuera o no se distingue."""
@@ -271,9 +309,13 @@ class ReviewList:
         w.editor._dibujar_timeline()
 
     def _voice(self, item):
-        """(pista, tramo) de una fila de voz. En un cruce, la que entra encima."""
-        wid = item["id"].partition(":")[2].rpartition("+")[2]
-        return next((tid, row) for tid, lane in self.w.voices.review.lanes.items() for row in lane.rows
+        """(pista, tramo) de una fila de voz. En un cruce, la que entra encima. Sin tramo si ahí ya no hay texto."""
+        key, review = item["id"].partition(":")[2], self.w.voices.review
+        if item["state"] == "lost":
+            return next((tid, row) for lost, tid, row in review.unsolved()
+                        if key == f"lost-{tid}-{round(lost['t'] * 1000)}")
+        wid = key.rpartition("+")[2]
+        return next((tid, row) for tid, lane in review.lanes.items() for row in lane.rows
                     if row["word_ids"][0] == wid)
 
     def _shown(self):
@@ -419,7 +461,8 @@ class ReviewList:
         key = self.selected.partition(":")[2] if item else None
         proposed = bool(kind in ("cut", "pause") and review.pending and review.find(key))
         decidable = free and proposed
-        usable = {"keep": decidable and item["state"] != "kept", "remove": decidable and item["state"] != "cut",
+        usable = {"keep": decidable and item["state"] != "kept",
+                  "remove": decidable and item["state"] not in ("cut", "shorter"),
                   "restore": decidable and key in review.touched()}
         for name, (control, layout) in self.buttons.items():
             if layout["row"] == 1:
@@ -486,7 +529,7 @@ class ReviewList:
         try:
             return action()
         except (OSError, ValueError) as error:
-            self.w.editor.status(str(error))
+            self.w.editor.status(explain(error))
             self.refresh()
 
     def _click(self, event):
@@ -505,7 +548,13 @@ class ReviewList:
         self.show(next((key for key, text in KINDS.items() if text == label), None))
 
     def _decide(self, action):
-        self._run(lambda: self.decide(self.selected, action))
+        def change():
+            identifier, review = self.selected, self.w.codex.review
+            before = review.edits
+            self.decide(identifier, action)
+            review.lane.tell(identifier.partition(":")[2], before, DONE.get(action))
+
+        self._run(change)
 
     def _toggle_seen(self):
         def change():
@@ -518,7 +567,10 @@ class ReviewList:
 
     def _correct(self):
         def change():
-            self.w.voices.dialog(*self._voice(self._known(self.selected)))
+            tid, row = self._voice(self._known(self.selected))
+            if not row:
+                raise ValueError("Ahí ya no hay texto que corregir. Márcalo como visto.")
+            self.w.voices.dialog(tid, row)
 
         self._run(change)
 

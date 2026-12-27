@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import os
+import sys
+import time
+from contextlib import suppress
 from copy import deepcopy
 from pathlib import Path
 from tkinter import filedialog, messagebox
@@ -9,34 +13,32 @@ from tkinter import filedialog, messagebox
 import customtkinter as ctk
 
 import app_paths
+import media_sequence
 import project_store as storage
-from editorial_io import atomic_write_json, read_json
+import shorts_ui
+from editorial_io import atomic_write_json, explain, forget_project, read_json, watch_project
 from inspector.theme import ACCENT, ACCENT_HOVER, BG, BORDER, MUTED, SURFACE_RAISED, TEXT
 
+LEAVE = "Cerrar sin guardar"
 
-class DraftDialog(ctk.CTkToplevel):
-    """Exportar con un borrador sin aplicar: `apply`, `ignore` o None si se cancela."""
 
-    def __init__(self, parent, applied):
+class Question(ctk.CTkToplevel):
+    """Una pregunta con un botón por respuesta: (texto, valor). None si se cancela."""
+
+    def __init__(self, parent, title, heading, text, answers):
         super().__init__(parent, fg_color=BG)
         self.choice = None
-        self.title("Borrador sin aplicar")
+        self.title(title)
         self.resizable(False, False)
-        ctk.CTkLabel(self, text="Hay cortes propuestos sin aplicar", text_color=TEXT, anchor="w",
+        ctk.CTkLabel(self, text=heading, text_color=TEXT, anchor="w",
                      font=ctk.CTkFont(size=16, weight="bold")).pack(fill="x", padx=20, pady=(18, 4))
-        ctk.CTkLabel(self, text="Al aplicarlos, el timeline sale como lo ves en Con cortes. Podrás deshacerlo con ⌘Z.\n"
-                     + (f"Sin aplicarlos, sale solo con los {applied} recortes activos." if applied > 1 else
-                        "Sin aplicarlos, sale solo con el recorte activo." if applied else
-                        "Sin aplicarlos, sale el episodio entero."),
-                     text_color=MUTED, wraplength=520, justify="left", anchor="w").pack(fill="x", padx=20)
+        ctk.CTkLabel(self, text=text, text_color=MUTED, wraplength=520, justify="left",
+                     anchor="w").pack(fill="x", padx=20)
         buttons = ctk.CTkFrame(self, fg_color="transparent")
         buttons.pack(fill="x", padx=20, pady=(14, 18))
-        for text, choice, colors in (
-            ("Aplicar y exportar", "apply", (ACCENT, ACCENT_HOVER)),
-            ("Exportar solo lo aplicado", "ignore", (SURFACE_RAISED, BORDER)),
-            ("Cancelar", None, (SURFACE_RAISED, BORDER)),
-        ):
-            ctk.CTkButton(buttons, text=text, height=34, width=168, fg_color=colors[0], hover_color=colors[1],
+        for n, (label, choice) in enumerate((*answers, ("Cancelar", None))):
+            colors = (SURFACE_RAISED, BORDER) if n else (ACCENT, ACCENT_HOVER)
+            ctk.CTkButton(buttons, text=label, height=34, width=168, fg_color=colors[0], hover_color=colors[1],
                           command=lambda c=choice: self.pick(c)).pack(side="left", padx=(0, 8))
         self.protocol("WM_DELETE_WINDOW", lambda: self.pick(None))
         self.bind("<Escape>", lambda _e: self.pick(None))
@@ -54,6 +56,22 @@ class DraftDialog(ctk.CTkToplevel):
         return self.choice
 
 
+class DraftDialog(Question):
+    """Exportar con un borrador sin aplicar: `apply`, `ignore` o None si se cancela."""
+
+    def __init__(self, parent, applied, *, video=False):
+        answers = [("Aplicar y exportar", "apply"), ("Exportar solo lo aplicado", "ignore")]
+        rest = (f"\nSin aplicarlos, sale solo con los {applied} recortes activos." if applied > 1 else
+                "\nSin aplicarlos, sale solo con el recorte activo." if applied else
+                "\nSin aplicarlos, sale el episodio entero.")
+        if video and not applied:  # Un video con recortes necesita alguno.
+            answers, rest = answers[:1], ""
+        super().__init__(
+            parent, "Borrador sin aplicar", "Hay cortes propuestos sin aplicar",
+            f"Al aplicarlos, el {'video' if video else 'timeline'} sale como lo ves en Con cortes. "
+            "Podrás deshacerlo con ⌘Z." + rest, answers)
+
+
 class Projects:
     def __init__(self, workspace):
         self.w = workspace
@@ -61,6 +79,7 @@ class Projects:
         self.pending = None
         self.recents = app_paths.STATE_DIR / "recent-projects.json"
         self.timer = workspace.f.after(15000, self.tick)
+        workspace.listeners["project"] = self._media_changed
 
     def recent(self):
         try:
@@ -74,10 +93,14 @@ class Projects:
     def activate(self, project):
         changes = project is not self.current
         if changes:
+            self.w.review_list.show()  # El filtro de «Por revisar» era para el otro.
             self.w.flow.reset()  # Antes de soltar la carpeta: anota ahí lo que quede a medias.
             if self.current:
                 self.current.release()
+                forget_project(self.current.file)
         self.current = project
+        if project:
+            watch_project(project.file)
         if changes and project:
             self.w.flow.load()
         if project:
@@ -115,13 +138,13 @@ class Projects:
         return True
 
     def new(self, folder=None):
-        if self.leaving(lambda: self.new(folder)) or not self.ready() or not self.flush():
+        if self.leaving(lambda: self.new(folder)) or not self.ready() or not self.flush(leave=LEAVE):
             return False
         path = folder or self.choose()
         if not path:
             return False
         try:
-            self.create(path)
+            self._create(path)
         except ValueError as error:
             messagebox.showerror("Nuevo proyecto", str(error))
             return False
@@ -132,11 +155,14 @@ class Projects:
         if self.w.flow.running or not self.ready():
             raise ValueError("Espera a que termine la operación actual.")
         self.keep()
+        self._create(folder)
+
+    def _create(self, folder):
         project = storage.Project(folder)
         try:
             project.create()
         except OSError as error:
-            raise ValueError(str(error)) from error
+            raise ValueError(explain(error)) from error
         self.empty(project)
 
     def empty(self, project):
@@ -191,23 +217,85 @@ class Projects:
             ui["other_view"] = other
         # Con cortes y un short abierto tienen su propio reloj. Se guarda el sitio de Fuente y el del Montaje propio.
         ui.update(w.program.captured() or w.montage.captured())
-        return storage.snapshot(active, doc, w.fingerprint, ui)
+        sources = {path: fp for path, (_, fp) in w.info.get("_sources", {}).items()}
+        return storage.snapshot(active, doc, w.fingerprint, ui, sources)
 
-    def flush(self, *, automatic=False):
+    def _store(self, project, *, automatic=False):
+        w, state = self.w, self.capture()
+        if project.save(state, automatic=automatic) and w.info:
+            w.info["sequence"] = state["sequence"]
+
+    def flush(self, *, automatic=False, leave=None):
+        """Guarda el proyecto. Con `leave`, el texto de ese botón, la persona también puede seguir sin guardar."""
         if not self.current:
             return True
         if self.w.sources.loading or self.pending:
             return False
+        while True:
+            try:
+                if not automatic:  # El guardado automático partiría en varios cambios la nota que se está escribiendo.
+                    self.w.editor._marca_prompt()
+                self._store(self.current, automatic=automatic)
+                return True
+            except (OSError, ValueError) as error:
+                reason = explain(error)
+            self.w.editor.status(f"No se pudo guardar · {reason}")
+            if automatic:
+                return False
+            if not leave and not self.current.gone:
+                messagebox.showerror("Guardar proyecto", reason)
+                return False
+            choice = self._rescue(reason, leave)
+            if choice == "leave":
+                return True
+            if choice == "find" and (project := self._find()):
+                if leave:
+                    self.current.last = project.last  # Ya está a salvo allí. Aquí solo falta marcharse.
+                    return True
+                self.open_data(project, project.last)
+                return False
+            if not choice:
+                return False
+
+    def _rescue(self, reason, leave):
+        """No se pudo guardar. Qué hacer: `find`, `retry`, `leave` o None."""
+        current = self.current
+        answers = [("Volver a intentar", "retry")]
+        if current.gone:
+            heading = "No se encuentra la carpeta del proyecto"
+            text = f"«{current.root.name}» ya no está en {current.root.parent}. "
+            if moved := current.moved:
+                text += f"Ahora está en {moved}."
+                answers.insert(0, ("Usar esa carpeta", "find"))
+            else:
+                text += "Si la moviste, búscala. Si está en un disco externo, conéctalo y vuelve a intentarlo."
+                answers.insert(0, ("Buscar la carpeta…", "find"))
+        else:
+            heading = "No se pudo guardar el proyecto"
+            text = f"{reason} Vuelve a intentarlo cuando lo resuelvas, o cancela y llévalo a otro sitio con Guardar como."
+        if leave:
+            text += "\nSi no guardas, se pierde lo que haya cambiado desde el último guardado."
+            answers.append((leave, "leave"))
+        return Question(self.w.f.winfo_toplevel(), "Guardar proyecto", heading, text, answers).ask()
+
+    def _find(self):
+        """El proyecto abierto en la carpeta a la que se movió, con lo que faltaba por guardar, o None."""
+        path = self.current.moved or filedialog.askdirectory(
+            parent=self.w.f.winfo_toplevel(), title="Busca la carpeta del proyecto")
+        if not path:
+            return None
+        project = storage.Project(path)
         try:
-            state = self.capture()
-            if self.current.save(state, automatic=automatic) and self.w.info:
-                self.w.info["sequence"] = state["sequence"]
-            return True
+            project.reserve(self.current)
+            project.load()
+            if project.last != self.current.last:
+                raise ValueError("Esa carpeta no es la de este proyecto, o cambió después de abrirlo aquí.")
+            self._store(project)
+            return project
         except (OSError, ValueError) as error:
-            self.w.editor.status(f"No se pudo guardar · {error}")
-            if not automatic:
-                messagebox.showerror("Guardar proyecto", str(error))
-            return False
+            project.release()
+            messagebox.showerror("Buscar la carpeta", explain(error))
+            return None
 
     def keep(self):
         """Guarda antes de un trabajo, sin abrir avisos. Lanza ValueError si no puede."""
@@ -232,7 +320,14 @@ class Projects:
             self.timer = self.w.f.after(15000, self.tick)
 
     def save_as(self):
-        if self.leaving(self.save_as) or not self.ready() or not self.flush():
+        if self.leaving(self.save_as) or not self.ready():
+            return
+        try:
+            self.w.editor._marca_prompt()  # El selector de carpetas de macOS no quita el foco a la nota.
+        except (OSError, ValueError) as error:
+            self.w._append_log(f"No se ha guardado la nota · {explain(error)}")
+        # Copiar es la salida cuando aquí ya no se puede guardar. Solo hace falta tener de dónde.
+        if not self.flush(automatic=True) and self.current.gone and not self.flush():
             return
         if not self.current:
             if not self.w.info:
@@ -248,10 +343,14 @@ class Projects:
         try:
             self.open_data(project, data, destination=destination)
         except (OSError, ValueError) as error:
-            messagebox.showerror("Guardar como", str(error))
+            messagebox.showerror("Guardar como", explain(error))
 
     def open(self, path=None, *, version=False):
-        if self.leaving(lambda: self.open(path, version=version)) or not self.ready() or not self.flush():
+        if self.leaving(lambda: self.open(path, version=version)) or not self.ready():
+            return
+        # Las versiones están en la carpeta del proyecto: sin ella no hay nada que recuperar.
+        leave = LEAVE if not version else None if self.current and self.current.gone else "Recuperar sin guardar"
+        if not self.flush(leave=leave):
             return
         if not path:
             if version and not self.current:
@@ -276,17 +375,25 @@ class Projects:
                 data = project.load(path)
             else:
                 data, warning = project.open_state(path)
-                if warning and not messagebox.askyesno(
-                    "Recuperar proyecto",
-                    f"{warning} ¿Abrir la última copia legible?",
-                ):
-                    project.release()
-                    return
+                # Con un proyecto que se lee, «No» lo abre. Si se eligió la copia, no la cambia por él.
+                readable = project.last is not None and Path(path).name != storage.RECOVERY
+                answers = ("Sí: abrir esa copia, sin lo que cambiaste después.\n"
+                           "No: abrir el proyecto como está, sin esos archivos. "
+                           "La copia queda en «Recuperar versión»." if readable else
+                           "Sí: abrir la última copia legible.\nNo: no abrir nada.")
+                if warning and not messagebox.askyesno("Recuperar proyecto", f"{warning}\n\n{answers}"):
+                    if not readable:
+                        project.release()
+                        return
+                    data = project.load()
+                    with suppress(OSError):  # Pasa a ser una versión más. El próximo guardado la pisaría.
+                        os.replace(project.recovery, project.history / f"revision-{time.time_ns()}.json")
             self.open_data(project, data)
         except (ValueError, OSError) as error:
-            messagebox.showerror("Abrir proyecto", str(error))
+            messagebox.showerror("Abrir proyecto", explain(error))
 
-    def open_data(self, project, data, destination=None):
+    def open_data(self, project, data, destination=None, replacements=None, changed=()):
+        """Abre `data`. `changed`: originales que ya no son los que se guardaron. Se piden como los que faltan."""
         w = self.w
         if not data["active"]:
             if destination:
@@ -296,20 +403,37 @@ class Projects:
             w.editor._armar_pistas()
             w.sources.update_bar()
             return
-        replacements = {}
-        for row in data["sequence"]["tracks"]:
-            original = row["path"]
-            if original not in replacements and not Path(original).is_file():
-                chosen = filedialog.askopenfilename(
-                    parent=w.f.winfo_toplevel(), title=f"Localizar {original}"
-                )
-                if not chosen:
-                    return
-                replacements[original] = str(Path(chosen).resolve())
+        replacements = dict(replacements or {})
+        for original in dict.fromkeys(row["path"] for row in data["sequence"]["tracks"]):
+            name = Path(original).name
+            if original in changed:
+                reason = (f"Ese archivo no es el original de «{name}». Elige otro." if original in replacements else
+                          f"«{name}» ya no es el archivo con el que se guardó el proyecto. Elige el original.")
+            elif not Path(replacements.get(original, original)).is_file():
+                reason = f"No se encuentra «{name}». Elige el original."
+            else:
+                continue
+            # macOS no enseña el título de esta ventana.
+            more = {"message": f"{reason}\nEstaba en {Path(original).parent}"} if sys.platform == "darwin" else {}
+            chosen = filedialog.askopenfilename(parent=w.f.winfo_toplevel(), title=reason, **more)
+            if not chosen:
+                w.editor.status(f"No se ha abierto el proyecto. Falta el original de «{name}».")
+                return
+            replacements[original] = str(Path(chosen).resolve())
 
         def work():
-            target = project.duplicate(destination, data) if destination else project
-            info = target.prepare(data, replacements)
+            target = project
+            try:
+                if destination:
+                    target = project.duplicate(destination, data)
+                info = target.prepare(data, replacements)
+            except storage.ChangedMedia as error:
+                w.events.put({"tipo": "project:changed", "open": (target, data, None, replacements, error.paths)})
+                return
+            except (OSError, RuntimeError, ValueError) as error:
+                w.events.put({"tipo": "ui_error", "error": explain(error),
+                              "title": "Guardar como" if destination else "Abrir proyecto"})
+                return
             w.events.put(
                 {
                     "tipo": "media_ready",
@@ -328,6 +452,16 @@ class Projects:
         w.sources.previous_title = w.pipeline_title.cget("text")
         w.pipeline_title.configure(text="Abriendo proyecto…")
         w._background(work, label="media")
+
+    def _media_changed(self, event):
+        """Un original cambió con el mismo nombre. Se vuelve a abrir pidiendo dónde está el bueno."""
+        w = self.w
+        w.sources.loading = False
+        w.sources.queue.clear()
+        w._set_processing(False)
+        w.pipeline_title.configure(text=w.sources.previous_title)
+        w.worker.join()  # Solo le quedaba terminar.
+        w.f.after(1, lambda: self.open_data(*event["open"]))
 
     def restore(self):
         w, ed = self.w, self.w.editor
@@ -375,25 +509,31 @@ class Projects:
             w.program.set(True)
         ed.timeline_view.yview_moveto(ui.get("scroll", 0))
         self.flush(automatic=True)
+        if ed.reg and ed.reg.ilegible:
+            text = "No se pudieron leer las zonas y las notas guardadas. Si creas otras, ese archivo se conserva aparte."
+            w._append_log(text)
+            w.f.after(1, ed.status, text)  # Después de lo que se dice al abrir, que lo taparía.
 
     def export_timeline(self, suffix=".xml"):
         if not self.ready() or not self.w.info or not self.flush():
             return
         w, draft = self.w, None
-        montage = w.montage.mode == "montage"
+        montage, lent = w.montage.mode == "montage", w.montage.lent
         if montage and not w.montage.doc:
             w.editor.status("Añade clips al montaje antes de exportarlo.")
             return
         if not montage and w.codex.review.pending:
-            applied = sum(c.get("enabled", True) for c in (w.trims or {}).get("cuts", ()))
-            draft = DraftDialog(w.f.winfo_toplevel(), applied).ask()
+            draft = self.ask_draft()
             if not draft:
                 return
+        name = "Montaje" if montage else "Fuente"
+        if lent:
+            name = shorts_ui.file_stem({"short_id": lent.doc["short_id"], "title": lent.title})
         filename = filedialog.asksaveasfilename(
             parent=w.f.winfo_toplevel(),
             title="Exportar timeline",
             initialdir=self.exports("XML") or Path(w.info["path"]).parent,
-            initialfile=("Montaje" if montage else "Fuente") + suffix,
+            initialfile=name + suffix,
             defaultextension=suffix,
             filetypes=[("Timeline", "*" + suffix)],
         )
@@ -405,7 +545,12 @@ class Projects:
         try:
             self.write_timeline(filename, draft=draft)
         except (OSError, ValueError) as error:
-            messagebox.showerror("Exportar timeline", str(error))
+            messagebox.showerror("Exportar timeline", explain(error))
+
+    def ask_draft(self, *, video=False):
+        """Hay cortes propuestos sin aplicar: `apply`, `ignore` o None si se cancela."""
+        applied = sum(c.get("enabled", True) for c in (self.w.trims or {}).get("cuts", ()))
+        return DraftDialog(self.w.f.winfo_toplevel(), applied, video=video).ask()
 
     def write_timeline(self, filename, *, draft=None):
         """Exporta a .xml o .fcpxml lo que enseña la app, sin preguntar.
@@ -438,7 +583,9 @@ class Projects:
 
         def work():
             result = timeline_exchange.write(filename, *snapshot, shots=shots, cancel=w.cancel)
-            w.events.put({"tipo": "timeline_done", "path": result})
+            paths = dict.fromkeys(Path(row["path"]) for row in media_sequence.tracks(snapshot[0]))
+            w.events.put({"tipo": "timeline_done", "path": result,
+                          "missing": [path.name for path in paths if not path.is_file()]})
 
         w._background(work, label="export:timeline")
 

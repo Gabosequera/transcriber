@@ -469,6 +469,8 @@ class AnglesWindow(ctk.CTkToplevel):
         self.export_button.configure(state="disabled" if self.proposal else "normal",
                                      fg_color=BUTTON if self.proposal else self.blue)
         self.missing = angles.problems(self.document, self.rows, len(self.pictures))
+        if c.damaged:
+            self.missing.insert(0, "No se pudieron leer las cámaras guardadas. Ese archivo se conserva aparte.")
         self._warn()
 
     def _warn(self):

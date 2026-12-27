@@ -154,6 +154,20 @@ capas para la IA que corta. En `~/.codex/skills/clipear/` es un SYMLINK a la de
 | editorial_cycle.py | estado del ciclo con la AI leído de `views/` (pedido vigente, pasadas validadas, propuesta importada, «pedido viejo» por digest de capas, último error); puro, alimenta la etiqueta del panel |
 | editorial_montaje.py | MONTAJE: documento `views/montaje.json` (clips con `source_*`/`seq_ini` en pistas `V1`, `V2`…), `flatten` (la de arriba tapa; con o sin huecos), operaciones puras (add/split/move insert·overwrite/trim/remove ripple/shift/set_state), `SequenceMap` secuencia↔fuente para el reproductor |
 | editorial_montaje_ui.py | `MontageController`: modo Fuente/Montaje, carriles de pistas + franja de temas, gestos (mover con imán y cambio de pista, bordes, Corte), teclas, menú, diálogo; escribe por `save()` dentro de `transact` (documento `montaje`) |
+| episode_flow.py / episode_flow_ui.py | «Preparar episodio»: pasos, huellas y `AI/flujo.json`, sin Tk · `Flow`, que los ejecuta, y `Strip`, la franja. Contratos en [plan-flujo-autonomo.md](plan-flujo-autonomo.md) |
+| voice_sync.py / media_sequence.py | sincronía por sonido y apartado de copias y mezclas · recogida de archivos, pistas y secuencia `.tseq` |
+| sequence_ui.py / cameras_ui.py | importar, sincronizar y publicar la secuencia (`Sources`) · cámaras añadidas y resumen de su sincronía |
+| sequence_retime.py | lleva transcripción, capas, cortes, borrador, cámaras y shorts a una sesión nueva cuando cambian las pistas |
+| pause_analysis.py | pausas medidas en el audio de cada micro, su clase, su motivo y el ritmo (`views/pauses.json`) |
+| codex_podcast.py / codex_editor.py | borrador de Podcast: petición, plan calculado sobre los cortes de ahora, versiones y huellas |
+| draft_edits.py | ajustes de la persona sobre un borrador (`views/draft-edits.json`), sin reescribirlo |
+| codex_review_ui.py / codex_lane.py | borrador en revisión: aplicar, descartar, comparar · su carril sobre las voces |
+| review_list.py | lista **Por revisar** y lo ya visto (`AI/drafts/<origen>/revisado.json`) |
+| program_view.py | vista **Con cortes**: proyecta el programa sin tocar el Montaje del usuario |
+| camera_people.py / camera_people_ui.py | deduce en el equipo quién sale en cada cámara · la pregunta si no está claro |
+| editorial_shorts.py / shorts_director.py / shorts_ui.py | documento `views/shorts.json` · búsqueda por pasadas con la IA · ventana y exportación |
+| project_store.py / project_ui.py | proyecto: manifiesto, versiones, bloqueo y recuperación · sus diálogos |
+| editorial_io.py | escritura atómica, huellas, errores en español y carpetas del proyecto que no se recrean a medias (`make_folder`) |
 | medios.py | ffprobe/fingerprint/FLAC/waveform/frames/Job Object + reproductor del preview (§3.1) |
 | hardware.py | config global (config.json) + detección CPU/GPU/hilos |
 | audiocache.py / jobs.py / models.py | caché de audio, lock de jobs, unload de modelos |
@@ -233,9 +247,10 @@ capas para la IA que corta. En `~/.codex/skills/clipear/` es un SYMLINK a la de
 - **Edición y deshacer** (Fase 4): `editorial_edits.py` puro (dividir/recortar/empujar
   rangos, `split_layer_item`, `split_cut`, `split_chunk`, `next_item`, `toggle_accept`,
   `batch_accept/toggle`) y `editorial_history.py` puro (`HistoryStack`: pila de
-  operaciones, profundidad 50, `record/undo/redo/settle`, `Stale`). En
+  operaciones, profundidad 50, `record/undo/redo/settle/give_back/discard`, `Stale`). En
   `LayersController`: `transact(label, doc_ids, fn)` toma snapshots antes/después de
-  los documentos (`autor` = lista de marcas, `trims`, `plan`, `layer:<id>`) y registra;
+  los documentos (`autor` = lista de marcas, `trims`, `plan`, `layer:<id>`, `montaje`, y los que
+  entran con `register`: `angles`, `draft`, `shorts`) y registra;
   `persist` (único punto de escritura de items, ahora con `label`), `split`,
   `trim_edge`, `nudge`, `step_item`, `accept` y el diálogo de capas pasan por ahí;
   las marcas que escribe el editor (M, I/O, X, prompt, arrastre) entran por el hook
@@ -247,7 +262,12 @@ capas para la IA que corta. En `~/.codex/skills/clipear/` es un SYMLINK a la de
   existiendo y dicen «Deshecho: …» en el status. La «revisión» que valida una entrada
   es el digest del CONTENIDO sin `revision`/`updated_at` (un número de revisión
   invalidaría la entrada N−1 al deshacer la N); si el contenido cambió por fuera, la
-  entrada se descarta con aviso. `accepted` es un campo aditivo de cada corte
+  entrada se descarta con aviso. Si una acción falla a mitad, `transact` devuelve lo escrito a como
+  estaba (`_go_back`) y, si tampoco puede, registra la entrada para recuperarlo después. Deshacer
+  restaura los documentos en orden inverso al de la acción y rehacer, en el mismo. Si deshacer falla con
+  `OSError`, los documentos vuelven atrás y la entrada se conserva (`give_back` + `settle`) para
+  repetirla. Con otro error se descarta (`discard`). Las cámaras se restauran tal cual
+  (`Angles.restore`), sin volver a traducir las letras de las voces. `accepted` es un campo aditivo de cada corte
   (`_normalize_cut`, `add_cut`, `apply_silence_analysis` lo conservan; el adaptador
   lo muestra como ACEPTADO con borde verde; la exportación sigue mirando solo
   `enabled`; `trim-review.md` lo expone como «aceptado por el editor»).
@@ -368,8 +388,7 @@ Diseñada con Codex (5 rondas → READY) e implementada con review de 4 rondas �
 - Un cambio de código reutiliza el runtime. Un cambio de dependencias crea otro runtime,
   pero jamás vuelve a descargar pesos presentes en `shared/cache` o `shared/models`.
 - El runtime Windows usa torch/torchaudio 2.8.0 con CUDA 12.8 (índice cu128; se fijan
-  juntos porque el alineador MMS usa `torchaudio.functional.forced_align`, retirado en
-  versiones posteriores — `tools/build_release.py` es la fuente de verdad): soporta las RTX
+  juntos y el alineador saca su modelo de `torchaudio.pipelines.MMS_FA` — `tools/build_release.py` es la fuente de verdad): soporta las RTX
   3050/4070 y Blackwell (RTX 5080).
 - REGLA WINDOWS: los modelos torch corren en CPU (`hardware.use_gpu_torch()` = False
   en nt) — torch y CTranslate2 chocan por cuDNN si comparten GPU (crash nativo
@@ -456,7 +475,28 @@ Diseñada con Codex (5 rondas → READY) e implementada con review de 4 rondas �
 - **Todo cambio escrito desde el timeline queda en el historial**: si añades un punto
   de escritura, envuélvelo en `LayersController.transact` (o registra en el hilo de UI
   con el `before` tomado antes del worker) y prueba su undo/redo. Restaurar siempre por
-  los caminos de guardado, nunca escribiendo archivos a mano.
+  los caminos de guardado, nunca escribiendo archivos a mano. En `doc_ids`, primero lo
+  principal (`trims`) y después lo que lo acompaña. Deshacer va al revés: si falla a mitad, lo
+  principal aún no se ha tocado.
+- **Un borrador no se reescribe**: los ajustes van en `views/draft-edits.json` y valen por clave para toda
+  propuesta del mismo ámbito (`scope`). Los de otro ámbito esperan en `others` y no se pierden. El
+  borrador solo deja de valer si cambia `said`, la huella de lo que se dice. Los que no la llevan se
+  reconocen por su base, y `views/draft-bases.json` guarda qué bases equivalen al cambiar de sesión.
+  `applied` dice qué cortes puso. Los borradores no entran en las versiones del proyecto, así que
+  `DraftReview.recover()` los pone de acuerdo con los cortes al abrir una. `unread` son los tramos que
+  la persona cambió y ninguna revisión ha leído.
+- **Un archivo ilegible no se pisa**: antes de escribir otro, `editorial_io.keep_aside` deja a su lado una
+  copia `<nombre>-dañado-<fecha>.json`, y la app lo dice. Vale para cámaras, ajustes del borrador,
+  montaje, shorts y marcas.
+- **La carpeta del proyecto no se recrea**: `project_ui` la vigila (`watch_project`, `forget_project`) y
+  lo que se guarda dentro crea sus carpetas con `editorial_io.make_folder`, no con `mkdir`. Si la carpeta
+  se movió o su disco se desconectó, lanza `FileNotFoundError` en vez de crear otra vacía en el mismo sitio.
+  `Project.gone` y `Project.moved` dicen si falta y adónde fue. `reserve` comprueba el bloqueo en cada
+  guardado, porque el disco pudo desconectarse y volver.
+- **Cada original se comprueba por su huella**: el manifiesto guarda `sources`, `{ruta: huella}`. Es
+  opcional: un proyecto antiguo lo recibe en el siguiente cambio real. Si al abrir no coincide,
+  `Project.prepare` lanza `ChangedMedia(paths)` con los que han cambiado. Los errores del disco se
+  enseñan con `editorial_io.explain(error)`, en español.
 - **Teclas**: ningún `bind_all`; un solo `<Key>` en el toplevel con guarda de foco
   (jamás despachar con el foco en un Entry/Text) y solo el editor activo. Toda tecla
   se resuelve por `keymap.current()` (lookup O(1)); las acciones se identifican por id

@@ -17,7 +17,7 @@ from tkinter import messagebox
 
 import editorial_montaje as montaje
 import editorial_nav
-from editorial_io import format_time
+from editorial_io import format_time, keep_aside
 
 TOPICS_H = 16
 COL_ORIGIN = {"ai": "#9471bd", "user": "#c58e43"}
@@ -43,6 +43,7 @@ class MontageController:
         self.loan = None             # documento prestado, a la vista solo en modo Montaje
         self.own = None              # el Montaje del usuario
         self.path = None
+        self.damaged = False         # el archivo guardado no se pudo leer: se copia aparte antes de escribir otro
         self.mode = "source"
         self.snap, self.target = True, "V1"
         self.selection = []          # clip_ids, en orden de secuencia
@@ -149,6 +150,7 @@ class MontageController:
     def reset(self):
         self.loan = None
         self.own = self.path = None
+        self.damaged = False
         self.snap, self.target = True, "V1"
         self.selection, self.selected, self.drag = [], None, None
         self._map = self._map_key = None
@@ -159,8 +161,10 @@ class MontageController:
 
     def load(self, master_path, master):
         self.path = Path(master_path).parent / "views" / "montaje.json"
+        self.own, self.damaged = None, True
         self.own = montaje.load_document(self.path, fingerprint=master["media"].get("fingerprint"),
                                          duration=float(master["media"]["duration"]))
+        self.damaged = False
         self._map = self._map_key = None
 
     def ensure_doc(self):
@@ -194,8 +198,12 @@ class MontageController:
         if self.path is None:
             raise ValueError("no hay proyecto abierto")
         montaje.check_locks(self.own, doc)
+        kept = keep_aside(self.path) if self.damaged else ""
         montaje.save_document(self.path, doc)
-        self.own = doc
+        self.own, self.damaged = doc, False
+        if kept:                             # después del mensaje de la edición, que lo taparía
+            self.w.f.after(1, self.w.editor.status,
+                           f"No se pudo leer el montaje guardado. Ese archivo se conserva aparte · {kept}")
         self._map = self._map_key = None
 
     def restore(self, snapshot):
@@ -315,10 +323,10 @@ class MontageController:
         tracks = montaje.track_ids(doc) if doc else ["V1"]
         out = []
         for tid in reversed(tracks):            # la más alta arriba
-            out.append(dict(nombre=LANE_PREFIX + tid, alto=self.lane_height,
+            out.append(dict(nombre=LANE_PREFIX + tid, title=tid, alto=self.lane_height,
                             dibujar=lambda c, g, y, t=tid: self.draw(t, c, g, y),
                             gesto=lambda phase, e, g, y, t=tid: self.gesture(t, phase, e, g, y)))
-        out.append(dict(nombre=TOPICS_LANE, alto=TOPICS_H, dibujar=self.draw_topics))
+        out.append(dict(nombre=TOPICS_LANE, title="Temas", alto=TOPICS_H, dibujar=self.draw_topics))
         return out
 
     def _clips_of(self, track):
@@ -407,7 +415,7 @@ class MontageController:
     # ---- hit test / hover ----
     def hit(self, track, x, g):
         editor = self.w.editor
-        hits = []
+        hits, inside = [], None
         for clip in self._clips_of(track):
             a, b = editor._t2x(clip["seq_ini"], g), editor._t2x(montaje.seq_fin(clip), g)
             b = max(a + 3, b)
@@ -416,11 +424,13 @@ class MontageController:
                 zone = EDGE_PX if width >= NARROW_PX else max(1.0, width / 3)
                 mode = "start" if abs(x - a) <= zone else "end" if abs(x - b) <= zone else "move"
                 hits.append((clip, mode))
+                if a <= x < b:  # Entre dos clips pegados, cada lado de la unión es el borde del suyo.
+                    inside = hits[-1]
         if self.selected:
             active = next((h for h in hits if h[0]["clip_id"] == self.selected), None)
             if active:
                 return active
-        return hits[-1] if hits else None
+        return inside or (hits[-1] if hits else None)
 
     def _track_at(self, y):
         for track, ly in self._lane_y.items():
@@ -530,6 +540,8 @@ class MontageController:
     # ---- gestos ----
     def gesture(self, track, phase, e, g, y):
         if self.w.worker and self.w.worker.is_alive():
+            if phase == "press":
+                self.w.editor.status("Podrás editar cuando termine la operación en curso.")
             return True
         if phase == "doble":
             hit = self.hit(track, e.x, g)
@@ -586,7 +598,7 @@ class MontageController:
             self.selected = cid
         if mode in ("start", "end") and not shift:
             self.drag = dict(kind="edge", clip=cid, mode=mode, t0=t, t1=t, x0=e.x, x1=e.x, y=y, y0=e.y,
-                             limits=montaje.edge_limits(self.doc, cid, mode))
+                             limits=montaje.edge_limits(self.doc, cid, mode, ripple=bool(self.lent)))
         elif not shift:
             self.drag = dict(kind="move", ids=list(self.selection), t0=t, t1=t, x0=e.x, x1=e.x,
                              y0=e.y, y1=e.y, y=y, track=track,
@@ -610,12 +622,17 @@ class MontageController:
             return True
         editor = self.w.editor
         canvas = editor.tl
-        t = max(0.0, editor._x2t(e.x, g))
+        t = editor._x2t(e.x, g)              # antes de 0 también: el inicio de un short se alarga hacia ahí
         d["t1"], d["x1"], d["y1"] = t, e.x, getattr(e, "y", d.get("y1", 0))
         canvas.delete("montage-drag")
         if d["kind"] == "box":
             canvas.create_rectangle(d["x0"], d["y0"], e.x, e.y, outline="#a9e9ff", tags="montage-drag")
             return True
+        if not self._dragged(d):             # Todavía es un clic, o vuelve a serlo.
+            if d.pop("told", False):
+                editor._refrescar_status()
+            return True
+        d["told"] = True
         if d["kind"] == "move":
             delta = self._magnet_delta(d, g)
             target_track = self._drop_track(d)
@@ -643,6 +660,11 @@ class MontageController:
                           f"clip de {b - a:.1f} s")
         return True
 
+    def _dragged(self, d):
+        """Si el ratón ya se movió lo bastante para que no sea un clic."""
+        return (abs(d.get("x1", d["x0"]) - d["x0"]) >= CLICK_PX
+                or abs(d.get("y1", d["y0"]) - d["y0"]) >= self.lane_height / 2)
+
     def _magnet_delta(self, d, g):
         """Ajusta ambos extremos del grupo o el borde que se está recortando."""
         first = min(c["seq_ini"] for c in d["moving"])
@@ -664,6 +686,9 @@ class MontageController:
                     best, radius = delta, distance
         return best
 
+    def _places(self):
+        return [(c["clip_id"], c["track_id"], c["seq_ini"]) for c in self.doc["clips"]]
+
     def _drop_track(self, d):
         track = self._track_at(d.get("y1", d["y0"]))
         if track is None:
@@ -679,7 +704,7 @@ class MontageController:
             return True
         editor = self.w.editor
         editor.tl.delete("montage-drag")
-        moved = abs(d.get("x1", d["x0"]) - d["x0"]) >= CLICK_PX or abs(d.get("y1", d["y0"]) - d["y0"]) >= self.lane_height / 2
+        moved = self._dragged(d)
         try:
             if d["kind"] == "box":
                 left, right = sorted((d["t0"], editor._x2t(e.x, g)))
@@ -689,6 +714,7 @@ class MontageController:
                              for c in self._clips_of(track)
                              if c["seq_ini"] < right and montaje.seq_fin(c) > left])
             elif d["kind"] == "move" and moved:
+                before = self._places()
                 delta = self._magnet_delta(d, g)
                 target = self._drop_track(d)
                 if len(d["ids"]) == 1:
@@ -701,10 +727,14 @@ class MontageController:
                     track_delta = montaje.track_number(target) - montaje.track_number(d["track"])
                     new_doc, _ = montaje.shift_clips(self.doc, d["ids"], delta, track_delta)
                     self.transact(f"mover {len(d['ids'])} clips", lambda: self.save(new_doc))
+                said = f"{len(d['ids'])} clips movidos" if len(d["ids"]) > 1 else "Clip movido"
+                editor.status(said + " · Deshacer lo recupera" if self._places() != before
+                              else "Todo sigue en su sitio.")  # Un clip suelto vuelve al borde más cercano.
             elif d["kind"] == "move" and not moved and len(self.selection) > 1:
                 self.select([self.selected])
             elif d["kind"] == "edge" and moved:
-                new_doc, _ = montaje.trim_edge(self.doc, d["clip"], d["mode"], self._magnet_delta(d, g))
+                new_doc, _ = montaje.trim_edge(self.doc, d["clip"], d["mode"], self._magnet_delta(d, g),
+                                                ripple=bool(self.lent))
                 self.transact("recortar clip", lambda: self.save(new_doc))
         except Exception as error:
             editor.status(f"⚠ no se guardó: {error}")
@@ -731,7 +761,7 @@ class MontageController:
         return clip
 
     def set_gap_policy(self):
-        if not self.doc or not self.w.projects.ready():
+        if not self.doc or self.lent or not self.w.projects.ready():  # Un short se guarda siempre sin huecos.
             self.w.montage_changed()
             return
         value = bool(self.w.keep_gaps.get())
@@ -1014,8 +1044,10 @@ class MontageController:
         clip = self._selected_clip()
         t = self.w.editor.t_play
         delta = t - (clip["seq_ini"] if edge == "start" else montaje.seq_fin(clip))
-        new_doc, _ = montaje.trim_edge(self.doc, clip["clip_id"], edge, delta)
+        new_doc, _ = montaje.trim_edge(self.doc, clip["clip_id"], edge, delta, ripple=bool(self.lent))
         self.transact("recortar " + ("inicio" if edge == "start" else "fin"), lambda: self.save(new_doc))
+        if edge == "start" and self.lent:  # El clip no se mueve de sitio: lo que había en el cabezal es ahora su inicio.
+            self.w.editor._mover_playhead(clip["seq_ini"])
 
     def _nudge(self, frames):
         ids = list(self.selection) or ([self.selected] if self.selected else [])

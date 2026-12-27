@@ -1,4 +1,4 @@
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 import tempfile
 import unittest
 from pathlib import Path
@@ -10,6 +10,7 @@ import diarization
 import editorial_master
 import editorial_pipeline
 import editorial_projects
+import voice_review
 from editorial_io import atomic_write_json, read_json
 
 
@@ -97,6 +98,38 @@ class AssignmentTests(unittest.TestCase):
 
 
 class PipelineTests(unittest.TestCase):
+    @contextmanager
+    def pipeline(self, hear):
+        """Dos micros, «Ana» y «Vacío». `hear` da las palabras que oye Whisper en cada pista."""
+        with tempfile.TemporaryDirectory() as temporary, ExitStack() as stack:
+            root = Path(temporary)
+            info = {"path": str(root / "source.wav"), "duracion": 4,
+                    "pistas": [{"idx": i, "delta": 0} for i in range(2)]}
+            Path(info["path"]).write_bytes(b"audio")
+
+            def extract(_source, _track, destination, **_kwargs):
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                destination.write_bytes(b"flac")
+                return {}
+
+            def transcribe(audio, destination, *, allow_silence, **_kwargs):
+                words = hear(audio.parent.name) if allow_silence else []
+                atomic_write_json(destination / "words.json", words)
+                atomic_write_json(destination / "segments.json", [
+                    {"start": words[0]["start"], "end": 3, "text": " ".join(w["word"] for w in words)}] if words else [])
+                return {}
+
+            for patch in (mock.patch("medios.inspeccionar", return_value=info),
+                          mock.patch("medios.fingerprint", return_value={"hash": "x"}),
+                          mock.patch("medios.extraer_pista", side_effect=extract),
+                          mock.patch("medios.decodifica_ventanas", return_value=True),
+                          mock.patch("editorial_pipeline._preflight"),
+                          mock.patch("core.transcribe", side_effect=transcribe)):
+                stack.enter_context(patch)
+            yield {"source": info["path"], "project_dir": str(root / "project"),
+                   "tracks": [{"stream_index": 0, "label": "Ana"}, {"stream_index": 1, "label": "Vacío"}],
+                   "steps": {"align": False, "prosody": False, "laughter": False}}
+
     def test_manual_transcription_writes_speakers_to_json_and_subtitles(self):
         segment = SimpleNamespace(id=0, start=1, end=3, text="Hola sí claro",
             words=[SimpleNamespace(word=w["word"], start=w["start"], end=w["end"],
@@ -117,6 +150,50 @@ class PipelineTests(unittest.TestCase):
             self.assertEqual(phrases[1]["speaker_id"], "SPEAKER_01")
             self.assertIn("[SPEAKER_01] sí claro", Path(result["written"]["srt"]).read_text(encoding="utf-8"))
             self.assertEqual(read_json(result["written"]["diarization.json"])["model"], diarization.MODEL)
+
+    def test_a_silent_microphone_does_not_stop_the_others(self):
+        model = mock.Mock()
+        model.transcribe.return_value = ([], SimpleNamespace(duration=4, language="es", language_probability=1.0))
+        with tempfile.TemporaryDirectory() as temporary, \
+                mock.patch.dict("sys.modules", {"faster_whisper": SimpleNamespace(
+                    WhisperModel=mock.Mock(return_value=model))}), \
+                mock.patch("core.resolve_device", return_value="cpu"):
+            with self.assertRaisesRegex(RuntimeError, "No se detectó voz en el audio"):
+                core.transcribe("source.wav", temporary)
+            result = core.transcribe("source.wav", temporary, allow_silence=True)
+            self.assertEqual((read_json(result["written"]["words.json"]), result["n_words"]), ([], 0))
+
+        events, talking = [], {"A"}
+        with self.pipeline(lambda track: sample_words() if track in talking else []) as spec:
+            master = read_json(editorial_pipeline.run(spec, event_cb=events.append)["master"])
+            self.assertEqual([len(t["words"]) for t in master["tracks"].values()], [3, 0])
+            self.assertIn("Vacío · No se detectó voz. Sigue en el episodio sin palabras.",
+                          [e.get("message") for e in events])
+            # Quien separa las voces de cada micro tampoco oye a nadie ahí, y eso es un error para él.
+            with mock.patch("diarization.detect", side_effect=[sample_document(), RuntimeError("Sin voces")]):
+                spec["steps"]["diarization"] = True
+                master = read_json(editorial_pipeline.run(spec, event_cb=events.append)["master"])
+            self.assertEqual([len(t["words"]) for t in master["tracks"].values()], [3, 0])
+            self.assertEqual({w["speaker_id"] for w in master["tracks"]["A"]["words"]}, {"A-SPEAKER_00", "A-SPEAKER_01"})
+            talking = set()
+            with self.assertRaisesRegex(RuntimeError, "ningún micro"):
+                editorial_pipeline.run({**spec, "project_dir": spec["project_dir"] + " otro"})
+
+    def test_another_transcription_keeps_the_corrected_voices(self):
+        heard = sample_words()
+        with self.pipeline(lambda track: heard if track == "A" else []) as spec, \
+                mock.patch("diarization.detect", return_value=sample_document()):
+            spec["steps"]["diarization"] = True
+            path = Path(editorial_pipeline.run(spec)["master"])
+            review = voice_review.Review(path.parent, read_json(path))
+            review.save(review.changed([list(review.words)[1]], "?unknown"))
+            heard = [{"word": "Pues", "start": 0.2, "end": 0.6, "prob": 0.9}, *sample_words()]
+            spec["transcription"] = {"model": "small"}
+            events = []
+            master = read_json(editorial_pipeline.run(spec, event_cb=events.append)["master"])
+            review = voice_review.Review(path.parent, master)
+            self.assertEqual([review.words[wid]["text"] for wid in review.edits], ["sí"])
+            self.assertIn("Correcciones de voz conservadas · 1 palabra", [e.get("message") for e in events])
 
     def test_missing_hugging_face_access_fails_before_transcription(self):
         with mock.patch.dict("os.environ", {"HF_TOKEN": ""}), \
