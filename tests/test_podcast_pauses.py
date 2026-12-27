@@ -274,9 +274,11 @@ class AdjustmentTests(Episode):
         half = self.plan([item(5, 8)], edits={"w5-8": {"t_fin": 4.63}})
         self.assertEqual(([p["code"] for p in half.problems], self.piece(half, "w5-8")["kept"]), (["laughter"], False))
         self.assertEqual([c["enabled"] for c in half.document["cuts"]], [True, True])
-        # Repetir los tiempos de la propuesta no es un ajuste.
-        same = self.plan([item(3, 8)], edits={"w3-8": {"t_ini": 1.0, "t_fin": 3.9}})
-        self.assertFalse(self.piece(same, "w3-8")["edited"])
+        # Con las reglas anteriores, un borde justo en la palabra repite la propuesta. Ahora el corte llega más allá.
+        for blocks in (True, False):
+            same = edit.podcast_plan(self.master, self.cuts, self.options, cep.words(self.master), [], [item(3, 8)],
+                                     edits={"w3-8": {"t_ini": 1.0, "t_fin": 3.9}}, blocks=blocks)
+            self.assertEqual((same.intervals, self.piece(same, "w3-8")["edited"]), ([[1.0, 3.9]], not blocks))
 
     def test_edges_stop_at_the_limits(self):
         self.zones = [self.zone(0.4, 0.9), self.zone(4.6, 4.8)]

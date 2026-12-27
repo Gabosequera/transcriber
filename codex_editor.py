@@ -855,6 +855,9 @@ def podcast_plan(master, cuts, options, source, zones, items, *, pauses=None, an
         if moved is None:
             report.adjust("edits", "Tu ajuste no cabe junto a lo protegido. Se usa la propuesta.", [n])
             moved = False, False
+        elif exact:
+            # Como el corte llega más allá de la palabra, dejarlo justo en ella también es moverlo.
+            moved = "t_ini" in touch, "t_fin" in touch
         free = any(moved)
         if free:
             a, b = start, end

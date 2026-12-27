@@ -248,6 +248,16 @@ class AdjustTests(Workspace):
             self.assertEqual(self.w.codex.review.proposal, document)
             self.assertEqual(any("Borrador guardado" in text for text in self.w.editor.said), announce)
 
+    def test_an_edge_left_right_at_the_word_is_also_an_adjustment(self):
+        self.propose()
+        piece, end = self.shown("w24-26"), self.end(26)
+        self.assertGreater(piece["t_fin"], end)  # Llega hasta donde calla la palabra.
+        moved = self.review.set_range("w24-26", piece["t_ini"], end)
+        self.assertEqual((moved["t_ini"], moved["t_fin"], moved["edited"], moved["by"]), (piece["t_ini"], end, True, "user"))
+        self.review.accept(ask=False)
+        # Marcado así, otra pasada de la IA no se lo lleva.
+        self.assertEqual([c["edited"] for c in self.w.trims["cuts"] if c["t_fin"] == end], [True])
+
     def test_an_edge_stops_at_its_limits_and_the_impossible_is_explained(self):
         self.propose()
         end = self.shown("w3-5")["t_fin"]
