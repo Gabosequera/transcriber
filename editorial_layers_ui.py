@@ -267,6 +267,8 @@ class LayersController:
         operación en el historial con los snapshots de antes y después de los
         documentos `doc_ids`. Si `fn` falla, lo que llegó a escribir vuelve a como estaba
         y no se registra nada. Un error de disco sale ya explicado, para que lo enseñe quien llama."""
+        if self.w.sources.loading:             # la versión que se prepara ya copió las ediciones: esta no llegaría
+            raise ValueError("Espera a que termine la operación del proyecto.")
         self.undoing = False
         before = {doc: self._doc_snapshot(doc) for doc in dict.fromkeys(doc_ids)}
         try:

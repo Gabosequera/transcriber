@@ -1188,6 +1188,7 @@ y el episodio conserva su duración. Si lo que añades es un micro que empezó a
 empieza con él y todo lo demás se desplaza a la vez. Una cámara que empezó a grabar antes aparece con un
 inicio negativo, y lo que grabó antes o después de los micrófonos no se exporta. El audio de
 cámara solo sirve para sincronizar. **⌘Z** quita lo añadido y la sesión anterior queda intacta.
+Mientras dura puedes ver y escuchar el episodio. Las notas, los cortes y Montaje esperan a que termine.
 
 - **Cámara partida en varios archivos.** Si un archivo empieza donde acaba el anterior y tiene
   el mismo formato, se tratan como una sola cámara, con una pista en la app y en el XML. En

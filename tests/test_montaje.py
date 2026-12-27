@@ -365,6 +365,7 @@ class Workspace:
         editor._set_playhead.side_effect = lambda t: setattr(editor, "t_play", t)
         self.worker, self.trims, self.inspector, self.shown = None, None, Mock(), []
         self.projects, self.f = Mock(current=None), Mock()
+        self.sources = SimpleNamespace(loading=False)
         layers = self.layers = object.__new__(LayersController)
         layers.w, layers.documents, layers.history = self, {}, editorial_history.HistoryStack()
         layers.detail = layers.selected = None

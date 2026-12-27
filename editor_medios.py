@@ -2388,9 +2388,12 @@ class EditorMedios:
         return self.e_prompt.get().strip() or None
 
     def _cargar_nota(self):
+        state = self.e_prompt.cget("state")    # con el campo bloqueado, Tk tampoco deja cambiarlo desde aquí
+        self.e_prompt.configure(state="normal")
         self.e_prompt.delete(0, "end")
         if self.sel_marca.get("prompt"):
             self.e_prompt.insert(0, self.sel_marca["prompt"])
+        self.e_prompt.configure(state=state)
         self._nota = self._nota_escrita()
 
     def _tx(self, label, fn):
@@ -2400,10 +2403,20 @@ class EditorMedios:
             return self.transaccion(label, ["autor"], fn)
         return fn()
 
+    def _tx_o_aviso(self, label, fn):
+        """Como `_tx`. Si el dueño no admite el cambio ahora, lo dice y devuelve False."""
+        try:
+            return self._tx(label, fn)
+        except ValueError as err:
+            self.status(f"⚠ {err}")
+            return False
+
     def _marca_punto(self):
         if self.reg is None:
             return
-        m = self._tx("marca puntual", lambda: self.reg.agregar_punto(self.t_play))
+        m = self._tx_o_aviso("marca puntual", lambda: self.reg.agregar_punto(self.t_play))
+        if m is False:
+            return
         self._seleccionar(m, foco_prompt=True)
         self._dibujar_timeline()
 
@@ -2411,12 +2424,14 @@ class EditorMedios:
         if self.reg is None or self._pend_in is None:
             return
         t0, t1 = self._pend_in, self.t_play
-        self._pend_in = None
         if abs(t1 - t0) < 0.05:
             self.status("⚠ IN y OUT casi iguales — región descartada.")
         else:
-            m = self._tx("región IN/OUT", lambda: self.reg.agregar_region(t0, t1))
+            m = self._tx_o_aviso("región IN/OUT", lambda: self.reg.agregar_region(t0, t1))
+            if m is False:
+                return
             self._seleccionar(m, foco_prompt=True)
+        self._pend_in = None
         self._dibujar_timeline()
 
     def _marca_bajo_playhead(self):
@@ -2451,6 +2466,7 @@ class EditorMedios:
         try:
             self._tx("decisión de la marca", do)
         except ValueError as err:
+            self.seg_marca.set(m.get("decision") or "nota")
             self.status(f"⚠ {err}")
             return
         self._seleccionar(m)
@@ -2476,7 +2492,8 @@ class EditorMedios:
         m = self.sel_marca or self._marca_bajo_playhead()
         if m is None or self.reg is None:
             return
-        self._tx("borrar marca", lambda: self.reg.borrar(m))
+        if self._tx_o_aviso("borrar marca", lambda: self.reg.borrar(m)) is False:
+            return
         self._seleccionar(None)
         self._dibujar_timeline()
 

@@ -849,6 +849,8 @@ class AutomaticWorkspace:
         if active:
             self.mics.close()
         enabled(self.output_entry, not (active or self.projects.current))
+        # Mientras cambian las pistas no se guardan ediciones, y lo escrito aquí desaparecería al abrir la versión nueva.
+        enabled(self.editor.e_prompt, not (active and self.sources.loading))
         self.output_button.configure(text="Guardar como…" if self.projects.current else "Elegir carpeta…")
         for control in (self.prepare_button, self.import_button, self.tracks_button, *self.add_track_buttons,
                         self.mics.launcher, self.output_button, self.open_project_button,

@@ -376,6 +376,22 @@ class DocumentTests(test_review.Workspace):
             self.w.layers.split()  # Los bloques siguen a la vista mientras se procesan otra vez las pistas.
         cut.assert_not_called()
 
+    def test_nothing_is_accepted_while_the_tracks_change(self):
+        """La sesión nueva ya copió las ediciones. Lo que se hiciera ahora desaparecería al abrirse."""
+        w = self.w
+        w.projects.flush = lambda: True
+        before, steps = self.documents(), len(w.layers.history)
+        w.sources.loading = True
+        for edit in (lambda: w.layers.transact("marca puntual", ["autor"], self.fail),
+                     lambda: w.layers.apply_box("trims:main", 2.0, 6.0, subtract=False),
+                     lambda: w.montage.add_range(2.0, 6.0), lambda: w.angles.fix([(2.0, 6.0, 1)], "plano")):
+            with self.assertRaisesRegex(ValueError, "Espera a que termine la operación del proyecto"):
+                edit()
+        self.assertEqual((self.documents(), len(w.layers.history)), (before, steps))
+        w.sources.loading = False
+        w.montage.add_range(2.0, 6.0)
+        self.assertEqual(len(w.montage.own["clips"]), 1)
+
     def test_cameras_of_a_newer_version_are_kept_aside(self):
         w, path = self.w, self.root / "views/angles.json"
         newer = json.dumps({**read_json(path), "schema": "editorial-angles/9"})
@@ -681,6 +697,21 @@ class NoteTests(unittest.TestCase):
         self.assertEqual((ed.sel_marca, self.text, one.get("prompt")), (one, "quita esto", None))
         ed._marca_prompt()
         self.assertEqual(one["prompt"], "quita esto")
+
+    def test_a_mark_that_is_not_accepted_now_is_said_and_changes_nothing(self):
+        ed, (one, two) = self.ed, self.zones
+        ed._seleccionar(one)
+        ed.t_play, ed._pend_in, before = 9.0, 8.0, copy.deepcopy(ed.reg.marcas)
+        ed.transaccion.side_effect = ValueError("Espera a que termine la operación del proyecto.")
+        for action in (ed._marca_punto, ed._marca_out, ed._marca_borrar, lambda: ed._marca_decision("incluir")):
+            ed.status.reset_mock()
+            action()
+            ed.status.assert_called_once_with("⚠ Espera a que termine la operación del proyecto.")
+            self.assertEqual((ed.sel_marca, ed.reg.marcas, ed._pend_in), (one, before, 8.0))
+        ed.seg_marca.set.assert_called_with("nota")  # El botón vuelve a lo que hay.
+        ed.transaccion.side_effect = lambda label, docs, fn: fn()
+        ed._marca_out()
+        self.assertEqual((len(ed.reg.marcas), ed._pend_in), (3, None))
 
     def test_an_undone_note_leaves_the_field_and_does_not_come_back(self):
         ed, (one, _) = self.ed, self.zones
