@@ -104,7 +104,7 @@ class Rescue(unittest.TestCase):
 
     def test_the_question_about_the_last_copy_says_what_each_answer_does(self):
         opened, ask = [], project_ui.messagebox.askyesno
-        self.p.open_data = lambda project, data: opened.append(data["editor"])
+        self.p.open_data = lambda project, data, recovered: opened.append((data["editor"], recovered))
         copy, now = {"position": 1}, {"position": 2}
         state = {"last": now, "warning": "Faltan archivos."}
 
@@ -120,12 +120,14 @@ class Rescue(unittest.TestCase):
                     opened.clear()
                     ask.return_value = answer
                     self.p.open(path)
-                    self.assertEqual(opened, [expected] if expected else [])
+                    self.assertEqual(opened, [(expected, answer)] if expected else [])
                 self.assertIn("No: abrir el proyecto como está" if no else "No: no abrir nada", ask.call_args.args[1])
             state["warning"] = None
             ask.reset_mock()
+            opened.clear()
             self.p.open(self.project.file)
             ask.assert_not_called()
+            self.assertEqual(opened, [(copy, False)])
 
     def test_opening_says_that_the_marks_could_not_be_read(self):
         w = self.p.w = MagicMock()
@@ -356,14 +358,16 @@ class Output(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder).resolve() / "editorial/m.json"
             atomic_write_json(path, {"schema": "editorial-master/1", "tracks": {}})
-            for pending, title in ((Mock(), None), (None, said)):
+            for pending, recovered, title in ((Mock(), False, "Proyecto abierto"), (Mock(), True, "Proyecto recuperado"),
+                                              (None, True, said)):
                 w = Mock(info={"path": str(path.parents[1] / "Secuencia.tseq")}, events=queue.Queue(),
                          _background=lambda work, label: work())
-                w.projects.pending, w.pipeline_title.cget.return_value = pending, said
+                w.projects.pending, w.projects.recovered = pending, recovered
+                w.pipeline_title.cget.return_value = said
                 w._opening = automatico_ui.AutomaticWorkspace._opening.fget(w)
                 with patch("podcast_export.source_matches"), patch("medios.inspeccionar"):
                     automatico_ui.AutomaticWorkspace._load_project(w, path)
-                self.assertEqual(w.events.get().get("title"), title)
+                self.assertEqual(w.events.get()["title"], title)
 
     def drain(self, *events, **fields):
         """El workspace que recibe esos avisos. Su último mensaje está en `editor.status`."""

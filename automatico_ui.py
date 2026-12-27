@@ -1165,7 +1165,7 @@ class AutomaticWorkspace:
                     self.editor.refrescar_layout()
                     self._load_trims_async(event.get("data"))
                     self._refresh_plan_buttons()
-                    self.pipeline_title.configure(text=event.get("title", "Proyecto recuperado"))
+                    self.pipeline_title.configure(text=event.get("title", "Proyecto abierto"))
                     self.progress.set(1)
                     for stage in ("extract", "whisper", "master"):
                         self.stage_labels[stage].configure(text="Cargado", text_color=SUCCESS)
@@ -1410,7 +1410,9 @@ class AutomaticWorkspace:
             messagebox.showwarning("Otro proyecto", "Abre el proyecto que contiene este máster desde Archivo.")
             return
         generation=self.editor._gen
-        said = {} if self._opening else {"title": self.pipeline_title.cget("text")}
+        projects = self.projects
+        title = (self.pipeline_title.cget("text") if not self._opening else
+                 "Proyecto recuperado" if projects.current and projects.recovered else "Proyecto abierto")
         def work():
             master = read_master(path)
             if master.get("schema") != "editorial-master/1":
@@ -1421,7 +1423,7 @@ class AutomaticWorkspace:
             plan = editorial_chunks.validate_plan(read_json(saved), master) if saved.is_file() else None
             self.events.put({"tipo": "project_loaded", "plan": plan,
                              "generation":generation, "derived": bool(master.get("derivation")),
-                             "tracks": list(master["tracks"].values()), "data": master, **said,
+                             "tracks": list(master["tracks"].values()), "data": master, "title": title,
                              "result": {"master": path, "source": source, "chunk_planner": "external"}})
         self._background(work, label="load:project")
 

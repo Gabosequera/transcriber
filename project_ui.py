@@ -77,6 +77,7 @@ class Projects:
         self.w = workspace
         self.current = None
         self.pending = None
+        self.recovered = False  # Lo que se abre es una versión anterior o la copia, no el proyecto como quedó.
         self.recents = app_paths.STATE_DIR / "recent-projects.json"
         self.timer = workspace.f.after(15000, self.tick)
         workspace.listeners["project"] = self._media_changed
@@ -372,7 +373,7 @@ class Projects:
             if version and Path(path) not in project.versions():
                 raise ValueError("Elige una versión de este proyecto.")
             if version:
-                data = project.load(path)
+                data, warning = project.load(path), None
             else:
                 data, warning = project.open_state(path)
                 # Con un proyecto que se lee, «No» lo abre. Si se eligió la copia, no la cambia por él.
@@ -385,14 +386,14 @@ class Projects:
                     if not readable:
                         project.release()
                         return
-                    data = project.load()
+                    data, warning = project.load(), None
                     with suppress(OSError):  # Pasa a ser una versión más. El próximo guardado la pisaría.
                         os.replace(project.recovery, project.history / f"revision-{time.time_ns()}.json")
-            self.open_data(project, data)
+            self.open_data(project, data, recovered=version or bool(warning))
         except (ValueError, OSError) as error:
             messagebox.showerror("Abrir proyecto", explain(error))
 
-    def open_data(self, project, data, destination=None, replacements=None, changed=()):
+    def open_data(self, project, data, destination=None, replacements=None, changed=(), *, recovered=False):
         """Abre `data`. `changed`: originales que ya no son los que se guardaron. Se piden como los que faltan."""
         w = self.w
         if not data["active"]:
@@ -428,7 +429,8 @@ class Projects:
                     target = project.duplicate(destination, data)
                 info = target.prepare(data, replacements)
             except storage.ChangedMedia as error:
-                w.events.put({"tipo": "project:changed", "open": (target, data, None, replacements, error.paths)})
+                w.events.put({"tipo": "project:changed", "open": (target, data, None, replacements, error.paths),
+                              "recovered": recovered})
                 return
             except (OSError, RuntimeError, ValueError) as error:
                 w.events.put({"tipo": "ui_error", "error": explain(error),
@@ -448,6 +450,7 @@ class Projects:
         import gc
 
         gc.collect()
+        self.recovered = recovered
         w.sources.loading = True
         w.sources.previous_title = w.pipeline_title.cget("text")
         w.pipeline_title.configure(text="Abriendo proyecto…")
@@ -461,7 +464,7 @@ class Projects:
         w._set_processing(False)
         w.pipeline_title.configure(text=w.sources.previous_title)
         w.worker.join()  # Solo le quedaba terminar.
-        w.f.after(1, lambda: self.open_data(*event["open"]))
+        w.f.after(1, lambda: self.open_data(*event["open"], recovered=event["recovered"]))
 
     def restore(self):
         w, ed = self.w, self.w.editor
