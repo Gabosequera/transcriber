@@ -77,7 +77,7 @@ class Conversation(unittest.TestCase):
 
     def protect(self, start, end):
         self.timeline = [{"layer_id": "autor", "items": [
-            {"state": "accepted", "label": "Presentación", "ranges": [{"t_ini": start, "t_fin": end}]}]}]
+            {"item_id": "m0001", "state": "accepted", "label": "Presentación", "ranges": [{"t_ini": start, "t_fin": end}]}]}]
 
 
 class RecoveryTests(Conversation):
@@ -92,6 +92,21 @@ class RecoveryTests(Conversation):
         self.assertEqual((checked["status"], checked["parent"]), ("approved", parent["id"]))
         self.assertEqual(checked["result"], self.result)
         self.assertEqual(len(cep.podcast(self.store.master, checked["document"], 2700)["cuts"]), 62)
+
+    def test_older_drafts_and_their_versions_keep_their_exact_times(self):
+        for old in ({}, {"resolver": 1}, {"resolver": 2}):
+            with self.subTest(old):
+                parent = self.save(**old)
+                before = self.inspect(parent)
+                self.assertEqual((before.ranges[6], before.ranges[7]), ((503.954, 521.441), (504.134, 522.901)))
+                self.assertEqual(before.intervals[5:8], [[503.954, 522.901], [580.0, 580.4], [581.0, 581.4]])
+                child = self.send(parent, reply(change([1])), target="all")
+                self.assertEqual((child["resolver"], child["intervals"]), (2, before.intervals[1:]))
+                self.assertEqual(self.inspect(child).intervals, child["intervals"])
+        broken = self.save(status="warning", document={"cuts": [], "duration": 3600}, intervals=[], resolver=2)
+        self.assertRaisesRegex(ValueError, "no coincide", self.inspect, broken)
+        new = self.inspect(self.save(resolver=3))
+        self.assertEqual((new.ranges[6], new.ranges[7]), ((503.954, 504.774), (520.834, 522.901)))
 
     def test_result_without_summary_or_with_a_broken_cut_is_recovered(self):
         del self.result["summary"]

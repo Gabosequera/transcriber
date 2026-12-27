@@ -23,7 +23,9 @@ from angles_control import PACES
 from codex_activity import PHASES, ActivityFeed
 from codex_drafts import DraftStore
 from codex_review_ui import DraftReview, destroy_view
-from editorial_io import atomic_write_json, atomic_write_text, digest_json, format_time, parse_time, read_json
+from editorial_io import (
+    atomic_write_json, atomic_write_text, digest_json, explain, format_time, make_folder, parse_time, read_json,
+)
 import editorial_trims as trims
 import premiere_json as cep
 import timeline_ai
@@ -35,6 +37,7 @@ CONTEXT = {"Últimas 4": 4, "Últimas 12": 12, "Todo el chat": None, "Sin histor
 UNTOUCHED = "Sin tocar pausas"
 MEASURED = "pauses.json"
 RECHECK = "Revisar de nuevo la continuidad de la propuesta"
+DOUBLE_CLICK = 0.5  # s. Enviar y Cancelar son el mismo botón.
 
 
 def stamp(path):
@@ -103,7 +106,9 @@ class Studio:
         self.drafts = {}
         self.live = None
         self.pace = None
+        self.sent = 0.0  # Cuándo empezó el último envío de la ventana.
         self.spoken = None, ""
+        self.recognized = set()  # {(lo que se dice, huella)} de los borradores que no lo anotaban.
         self.review = DraftReview(self)
 
     @property
@@ -145,35 +150,47 @@ class Studio:
             self.spoken = store, podcast.speech(store.master)
         return self.spoken[1]
 
+    @property
+    def said(self):
+        """Huella de lo que se dice, sin lo descartado. Es lo único que deja sin valor un borrador."""
+        voices = self._edition()[2]
+        return self.speech + "/" + digest_json(sorted(k for k, v in voices.items() if v == REJECT))
+
     def basis(self):
         """Cambiar de quién es un tramo no mueve ninguna palabra. De las voces solo cuenta lo que se descarta."""
         timeline, cuts, voices = self._edition()
         return podcast.basis(self.speech, timeline, cuts, {k: v for k, v in voices.items() if v == REJECT})
 
     def bases(self):
-        store, edition = self.w.layers.store, self._edition()
-        # Los borradores anteriores también anotaban de quién era cada tramo.
-        current = {self.basis(), podcast.basis(self.speech, *edition)}
+        store, (timeline, cuts, voices) = self.w.layers.store, self._edition()
+        rejected = {k: v for k, v in voices.items() if v == REJECT}
+        # Los borradores anteriores también anotaban de quién era cada tramo y en qué orden se crearon las zonas.
+        current = {self.basis(), *(podcast.basis(self.speech, timeline, cuts, who, zones=zones)
+                                   for who in (rejected, voices) for zones in podcast.zone_orders(timeline))}
         return {*current, *(old for key in current for old in podcast.inherited(store.root, key)),
-                *podcast.old_bases(store.source_digest, *edition, source_files(self.w)[2:])}
+                *podcast.old_bases(store.source_digest, timeline, cuts, voices, source_files(self.w)[2:])}
 
     def recognize(self, draft):
-        """Un borrador anterior que valía hasta corregir de quién es un tramo sigue valiendo. False si no se pudo anotar."""
+        """Un borrador que no anotaba qué se decía sigue valiendo tras una edición, aunque ahora no se pueda anotar."""
         root = self.w.layers.store.root
+        self.recognized.add((self.said, draft["basis"]))
         try:
-            podcast.carry(root, root, self.basis(), [draft["basis"]])
+            podcast.carry(root, root, self.said, [draft["basis"]])
         except (AttributeError, OSError, TypeError, ValueError) as error:
-            self.w._append_log(f"Borrador de Podcast · {error}")
-            return False
-        return True
+            self.w._append_log(f"Borrador de Podcast · {explain(error)}")
 
     def carried(self):
         """Lo que una sesión nueva necesita para seguir aceptando los borradores de esta."""
         return (self.basis(), self.bases()) if self.ready() and self.w._master_path() else None
 
     def compatible(self, draft):
-        """El borrador parte de los recortes, las voces y las zonas que hay ahora."""
-        return draft["basis"] == self.basis() or draft["basis"] in self.bases()
+        """Se dice lo mismo que al pedir el borrador. Los recortes y las zonas de ahora se respetan al calcularlo.
+
+        Los anteriores no lo anotaban: valen sobre aquello de lo que partieron o si ya se reconocieron."""
+        said = self.said
+        return (draft.get("said") == said or (said, draft["basis"]) in self.recognized
+                or draft["basis"] in podcast.inherited(self.w.layers.store.root, said)
+                or draft["basis"] == self.basis() or draft["basis"] in self.bases())
 
     def review_issue(self, index=None):
         self.open("Podcast")
@@ -200,6 +217,8 @@ class Studio:
             self.remember_draft()
         self.cancel_sign_in()
         self.review.hide(resume=not reset)
+        if not reset:
+            self.review.leave()
         destroy_view(self.win)
         self.live = None
         self.win = None
@@ -532,7 +551,9 @@ class Studio:
         self.pace = ctk.CTkOptionMenu(line, values=[UNTOUCHED, *PACES.values()], width=160,
                                       dynamic_resizing=False, fg_color=CARD)
         self.pace.pack(side="left", padx=(6, 10))
-        self.pace.set(PACES.get(self.prefs.get("pauses", "balanced"), UNTOUCHED))
+        flow = self.w.flow
+        pace = flow.pace if flow.doc else self.prefs.get("pauses", "balanced")
+        self.pace.set(PACES.get(pace, UNTOUCHED))
         ctk.CTkLabel(line, text="Ritmo con el que se acortan", text_color=MUTED,
                      font=ctk.CTkFont(size=12)).pack(side="left")
 
@@ -738,8 +759,9 @@ class Studio:
             self.access.grid()
             self.access_text.configure(
                 text="Aprueba el acceso en el navegador y vuelve aquí." if self.sign_in
-                else f"Usa tu suscripción de {name} desde Transcriptor.")
-            self.access_btn.configure(text="Cancelar" if self.sign_in else f"Iniciar sesión en {name}")
+                else f"Usa tu suscripción de {ai_agents.ACCOUNTS[agent]} desde Transcriptor.")
+            self.access_btn.configure(
+                text="Cancelar" if self.sign_in else f"Iniciar sesión en {ai_agents.ACCOUNTS[agent]}")
         else:
             self.access.grid_remove()
             self.models.grid()
@@ -886,7 +908,9 @@ class Studio:
     def send(self, *, repair=None):
         """Lo que hay en la ventana. Los demás pedidos entran por `propose`, `recheck` y `revise`."""
         if self.busy:
-            self.w.activity.request_cancel()
+            # El segundo clic de un doble clic llega cuando el botón ya dice Cancelar.
+            if time.monotonic() - self.sent > DOUBLE_CLICK:
+                self.w.activity.request_cancel()
             return
         try:
             self._free()
@@ -905,11 +929,12 @@ class Studio:
                 guided=parent["turn"].get("guide") if parent else self.use_guide.get(),
                 memory=self.memory.get(), repair=repair, typed=not repair,
             )
+            self.sent = time.monotonic()
         except Exception as error:
             if repair:
-                self.review.notify(str(error))
+                self.review.notify(explain(error))
             else:
-                self.status(str(error), True)
+                self.status(explain(error), True)
 
     def propose(self, options, *, agent, model, effort, pauses=None, instruction="", on_done):
         """Pide una propuesta de Podcast sin abrir la ventana, por el mismo camino que `send`.
@@ -940,7 +965,7 @@ class Studio:
             self._free()
             start()
         except (OSError, ValueError) as error:
-            self.w.events.put({"tipo": "codex_done", "refused": on_done, "error": str(error)})
+            self.w.events.put({"tipo": "codex_done", "refused": on_done, "error": explain(error)})
 
     def _continue(self, draft, on_done, request, **repair):
         turn = draft["turn"]
@@ -1010,7 +1035,7 @@ class Studio:
         path = active or new_chat_path(root)
         if any(p.is_symlink() for p in (path.parent, path.parent.parent, self.base, self.base.parent)):
             raise ValueError("Selecciona una carpeta local sin enlaces simbólicos para los chats.")
-        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        make_folder(path.parent, 0o700)
         if not repair and stamp(path) != seen:
             raise ValueError("Otra ventana cambió el chat. Vuelve a seleccionarlo.")
         if self.win or not repair:
@@ -1031,12 +1056,14 @@ class Studio:
         request = None
         if mode == "Podcast":
             metadata = {
-                "turn": turn, "basis": self.basis(),
+                "turn": turn, "basis": self.basis(), "said": self.said,
                 "chat": parent["chat"] if parent else path.name,
                 "chat_stamp": parent["chat_stamp"] if parent else seen,
             }
-            request = podcast.Request(self.archive(), metadata, bases=frozenset(self.bases()), pauses=pauses,
-                                      **(repair or {}))
+            bases = self.bases()
+            if parent and self.compatible(parent):
+                bases.add(parent["basis"])
+            request = podcast.Request(self.archive(), metadata, bases=frozenset(bases), pauses=pauses, **(repair or {}))
         self.pending = {
             "signature": None if request else signature(w),
             "mode": mode,
@@ -1080,7 +1107,7 @@ class Studio:
                     )
                     event = {"doc": doc, "summary": summary, "count": count}
             except Exception as error:
-                event = {"error": str(error), "signed_out": isinstance(error, LoginRequired)}
+                event = {"error": explain(error), "signed_out": isinstance(error, LoginRequired)}
             w.events.put(dict(tipo="codex_done", **event))
 
         # Changing versions and replacing ActivityFeed can leave cyclic Tk references.
@@ -1153,7 +1180,7 @@ class Studio:
             if draft and w.cancel.is_set():
                 error = "Revisión cancelada. El borrador está guardado."
         except Exception as problem:
-            error = str(problem) or "El pedido no terminó."
+            error = explain(problem) or "El pedido no terminó."
             if self.live:
                 self.live.append(Update("error", error), time.monotonic())
                 self.show_activity(False)
@@ -1220,7 +1247,7 @@ class Studio:
                 if mode != "Podcast":
                     self.feedback.delete("1.0", "end")
                 self.list_chats()
-            hint = "Para exportar, pulsa Premiere · JSON…" if mode == "Podcast" else "Revisa el timeline."
+            hint = "Para exportar, abre Salida." if mode == "Podcast" else "Revisa el timeline."
             self.status(f"{name} · {report}. {hint} ⌘Z deshace esta ronda.")
         except (OSError, ValueError):
             self.status("Timeline actualizado. No se pudo guardar el historial del chat.", True)
@@ -1268,7 +1295,7 @@ class Studio:
             return
         folder = w.projects.exports("IA") or Path(w.info["path"]).parent
         try:
-            folder.mkdir(parents=True, exist_ok=True)
+            make_folder(folder)
         except OSError:
             folder = Path.home()
         filename = filedialog.asksaveasfilename(
@@ -1298,7 +1325,7 @@ class Studio:
             zones = next((layer["items"] for layer in w.layers.all() if layer["layer_id"] == "autor"), [])
             zones, cuts = copy.deepcopy((zones, w.trims))
         except (ValueError, OSError) as error:
-            self.status(str(error), True)
+            self.status(explain(error), True)
             return
 
         def work():
@@ -1339,7 +1366,7 @@ class Studio:
             self.status(f"Timeline IA · Revisar · {event['count']} recortes desactivados. "
                         "Selecciona uno y pulsa E para aceptarlo.")
         except (OSError, ValueError) as error:
-            self.status(str(error), True)
+            self.status(explain(error), True)
 
     def export(self):
         try:
@@ -1392,4 +1419,4 @@ class Studio:
                 note = " · Usa la misma sincronía en Premiere. El JSON contiene los cortes en tiempo de secuencia."
             self.status(f"JSON de {mode} guardado en {path}{note}")
         except Exception as error:
-            self.status(str(error), True)
+            self.status(explain(error), True)

@@ -112,9 +112,9 @@ class RegionTests(unittest.TestCase):
         # Otra pasada ya quita este tramo. No hay nada que discutir ni que duplicar.
         self.assertAside(self.plan(5, 5))
 
-    def test_expanded_overlap_and_protected_zone_cannot_be_removed(self):
+    def test_a_long_word_before_the_range_does_not_block_it_but_a_zone_does(self):
         self.words[1]["t_fin"] = 3.2
-        self.assertAside(self.plan(3, 4), "region")
+        self.assertEqual(self.plan(3, 4).intervals, [[3, 4.4]])
         zones = [{"state": "accepted", "ranges": [{"t_ini": 4, "t_fin": 5}]}]
         self.assertAside(self.plan(4, 4, zones), "zone")
 
@@ -126,7 +126,8 @@ class RegionTests(unittest.TestCase):
         span = edit.span(self.words, {"first": 3, "last": 3}, index)
         self.assertEqual(span, {"t_ini": 2, "t_fin": 5.4})
         self.assertEqual(index.inside(3, 5.2), self.words[2:4])
-        self.assertAside(self.plan(3, 3), "region")
+        # Zonas y Shorts siguen con el bloque entero. Un recorte de Podcast solo quita lo que señala.
+        self.assertEqual(self.plan(3, 3).intervals, [[3, 3.4]])
 
     def test_premiere_context_excludes_active_and_overlapping_cuts(self):
         trims.add_cut(self.doc, 2.2, 4)

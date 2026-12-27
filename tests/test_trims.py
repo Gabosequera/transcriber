@@ -284,6 +284,26 @@ class ProposalTests(unittest.TestCase):
             self.assertEqual(len(again["cuts"]), len(merged["cuts"]))
 
 
+class DecidedSilenceTests(unittest.TestCase):
+    def test_reanalysis_never_removes_what_someone_kept_or_protected(self):
+        master = master_fixture()
+        document = editorial_trims.new_document(FINGERPRINT, 60.0)
+        gaps = [(c["t_ini"], c["t_fin"]) for c in editorial_trims.analyze_silences(master)["cuts"]]
+        (a, b), (c, d), (e, f) = [pair for pair in gaps if pair[1] - pair[0] > 3][:3]
+        editorial_trims.add_cut(document, a, b, origin="ai", enabled=False)                 # pausa conservada al aplicar
+        editorial_trims.apply_silence_analysis(document, editorial_trims.analyze_silences(master), [(c + 1, c + 2)])
+        off = next(cut for cut in document["cuts"] if cut["t_ini"] == e)
+        off["enabled"] = False                                                              # apagado por el usuario
+        wider = editorial_trims.analyze_silences(master, params={"keep_before": 0.1, "keep_after": 0.1})
+        editorial_trims.apply_silence_analysis(document, wider, [(c + 1, c + 2)])
+        out = editorial_trims.enabled_intervals(document)
+        for start, end in ((a, b), (c + 1, c + 2), (e, f)):
+            self.assertFalse([pair for pair in out if pair[0] < end and pair[1] > start], (start, end))
+        until, = [cut["t_fin"] for cut in wider["cuts"] if cut["t_ini"] < c + 1 and cut["t_fin"] >= d]
+        self.assertIn((c + 2, until), out)                                                  # el resto del hueco sí
+        editorial_trims.validate_document(document)
+
+
 class ReviewPackageTests(unittest.TestCase):
     def test_review_marks_enabled_cuts_and_request_carries_the_rules(self):
         master = master_fixture()

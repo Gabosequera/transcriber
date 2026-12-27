@@ -97,6 +97,8 @@ es un mínimo de duración final obligatorio. Acércate por encima. Descuenta la
 incluidos los fijos. Lee todo, traza temas y sus dependencias, luego condensa rodeos, logística,
 repeticiones y desvíos sin recompensa. Conserva humor, matices, premisas y cierres. Relee lo que
 queda entre cortes y evita respuestas huérfanas y cambios de sentido. Un rango por recorte.
+La app quita solo las palabras de cada rango. Si pisan las de otra voz que se queda, el borde cede y algo se sigue
+oyendo: para quitar un cruce entero incluye las palabras de las dos voces.
 Nunca toques zonas accepted ni descartes del editor. Atiende las zonas disabled como pedidos de quitar.
 No dupliques recortes fijos. Si no hay mejoras posibles explica el motivo.""",
     "Shorts": """Propón clips independientes con fragmentos para CONSERVAR en orden de reproducción.
@@ -323,13 +325,76 @@ Transcripción en orden temporal. [segundos hablante] índice:palabra
     return prompt, source, zones, prior
 
 
-def span(source, item, index=None):
+def _place(source, item):
     first, last = item["first"], item["last"]
     if type(first) is not int or type(last) is not int or not 1 <= first <= last <= len(source):
         raise ValueError("Índices de palabras fuera de la transcripción.")
+    return first, last
+
+
+def span(source, item, index=None):
+    first, last = _place(source, item)
     # A longer word in another voice may contain both endpoints.
     index = index or cep.WordIndex(source)
     return {"t_ini": index.groups[first - 1][0], "t_fin": index.groups[last - 1][1]}
+
+
+def _voiced(word):
+    """Hasta dónde suena una palabra. El alineador estira algunas sobre la pausa o la voz que las sigue."""
+    return min(word["t_fin"], word["t_ini"] + cep.VOICED)
+
+
+def _gone(source, index, items, removed, edits, apart):
+    """Qué palabras no se van a oír: las que señala un recorte que se aplica y las que ya quita otra decisión."""
+    gone, kept, spans = [False] * len(source), [], [(a, b, 0, len(source)) for a, b in removed]
+    for n, item in enumerate(items, 1):
+        try:
+            first, last = _place(source, item)
+        except (KeyError, TypeError, ValueError):
+            continue
+        touch = edits.get(f"w{first}-{last}") or {}
+        if touch.get("keep"):
+            kept.append((first, last))
+        elif n in apart:
+            continue
+        elif "t_ini" in touch or "t_fin" in touch:
+            # El borde que no movió sigue cediendo ante las palabras de su lado.
+            own = source[first - 1:last]
+            spans.append((touch.get("t_ini", own[0]["t_ini"]), touch.get("t_fin", max(w["t_fin"] for w in own)),
+                          0 if "t_ini" in touch else first - 1, len(source) if "t_fin" in touch else last))
+        else:
+            gone[first - 1:last] = [True] * (last - first + 1)
+    for a, b, low, high in spans:
+        for i in range(max(low, bisect_left(index.starts, a - _TOLERANCE)), min(high, bisect_left(index.starts, b))):
+            gone[i] = gone[i] or _voiced(source[i]) <= b + _TOLERANCE
+    for first, last in kept:
+        gone[first - 1:last] = [False] * (last - first + 1)
+    return gone
+
+
+def removal(source, item, index, gone=None):
+    """Lo que un recorte quita sin llevarse la voz de una palabra que se queda, sea de la pista que sea.
+
+    Donde las voces se pisan, el borde cede. Devuelve lo pedido, lo que se puede quitar y las palabras que lo frenan.
+    """
+    first, last = _place(source, item)
+    own = source[first - 1:last]
+    start, end = own[0]["t_ini"], max(w["t_fin"] for w in own)
+
+    def others(low, high):
+        return (source[i] for i in range(low, high) if not (gone and gone[i]))
+
+    before = [w for w in others(bisect_left(index.starts, start - cep.VOICED), first - 1) if _voiced(w) > start]
+    after = next(others(last, len(source)), None)
+    a = max([start, *map(_voiced, before)])
+    b = min(end, after["t_ini"]) if after else end
+    sound = max(map(_voiced, own))
+    return (start, end, sound), (a, b), before + [w for w in others(last, bisect_left(index.starts, sound))]
+
+
+def _quote(rows):
+    text = " ".join(w["text"].strip() for w in rows)
+    return f"«{text}»" if len(text) <= 60 else f"«{text[:60].rsplit(' ', 1)[0]}…»"
 
 
 def overlaps(r, t):
@@ -410,6 +475,40 @@ def _groups(ranges, numbers):
         end = max(end, b)
         groups[-1].append(n)
     return groups
+
+
+def _join(report, ready, pieces, keys, edits, measured, fixed, heard, walls, budget):
+    """Entre dos recortes seguidos solo queda un respiro. Suelto sería un destello de imagen sin nadie hablando.
+
+    Un silencio más largo tiene su propia pausa medida, y ella decide. fixed son los recortes que ya estaban y no se
+    mueven. budget son los segundos que aún se pueden quitar.
+    """
+    import pause_analysis
+
+    pace = (measured or {}).get("pace")
+    breath = pause_analysis.PACES.get(pace, pause_analysis.PACES["balanced"]).notice
+    if measured and edits:
+        walls = *walls, [(p["t_ini"], p["t_fin"]) for p in measured["pauses"] if edits.get(pause_analysis.key(p))]
+
+    def moved(n, edge):
+        return n is not None and edge in (edits.get(keys[n]) or {})
+
+    until, last = None, None
+    for start, end, n in sorted([*((*report.ranges[n], n) for n in ready), *((a, b, None) for a, b in fixed)],
+                                key=lambda row: row[:2]):
+        if (until is not None and 0 < start - until < min(breath, budget) and (last or n) is not None
+                and not heard(until, start) and not any(intersects(rows, until, start) for rows in walls)
+                # Un borde que movió el usuario se queda donde lo dejó.
+                and not moved(last, "t_fin") and not moved(n, "t_ini")):
+            budget -= start - until
+            if last is None:
+                report.ranges[n] = until, end
+                pieces[keys[n]]["t_ini"] = until
+            else:
+                report.ranges[last] = report.ranges[last][0], start
+                pieces[keys[last]]["t_fin"] = start
+        if until is None or end >= until:
+            until, last = end, n
 
 
 def _clock(t):
@@ -610,10 +709,13 @@ def _pause_title(pause):
     return "Pausa de " + spoken_seconds(pause["seconds"])
 
 
-def podcast_plan(master, cuts, options, source, zones, items, *, pauses=None, answers=None, edits=None, material=None):
+def podcast_plan(master, cuts, options, source, zones, items, *, pauses=None, answers=None, edits=None, material=None,
+                 blocks=False, apart=frozenset()):
     """La vista previa, la corrección y la aplicación comparten estas mismas reglas.
 
     pauses es la medición, answers lo que la IA decidió sobre ella y edits los ajustes del usuario.
+    Con blocks se calcula como los borradores anteriores: un recorte se lleva entero el bloque de voces de sus extremos.
+    apart son los recortes que no se van a aplicar. Lo que señalan se sigue oyendo y los demás no pueden pisarlo.
     """
     report = PodcastPlan({}, [], [], [])
     if not isinstance(items, list) or len(items) > _MAX_CUTS:
@@ -654,6 +756,8 @@ def podcast_plan(master, cuts, options, source, zones, items, *, pauses=None, an
     walls = trims.merge_intervals((x["t_ini"], x["t_fin"]) for _, _, x in barriers)
     edges = [x for _, _, x in barriers] + [c for c in kept if c["enabled"] and not c.get("pause")]
     expand = not region and name in ("General", "Duración")
+    exact = not blocks and not gaps
+    gone = _gone(source, index, items, removed, edits, apart) if exact else None
     ready, texts, keys, pieces, saved = [], {}, {}, {}, []
     for n, item in enumerate(items, 1):
         if not isinstance(item, dict):
@@ -667,6 +771,14 @@ def podcast_plan(master, cuts, options, source, zones, items, *, pauses=None, an
             continue
         first, last = item["first"], item["last"]
         a, b = r["t_ini"], r["t_fin"]
+        key = keys[n] = f"w{first}-{last}"
+        touch, over, tied = edits.get(key) or {}, [], []
+        if exact:
+            # Lo que el usuario conserva se mide como si nada más se quitara. Así no depende de lo de al lado.
+            (start, end, sound), (a, b), over = removal(source, item, index, None if touch.get("keep") else gone)
+            if b - a < max(trims.MIN_CUT_SECONDS, (sound - start) / 2):
+                # El salto se notaría y lo que se pedía quitar se seguiría oyendo.
+                a, b, tied, over = start, end, over, []
         if gaps:
             if last != first + 1:
                 report.adjust("skipped", "No señala una pausa entre dos palabras seguidas. No se aplica.", [n])
@@ -684,8 +796,6 @@ def podcast_plan(master, cuts, options, source, zones, items, *, pauses=None, an
         if start >= end:
             report.flag("bounds", "Las palabras quedan fuera de la duración de Fuente.", [n])
             continue
-        key = keys[n] = f"w{first}-{last}"
-        touch = edits.get(key) or {}
         start, end, moved = _adjusted(touch, start, end, walls, limit)
         if moved is None:
             report.adjust("edits", "Tu ajuste no cabe junto a lo protegido. Se usa la propuesta.", [n])
@@ -711,6 +821,8 @@ def podcast_plan(master, cuts, options, source, zones, items, *, pauses=None, an
                 conflicts.extend((code, f"Coincide con {label}, {_clock(x['t_ini'])}–{_clock(x['t_fin'])} en Fuente.")
                                  for code, label, x in barriers
                                  if a < x["t_fin"] - _TOLERANCE and x["t_ini"] + _TOLERANCE < b)
+            if tied and not free:
+                conflicts.append(("voices", f"Al quitarlo se perdería {_quote(tied)}, que suena a la vez y se queda."))
             if conflicts and touch.get("keep") is False:
                 # Quitarlo de todos modos es una decisión del usuario, sin entrar nunca en lo protegido.
                 lo, hi = _limits(walls, start, end, limit)
@@ -735,6 +847,11 @@ def podcast_plan(master, cuts, options, source, zones, items, *, pauses=None, an
         if not gaps and not moved[1] and "aligned_end" in source[last - 1]:
             report.adjust("timing", "La última palabra tiene un final dudoso en la transcripción. "
                           "Escucha este empalme.", [n])
+        left = [w for w in source[first - 1:last] if over and not free
+                and min(_voiced(w), end) - max(w["t_ini"], start) < (_voiced(w) - w["t_ini"]) / 2]
+        if left:
+            report.adjust("voices", f"Se sigue oyendo {_quote(left)}, porque suena a la vez que {_quote(over)}, "
+                          "que se queda.", [n])
 
     saved = trims.merge_intervals(saved)
     for n in ready.copy() if saved else ():
@@ -747,6 +864,22 @@ def podcast_plan(master, cuts, options, source, zones, items, *, pauses=None, an
             ready.remove(n)
             pieces[keys[n]]["enabled"] = False
             report.adjust("kept", "Conservaste este contenido en otro recorte.", [n])
+    aside = apart | {n for n in keys if n not in ready and not (edits.get(keys[n]) or {}).get("keep")}
+    if exact and aside != apart:
+        # Lo que no se aplica se sigue oyendo. Los recortes de al lado contaban con que no.
+        return podcast_plan(master, cuts, options, source, zones, items, pauses=pauses, answers=answers, edits=edits,
+                            material=material, apart=aside)
+    target = options.get("target_seconds")
+    timed = type(target) in (int, float)
+    if exact:
+        def heard(a, b):
+            return any(not gone[i] and _voiced(source[i]) > a + _TOLERANCE for i in range(
+                bisect_left(index.starts, a - cep.VOICED), bisect_left(index.starts, b - _TOLERANCE)))
+
+        out = trims.merge_intervals([*removed, *(report.ranges[n] for n in ready)])
+        outside = [(0, region[0]), (region[1], total)] if region else []
+        _join(report, ready, pieces, keys, edits, pauses, removed, heard, (laughs, walls, saved, outside),
+              total - math.fsum(b - a for a, b in out) - target if timed else math.inf)
     for group in _groups(report.ranges, ready):
         start, end = report.ranges[group[0]][0], max(report.ranges[n][1] for n in group)
         if len(group) > 1:
@@ -770,9 +903,7 @@ def podcast_plan(master, cuts, options, source, zones, items, *, pauses=None, an
                 cut["edited"] = True
             report.intervals.append([cut["t_ini"], cut["t_fin"]])
 
-    target = options.get("target_seconds")
     doc["target_seconds"] = target
-    timed = type(target) in (int, float)
     held = []
     if pauses is not None:
         taken = trims.enabled_intervals(doc)
@@ -832,10 +963,10 @@ def podcast_plan(master, cuts, options, source, zones, items, *, pauses=None, an
 def _kept_pauses(report, measured, cuts, region):
     """Por qué sigue ahí cada pausa, para leerlo cuando la propuesta ya se aplicó. Fuera del rango no cambia nada."""
     fields = ("id", "key", "t_ini", "t_fin", "seconds", "kind", "reason", "by")
-    before = (cuts.get("pauses") or {}).get("kept", []) if region else []
-    rows = [row for row in before if not contains(region, row)]
+    applied = (cuts.get("pauses") or {}) if region else {}
+    rows = [row for row in applied.get("kept", []) if not contains(region, row)]
     rows += [{k: row[k] for k in fields} for row in report.pauses if row["action"] == "keep" and not row["covered"]]
-    return {"pace": measured.get("pace"), "kept": sorted(rows, key=lambda row: row["t_ini"])}
+    return {"pace": applied.get("pace") or measured.get("pace"), "kept": sorted(rows, key=lambda row: row["t_ini"])}
 
 
 def tally(report):
@@ -928,7 +1059,8 @@ def projection(mode, doc, source, region=None):
     if region:
         source = cep.inside(source, *region)
     index = cep.WordIndex(source)
-    if mode == "Podcast":
+    podcast = mode == "Podcast"
+    if podcast:
         # Acortar una pausa no crea un empalme que leer, salvo que el usuario la haya estirado sobre lo que se dice.
         cuts = [c for c in doc["cuts"] if not c.get("pause") or index.inside(c["t_ini"], c["t_fin"])]
         programs = [
@@ -943,10 +1075,12 @@ def projection(mode, doc, source, region=None):
     output = []
     for parts in programs:
         rows = []
-        for r in parts:
+        # Un borde que cede ante otra voz puede partir una palabra estirada, que se sigue oyendo.
+        heard = cep.heard(index, [(r["t_ini"], r["t_fin"]) for r in parts]) if podcast else ()
+        for i, r in enumerate(parts):
             a, b = r["t_ini"], r["t_fin"]
             turns = []
-            for w in index.inside(a, b):
+            for w in heard[i] if podcast else index.inside(a, b):
                 voice = voice_key(w)
                 if not turns or turns[-1][0] != voice:
                     turns.append([voice, ""])

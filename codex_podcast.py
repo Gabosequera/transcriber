@@ -18,11 +18,20 @@ from timeline_ai import laughter
 
 ARCHIVED = {"accepted", "dismissed", "stale"}
 CARRIED = "draft-bases.json"
-RESOLVER = 2  # Reglas que convierten palabras en tiempos. Al cambiarlas, los montajes se recalculan.
+RESOLVER = 3  # Reglas que convierten palabras en tiempos. Cada borrador sigue siempre con las suyas.
+BLOCKS = 2  # Hasta aquí, un recorte se llevaba entero el bloque de voces de sus extremos.
 
 
 def author_zones(timeline):
-    return next((layer["items"] for layer in timeline if layer["layer_id"] == "autor"), [])
+    """Las zonas y notas de la persona, por tiempo. Así se guardan, y así no parecen otras al reabrir."""
+    zones = next((layer["items"] for layer in timeline if layer["layer_id"] == "autor"), [])
+    return sorted(zones, key=lambda zone: (zone["ranges"][0]["t_ini"], zone["item_id"]))
+
+
+def zone_orders(timeline):
+    """Los borradores anteriores anotaban las zonas como estaban en memoria: ya ordenadas o según se crearon."""
+    zones = author_zones(timeline)
+    return zones, sorted(zones, key=lambda zone: zone["item_id"])
 
 
 def saved_result(draft):
@@ -34,14 +43,22 @@ def saved_result(draft):
     return result
 
 
-def diagnose(master, cuts, options, source, zones, result, *, pauses=None, edits=None, material=None):
+def diagnose(master, cuts, options, source, zones, result, *, pauses=None, edits=None, material=None,
+             resolver=RESOLVER):
     return edit.podcast_plan(master, cuts, options, source, zones, result.get("items"), pauses=pauses,
-                             answers=result.get("pauses"), edits=edits, material=material)
+                             answers=result.get("pauses"), edits=edits, material=material, blocks=resolver <= BLOCKS)
 
 
-def inspect_draft(master, timeline, cuts, draft, edits=None, *, material=None):
+def rules(draft):
+    """Con qué reglas se calcula. Los borradores anteriores a la cuenta no las anotaban."""
+    return max(draft.get("resolver") or BLOCKS, BLOCKS)
+
+
+def inspect_draft(master, timeline, cuts, draft, edits=None, *, material=None, basis=None):
     """Vista derivada. No anotar el JSON verificado ni cambiar su revisión al abrir.
 
+    Los recortes y las zonas pueden no ser los de partida: se calcula sobre lo que hay ahora, y eso manda. Con
+    `basis`, la huella actual, el montaje guardado solo se comprueba si el borrador partió de ahí.
     Sin `edits` valen los ajustes con los que se guardó. Con el mismo `material` entre llamadas, el montaje
     guardado se comprueba una vez y no en cada borde que suelta el usuario.
     """
@@ -52,10 +69,12 @@ def inspect_draft(master, timeline, cuts, draft, edits=None, *, material=None):
 
     def plan(touched):
         return diagnose(master, cuts, options, material.source, zones, result, pauses=draft.get("pauses"),
-                        edits=touched, material=material)
+                        edits=touched, material=material, resolver=rules(draft))
 
     report, stamp = plan(wanted), (draft.get("id"), draft.get("_digest"), cuts["revision"])
-    if stamp[0] is None or material.verified != stamp:
+    # Un micro que acaba más tarde alarga el episodio, y un corte que llegaba al final ya no llega al mismo sitio.
+    longer = abs((draft.get("document") or cuts).get("duration", cuts["duration"]) - cuts["duration"]) > 0.001
+    if basis in (None, draft.get("basis")) and not longer and (stamp[0] is None or material.verified != stamp):
         verify_document(draft, report if wanted == own else plan(own))
         material.verified = stamp
     for p in report.problems:
@@ -72,15 +91,19 @@ def open_issues(report, draft):
 
 
 def verify_document(draft, report):
-    # Un montaje calculado con reglas anteriores se vuelve a resolver desde sus decisiones.
-    if not draft.get("document") or draft.get("resolver") != RESOLVER:
+    # Un montaje anterior a las reglas que aún se conservan se vuelve a resolver desde sus decisiones.
+    if not draft.get("document") or draft.get("resolver") not in (BLOCKS, RESOLVER):
         return
-    if not report.document or choices(report.document) != choices(draft["document"]):
+    if not matches(draft, report):
         raise ValueError("El montaje guardado no coincide con sus decisiones. Abre una versión compatible.")
 
 
-def document_fields(report):
-    return {"document": report.document, "intervals": report.intervals, "resolver": RESOLVER}
+def matches(draft, report):
+    return bool(report.document) and choices(report.document) == choices(draft["document"])
+
+
+def document_fields(report, resolver):
+    return {"document": report.document, "intervals": report.intervals, "resolver": resolver}
 
 
 def spoken(doc):
@@ -88,10 +111,10 @@ def spoken(doc):
     return {(c["t_ini"], c["t_fin"]) for c in (doc or {}).get("cuts", []) if c["enabled"] and not c.get("pause")}
 
 
-def checkpoint(report, status):
+def checkpoint(report, status, resolver):
     if not report.document:
         return {"status": "invalid", "problems": report.problems, "note": report.problems[0]["note"]}
-    return {"status": status, "issues": [], **document_fields(report)}
+    return {"status": status, "issues": [], **document_fields(report, resolver)}
 
 
 def thread(archive, draft):
@@ -145,9 +168,10 @@ def speech(master):
                         [[round(float(t), 3) for t in span] for span in laughter(master)]])
 
 
-def basis(speech_digest, timeline, cuts, voices):
+def basis(speech_digest, timeline, cuts, voices, *, zones=None):
     """Huella de aquello con lo que se valida un borrador. Las demás capas y los archivos no cuentan."""
-    return digest_json(["podcast/3", speech_digest, author_zones(timeline), choices(cuts), voices])
+    zones = author_zones(timeline) if zones is None else zones
+    return digest_json(["podcast/3", speech_digest, zones, choices(cuts), voices])
 
 
 def inherited(root, current):
@@ -171,10 +195,12 @@ def carry(root, target, current, accepted):
 
 def old_bases(source_digest, timeline, cuts, voices, stamps):
     """Huellas de los borradores anteriores, que incluían la identidad del medio o las fechas de los archivos."""
-    return {
-        digest_json(["podcast/2", source_digest, author_zones(timeline), decisions(cuts), voices]),
-        *_dated_bases(source_digest, timeline, cuts, voices, stamps),
-    }
+    found = set()
+    for zones in zone_orders(timeline):
+        layers = [{**layer, "items": zones} if layer["layer_id"] == "autor" else layer for layer in timeline]
+        found.add(digest_json(["podcast/2", source_digest, zones, decisions(cuts), voices]))
+        found |= _dated_bases(source_digest, layers, cuts, voices, stamps)
+    return found
 
 
 def _dated_bases(source_digest, timeline, cuts, voices, stamps):
@@ -245,6 +271,7 @@ class Request:
         self.options, self.master, self.cuts = turn["options"], store.master, cuts
         self.zones = author_zones(timeline)
         self.material, self.measured, self.touched = edit.Material(store.master), None, {}
+        self.resolver, self.rebased = RESOLVER, False
         self.source = self.material.source
         try:
             self.archive.prepare()
@@ -258,21 +285,29 @@ class Request:
             raise ValueError("Ha cambiado la propuesta o la fuente. Reabre el borrador.")
         self.measured, own = parent.get("pauses"), draft_edits.changes(parent.get("edits"))
         self.touched = own if self.edits is None else draft_edits.changes(self.edits)
+        # Conversar sobre un borrador no mueve los recortes de los que no se habla.
+        self.resolver = rules(parent)
         saved = self._plan(saved_result(parent), own)
-        verify_document(parent, saved)
+        # Con otros recortes o zonas que los de partida, el montaje guardado ya no es el que se ve.
+        self.rebased = bool(parent["basis"] != self.metadata["basis"] and parent.get("document")
+                            and not matches(parent, saved))
+        if not self.rebased:
+            verify_document(parent, saved)
         before = saved if own == self.touched else self._plan(saved_result(parent))
         # Lo que el usuario ha movido desde la última revisión también cambia los empalmes.
-        self.moved = spoken(saved.document) ^ spoken(before.document)
+        self.moved = spoken(parent["document"] if self.rebased else saved.document) ^ spoken(before.document)
+        self.moved |= {tuple(r) for r in parent.get("unread", ())}
         return self._recheck(parent, before) if self.recheck else self._revise(parent, before)
 
     def _plan(self, result, edits=None):
         return diagnose(self.master, self.cuts, self.options, self.source, self.zones, result, pauses=self.measured,
-                        edits=self.touched if edits is None else edits, material=self.material)
+                        edits=self.touched if edits is None else edits, material=self.material, resolver=self.resolver)
 
     @property
     def _inputs(self):
         """Lo que hace falta para volver a calcular esta versión, además de las decisiones."""
-        return {k: v for k, v in (("pauses", self.measured), ("edits", self.touched)) if v}
+        resolver = self.resolver if self.resolver > BLOCKS else None  # Sin anotar, son las reglas anteriores.
+        return {k: v for k, v in (("resolver", resolver), ("pauses", self.measured), ("edits", self.touched)) if v}
 
     def _measure(self):
         """El ritmo elegido y la medición viajan juntos. Sin medición, la propuesta no toca las pausas."""
@@ -302,7 +337,7 @@ class Request:
         self.progress(Update("validation", "Borrador guardado · Comprobando los límites de los recortes"))
         try:
             report = self._plan(saved_result(draft))
-            fields = checkpoint(report, "checking")
+            fields = checkpoint(report, "checking", self.resolver)
         except (ValueError, TypeError, KeyError, IndexError, AttributeError) as error:
             return self.archive.update(draft, status="invalid", note=str(error))
         draft = self.archive.update(draft, **fields)
@@ -330,8 +365,8 @@ class Request:
     def _recheck(self, parent, before):
         if not before.document:
             raise ValueError("Resuelve primero los problemas que impiden calcular el montaje.")
-        fields = document_fields(before)
-        if (parent.get("document") and parent.get("resolver") == RESOLVER and not self.moved
+        fields = document_fields(before, self.resolver)
+        if (parent.get("document") and parent.get("resolver") == self.resolver and not self.rebased and not self.moved
                 and self.touched == draft_edits.changes(parent.get("edits"))
                 and all(parent["document"].get(k) == before.document[k] for k in ("media", "duration"))):
             fields.update({k: parent[k] for k in ("document", "intervals", "regions", "goals") if k in parent})
@@ -410,17 +445,25 @@ class Request:
             draft["result"]["pauses"] = outcome.pauses
         if not outcome.changed:
             # Una respuesta sin cambios conserva el estado, los avisos y el montaje de partida.
-            keep = ("status", "document", "intervals", "resolver", "issues", "problems", "note", "regions", "goals")
+            keep = ("status", "document", "intervals", "resolver", "issues", "problems", "note", "regions", "goals",
+                    "unread")
             fields = {k: parent[k] for k in keep if k in parent}
             if before.document and not parent.get("document"):
-                fields = {**fields, **checkpoint(before, "pending")}
+                fields = {**fields, **checkpoint(before, "pending", self.resolver)}
+            elif self.rebased:
+                # Esta versión parte de los recortes y zonas de ahora, y su montaje también.
+                fields = ({**fields, **document_fields(before, self.resolver)} if before.document else
+                          {k: v for k, v in fields.items() if k not in ("document", "intervals")}
+                          | checkpoint(before, "invalid", self.resolver))
+                if self.moved:
+                    fields["unread"] = sorted(self.moved)  # Para la próxima revisión. Aquí nadie los ha leído.
             elif self.touched != draft_edits.changes(parent.get("edits")):
                 # El montaje guardado es el de la versión anterior, con los ajustes que tenía entonces.
                 draft = {k: v for k, v in draft.items() if k != "edits"}
                 fields.update({"edits": parent["edits"]} if "edits" in parent else {})
             return self.archive.create({**draft, **fields}, expected_parent=parent)
         audited = parent["status"] in {"approved", "warning"}
-        fields = checkpoint(after, "checking" if audited else "pending")
+        fields = checkpoint(after, "checking" if audited else "pending", self.resolver)
         if outcome.changes:
             draft["changes"] = revision.describe(outcome, before, after)
         if outcome.pause_changes:

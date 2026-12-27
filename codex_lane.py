@@ -9,6 +9,7 @@ from bisect import bisect_left, bisect_right
 from math import isfinite
 
 import keymap
+from editorial_io import explain
 from editorial_layers import clock
 from editorial_trims import MIN_CUT_SECONDS
 from inspector.theme import BG, BORDER, MUTED, SURFACE, TEXT, WARNING
@@ -412,11 +413,11 @@ class DraftLane:
         """Un gesto, una tecla o el menú. Lo que no se puede hacer se explica abajo y nada cambia."""
         before = self.review.edits
         try:
-            change()
+            self.studio.w.review_list.stay_seen(self.selected, change)
             self.editor.status(done + " · Deshacer lo recupera" if self.review.edits is not before
                                else "Este corte ya estaba así.")
         except (OSError, ValueError) as error:
-            self.editor.status(str(error))
+            self.editor.status(explain(error))
             self.editor._dibujar_timeline()
 
     def keep(self):
