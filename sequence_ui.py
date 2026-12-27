@@ -225,7 +225,7 @@ class Sources:
         fast = bool(operation and rows and self.light(rows))
         if operation:
             length = ((base or {}).get("sequence") or {}).get("program")
-            state.update(operation=operation, before=existing,
+            state.update(operation=operation, before=existing, adrift=list(w.flow.adrift) if w.flow.doc else [],
                          before_program=length or (base["duracion"] if base and w.result else None),
                          scroll=w.editor.timeline_view.yview()[0])
         if state.get("processed") and base.get("sequence"):
@@ -293,7 +293,7 @@ class Sources:
                 moved = lead  # Only to undo one of these or to do it again.
                 if operation in ("sync", "cameras", "move"):
                     if voice := sequence_retime.early(result, existing):
-                        moved = sequence_retime.make_room(result, voice, state.get("sync", ()))
+                        moved = sequence_retime.make_room(result, voice, state.get("sync", ()), state["adrift"])
                         state["early"] = voice["label"]
                         length = length and round(length + moved, 6)
                 if moved < 0 and sequence_retime.stranded(state, store, montage, -moved):
@@ -403,8 +403,19 @@ class Sources:
             seq.lead_voice(rows, lead["path"], lead["stream"])
         # A voice that started earlier pushes the others, and what somebody placed on the timeline goes along.
         starts = {seq.key(row): seq.timing(row)[0] for row in existing if row["kind"] == "audio"}
-        moved = next((seq.timing(row)[0] - starts[seq.key(row)] for row in rows if seq.key(row) in starts), 0.0)
-        if moved > 0:
+        moves = [seq.timing(row)[0] - starts[seq.key(row)] for row in rows if seq.key(row) in starts]
+        moved = moves[0] if moves else 0.0
+        if moved < 0:  # Without the voice that started earlier, the others go back to the beginning.
+            if max(moves) - min(moves) > 0.05:
+                moved = 0.0  # They do not go together: nothing says which one the decisions follow.
+            else:
+                if state.get("trims"):  # What was cut there no longer exists.
+                    state["trims"]["cuts"] = [c for c in state["trims"]["cuts"]
+                                              if c["t_fin"] + moved >= sequence_retime.editorial_trims.MIN_CUT_SECONDS]
+                if sequence_retime.stranded(state, w.layers.store, w.montage.doc, -moved):
+                    raise ValueError(f"Sin la voz que empezaba antes, el episodio empieza {sequence_retime.tell(-moved)} más "
+                                     "tarde. Quita antes las marcas, las zonas y los clips que hayas puesto en ese rato.")
+        if moved:
             sequence_retime.shift(state, moved)
         ends = []
         for row in rows:

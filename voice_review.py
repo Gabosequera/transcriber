@@ -393,9 +393,11 @@ def follow(root, master_path, master, info):
         old, new = Review(root, read_json(master_path)), Review(path.parent.parent, master)
         if old.error or new.error:
             raise ValueError(old.error or new.error)
-        if old.key == new.key or not old.edits:
+        waiting = [row for row, _, _ in old.unsolved()]
+        if old.key == new.key or not (old.edits or waiting):
             return []
         edits, lost = carry(old, new, before, after)
+        lost = sorted([*waiting, *lost], key=lambda r: r["t"])
         edits = {**new.edits, **edits}
         new._validate(edits)
         doc = read_json(path)

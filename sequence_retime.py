@@ -119,11 +119,12 @@ def early(rows, existing):
     return min(found, key=lambda row: seq.timing(row)[0], default=None)
 
 
-def make_room(rows, first, report):
+def make_room(rows, first, report, adrift=()):
     """Every track starts later, so that the `first` one fits. Returns how many seconds."""
     # Whole milliseconds, so that the words and the cuts that met still meet.
     seconds = math.ceil(round(-seq.timing(first)[0] * 1000, 3)) / 1000
     waiting = {entry["path"] for entry in report if entry["status"] == "unplaced"}  # Where every import starts.
+    waiting |= set(adrift) - {first["path"], *(entry["path"] for entry in report)}  # And those that still wait there.
     for row in rows:
         if row["path"] not in waiting:
             offset, scale = seq.timing(row)
@@ -190,6 +191,8 @@ def later_draft(draft, seconds, master, said):
     """The open draft at its new times. It becomes another version, because what an agent answered is never rewritten."""
     draft = {k: v for k, v in draft.items() if k not in codex_drafts._RESERVED}
     moved = {k: later(draft[k], seconds, (*EDGES, "start", "end")) for k in DRAFTED if k in draft}
+    if span := codex_podcast.reach(draft):
+        moved["reach"] = later(span, seconds)
     if moved.get("document"):
         moved["document"].update(media=identity(master["media"]["fingerprint"]), duration=master["media"]["duration"])
     options = draft["turn"]["options"]
@@ -348,6 +351,7 @@ def publish_edits(old, new, state, store, plan, montage):
         _carry(state, "shorts", lambda: carry_shorts(
             store.root / "views" / editorial_shorts.FILE, root / "views" / editorial_shorts.FILE, old, new, lead))
     if angles:
+        angles["fixes"] = [f for f in angles["fixes"] if f["t_fin"] + lead >= editorial_angles.MIN_FIX]
         angles = editorial_angles.remap(later(angles, lead), old, new)
         if angles.get("transcript") == store.source_digest:
             angles["transcript"] = target.source_digest

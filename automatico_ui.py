@@ -834,6 +834,8 @@ class AutomaticWorkspace:
                 continue
             label = widget["label"].get().strip() or f"Voz {len(selected) + 1}"
             selected.append({"stream_index": widget["idx"], "label": label, **self.mics.options(widget["idx"])})
+        if len(selected) == 1:
+            selected[0]["focus"] = False  # Un micro solo no tiene con quién compararse.
         return selected
 
     def _set_processing(self, active: bool):

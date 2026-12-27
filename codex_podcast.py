@@ -44,9 +44,14 @@ def saved_result(draft):
 
 
 def diagnose(master, cuts, options, source, zones, result, *, pauses=None, edits=None, material=None,
-             resolver=RESOLVER):
+             resolver=RESOLVER, reach=None):
     return edit.podcast_plan(master, cuts, options, source, zones, result.get("items"), pauses=pauses,
-                             answers=result.get("pauses"), edits=edits, material=material, blocks=resolver <= BLOCKS)
+                             answers=result.get("pauses"), edits=edits, material=material, blocks=resolver <= BLOCKS, reach=reach)
+
+
+def reach(draft):
+    """Dónde empezaba y acababa el episodio que leyó la IA. Lo que llegó después no lo quita nadie sin verlo."""
+    return draft.get("reach") or ([0.0, draft["document"]["duration"]] if draft.get("document") else None)
 
 
 def rules(draft):
@@ -69,7 +74,7 @@ def inspect_draft(master, timeline, cuts, draft, edits=None, *, material=None, b
 
     def plan(touched):
         return diagnose(master, cuts, options, material.source, zones, result, pauses=draft.get("pauses"),
-                        edits=touched, material=material, resolver=rules(draft))
+                        edits=touched, material=material, resolver=rules(draft), reach=reach(draft))
 
     report, stamp = plan(wanted), (draft.get("id"), draft.get("_digest"), cuts["revision"])
     # Un micro que acaba más tarde alarga el episodio, y un corte que llegaba al final ya no llega al mismo sitio.
@@ -301,13 +306,15 @@ class Request:
 
     def _plan(self, result, edits=None):
         return diagnose(self.master, self.cuts, self.options, self.source, self.zones, result, pauses=self.measured,
-                        edits=self.touched if edits is None else edits, material=self.material, resolver=self.resolver)
+                        edits=self.touched if edits is None else edits, material=self.material, resolver=self.resolver,
+                        reach=reach(self.parent) if self.parent else None)
 
     @property
     def _inputs(self):
         """Lo que hace falta para volver a calcular esta versión, además de las decisiones."""
         resolver = self.resolver if self.resolver > BLOCKS else None  # Sin anotar, son las reglas anteriores.
-        return {k: v for k, v in (("resolver", resolver), ("pauses", self.measured), ("edits", self.touched)) if v}
+        return {k: v for k, v in (("resolver", resolver), ("pauses", self.measured), ("edits", self.touched),
+                                      ("reach", self.parent and reach(self.parent))) if v}
 
     def _measure(self):
         """El ritmo elegido y la medición viajan juntos. Sin medición, la propuesta no toca las pausas."""

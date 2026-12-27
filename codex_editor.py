@@ -710,7 +710,7 @@ def _pause_title(pause):
 
 
 def podcast_plan(master, cuts, options, source, zones, items, *, pauses=None, answers=None, edits=None, material=None,
-                 blocks=False, apart=frozenset()):
+                 blocks=False, apart=frozenset(), reach=None):
     """La vista previa, la corrección y la aplicación comparten estas mismas reglas.
 
     pauses es la medición, answers lo que la IA decidió sobre ella y edits los ajustes del usuario.
@@ -722,6 +722,7 @@ def podcast_plan(master, cuts, options, source, zones, items, *, pauses=None, an
         report.flag("format", "Se necesita una lista de hasta 1000 recortes.")
         return report
     total = master["media"]["duration"]
+    begins, ends = reach or (0.0, total)
     region = scope(options, total)
     name = options.get("editorial_pass", "General")
     gaps = name == "Silencios"
@@ -789,9 +790,9 @@ def podcast_plan(master, cuts, options, source, zones, items, *, pauses=None, an
                 continue
         elif expand:
             if first == 1 and not any(x["t_ini"] < a for x in edges):
-                a = 0.0
+                a = min(a, begins)
             if last == len(source) and not any(x["t_fin"] > b for x in edges):
-                b = total
+                b = max(b, ends)
         start, end = round(max(0, a), 3), round(min(b, limit), 3)
         if start >= end:
             report.flag("bounds", "Las palabras quedan fuera de la duración de Fuente.", [n])
@@ -868,7 +869,7 @@ def podcast_plan(master, cuts, options, source, zones, items, *, pauses=None, an
     if exact and aside != apart:
         # Lo que no se aplica se sigue oyendo. Los recortes de al lado contaban con que no.
         return podcast_plan(master, cuts, options, source, zones, items, pauses=pauses, answers=answers, edits=edits,
-                            material=material, apart=aside)
+                            material=material, apart=aside, reach=reach)
     target = options.get("target_seconds")
     timed = type(target) in (int, float)
     if exact:
