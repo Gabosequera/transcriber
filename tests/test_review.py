@@ -365,7 +365,7 @@ class AdjustTests(Workspace):
         self.assertTrue(self.review.proposal)
         self.cut_by_hand(self.start(41), self.end(60))
         self.assertEqual((self.review.pending, self.review.proposal), (True, None))
-        self.assertRegex(self.later(), "no se puede aplicar entero.*mínim")
+        self.assertRegex(self.later(), "no se puede aplicar.*mínim.*otra propuesta en IA → Podcast")
         self.w.layers.undo()
         self.assertTrue(self.review.proposal)
 

@@ -27,7 +27,7 @@ import media_sequence as seq
 from agent_process import LoginRequired
 from codex_ui import DOUBLE_CLICK
 from editorial_io import atomic_write_json, digest_json, explain, read_json
-from editorial_trims import identity
+from editorial_trims import enabled_intervals, identity, removed_seconds
 from inspector.components import button, enabled, grid_when, menu, note
 from inspector.theme import ACCENT, ACCENT_HOVER, ERROR, MUTED, SUCCESS, SURFACE, TEXT, WARNING
 from toolbar_ui import Tooltip
@@ -1068,13 +1068,26 @@ class Flow:
         if self.cuts == "unread" and draft["turn"]["options"].get("pauses", "none") == pace:
             w.codex.recheck(draft, done)  # Los cortes ya están pagados. Solo falta leer la continuidad.
             return
-        options = {"editorial_pass": "General", "target_seconds": flow.target(
-            float(w.layers.store.master["media"]["duration"]), self.doc["options"]["target_seconds"],
-            w.trims.get("target_seconds"), prefs.get("target_seconds"))}
+        options = {"editorial_pass": "General"}
         if pace != "none":
             options["pauses"] = pace
+        options["target_seconds"] = self._minimum(options, prefs)
         w.codex.propose(options, agent=agent, model=model, effort=effort,
                         pauses=self.analysis[1] if pace != "none" else None, on_done=done)
+
+    def _minimum(self, options, prefs):
+        """La duración mínima elegida o la de la app, que se mide sobre lo que dejan los cortes de la persona.
+
+        Si no, quien ya ha quitado mucho pagaría una propuesta tras otra sin poder aplicar ninguna."""
+        from codex_editor import preserve
+
+        cuts, total = self.w.trims, float(self.w.layers.store.master["media"]["duration"])
+        minimum = flow.chosen(total, self.doc["least"], self.doc["options"]["target_seconds"], cuts.get("target_seconds"),
+                              prefs.get("target_seconds"))
+        if not minimum:
+            own = enabled_intervals({**cuts, "cuts": [cut for cut in cuts["cuts"] if preserve(cut, options)]})
+            minimum = self.doc["least"] = flow.least(total - removed_seconds(own, 0, total))
+        return minimum
 
     def _account(self, agent, *, sign_in=False):
         """Pregunta a la cuenta qué modelos tiene. No gasta uso."""

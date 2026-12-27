@@ -234,8 +234,9 @@ Archivos: `episode_flow.py` y `episode_flow_ui.py` (nuevos), `automatico_ui.py`,
 - Pasos: `import`, `sync`, `voices` (quién habla), `transcript`, `pauses`, `proposal`, `cameras`, `review`.
   `voices` y `transcript` son la misma corrida de `editorial_pipeline.run`, y se distinguen por sus eventos.
 - Estado en `<proyecto>/AI/flujo.json` (`episode-flow/1`): qué pasos terminaron, con qué huella, opciones,
-  archivos apartados, la pregunta pendiente, `looked`, las huellas de las cámaras ya decididas, y `kept`, las de los
-  archivos que parecían una mezcla y la persona dijo que son otra voz. Al reabrir el proyecto, ofrece «Continuar».
+  archivos apartados, la pregunta pendiente, `looked`, las huellas de las cámaras ya decididas, `kept`, las de los
+  archivos que parecían una mezcla y la persona dijo que son otra voz, y `least`, el último mínimo de duración que puso la
+  app. Al reabrir el proyecto, ofrece «Continuar».
 - `Flow.start(files=None, options=None)`, `cancel()`, `resume()`, `retry()`, `skip_ai()`, `apply()`, `state`,
   `event(event)`, `reset()` y `load()` al cambiar de proyecto.
 - Una franja fina bajo la barra del proyecto enseña los pasos, el actual y qué hacer si algo falla.

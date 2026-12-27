@@ -34,6 +34,7 @@ ARCHIVED = podcast.ARCHIVED
 ALL, ONE, RANGE, WHOLE = "Todos los problemas", "Este problema", "Rango de Fuente", "Todo el montaje"
 TARGETS = {ALL: "issues", ONE: "issue", RANGE: "range", WHOLE: "all"}
 EDITS = "draft"  # Los ajustes, en el historial.
+LOWER = " Para bajarlo, pide otra propuesta en IA → Podcast."  # El mínimo, tras decir cuánto falta.
 PAUSE = {"keep": "se conserva", "tighten": "se acorta", "remove": "se quita"}
 FAILURES = (KeyError, TypeError, ValueError, OSError, RuntimeError)
 
@@ -270,8 +271,10 @@ class DraftReview:
             raise ValueError(f"Con ese borde la pausa no se cortaría. {row['reason']}")
 
     @staticmethod
-    def _blocked(report):
-        return next((p["note"] for p in report.problems if not p["numbers"]), "El ajuste no es válido.")
+    def _blocked(report, way_out=""):
+        """Por qué no se puede aplicar. Si es por la duración mínima, `way_out` dice dónde se cambia."""
+        problem = next((p for p in report.problems if not p["numbers"]), {"note": "El ajuste no es válido.", "code": ""})
+        return problem["note"] + way_out * (problem["code"] == "duration")
 
     def _transact(self, label, docs, write):
         self.w.layers.register(EDITS, lambda: self.edits, self._save)
@@ -355,7 +358,7 @@ class DraftReview:
         if self.proposal or not self.current or self.current["id"] != identifier:
             return
         self.studio.status(
-            "Con ese cambio el borrador no se puede aplicar entero. " + self._blocked(self.report) if self.pending else
+            "Con ese cambio el borrador no se puede aplicar. " + self._blocked(self.report, LOWER) if self.pending else
             f"El borrador no se puede mostrar · {self.problem_opening}" if self.problem_opening else
             f"El borrador se ha ocultado porque ha cambiado lo que se dice. {way_back} lo recupera.", True)
 
@@ -915,7 +918,7 @@ class DraftReview:
 
     def _calculated(self, report):
         if report and not report.document:
-            raise ValueError(self._blocked(report))
+            raise ValueError(self._blocked(report, LOWER))
 
     def _accept(self):
         s = self.studio

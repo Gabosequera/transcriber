@@ -53,7 +53,7 @@ def _now():
 def new(pace="balanced"):
     return {"schema": SCHEMA, "run": None, "created_at": _now(), "updated_at": None, "finished_at": None,
             "options": options({"pace": pace}), "files": [], "media": None, "steps": {step: _row() for step in STEPS},
-            "import": None, "question": None, "looked": None, "kept": None, "error": None, "seen": False}
+            "import": None, "question": None, "looked": None, "kept": None, "least": None, "error": None, "seen": False}
 
 
 def _row():
@@ -255,12 +255,19 @@ def voices_key(rows, embeddings):
     return digest_json([sorted(result, key=digest_json), bool(embeddings)])
 
 
-def target(duration, *known):
-    """La duración mínima ya elegida o, si nadie la eligió, el 60 % del episodio en minutos enteros.
+def least(seconds):
+    """La duración mínima cuando nadie la elige: el 60 %, en minutos enteros.
 
     Es un límite y no una meta: la IA decide cuánto quita, pero sin vaciar el episodio."""
-    chosen = next((t for t in known if type(t) in (int, float) and 0 < t <= duration), None)
-    return chosen or duration * 0.6 // 60 * 60 or round(duration * 0.6, 3)
+    return seconds * 0.6 // 60 * 60 or round(seconds * 0.6, 3)
+
+
+def chosen(duration, mine, *known):
+    """La duración mínima que eligió la persona, o None.
+
+    IA → Podcast recuerda la última que se usó, aunque la pusiera la app. `mine` es la última de la app."""
+    return next((t for t in known if type(t) in (int, float) and 0 < t <= duration
+                 and t not in (mine, least(duration))), None)
 
 
 def choice(catalog, model, effort):

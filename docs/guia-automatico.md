@@ -65,7 +65,8 @@ está en **Archivo → Preparar episodio…**.
 
 Pasa el ratón por el nombre de un paso para ver cómo ha ido. Los cortes se piden con el agente y el
 modelo elegidos en **IA → Podcast**, y gastan uso de esa cuenta. Si allí no pusiste una duración
-mínima, la app usa el 60 % del episodio. Es un límite para no quitar de más, no una meta.
+mínima, la app usa el 60 % de lo que dejan tus propios cortes. Es un límite para no quitar de más, no
+una meta.
 
 ### Qué entra y qué se aparta
 

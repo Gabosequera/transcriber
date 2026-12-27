@@ -117,8 +117,8 @@ class Workspace:
     def accept(self):
         review = self.codex.review
         pace, revision = review.current["turn"]["options"].get("pauses"), self.trims.get("revision", 0) + 1
-        self.trims = dict(self.trims, cuts=[{"codex": True}], revision=revision,
-                          **{"pauses": {"pace": pace}} if pace else {})
+        self.trims = dict(self.trims, cuts=[{"codex": True, "enabled": True, "t_ini": 100.0, "t_fin": 200.0}],
+                          revision=revision, **{"pauses": {"pace": pace}} if pace else {})
         review.current["applied"] = {"revision": revision}
         self.hide("accepted")
 
@@ -362,7 +362,9 @@ class LogicTests(unittest.TestCase):
         self.assertNotEqual(flow.voices_key([(fp, 0, 0.0, 1.0, voice)], True),
                             flow.voices_key([(fp, 0, 0.0, 1.0, dict(voice, focus=False))], True))
         self.assertEqual(flow.media_key([1, 2]), flow.media_key([2, 1]))
-        self.assertEqual((flow.target(3600.0), flow.target(3600.0, None, 1500), flow.target(50.0)), (2160.0, 1500, 30.0))
+        self.assertEqual((flow.least(3600.0), flow.least(50.0)), (2160.0, 30.0))
+        self.assertEqual(flow.chosen(3600.0, 1200.0, None, 2160.0, 1200.0, 7200, 1500), 1500)  # Las otras son de la app.
+        self.assertIsNone(flow.chosen(3600.0, None, None, 2160.0))
         self.assertEqual(flow.choice({"a": ["Auto", "high"]}, None, None), ("a", "Auto"))
         with self.assertRaisesRegex(ValueError, "ya no ofrece"):
             flow.choice({"a": ["high"]}, "b", "high")
@@ -873,6 +875,28 @@ class FlowTests(unittest.TestCase):
         w.projects.current = types.SimpleNamespace(root=self.root / "otro")
         w.flow.reset()
         self.assertEqual(self.open(w).flow.pace, "none")
+
+    def test_the_minimum_of_the_app_counts_what_the_person_leaves(self):
+        """Con más del 40 % cortado a mano, el 60 % del episodio no lo cumpliría ninguna propuesta."""
+        w = self.prepared()
+        self.assertEqual(w.asked["target_seconds"], 2160)  # 60 % de una hora.
+        self.prefs["target_seconds"] = 2160  # IA → Podcast recuerda lo último que se pidió.
+        cut = lambda a, b, **more: {"t_ini": a, "t_fin": b, "enabled": True, "origin": "user", **more}
+
+        def again(cuts, applied=None):
+            w.trims = {"cuts": cuts, "target_seconds": applied}
+            w.flow.set_pace("calm" if w.flow.pace == "lively" else "lively")
+            w.flow.resume()
+            w.run()
+            self.prefs["target_seconds"] = w.asked["target_seconds"]
+            return w.asked["target_seconds"]
+
+        self.assertEqual(again([cut(100, 1900), cut(3000, 3600, codex=True)]), 1080)  # Lo de la IA se decide otra vez.
+        self.assertEqual(again([cut(100, 1900), cut(1900, 2600)], applied=1080), 660)
+        self.assertEqual(again([]), 2160)
+        self.prefs["target_seconds"] = 1500  # Una mínima elegida se respeta aunque ya no quepa.
+        self.assertEqual(again([cut(100, 2600)]), 1500)
+        self.check_clean()
 
     def prepared(self):
         """Un episodio listo para revisar."""
