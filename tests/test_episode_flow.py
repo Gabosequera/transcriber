@@ -1155,6 +1155,32 @@ class FlowTests(unittest.TestCase):
                                                                      "review"]))
         self.check_clean()
 
+    def test_the_question_only_names_what_is_still_to_be_answered(self):
+        w = self.w
+        self.blend("a.wav", "b.wav")
+        w.lost = ["b.wav"]
+        w.flow.start(self.files)
+        w.run()
+        both = w.flow.message()[0]
+        w.chosen = [0, 1]  # Sin la casilla VOZ ya no es una voz, y nadie avisa de ese cambio.
+        w.turn()
+        self.assertEqual(w.flow.message()[0], episode_flow_ui.unplaced(["b"]))
+        w.chosen = [0, 1, 2]
+        w.turn()
+        self.assertEqual(w.flow.message()[0], both)
+        w.info["pistas"][1]["offset"] = 12.0  # Movido, falta que la persona diga que está bien.
+        w.turn()
+        self.assertEqual(w.flow.message()[0], both)
+        w.chosen = [0, 2]
+        w.lost = ()
+        w.turn()
+        self.assertEqual((w.flow.message()[0], self.doc()["steps"]["sync"]["note"]),
+                         ("Falta «Voces». Lo anterior se conserva.", "1 archivo apartado"))
+        w.flow.go_on()
+        w.run()
+        self.assertEqual((w.flow.state["state"], w.calls[1]), ("done", "transcript"))
+        self.check_clean()
+
     def test_a_mix_added_to_a_transcribed_episode_is_asked_without_comparing_again(self):
         w = self.prepared()
         self.blend("a.wav", "b.wav")

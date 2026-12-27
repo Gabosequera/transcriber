@@ -175,17 +175,30 @@ class Flow:
             doc.update(question=None, finished_at=None, seen=False)
 
     def _answered_apart(self):
-        """El micro por el que se paró la sincronía ya no está, o hay otros archivos y habrá que mirarlo otra vez."""
-        doc, error = self.doc, self.doc["error"] or {}
-        if ((error.get("step"), error.get("state")) == ("sync", "waiting") and self.w.info and not self.adrift
-                and doc["steps"]["sync"]["key"] != self._media_key()):
-            flow.forget_error(doc)
+        """Quitar un archivo o desmarcar VOZ también contesta lo que preguntó la sincronía. Lo demás sigue en pie."""
+        if not self._outworn():
+            return
+        doc, media = self.doc, self._media_key()
+        if asked := self._asked:
+            doc["error"]["message"] = asked
+            return
+        flow.forget_error(doc)
+        if doc["steps"]["sync"]["key"] == media:  # Con otros archivos hay que sincronizar otra vez.
+            flow.close(doc, "sync", "done", key=media, note="\n".join(self._remarks()))
+
+    def _outworn(self):
+        """La franja pregunta por la sincronía y ya no es eso lo que falta."""
+        error = self.doc["error"] or {}
+        if (error.get("step"), error.get("state")) != ("sync", "waiting") or not self.w.info:
+            return False
+        asked, said = self._asked, error["message"]  # Cada pregunta nombra el botón una vez. Delante puede ir el motivo.
+        return not asked or asked not in said or asked.count("«Continuar»") != said.count("«Continuar»")
 
     def _follow(self):
-        """El borrador, los cortes y las cámaras también cambian fuera de aquí, al pedir, aplicar o deshacer."""
+        """El borrador, los cortes, las cámaras y las voces también cambian fuera de aquí, al pedir, aplicar o deshacer."""
         w = self.w
-        if (not self.running and not w.timing.busy() and not w.codex.busy and w.codex.ready()
-                and self._edition != self._signature()):
+        if (not self.running and not w.timing.busy() and not w.codex.busy
+                and (self._outworn() or w.codex.ready() and self._edition != self._signature())):
             self.look()
 
     def _signature(self):
@@ -477,6 +490,10 @@ class Flow:
     @property
     def adrift(self):
         """{ruta: nombre} de los micros que nadie ha colocado: su sonido no dice dónde van y siguen donde cayeron."""
+        return self._lost()
+
+    def _lost(self, *, moved=False):
+        """Con `moved`, también los que la persona ha movido desde entonces. Falta que diga que están bien."""
         w = self.w
         if "sequence" not in (w.info or {}):
             return {}
@@ -491,7 +508,7 @@ class Flow:
             if entry is None:  # Llegó después de transcribir. Antes, la sincronía mira siempre todo lo que hay.
                 lost = spoken is not None and here == (0, 1)
             else:
-                lost = entry["status"] in LOST and abs(here[0] - (entry.get("offset") or 0.0)) < 0.001
+                lost = entry["status"] in LOST and (moved or abs(here[0] - (entry.get("offset") or 0.0)) < 0.001)
             if lost:
                 names[sound["source_path"]] = track.get("label") or Path(sound["source_path"]).stem
         return names
@@ -506,6 +523,12 @@ class Flow:
         fresh, kept = voices - (self._transcribed_files() or set()), self.doc["kept"] or ()
         return [e for e in seem if e["path"] in fresh and voices.issuperset(part["path"] for part in e["parts"])
                 and self._mark(e["path"]) not in kept]
+
+    @property
+    def _asked(self):
+        """Lo que la persona tiene que contestar de la sincronía, o vacío si no queda nada."""
+        lost, mixed = self._lost(moved=True), self.mixed
+        return " ".join(([unplaced(lost.values())] if lost else []) + ([blended(mixed)] if mixed else []))
 
     def _transcribed_files(self):
         """Los archivos con sus palabras ya en el episodio, o None si aún no hay transcripción."""
@@ -638,8 +661,8 @@ class Flow:
     def _failed(self, message):
         if self.stopping or self.w.cancel.is_set():
             self._stop("cancelled")
-        elif flow.running(self.doc) == "sync" and self.w.sources.cameras.available and (lost := self.adrift):
-            self._stop("waiting", f"{message.rstrip('.')}. {unplaced(lost.values())}")  # Quizá ya esté en su sitio.
+        elif flow.running(self.doc) == "sync" and self.w.sources.cameras.available and self.adrift:
+            self._stop("waiting", f"{message.rstrip('.')}. {self._asked}")  # Quizá ya esté en su sitio.
         else:
             self._stop("failed", message)
 
@@ -885,13 +908,12 @@ class Flow:
 
     def _held(self):
         """Se para si falta que la persona diga dónde va un micro o si una mezcla es otra voz."""
-        lost, mixed = self.adrift, self.mixed
-        if lost or mixed:  # Seguir dejaría dos momentos distintos, o dos veces lo mismo, sonando a la vez.
+        asking = bool(self.adrift or self.mixed)
+        if asking:  # Seguir dejaría dos momentos distintos, o dos veces lo mismo, sonando a la vez.
             flow.start(self.doc, "sync")
             self.doc["steps"]["sync"]["key"] = self._media_key()  # Con otros archivos hay que sincronizar otra vez.
-            said = ([unplaced(lost.values())] if lost else []) + ([blended(mixed)] if mixed else [])
-            self._stop("waiting", " ".join(said))
-        return bool(lost or mixed)
+            self._stop("waiting", self._asked)
+        return asking
 
     def _remarks(self):
         """Lo que conviene saber de la sincronía aunque haya terminado bien."""
