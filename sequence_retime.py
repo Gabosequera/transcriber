@@ -133,6 +133,33 @@ def bring_forward(state, store, montage, seconds):
     shift(state, -seconds)
 
 
+def held_end(old, new, own, lead=0.0):
+    """Without the microphones that are gone, where the episode ends: at its `own` end, before any voice made it longer,
+    or with the last microphone left. Zero if none of the others ended later."""
+    def ends(info):
+        mics = seq.microphones(info["sequence"]["tracks"])
+        return {p["source_path"]: p["delta"] + p["duracion"] for p in info["pistas"] if p["source_path"] in mics}
+
+    here = ends(new)
+    end = max([own, *here.values()])
+    return end if any(t + lead >= end + EARLY for path, t in ends(old).items() if path not in here) else 0.0
+
+
+def end_sooner(state, store, montage, end, seconds):
+    """Without the voice that ended later, the episode ends here, these seconds sooner. What was cut after it no longer
+    exists."""
+    if placed_end({**state, "trims": None}, store, montage) > end + 0.001:
+        raise ValueError(f"Sin la voz que acababa después, el episodio acaba {tell(seconds)} antes. Quita antes las marcas "
+                         "y las zonas que hayas puesto en ese rato, y quita o recorta los clips de Montaje que lleguen "
+                         "a él.")
+    trims, end = state.get("trims") or {}, round(end, 3)
+    for cuts in (trims.get("cuts"), (trims.get("pauses") or {}).get("kept")):
+        if cuts:
+            cuts[:] = [{**c, "t_fin": min(c["t_fin"], end)} for c in cuts
+                       if min(c["t_fin"], end) - c["t_ini"] >= editorial_trims.MIN_CUT_SECONDS]
+    state["sooner"] = seconds
+
+
 def early(rows, existing):
     """The microphone that has just found its place farthest before the episode. Its first words cannot stay out."""
     before, mics = {seq.key(row): seq.timing(row) for row in existing}, seq.microphones(rows)
@@ -460,7 +487,8 @@ def publish_edits(old, new, state, store, plan, montage):
         editorial_angles.save_document(root / "views" / editorial_angles.FILE, angles)
     if plan:
         updated = copy.deepcopy(plan)
-        updated.update(source_master_digest=target.source_digest, chunks=later(plan["chunks"], lead))
+        updated.update(source_master_digest=target.source_digest,
+                       chunks=[c for c in later(plan["chunks"], lead) if c["t_ini"] < length])
         updated["chunks"][0]["t_ini"] = 0.0
         updated["chunks"][-1]["t_fin"] = length
 

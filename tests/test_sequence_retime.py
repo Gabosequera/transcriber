@@ -362,6 +362,34 @@ class Reprojection(unittest.TestCase):
             self.assertEqual({k: again[k] for k in ("said", "intervals", "turn", "issues", "pauses")},
                              {k: draft[k] for k in ("said", "intervals", "turn", "issues", "pauses")})
 
+    def test_a_sooner_end_asks_about_zones_and_clips_and_shortens_the_cuts_and_the_blocks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for i, track in enumerate(self.old["pistas"]):
+                track.update(source_path=f"/tmp/mic{i}.wav", source_index=0, offset=0, scale=1)
+            self.master["media"]["duration"] = 24
+            store = editorial_layers.LayerStore(Path(tmp, "old"), self.master)
+            zones = editorial_layers.new_layer(self.master, "Zonas")
+            store.save(dict(zones, items=[editorial_layers.new_item(2, 21)]))
+            montage, _ = editorial_montaje.add_clip(editorial_montaje.new_document(self.fp, 24), 3, 19)
+            trims = editorial_trims.new_document(self.fp, 24)
+            editorial_trims.add_cut(trims, 17, 24)
+            trims["pauses"] = {"kept": [{"t_ini": a, "t_fin": b} for a, b in ((3, 4), (17.5, 19), (20, 22))]}
+            state = {"processed": True, "order": [], "marks": [], "trims": trims}
+            for left in (zones["layer_id"], None):
+                with self.assertRaisesRegex(ValueError, "acaba 6,0 s antes. Quita antes las marcas y las zonas .* clips"):
+                    sequence_retime.end_sooner(state, store, montage, 18.0, 6.0)
+                store.delete(left) if left else montage["clips"][0].update(source_fin=18)
+            sequence_retime.end_sooner(state, store, montage, 18.0, 6.0)
+            self.assertEqual([(p["t_ini"], p["t_fin"]) for p in state["trims"]["pauses"]["kept"]], [(3, 4), (17.5, 18)])
+            plan = {"schema": "editorial-chunks/1", "chunks": [{"chunk_id": n, "t_ini": a, "t_fin": b} for n, a, b in (
+                ("a", 0.0, 9.5), ("b", 9.5, 20.0), ("c", 20.0, 24.0))]}
+            new = dict(copy.deepcopy(self.old), path=str(Path(tmp, "Secuencia.tseq")), duracion=18.0,
+                       sequence={"tracks": [{"kind": "audio"}] * 2})
+            sequence_retime.publish_edits(self.old, new, state, store, plan, montage)
+            views, times = Path(tmp, "editorial/views"), lambda rows: [(r["t_ini"], r["t_fin"]) for r in rows]
+            self.assertEqual(times(read_json(views / "chunks.json")["chunks"]), [(0, 9.5), (9.5, 18)])
+            self.assertEqual(times(read_json(views / "trims.json")["cuts"]), [(17, 18)])
+
     def test_a_first_block_that_is_now_too_long_stays_behind(self):
         with tempfile.TemporaryDirectory() as tmp:
             for i, track in enumerate(self.old["pistas"]):

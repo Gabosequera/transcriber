@@ -97,6 +97,11 @@ fuera. Para recuperarlos, usa **Archivo → Recuperar versión**. Si en ese rato
 empieza un clip de Montaje, la app se para y te pide que los quites antes. Al clip le basta con que
 recortes su inicio: con el cabezal donde deba empezar, **Q** lo recorta y cierra el hueco.
 
+**Si quitas un micro añadido que acababa después.** El episodio ya transcrito vuelve a durar lo que duraba
+antes de añadirlo, o hasta donde llegue otro micro. Con el rato del final pasa lo mismo que con el del
+principio: los cortes que estaban solo en él se van, y si hay marcas, zonas o clips de Montaje que lleguen
+a él, la app se para y te pide que los quites antes.
+
 ### Qué pregunta y cuándo
 
 | Cuándo | Qué pregunta | Qué haces |

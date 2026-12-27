@@ -292,17 +292,17 @@ class Sources:
                         w.events.put({"tipo": "already_synced", "skipped": state["skipped"]})
                         return
                 moved = lead  # Only to undo one of these or to do it again.
+                # Without a transcribed voice there will be another import, and that one goes back.
+                removing = (not operation and rows and carried
+                            and sequence_retime.transcribed(store.master, base) <= {row["path"] for row in rows})
                 if operation in ("sync", "cameras", "move"):
                     if voice := sequence_retime.early(result, existing):
                         moved = sequence_retime.make_room(result, voice, state.get("sync", ()), state["adrift"])
                         state["early"] = voice["label"]
                         length = length and round(length + moved, 6)
-                elif not operation and rows and carried:
-                    # Without a transcribed voice there will be another import, and that one goes back.
-                    spoken = sequence_retime.transcribed(store.master, base) <= {row["path"] for row in rows}
-                    if spoken and (room := sequence_retime.take_room(rows, existing, state["adrift"])):
-                        sequence_retime.bring_forward(state, store, montage, room)
-                        length = length and round(length - room, 6)
+                elif removing and (room := sequence_retime.take_room(rows, existing, state["adrift"])):
+                    sequence_retime.bring_forward(state, store, montage, room)
+                    length = length and round(length - room, 6)
                 if moved < 0 and sequence_retime.stranded(state, store, montage, -moved):
                     raise ValueError("Al deshacer, el episodio vuelve a empezar "
                                      f"{sequence_retime.tell(-moved)} más tarde. Quita antes las marcas, las zonas y los "
@@ -324,6 +324,12 @@ class Sources:
                     doc["program"] = length
                 info = seq.compose(path, doc, cached=base)
                 end = self.voice_end(info, () if operation in ("move", "sync") else existing)
+                # How long it was before any voice made it longer.
+                own, ahead = ((base or {}).get("sequence") or {}).get("base_program"), state.get("lead", 0.0)
+                own = length if episode or own is None else round(own + ahead, 6) if ahead else own
+                if removing and length and 0 < (soon := sequence_retime.held_end(base, info, own, ahead)) < length:
+                    sequence_retime.end_sooner(state, store, montage, soon, length - soon)
+                    length = soon
                 placed = sequence_retime.placed_end(state, store, montage)
                 if length is not None:
                     # Without words to keep, a move may also shorten the episode, but never leave out a mark or a zone.
@@ -331,8 +337,9 @@ class Sources:
                         end = max(end, length)
                     if placed > round(end, 3):
                         end = math.ceil(round(placed * 1000, 3)) / 1000
-                    if end != length:
+                    if end != doc["program"]:
                         info = seq.compose(path, dict(doc, program=end), cached=info)
+                    info["sequence"]["base_program"] = min(own, end)
                 elif base and base.get("sequence") and placed > round(info["duracion"], 3) + 0.001:
                     # Before the episode is prepared, only its tracks say where it ends.
                     clock = editorial_layers.clock
@@ -700,11 +707,13 @@ class Sources:
                           "Procesa las voces restantes antes de pedir nuevas propuestas. "
                           "Para volver, usa Archivo → Recuperar versión.")
         elif not state.get("operation") and state.get("reused"):
-            if state.get("lead"):
-                from sequence_retime import tell
+            from sequence_retime import tell
 
+            if state.get("lead"):
                 w._append_log(f"Sin la voz que empezaba antes, el episodio empieza {tell(-state['lead'])} más tarde. "
                               "Los recortes, las zonas y las marcas se han movido con las voces.")
+            if state.get("sooner"):
+                w._append_log(f"Sin la voz que acababa después, el episodio acaba {tell(state['sooner'])} antes.")
             w._append_log("Se conserva la transcripción existente. Procesa las pistas para incluir voces nuevas.")
         elif not state.get("operation"):
             w._append_log("Pistas actualizadas. Procesa las voces para actualizar la transcripción.")
