@@ -17,6 +17,7 @@ import draft_edits
 import editorial_trims as trims
 import pause_analysis
 import premiere_json as cep
+import sequence_retime
 from codex_drafts import DraftStore
 
 APPROVED = {"approved": True, "note": "Se entiende.", "issues": []}
@@ -480,6 +481,25 @@ class ProposalTests(RequestTests):
         self.assertEqual(draft["intervals"][-1][1], self.total)
         self.master["media"]["duration"] = self.cuts["duration"] = self.total + 40
         self.assertEqual(self.inspect(draft).intervals, draft["intervals"])
+
+    def test_a_cut_at_the_edge_does_not_take_what_a_later_microphone_brings(self):
+        draft = self.propose([item(1, 2), item(59, 60)])
+        original = draft["intervals"]
+        self.assertEqual((original[0][0], original[-1][1]), (0, self.total))
+        for lead in (0, 12.0):  # Uno que solo acaba más tarde, y otro que además empezó antes.
+            with self.subTest(lead=lead):
+                for word in self.master["tracks"]["A"]["words"] if lead else ():
+                    word.update(t_ini=round(word["t_ini"] + lead, 3), t_fin=round(word["t_fin"] + lead, 3))
+                self.master["media"]["duration"] = self.cuts["duration"] = self.total + lead + 20
+                if lead:
+                    moved = sequence_retime.later_draft(draft, lead, self.master, "")
+                    draft = self.archive.load(self.archive.create(moved)["id"])
+                read = [[round(a + lead, 3), round(b + lead, 3)] for a, b in original]
+                self.assertEqual(self.inspect(draft).intervals, read)
+                self.measured = draft["pauses"]
+                child = self.talk(draft, text="No cambio nada.")  # La versión que sale de conversar tampoco lo quita.
+                self.assertEqual((child["parent"], self.inspect(child).intervals), (draft["id"], read))
+                draft = child
 
     def test_only_pauses_need_no_second_reading(self):
         draft = self.propose(answers=[answer("P002", "tighten")])

@@ -54,6 +54,11 @@ def reach(draft):
     return draft.get("reach") or ([0.0, draft["document"]["duration"]] if draft.get("document") else None)
 
 
+def resized(draft, cuts):
+    """Un micro que acaba más tarde alarga el episodio, y un corte que llegaba al final ya no llega al mismo sitio."""
+    return abs((draft.get("document") or cuts).get("duration", cuts["duration"]) - cuts["duration"]) > 0.001
+
+
 def rules(draft):
     """Con qué reglas se calcula. Los borradores anteriores a la cuenta no las anotaban."""
     return max(draft.get("resolver") or BLOCKS, BLOCKS)
@@ -77,9 +82,7 @@ def inspect_draft(master, timeline, cuts, draft, edits=None, *, material=None, b
                         edits=touched, material=material, resolver=rules(draft), reach=reach(draft))
 
     report, stamp = plan(wanted), (draft.get("id"), draft.get("_digest"), cuts["revision"])
-    # Un micro que acaba más tarde alarga el episodio, y un corte que llegaba al final ya no llega al mismo sitio.
-    longer = abs((draft.get("document") or cuts).get("duration", cuts["duration"]) - cuts["duration"]) > 0.001
-    if basis in (None, draft.get("basis")) and not longer and (stamp[0] is None or material.verified != stamp):
+    if basis in (None, draft.get("basis")) and not resized(draft, cuts) and (stamp[0] is None or material.verified != stamp):
         verify_document(draft, report if wanted == own else plan(own))
         material.verified = stamp
     for p in report.problems:
@@ -293,9 +296,9 @@ class Request:
         # Conversar sobre un borrador no mueve los recortes de los que no se habla.
         self.resolver = rules(parent)
         saved = self._plan(saved_result(parent), own)
-        # Con otros recortes o zonas que los de partida, el montaje guardado ya no es el que se ve.
-        self.rebased = bool(parent["basis"] != self.metadata["basis"] and parent.get("document")
-                            and not matches(parent, saved))
+        # Con otros recortes o zonas que los de partida, u otra duración, el montaje guardado ya no es el que se ve.
+        self.rebased = bool((parent["basis"] != self.metadata["basis"] or resized(parent, cuts))
+                            and parent.get("document") and not matches(parent, saved))
         if not self.rebased:
             verify_document(parent, saved)
         before = saved if own == self.touched else self._plan(saved_result(parent))
