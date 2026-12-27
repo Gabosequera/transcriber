@@ -726,7 +726,7 @@ incluir. La app vuelve a calcular el archivo desde el timeline actual.
 
 | Modo | Archivo | Contenido |
 |---|---|---|
-| Podcast | `*.cuts.json` · `podcast-cuts/1` | Recortes activos, tiempos, motivos y uniones |
+| Podcast | `*.cuts.json` · `podcast-cuts/1` | Recortes activos, tiempos, motivos y uniones. Los de menos de dos fotogramas quedan fuera, y la app dice cuántos |
 | Shorts | `*.shorts.json` · `podcast-shorts/1` | Piezas y segmentos en orden, subtítulos por palabra con final visible hasta el siguiente bloque |
 
 Abre el panel CEP correspondiente a Recortes de podcast o Shorts y carga ese
