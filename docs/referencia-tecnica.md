@@ -487,7 +487,7 @@ Diseñada con Codex (5 rondas → READY) e implementada con review de 4 rondas �
   la persona cambió y ninguna revisión ha leído.
 - **Un archivo ilegible no se pisa**: antes de escribir otro, `editorial_io.keep_aside` deja a su lado una
   copia `<nombre>-dañado-<fecha>.json`, y la app lo dice. Vale para cámaras, ajustes del borrador,
-  montaje y shorts.
+  montaje, shorts y marcas.
 - **La carpeta del proyecto no se recrea**: `project_ui` la vigila (`watch_project`, `forget_project`) y
   lo que se guarda dentro crea sus carpetas con `editorial_io.make_folder`, no con `mkdir`. Si la carpeta
   se movió o su disco se desconectó, lanza `FileNotFoundError` en vez de crear otra vacía en el mismo sitio.

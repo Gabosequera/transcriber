@@ -310,8 +310,8 @@ La app no cierra ni cambia de proyecto sin avisar. Dice el motivo y te deja eleg
 
 Si falla al deshacer, todo sigue como estaba y puedes repetir **⌘Z** cuando se pueda guardar.
 
-Si no se pueden leer las cámaras, el montaje, los shorts o tus ajustes guardados, la app lo avisa. Antes de
-guardar otros, deja a su lado una copia con «dañado» en el nombre.
+Si no se pueden leer las cámaras, el montaje, los shorts, las zonas y sus notas o tus ajustes guardados, la app
+lo avisa. Antes de guardar otros, deja a su lado una copia con «dañado» en el nombre.
 
 ### Recuperar una versión anterior
 
@@ -319,7 +319,8 @@ guardar otros, deja a su lado una copia con «dañado» en el nombre.
 La reproducción, la navegación y el zoom se guardan sin gastar versiones automáticas.
 La copia adicional `Autosave/Actual.transcriptor` guarda también el texto de las
 marcas, capas, recortes, montaje, shorts y ajustes del borrador. Al abrir el proyecto, si falta un archivo de
-edición de esa copia o el JSON está dañado, el editor ofrece recuperarlo.
+edición de esa copia o el JSON está dañado, el editor ofrece recuperarlo. Si solo falta un archivo y respondes
+**No**, el proyecto se abre como está y esa copia queda como una versión más de **Recuperar versión**.
 También puedes elegir directamente esa copia con ⌘O y confirmar la restauración.
 Las copias anteriores a esta mejora solo contienen el manifiesto. Conserva la
 carpeta completa para mantener las transcripciones y los chats.
@@ -1129,7 +1130,7 @@ En modo Montaje valen las mismas herramientas y teclas que en los carriles:
 | Cambiar la cámara | Clic derecho sobre los clips → **Cámara de la selección**. Puedes elegir un ángulo o seguir al monitor de Fuente |
 | Configurar una pista | Clic derecho → **Usar como destino**, **Bloquear** u **Ocultar del programa** |
 | Subir a otra pista | Arrastrar **hacia arriba** hasta la pista vacía: se crea una nueva encima. `Ctrl` + `Shift` + `↑` / `↓` cambian de pista sin mover el tiempo |
-| Estirar o encoger | Arrastrar un borde (8 px): el inicio mueve juntos el tiempo de fuente y el de secuencia; el fin solo alarga o acorta; ninguno pisa al vecino. En un short, al alargar o acortar por cualquiera de los dos bordes, los tramos de después se apartan o se acercan |
+| Estirar o encoger | Arrastrar un borde (8 px): el inicio mueve juntos el tiempo de fuente y el de secuencia; el fin solo alarga o acorta; ninguno pisa al vecino. En un short, al alargar o acortar por cualquiera de los dos bordes, los tramos de después se apartan o se acercan. Lo que cortaste en el episodio no vuelve por alargarlo |
 | Cortar | `C` y clic sobre el clip, o ⌘K en el cabezal |
 | Recortar al cabezal | `[` / `]` ajustan el borde. `Q` / `W` recortan el inicio o final y cierran el hueco de esa pista |
 | Empujar | ⌘← / ⌘→ mueven la selección un fotograma. Añade ⇧ para mover cinco. También funcionan ⌥← / ⌥→ y ⇧⌥← / ⇧⌥→ para uno y diez |
