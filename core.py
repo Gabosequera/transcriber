@@ -21,6 +21,7 @@ from pathlib import Path
 
 import align
 import hardware
+import torch_worker
 
 MODELS = ["tiny", "base", "small", "medium", "large-v3", "large-v3-turbo"]
 AUDIO_EXTS = [".wav", ".mp3", ".flac", ".m4a", ".ogg", ".opus", ".aac", ".wma", ".mp4", ".mov"]
@@ -94,11 +95,7 @@ _preload_cuda_libs()
 # -------------------------------------------------------------- device probing --
 def cuda_device_count() -> int:
     """Nº de GPUs que CTranslate2 puede usar (0 = solo CPU)."""
-    try:
-        import ctranslate2
-        return int(ctranslate2.get_cuda_device_count())
-    except Exception:
-        return 0
+    return hardware.ct2_cuda_count()
 
 
 def gpu_name() -> str | None:
@@ -121,7 +118,7 @@ def gpu_name() -> str | None:
 
 def resolve_device(device: str) -> str:
     """'auto' → según la config global (preferir GPU) y disponibilidad. Devuelve el
-    device efectivo ('cuda' o 'cpu')."""
+    device efectivo ('cuda', 'mps' en el Mac, o 'cpu')."""
     if device == "auto":
         return hardware.whisper_auto_device()
     if device == "cuda" and cuda_device_count() == 0:
@@ -194,6 +191,73 @@ def align_transcription(audio, words: list[dict], segments: list[dict], *, requi
 
 
 # ------------------------------------------------------------------ transcribe --
+def _is_gpu_oom(err) -> bool:
+    m = str(err).lower()
+    return any(k in m for k in ("out of memory", "cuda", "cudnn", "cublas", "cufft", "oom"))
+
+
+def run_whisper(audio, *, model_name, lang, device=None, log_cb=None, progress_cb=None,
+                cancel=None) -> dict | None:
+    """Carga el modelo y transcribe la pista entera con un solo motor. Devuelve las frases con sus
+    palabras, la duración, el idioma y el device, o None si se canceló. Sin `device` usa el del
+    proceso de torch_worker."""
+    log = log_cb or (lambda _msg: None)
+    device = device or hardware.torch_device()
+    audio = Path(audio)
+    threads = hardware.cpu_threads()       # en GPU se ignora; en CPU usa todos los hilos
+    compute = {"cuda": "int8_float16", "mps": "float16"}.get(device, "int8")
+    extra = f", {threads} hilos" if device == "cpu" else ""
+    log(f"Cargando modelo «{model_name}» en {hardware.device_name(device)} ({compute}{extra})…")
+    if device == "cuda":
+        log("(primer uso de un modelo nuevo: se descarga ~una vez)")
+    if device == "mps":
+        from whisper_metal import MetalModel
+        model = MetalModel(model_name)
+    else:
+        from faster_whisper import WhisperModel
+        try:
+            model = WhisperModel(model_name, device=device, compute_type=compute, cpu_threads=threads)
+        except Exception as e:
+            if hardware.download_failed(e):
+                raise hardware.UserError(
+                    f"No se pudo descargar el modelo «{model_name}» (la 1ª vez se baja de internet). "
+                    f"Revisá tu conexión y reintentá. Detalle: {e}") from e
+            raise
+
+    log(f"Transcribiendo {audio.name}…")
+    from speech_windows import transcribe_long
+    streamed = transcribe_long(model, audio, lang, cancel, progress_cb)
+    if streamed is None:
+        seg_iter, info = model.transcribe(
+            str(audio), language=lang or None, word_timestamps=True,
+            vad_filter=True, beam_size=5)
+    else:
+        seg_iter, info = streamed
+
+    total = float(getattr(info, "duration", 0.0) or 0.0)
+    t0 = time.time()
+    segments: list[dict] = []
+    for seg in seg_iter:
+        if cancel is not None and cancel.is_set():
+            return None
+        seg_words = [{"word": w.word.strip(), "start": round(w.start, 3),
+                      "end": round(w.end, 3), "prob": round(w.probability, 3)}
+                     for w in (seg.words or [])]
+        segments.append({"id": seg.id, "start": round(seg.start, 3),
+                         "end": round(seg.end, 3), "text": seg.text.strip(),
+                         "words": seg_words})
+        log(f"[{fmt_cue(seg.start)}] {seg.text.strip()}")
+        if progress_cb and total > 0:
+            frac = min(seg.end / total, 1.0)
+            if streamed:
+                frac = 0.05 + 0.95 * frac
+            el = time.time() - t0
+            eta = (el / frac - el) if frac > 0.02 else None
+            progress_cb(frac, eta)
+    return {"segments": segments, "duration": total, "language": info.language,
+            "language_probability": info.language_probability, "device": device}
+
+
 def transcribe(
     audio, outdir, *,
     model_name: str = "medium",
@@ -230,92 +294,32 @@ def transcribe(
 
     dev = resolve_device(device)
 
-    def _is_gpu_oom(err) -> bool:
-        m = str(err).lower()
-        return any(k in m for k in ("out of memory", "cuda", "cudnn", "cublas", "cufft", "oom"))
-
-    def _is_download_error(err) -> bool:
-        m = str(err).lower()
-        return any(k in m for k in ("connection", "timed out", "timeout", "network", "max retries",
-                                    "temporarily", "name or service", "getaddrinfo", "ssl",
-                                    "failed to download", "couldn't connect", "connectionerror"))
-
-    def _attempt(use_dev: str):
-        """Carga + transcribe en `use_dev`. Devuelve la tupla de resultados, o
-        el string 'cancel' si el usuario canceló."""
-        compute = "int8_float16" if use_dev == "cuda" else "int8"
-        threads = hardware.cpu_threads()   # en GPU se ignora; en CPU usa todos los hilos
-        extra = "" if use_dev == "cuda" else f", {threads} hilos"
-        log(f"Cargando modelo «{model_name}» en {use_dev.upper()} ({compute}{extra})…")
-        if use_dev == "cuda":
-            log("(primer uso de un modelo nuevo: se descarga ~una vez)")
-        from faster_whisper import WhisperModel
-        try:
-            model = WhisperModel(model_name, device=use_dev, compute_type=compute,
-                                 cpu_threads=threads)
-        except Exception as e:
-            if _is_download_error(e):
-                raise RuntimeError(
-                    f"No se pudo descargar el modelo «{model_name}» (la 1ª vez se baja de internet). "
-                    f"Revisá tu conexión y reintentá. Detalle: {e}") from e
-            raise
-
-        log(f"Transcribiendo {audio.name}…")
-        from speech_windows import transcribe_long
-        streamed = transcribe_long(model, audio, lang, cancel, progress_cb)
-        if streamed is None:
-            seg_iter, info = model.transcribe(
-                str(audio), language=lang or None, word_timestamps=True,
-                vad_filter=True, beam_size=5)
-        else:
-            seg_iter, info = streamed
-
-        total = float(getattr(info, "duration", 0.0) or 0.0)
-        t0 = time.time()
-        words: list[dict] = []
-        segments: list[dict] = []
-        for seg in seg_iter:
-            if cancel is not None and cancel.is_set():
-                return "cancel"
-            seg_words = []
-            for w in (seg.words or []):
-                e = {"word": w.word.strip(), "start": round(w.start, 3),
-                     "end": round(w.end, 3), "prob": round(w.probability, 3)}
-                words.append(e); seg_words.append(e)
-            segments.append({"id": seg.id, "start": round(seg.start, 3),
-                             "end": round(seg.end, 3), "text": seg.text.strip(),
-                             "words": seg_words})
-            log(f"[{fmt_cue(seg.start)}] {seg.text.strip()}")
-            if progress_cb and total > 0:
-                frac = min(seg.end / total, 1.0)
-                if streamed:
-                    frac = 0.05 + 0.95 * frac
-                el = time.time() - t0
-                eta = (el / frac - el) if frac > 0.02 else None
-                progress_cb(frac, eta)
-        return words, segments, info, total, use_dev
-
-    # intento en el dispositivo elegido; si la GPU se queda sin memoria, cae a CPU solo
+    params = dict(model_name=model_name, lang=lang)
+    callbacks = dict(log_cb=log, progress_cb=progress_cb, cancel=cancel)
     try:
-        out = _attempt(dev)
-    except InterruptedError:
-        if cancel is not None and cancel.is_set():
-            log("Cancelado.")
-            return None
-        raise
-    except Exception as e:
-        if dev == "cuda" and _is_gpu_oom(e):
-            log("⚠ La GPU se quedó sin memoria — reintentando en CPU (más lento pero seguro)…")
-            if progress_cb:
-                progress_cb(0.0, None)
-            out = _attempt("cpu")
+        if dev == "mps":
+            # En el Mac, un proceso aparte: si la GPU falla, repite la pista entera en la CPU.
+            out = torch_worker.run("core.run_whisper", dict(audio=str(audio), **params), **callbacks)
         else:
+            try:
+                out = run_whisper(audio, device=dev, **params, **callbacks)
+            except Exception as e:
+                # si la GPU se queda sin memoria, cae a CPU solo
+                if dev != "cuda" or isinstance(e, hardware.UserError) or not _is_gpu_oom(e):
+                    raise
+                log("⚠ La GPU se quedó sin memoria — reintentando en CPU (más lento pero seguro)…")
+                if progress_cb:
+                    progress_cb(0.0, None)
+                out = run_whisper(audio, device="cpu", **params, **callbacks)
+    except InterruptedError:
+        if cancel is None or not cancel.is_set():
             raise
-
-    if out == "cancel":
+        out = None
+    if out is None:
         log("Cancelado.")
         return None
-    words, segments, info, total, dev = out
+    segments, total, dev = out["segments"], out["duration"], out["device"]
+    words = [word for segment in segments for word in segment["words"]]
 
     if not segments and not allow_silence:
         raise RuntimeError("No se detectó voz en el audio.")
@@ -343,8 +347,9 @@ def transcribe(
         if want_cues:
             dm, ds = int(total // 60), int(total % 60)
             lines = [f"# Cues — {audio.name}",
-                     f"Duración: {dm}:{ds:02d} · Idioma: {info.language} "
-                     f"(p={info.language_probability:.2f}) · Modelo: {model_name} · {dev.upper()}",
+                     f"Duración: {dm}:{ds:02d} · Idioma: {out['language']} "
+                     f"(p={out['language_probability']:.2f}) · Modelo: {model_name} · "
+                     f"{hardware.device_name(dev)}",
                      "", "Anotá al lado de cada frase qué gráfica/escena entra y usá el",
                      "timestamp como `data-start` de la composición.", ""]
             for s in segments:
@@ -387,7 +392,7 @@ def transcribe(
         "written": written,
         "device": dev,
         "duration": total,
-        "language": info.language,
+        "language": out["language"],
         "n_words": len(words),
         "n_segments": len(segments),
         "aligned": aligned_ok,

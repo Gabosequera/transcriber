@@ -7,6 +7,8 @@ from types import SimpleNamespace
 
 import numpy as np
 
+import hardware
+
 RATE = 16000
 MIN_LONG = 600 * RATE
 FRAME = 512
@@ -18,6 +20,7 @@ class SpeechWindows:
     """Bounded, sample-exact views for VAD and random-access speaker enrollment."""
 
     def __init__(self, key, reader):
+        self.key = key
         self.reader = reader
         if reader.samplerate != RATE or reader.channels != 1 or not len(reader):
             raise ValueError(f"{key} debe ser audio mono a 16 kHz.")
@@ -31,9 +34,10 @@ class SpeechWindows:
             raise ValueError("La muestra debe ser continua.")
         if end <= start:
             return np.empty(0, dtype=np.float32)
-        if self.reader.tell() != start:
-            self.reader.seek(start)
-        return self.reader.read(end - start, dtype="float32")
+        with hardware.reading_audio(self.key):
+            if self.reader.tell() != start:
+                self.reader.seek(start)
+            return self.reader.read(end - start, dtype="float32")
 
 
 def large_mono(path):

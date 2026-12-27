@@ -72,6 +72,7 @@ def detect(audio, *, model=MODEL, num_speakers=None, cancel=None, log_cb=None, p
                           log_cb=log_cb, progress_cb=progress_cb)
     check_access(model)
     import audiocache
+    import hardware
     import sherpa_onnx as so
 
     def cancelled():
@@ -87,11 +88,13 @@ def detect(audio, *, model=MODEL, num_speakers=None, cancel=None, log_cb=None, p
         raise InterruptedError("diarización cancelada")
     if log_cb:
         log_cb("Separando hablantes en este equipo con Sherpa ONNX…")
+    threads = min(4, hardware.cpu_threads())       # medido: con más tarda lo mismo y gasta el doble de CPU
     config = so.OfflineSpeakerDiarizationConfig(
         segmentation=so.OfflineSpeakerSegmentationModelConfig(
             pyannote=so.OfflineSpeakerSegmentationPyannoteModelConfig(
-                model=str(SHERPA_DIR / "seg.onnx"), window_shift_ratio=.1)),
-        embedding=so.SpeakerEmbeddingExtractorConfig(model=str(SHERPA_DIR / "embedding.onnx")),
+                model=str(SHERPA_DIR / "seg.onnx"), window_shift_ratio=.1), num_threads=threads),
+        embedding=so.SpeakerEmbeddingExtractorConfig(
+            model=str(SHERPA_DIR / "embedding.onnx"), num_threads=threads),
         clustering=so.FastClusteringConfig(num_clusters=number or -1, threshold=.5),
         min_duration_on=.3, min_duration_off=.5)
     if not config.validate():
@@ -139,13 +142,13 @@ def _community(audio, *, num_speakers=None, cancel=None, log_cb=None, progress_c
         try:
             _PIPELINE = Pipeline.from_pretrained(MODEL, token=token)
         except Exception:
-            raise RuntimeError(
+            raise hardware.UserError(
                 "No se pudo cargar Community-1. Acepta sus condiciones en "
                 "https://huggingface.co/pyannote/speaker-diarization-community-1 y configura "
                 "un token de lectura de Hugging Face en Ajustes → Diarización local. "
                 "Si ya lo hiciste, revisa la conexión y el acceso del token.") from None
         if _PIPELINE is None:
-            raise RuntimeError("Community-1 no está disponible; revisa el acceso de Hugging Face")
+            raise hardware.UserError("Community-1 no está disponible; revisa el acceso de Hugging Face")
         _PIPELINE.to(torch.device(hardware.torch_device()))
         if hardware.torch_device() == "cuda":
             _PIPELINE.segmentation_batch_size = 1

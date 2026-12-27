@@ -128,6 +128,9 @@ capas para la IA que corta. En `~/.codex/skills/clipear/` es un SYMLINK a la de
 |---|---|
 | app.py | GUI 5 tabs, threading por cola msgs, reflow responsivo |
 | core.py | faster-whisper GPU/CPU + fallback OOM + preload CUDA (sin nvblas) |
+| whisper_metal.py | Whisper en la GPU del Mac (PyTorch + Metal) en el sitio de CTranslate2, detrás de faster-whisper |
+| whisper_weights.py | lee el model.bin de CTranslate2 y nombra sus pesos |
+| torch_worker.py | proceso aparte para la GPU: Torch en Windows; Whisper, MMS, emoción y risa en el Mac. Si falla, repite entero en CPU |
 | align.py | alineación forzada MMS (torchaudio) |
 | gate.py | limpieza de respiraciones (3 motores, duración inmutable) |
 | detect_breaths.py | Respiro-en por trozos 15s/2s |

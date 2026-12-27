@@ -534,7 +534,6 @@ def _run(spec: dict, *, event_cb=None, cancel: threading.Event | None = None) ->
         # 2. Whisper por pista como paso PROPIO (queda publicado en cuanto termina) y la
         #    alineación MMS como paso aparte: si MMS falla o el proceso muere, al reanudar no se
         #    repite la transcripción. Las corridas viejas (paso único transcribe_X) se adoptan.
-        whisper_params = {key: resolved["transcription"][key] for key in ("model", "language", "device")}
         for track in resolved["tracks"]:
             identifier = track["track_id"]
             paths = _track_paths(root, identifier)
@@ -545,10 +544,27 @@ def _run(spec: dict, *, event_cb=None, cancel: threading.Event | None = None) ->
             raw_utterances_rel = f"tracks/{identifier}/utterances.whisper.json"
             words_rel = f"tracks/{identifier}/words.aligned.json"
             utterances_rel = f"tracks/{identifier}/utterances.json"
-            align_step = dict(step_id=f"align_{identifier}", params=resolved["transcription"],
-                              dependencies=audio_dependencies,
+            whisper_step = dict(step_id=f"whisper_{identifier}", dependencies=audio_dependencies,
+                                outputs=[raw_words_rel, raw_utterances_rel])
+            align_step = dict(step_id=f"align_{identifier}", dependencies=audio_dependencies,
                               outputs=[words_rel, utterances_rel],
                               legacy_ids=[f"transcribe_{identifier}"])
+
+            def params_with(device):
+                params = {**resolved["transcription"], "device": device}
+                return params, {key: params[key] for key in ("model", "language", "device")}
+
+            def saved(device):
+                params, raw = params_with(device)
+                return (store.peek(**align_step, params=params) or store.peek(**whisper_step, params=raw)
+                        or steps_enabled["align"] and store.peek(**align_step, params={**raw, "align": False}))
+
+            # El motor no decide si hay que repetir: lo transcrito en la CPU vale al abrir con la GPU, y al
+            # revés. La huella conserva el `device` con el que se guardó. El motor que se usó de verdad
+            # queda en `extra` del manifest de Whisper.
+            requested = resolved["transcription"]["device"]
+            align_step["params"], whisper_step["params"] = params_with(next(
+                filter(saved, dict.fromkeys((requested, "auto", "cpu", "cuda"))), requested))
             align_label = (f"Alineación MMS · {identifier}" if steps_enabled["align"]
                            else f"Timestamps de Whisper · {identifier}")
 
@@ -596,13 +612,11 @@ def _run(spec: dict, *, event_cb=None, cancel: threading.Event | None = None) ->
             ready = store.peek(**align_step)
             # Si se procesó sin MMS, la pareja final ya contiene los tiempos de Whisper.
             if not ready and steps_enabled["align"] and store.peek(
-                    **{**align_step, "params": {**whisper_params, "align": False}}):
+                    **{**align_step, "params": {**whisper_step["params"], "align": False}}):
                 paths["whisper_words"] = paths["aligned_words"]
                 paths["whisper_utterances"] = paths["utterances"]
             elif not ready:
-                store.run(f"whisper_{identifier}", f"Whisper · {identifier}", params=whisper_params,
-                          dependencies=audio_dependencies,
-                          outputs=[raw_words_rel, raw_utterances_rel], action=whisper_action,
+                store.run(**whisper_step, label=f"Whisper · {identifier}", action=whisper_action,
                           validate=_validate_json)
             if ready or paths["whisper_words"] == paths["aligned_words"]:
                 _emit(event_cb, "step", step=f"whisper_{identifier}", label=f"Whisper · {identifier}",
@@ -696,7 +710,7 @@ def _run(spec: dict, *, event_cb=None, cancel: threading.Event | None = None) ->
                 return paths["diarized_words"], paths["diarized_utterances"], f"diarize_{identifier}"
             return paths["aligned_words"],paths["utterances"],f"align_{identifier}"
 
-        # 3. Arousal e intensidad (opcional). El modelo permanece cargado entre pistas.
+        # 3. Arousal e intensidad (opcional). En la CPU, el modelo permanece cargado entre pistas.
         for track in resolved["tracks"]:
             identifier = track["track_id"]
             paths = _track_paths(root, identifier)
@@ -739,7 +753,7 @@ def _run(spec: dict, *, event_cb=None, cancel: threading.Event | None = None) ->
         if steps_enabled["prosody"]:
             prosodia.unload()
 
-        # 4. Risa frame-level (opcional). El modelo también se reutiliza entre pistas.
+        # 4. Risa frame-level (opcional). En la CPU, el modelo también se reutiliza entre pistas.
         for track in resolved["tracks"]:
             identifier = track["track_id"]
             paths = _track_paths(root, identifier)

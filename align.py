@@ -7,7 +7,7 @@ varias palabras + silencio + respiración en una sola "palabra" de varios
 segundos). Eso rompe la detección de respiraciones (el respiro queda "dentro" de
 una palabra en vez de en un hueco). Este módulo re-alinea el texto de whisper
 contra el audio a nivel acústico usando el modelo MMS de torchaudio (multilingüe,
-soporta español, corre en CPU) → bordes de palabra precisos (~20 ms).
+soporta español, corre en CPU o en la GPU) → bordes de palabra precisos (~20 ms).
 
 El modelo dice qué letra suena en cada fotograma de 20 ms y `_path` busca el camino que
 mejor las encaja, en orden. El silencio también es una respuesta suya, así que por sí solo
@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from pathlib import Path
 
 import numpy as np
 
@@ -54,20 +55,19 @@ def available() -> bool:
 def _load():
     global _MODEL
     if _MODEL is None:
+        import torch
         import torchaudio
 
         import hardware
         if not hasattr(torchaudio.pipelines, "MMS_FA"):
-            raise RuntimeError("MMS necesita torch/torchaudio 2.8.0; repara la instalación.")
+            raise hardware.UserError("MMS necesita torch/torchaudio 2.8.0; repara la instalación.")
         b = torchaudio.pipelines.MMS_FA
-        if hardware.gpu_prefer() and hardware.mps_available():
-            model = b.get_model()
-            try:
-                model.to("mps")
-            except RuntimeError:
-                model.to("cpu")
-        else:
-            model, _dev = hardware.load_model_safe(lambda d: b.get_model().to(d))
+
+        def read():
+            with hardware.reading_model("de alineación (MMS)", Path(torch.hub.get_dir()) / "checkpoints/model.pt"):
+                return b.get_model()
+
+        model, _dev = hardware.load_model_safe(lambda d: read().to(d))
         _MODEL = model
     return _MODEL
 
@@ -162,38 +162,24 @@ def _place(words, texts, emission, sound, cuts, floor):
     return {k: (float(starts[at[0]]), float(ends[at[-1]])) for k in texts if len(at := np.flatnonzero(of == k))}
 
 
-def _metal(model, sound):
-    """Lo mismo que el modelo entero, con el audio completado con silencio y su largo aparte, para que no cuente. Metal
-    guarda un programa y su memoria por cada largo distinto: con uno por lote, un episodio de una hora pasaba de 20 GB."""
-    import torch
-
-    seg = torch.from_numpy(sound)
-    seg = torch.nn.functional.layer_norm(seg, seg.shape)
-    seg = torch.nn.functional.pad(seg, (0, -len(seg) % (METAL * RATE)))
-    found, frames = model.model(seg.unsqueeze(0).to("mps"), torch.tensor([len(sound)], device="mps"))
-    found = torch.log_softmax(found[0, :int(frames[0])], -1)
-    found = torch.nn.functional.pad(found, (0, 1)).cpu().numpy()    # «*», lo que sea
-    torch.mps.empty_cache()
-    return found
-
-
-def _emission(model, sound, log_cb=None):
+def _emission(model, sound, dev):
     """Probabilidades del modelo para un lote de audio: [fotogramas, letras], en logaritmos."""
     import torch
+    import torch.nn.functional as F
 
     seg = torch.from_numpy(sound).unsqueeze(0)
-    dev = next(model.parameters()).device
     with torch.inference_mode():
-        try:
-            return _metal(model, sound) if dev.type == "mps" else model(seg.to(dev))[0][0].cpu().numpy()
-        except RuntimeError:
-            if dev.type != "mps":
-                raise
-            if log_cb:
-                log_cb("MMS no pudo completar el lote en Metal. Reintentando en CPU.")
-            model.cpu()                             # también para los lotes que quedan
-            torch.mps.empty_cache()
-            return model(seg)[0][0].numpy()
+        if dev.type != "mps":
+            return model(seg.to(dev))[0][0].cpu().numpy()
+        # Metal guarda un programa y su memoria por cada largo distinto: con uno por lote, un episodio de una hora pasaba
+        # de 20 GB. El modelo ignora el relleno, porque sabe el largo. La normalización se hace antes, solo con el audio.
+        padded = F.pad(F.layer_norm(seg, seg.shape), (0, -seg.shape[1] % (METAL * RATE)))
+        logits, frames = model.model(padded.to(dev), torch.tensor([seg.shape[1]], device=dev))
+        emission = logits.cpu()[:, :int(frames[0])].log_softmax(-1)
+        torch.mps.empty_cache()
+        if not torch.isfinite(emission).all():
+            raise FloatingPointError("Metal devolvió valores no válidos")
+        return F.pad(emission, (0, 1))[0].numpy()   # la columna «*», que en la CPU añade torchaudio
 
 
 @isolated
@@ -219,7 +205,8 @@ def align_words(audio, words, *, batch=120, margin=1.0, log_cb=None,
     model = _load()
     dev = next(model.parameters()).device
     if log_cb:
-        log_cb(f"Alineador MMS en {dev.type.upper()} · usando {torch.get_num_threads()} hilos.")
+        extra = f" · usando {torch.get_num_threads()} hilos" if dev.type == "cpu" else ""
+        log_cb(f"Alineador MMS en {hardware.device_name(dev.type)}{extra}.")
     from speech_windows import samples
     with samples(audio) as wav:
         return _align(wav, words, model, dev, batch, margin, log_cb, progress_cb, cancel)
@@ -241,7 +228,8 @@ def _align(wav, words, model, dev, batch, margin, log_cb, progress_cb, cancel):
             raise InterruptedError("alineación MMS cancelada")
         pieces, j = _pieces(words, i, floor, total, batch, margin)
         if sum(b - a for a, b in pieces) > WINDOW:
-            raise RuntimeError(f"Palabra con duración anómala en {words[i]['start']:.3f}s; revisa la transcripción.")
+            raise hardware.UserError(f"Palabra con duración anómala en {words[i]['start']:.3f}s; "
+                                     "revisa la transcripción.")
         cuts = [(int(a * RATE), int(b * RATE)) for a, b in pieces]
         sound = np.concatenate([wav[a:b] for a, b in cuts])
         # Las últimas palabras se repiten en el lote siguiente, donde se oye lo que viene detrás.
@@ -249,10 +237,12 @@ def _align(wav, words, model, dev, batch, margin, log_cb, progress_cb, cancel):
         found, source = {}, "whisper_unalignable"
         try:
             found = _place(words, {k: texts[k] for k in range(i, j) if texts[k]},
-                           _emission(model, sound, log_cb), sound, cuts, floor)
+                           _emission(model, sound, dev), sound, cuts, floor)
         except Exception as e:
             if dev.type == "cuda" and hardware.is_cuda_oom(e):
                 raise
+            if dev.type == "mps":
+                raise                               # falló la GPU: torch_worker repite la pista en la CPU
             source = "whisper_fallback"
             if log_cb:
                 log_cb(f"(lote {i}: alineación falló, conservo tiempos de whisper — {e})")

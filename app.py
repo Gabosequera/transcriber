@@ -741,7 +741,7 @@ class App(ctk.CTk):
             back.append("torch en CPU")
         if sys.platform == "darwin":
             gpu_txt = "Apple Silicon" if data.get("mps") else "Metal no disponible"
-            back = ["Metal · MMS"] if data.get("mps") else []
+            back = ["Metal · Whisper, alineación, emoción y risa"] if data.get("mps") else []
         for w in self._hw_rows.winfo_children():
             w.destroy()
         rows = [
@@ -762,11 +762,12 @@ class App(ctk.CTk):
         has_cuda = hardware.cuda_candidate(g)
         has_vulkan_gpu = any(gg["kind"] in ("integrada", "dedicada") for gg in gpus_all)
         if sys.platform == "darwin":
-            self.gpu_prefer.configure(text="Acelerar la alineación MMS con Metal",
+            self.gpu_prefer.configure(text="Usar la GPU del Mac en Whisper, alineación, emoción y risa",
                                       state="normal" if data.get("mps") else "disabled")
             self._setcb(self.gpu_prefer, data.get("mps") and hardware.gpu_prefer())
-            self.gpu_note.configure(text="Whisper usa CPU en int8. MMS vuelve a la CPU si falla Metal. "
-                                         "Reinicia la app para aplicar cambios a modelos ya cargados.")
+            self.gpu_note.configure(text="Sin marcar, todo se hace en la CPU. Si un paso falla en la GPU, se "
+                                         "repite entero en la CPU y el registro lo dice. Separar hablantes "
+                                         "usa siempre la CPU. El cambio vale desde el próximo proceso.")
         elif not has_cuda:
             self.gpu_prefer.deselect(); self.gpu_prefer.configure(state="disabled")
             if has_vulkan_gpu:      # iGPU-only: sin CUDA pero con GPU Vulkan usable por el LALM
@@ -919,7 +920,7 @@ class App(ctk.CTk):
         self.dev_status.grid(row=1, column=0, columnspan=2, padx=12, pady=(0, 10), sticky="w")
         self._on_dev(self.dev_seg.get())
         if sys.platform == "darwin":
-            dev.grid_remove()  # CTranslate2 solo ofrece CPU aquí. Metal se configura en Ajustes.
+            dev.grid_remove()  # En el Mac lo decide «Usar la GPU», en Ajustes.
 
         af = ctk.CTkFrame(left); af.grid(row=2, column=0, sticky="ew", **pad)
         af.grid_columnconfigure(0, weight=1)
@@ -1056,7 +1057,7 @@ class App(ctk.CTk):
         args = dict(
             audio=path, outdir=out, model_name=self.model_menu.get(),
             lang=self.lang_entry.get().strip() or "es",
-            device="cuda" if self.dev_seg.get() == "GPU" else "cpu",
+            device="auto" if sys.platform == "darwin" else "cuda" if self.dev_seg.get() == "GPU" else "cpu",
             want_segments=bool(self.cb_seg.get()), want_srt=bool(self.cb_srt.get()),
             want_cues=bool(self.cb_cue.get()), want_align=bool(self.cb_align.get()),
             want_diarization=bool(self.cb_diarization.get()),
@@ -1463,9 +1464,9 @@ class App(ctk.CTk):
         if res is None:
             self.eta_label.configure(text="Cancelado."); self.progress.set(0); return
         self.progress.set(1)
-        self.eta_label.configure(text=f"✓ Listo en {self._eta(took)} · {res['device'].upper()}")
+        self.eta_label.configure(text=f"✓ Listo en {self._eta(took)} · {hardware.device_name(res['device'])}")
         self._txlog(f"\n✓ {res['n_words']} palabras · {res['n_segments']} frases · "
-                    f"{res['language']} · {res['device'].upper()}")
+                    f"{res['language']} · {hardware.device_name(res['device'])}")
         self._txlog(f"Guardado en: {Path(list(res['written'].values())[0]).parent}")
         for pth in res["written"].values():
             self._txlog(f"   • {Path(pth).name}")

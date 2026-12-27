@@ -69,15 +69,18 @@ def _load():
         # azar; era un hack de su entorno de training, peligroso en inferencia)
         Model.kill_subprocess_randomly = lambda self: None
         import hardware
-        mp = hf_hub_download(repo_id=HF_MODEL, filename="model.safetensors")
-        state = safetensors.torch.load_file(mp, "cpu")
+        with hardware.reading_model("de risa", HF_MODEL):
+            name = "model.safetensors"
+            folder = hardware.downloaded(HF_MODEL, name)
+            mp = hf_hub_download(HF_MODEL, name) if folder == HF_MODEL else os.path.join(folder, name)
+            state = safetensors.torch.load_file(mp, "cpu")
 
         def _build(d):
-            dev = torch.device(d)
-            m = Model(BASE, dev, 16000).to(dev)
+            with hardware.reading_model("de risa", BASE):
+                m = Model(hardware.downloaded(BASE, "config.json", "model.safetensors"), torch.device("cpu"), 16000)
             m.load_state_dict(state)
-            m.eval()
-            return m
+            m.device = torch.device(d)               # adonde el modelo lleva sus entradas
+            return m.to(m.device).eval()
 
         model, _dev = hardware.load_model_safe(_build)
         _MODEL = model
@@ -126,7 +129,7 @@ def detect(audio, *, threshold=0.5, amplitude_boost=True, min_dur=0.2, merge_gap
 
     model = _load()
     dev = next(model.parameters()).device
-    log(f"Cargando modelo de risa (omine)… · {dev.type.upper()} · {torch.get_num_threads()} hilos CPU")
+    log(f"Cargando modelo de risa (omine)… · {hardware.device_name(dev.type)} · {torch.get_num_threads()} hilos CPU")
     sr = 16000
     import audiocache
     wav = audiocache.load(audio, sr=sr, mono=True)   # caché compartida (evita re-decodificar)
@@ -163,6 +166,8 @@ def detect(audio, *, threshold=0.5, amplitude_boost=True, min_dur=0.2, merge_gap
         with torch.no_grad():
             logits = model(input_values=inp)[1]
         probs = torch.sigmoid(logits.float()).cpu().numpy()   # [B, frames]
+        if dev.type == "mps" and not np.isfinite(probs).all():
+            raise FloatingPointError("el modelo de risa devolvió valores no válidos")
 
         if timeline is None:
             fcount = probs.shape[1]

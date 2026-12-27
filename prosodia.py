@@ -69,11 +69,17 @@ def _load_model():
         import hardware
         from transformers import Wav2Vec2Processor
 
-        processor = Wav2Vec2Processor.from_pretrained(AUDEERING)
         model_class = _model_class()
-        model, _ = hardware.load_model_safe(
-            lambda device: model_class.from_pretrained(AUDEERING).eval().to(device)
-        )
+
+        source = hardware.downloaded(
+            AUDEERING, "config.json", "preprocessor_config.json", "vocab.json", "model.safetensors")
+
+        def read(kind):
+            with hardware.reading_model("de emoción", AUDEERING):
+                return kind.from_pretrained(source)
+
+        processor = read(Wav2Vec2Processor)
+        model, _ = hardware.load_model_safe(lambda device: read(model_class).eval().to(device))
         _MODEL = processor, model
     return _MODEL
 
@@ -168,7 +174,7 @@ def extract_arousal(audio: str | Path, *, window_seconds: float = 4.0,
     processor, model = _load_model()
     device = next(model.parameters()).device
     if log_cb:
-        log_cb(f"Arousal acústico · {device.type.upper()} · ventanas de "
+        log_cb(f"Arousal acústico · {hardware.device_name(device.type)} · ventanas de "
                f"{window_seconds:g}s/{hop_seconds:g}s")
 
     events: list[dict] = []
@@ -188,6 +194,8 @@ def extract_arousal(audio: str | Path, *, window_seconds: float = 4.0,
                            return_tensors="pt")["input_values"].to(device)
         with torch.inference_mode():
             logits = model(inputs).detach().cpu().numpy()
+        if device.type == "mps" and not np.isfinite(logits).all():
+            raise FloatingPointError("el modelo de emoción devolvió valores no válidos")
         for offset, valid_length, values, chunk in zip(offsets, valid_lengths, logits, chunks):
             end = min(duration, (offset + valid_length) / SAMPLE_RATE)
             if end <= offset / SAMPLE_RATE:

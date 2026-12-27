@@ -37,11 +37,13 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import sys
 import time
 import traceback
 from datetime import datetime
 from pathlib import Path
 
+import hardware
 import medios
 import app_paths
 
@@ -238,8 +240,7 @@ def _validar_artefacto(path: Path, ctx) -> str | None:
 # ====================================================================== historial/pesos --
 def _hw_fingerprint() -> str:
     try:
-        import hardware
-        g = hardware.gpu_info() or {}
+        g = hardware._gpu_nvidia_smi()     # sin cargar torch solo para saber el nombre
         return f"{hardware.cpu_name()}|{g.get('name', '')}"
     except Exception:
         return "?"
@@ -450,6 +451,14 @@ def _params_hash(ctx: _Ctx, paso: dict) -> str:
     return _json_hash(paso["params"](ctx))
 
 
+def _params_iguales(ctx: _Ctx, paso: dict, guardado: str | None) -> bool:
+    """¿Se hizo el paso con estos parámetros? El motor no cuenta: lo transcrito en la CPU vale
+    al abrir con la GPU, y al revés."""
+    params = paso["params"](ctx)
+    variantes = [params] + [{**params, "device": d} for d in ("auto", "cpu", "cuda", None)]
+    return guardado in map(_json_hash, variantes)
+
+
 def _entradas_hash(ctx: _Ctx, paso: dict) -> str:
     """Hash de las ENTRADAS efectivas: fingerprint de la fuente + IDENTIDAD COMPLETA de
     los manifests de los que depende — sha de artefactos Y params_hash/version del dep
@@ -482,7 +491,7 @@ def _puede_reusar(ctx: _Ctx, paso: dict) -> bool:
     if not m:
         return False
     if (m.get("version") != paso.get("version", 1)
-            or m.get("params_hash") != _params_hash(ctx, paso)
+            or not _params_iguales(ctx, paso, m.get("params_hash"))
             or m.get("entradas_hash") != _entradas_hash(ctx, paso)):
         return False
     if "reuso_valido" in paso and not paso["reuso_valido"](ctx, m):
@@ -549,6 +558,12 @@ def _transcribir_disponible(ctx):
         return False, f"no se pudo importar core ({e})"
 
 
+def _motor(ctx):
+    """El device pedido. En el Mac, «auto» se resuelve para no mezclar las mediciones de CPU y GPU."""
+    device = _cfg(ctx, "transcripcion", "device", "auto")
+    return hardware.whisper_auto_device() if device == "auto" and sys.platform == "darwin" else device
+
+
 def _run_transcribir(ctx, staging, log, prog):
     import core
     cfg = ctx.spec.get("config", {}).get("transcripcion", {})
@@ -563,7 +578,7 @@ def _run_transcribir(ctx, staging, log, prog):
     if res is None:
         raise InterruptedError("transcripción cancelada")
     arte = {"voz.words.json": None, "voz.segments.json": None}
-    return arte, {"modelo": cfg.get("modelo"), "align": cfg.get("align", True)}
+    return arte, {"modelo": cfg.get("modelo"), "align": cfg.get("align", True), "device": res["device"]}
 
 
 PASO_TRANSCRIBIR = {
@@ -575,8 +590,7 @@ PASO_TRANSCRIBIR = {
                            ("modelo", "idioma", "device", "align")},
     "alias": {"voz.words.json": "voz.words.json", "voz.segments.json": "voz.segments.json"},
     "unidades": lambda ctx: ctx.info["duracion"],
-    "modelo": lambda ctx: f"{_cfg(ctx, 'transcripcion', 'modelo', 'medium')}|"
-                          f"{_cfg(ctx, 'transcripcion', 'device', 'auto')}",
+    "modelo": lambda ctx: f"{_cfg(ctx, 'transcripcion', 'modelo', 'medium')}|{_motor(ctx)}",
     "run": _run_transcribir,
 }
 
@@ -606,7 +620,7 @@ def _disp_emocion(ctx):
 def _run_emocion(ctx, staging, log, prog):
     import metadata
     segs = _leer_json(ctx.alias("voz.segments.json"))
-    res = metadata.extract(str(ctx.pista_voz()), segs, log_cb=log,
+    res = metadata.extract(str(ctx.pista_voz()), segs, log_cb=log, cancel=ctx.cancel,
                            progress_cb=lambda f, eta=None: prog(f))
     (staging / "emocion.json").write_text(json.dumps(res, ensure_ascii=False), encoding="utf-8")
     return {"emocion.json": None}, {"n": res.get("n")}
@@ -622,7 +636,7 @@ def _disp_risa(ctx):
 
 def _run_risa(ctx, staging, log, prog):
     import laughter
-    res = laughter.detect(str(ctx.pista_voz()), log_cb=log,
+    res = laughter.detect(str(ctx.pista_voz()), log_cb=log, cancel=ctx.cancel,
                           progress_cb=lambda f, eta=None: prog(f))
     (staging / "risa.json").write_text(json.dumps(res, ensure_ascii=False), encoding="utf-8")
     return {"risa.json": None}, {"n": len(res)}
@@ -1547,7 +1561,7 @@ def _correr_con_lock(ctx: _Ctx, spec, cancel, reporte, lock) -> dict:
             fijo = sum(PESOS[f"fondo_{c}"][1] for c in _fondo_capas_pedidas(ctx)) or 1
         else:
             seg, fijo = PESOS.get(pid, (0.5, 5))
-        if pid in ("transcribir_voz", "fondo") and _cfg(ctx, "transcripcion", "device", "auto") == "cpu":
+        if pid in ("transcribir_voz", "fondo") and _motor(ctx) == "cpu":
             seg *= PESO_CPU_TRANSCRIBIR
         estim = (tasa * p["unidades"](ctx)) if tasa else (seg * dur + fijo)
         ctx._pesos[pid] = max(estim, 0.1)

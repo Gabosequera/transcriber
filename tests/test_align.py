@@ -21,7 +21,7 @@ def said(seconds, *speech):
     return wav
 
 
-def heard(_model, sound, *_):
+def heard(_model, sound, _dev):
     """Como el modelo: una letra que no suena es aún menos probable encima de otra que en el silencio, donde vale
     cualquier cosa."""
     level = np.rint(sound[FRAME // 2::FRAME] * 100).astype(int)
@@ -33,10 +33,10 @@ def heard(_model, sound, *_):
     return out
 
 
-def run(wav, *words, emission=heard):
+def run(wav, *words, emission=heard, device="cpu"):
     words = [{"word": text, "start": a, "end": b} for text, a, b in words]
     with mock.patch.object(align, "_emission", emission):
-        out = align._align(wav, words, None, SimpleNamespace(type="cpu"), 120, 1.0, None, None, None)
+        out = align._align(wav, words, None, SimpleNamespace(type=device), 120, 1.0, None, None, None)
     assert [w["word"] for w in out] == [w["word"] for w in words]
     return out
 
@@ -107,6 +107,8 @@ class AlignTests(unittest.TestCase):
         out = run(said(5), *words, emission=broken)
         self.assertEqual([(w["start"], w["end"]) for w in out], kept)
         self.assertEqual({w["alignment_source"] for w in out}, {"whisper_fallback"})
+        with self.assertRaises(RuntimeError):       # torch_worker repite la pista en la CPU
+            run(said(5), *words, emission=broken, device="mps")
         out = run(said(1), ("a" * 300, 0.2, 0.4))   # más letras que fotogramas
         self.assertEqual(out, [{"word": "a" * 300, "start": 0.2, "end": 0.4, "alignment_source": "whisper_unalignable"}])
 
@@ -127,10 +129,10 @@ class MetalTests(unittest.TestCase):
             self.assertEqual(float(sound[0, lengths[0]:].abs().sum()), 0)
             return torch.zeros((1, sound.shape[1] // FRAME, 28), device="mps"), lengths // FRAME
 
-        rng = np.random.default_rng(5)
+        rng, dev = np.random.default_rng(5), torch.device("mps")
         for seconds in np.linspace(0.5, align.WINDOW, 23):
             sound = rng.normal(0.1, 0.2, int(seconds * align.RATE)).astype(np.float32)
-            out = align._metal(SimpleNamespace(model=inside), sound)
+            out = align._emission(SimpleNamespace(model=inside), sound, dev)
             self.assertEqual(out.shape, (len(sound) // FRAME, len(align.LETTERS)))
             self.assertEqual(float(out[:, -1].sum()), 0)            # «*» no quita probabilidad a nadie
         self.assertLessEqual(len(set(sizes)), align.WINDOW // align.METAL)
