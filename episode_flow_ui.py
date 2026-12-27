@@ -873,8 +873,10 @@ class Flow:
         if self.job and state.get("operation") in ("episode", "cameras", "sync"):
             self._guard(self._gathered, state)
             return
-        if self.doc and "sync" in state:  # «＋ Audio», «＋ Video» o «Sincronizar».
+        if self.doc and ("sync" in state or "gone" in state):  # «＋ Audio», «＋ Video», «Sincronizar» o «Quitar».
             self._note(state)
+            if "gone" in state and self.doc["steps"]["sync"]["state"] == "done":
+                self.doc["steps"]["sync"]["note"] = "\n".join(self._remarks())
             self._save()
         if not self.w._master_path():  # Con transcripción se mira cuando haya terminado de abrirse.
             self._guard(self.look)

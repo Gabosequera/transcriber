@@ -281,17 +281,21 @@ def problems(document, rows, pictures):
     return [f"{row['label']} no sale en ninguna cámara." for row in rows if row["id"] not in seen]
 
 
+def followed(old, new):
+    """Where each camera is now, by its files. Without any of them, the camera is gone."""
+    def files(camera):
+        return {part["path"] for part in camera.get("parts", [camera])}
+
+    return [[i for i, camera in enumerate(new.get("videos", [])) if files(camera) & files(before)]
+            for before in old.get("videos", [])]
+
+
 def remap(document, old, new):
     """Follow each camera by its files after adding, removing, reordering, joining or separating tracks."""
     import media_sequence as seq
 
-    def files(camera):
-        return {part["path"] for part in camera.get("parts", [camera])}
-
     doc = copy.deepcopy(document)
-    pictures = new.get("videos", [])
-    targets = [[i for i, camera in enumerate(pictures) if files(camera) & files(before)]
-               for before in old.get("videos", [])]
+    pictures, targets = new.get("videos", []), followed(old, new)
     cameras = [[] for _ in pictures]
     for found, seen in zip(targets, doc["cameras"]):
         for i in found:

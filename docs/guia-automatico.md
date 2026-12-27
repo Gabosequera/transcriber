@@ -424,6 +424,8 @@ partes o corregir algo.
   Si añades un micro que empezó antes, todo el episodio se desplaza con sus cortes, marcas, montaje y
   shorts, para no perder lo que grabó. Si lo quitas sin haberlo transcrito, todo vuelve a su sitio.
   También se conserva la transcripción al reordenar pistas o añadir cámaras.
+  Si quitas una cámara, los planos que habías corregido con ella solo quedan en la versión anterior.
+  El **Registro** dice cuántos son.
   Procesa de nuevo para incorporar voces nuevas o recalcular el aislamiento.
   Quitar una voz transcrita deja la transcripción en la versión anterior. Para volver a ella, usa
   **Archivo → Recuperar versión**.

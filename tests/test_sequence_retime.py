@@ -262,6 +262,22 @@ class Reprojection(unittest.TestCase):
             state = {"processed": False, "order": [], "marks": [], "trims": None, "lead": 6.0}
             sequence_retime.publish_edits(self.old, dict(new, duracion=30), state, store, None, None)
             self.assertNotIn("gone", state)
+            # The corrections that used a camera that was removed are told apart from the ones of the lost time.
+            state = {"processed": False, "order": [], "marks": [], "trims": None}
+            new.update(path=str(root / "otra/Secuencia.tseq"), videos=[{"path": "b.mov", "parts": [{"path": "b.mov"}]}])
+            sequence_retime.publish_edits(self.old, new, state, store, None, None)
+            self.assertEqual(read_json(root / "otra/editorial/views/angles.json")["fixes"], [])
+            self.assertEqual(state["gone"], "4 planos corregidos usaban una cámara que ya no está. Eso solo queda en la "
+                                            "versión anterior: Archivo → Recuperar versión.")
+            self.old["videos"] = [*pictures, new["videos"][0]]
+            angles.update(cameras=[[], []], fixes=[dict(f, camera=int(n == 3)) for n, f in enumerate(angles["fixes"])])
+            editorial_angles.save_document(root / "old/views/angles.json", angles)
+            state = {"processed": False, "order": [], "marks": [], "trims": None, "lead": -6.0}
+            new.update(path=str(root / "dos/Secuencia.tseq"), duracion=18, videos=pictures)
+            sequence_retime.publish_edits(self.old, new, state, store, None, None)
+            self.assertEqual(state["gone"], "En el rato que desaparece había 1 short y parte de otro, y 2 planos "
+                             "corregidos. 1 plano corregido usaba una cámara que ya no está. Eso solo queda en la "
+                             "versión anterior: Archivo → Recuperar versión.")
 
     def test_a_transcribed_episode_goes_along_and_comes_back(self):
         lead, tracks = 11.695, [{"kind": "audio"}, {"kind": "audio"}, {"kind": "video"}]

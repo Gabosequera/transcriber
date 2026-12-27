@@ -306,16 +306,21 @@ def _shrunk(before, after):
     return sum(k not in after for k in before), sum(after.get(k, long) < long - 0.002 for k, long in before.items())
 
 
-def left_out(shorts, shots):
-    """What only the previous session keeps, in words. Of each kind, how many whole ones and how many in part."""
+def left_out(shorts, shots, unseen=0):
+    """What only the previous session keeps, in words. Of each kind, how many whole ones and how many in part.
+
+    The `unseen` corrections are the ones of a camera that is not here any more."""
     def told(whole, part, one, many):
         if whole and part:
             return f"{told(whole, 0, one, many)} y parte de {'otro' if part == 1 else f'otros {part}'}"
         return f"parte de {told(part, 0, one, many)}" if part else f"{whole} {one if whole == 1 else many}" if whole else ""
 
-    said = list(filter(None, (told(*shorts, "short", "shorts"), told(*shots, "plano corregido", "planos corregidos"))))
-    return (f"En el rato que desaparece había {', y '.join(said)}. Eso solo queda en la versión anterior: Archivo → "
-            "Recuperar versión." if said else "")
+    shot = "plano corregido", "planos corregidos"
+    said = list(filter(None, (told(*shorts, "short", "shorts"), told(*shots, *shot))))
+    parts = [f"En el rato que desaparece había {', y '.join(said)}."] if said else []
+    if unseen:
+        parts.append(f"{told(unseen, 0, *shot)} {'usaba' if unseen == 1 else 'usaban'} una cámara que ya no está.")
+    return " ".join([*parts, "Eso solo queda en la versión anterior: Archivo → Recuperar versión."]) if parts else ""
 
 
 def reproject(master, old, new, digest):
@@ -443,10 +448,12 @@ def publish_edits(old, new, state, store, plan, montage):
         _carry(state, "shorts", lambda: gone.update(shorts=carry_shorts(
             store.root / "views" / editorial_shorts.FILE, root / "views" / editorial_shorts.FILE, old, new, lead)))
     if angles:
-        before, angles = angles["fixes"], later(angles, lead)
-        long = {n: min(f["t_fin"], length) - f["t_ini"] for n, f in enumerate(angles["fixes"])}
-        gone["shots"] = _shrunk({n: f["t_fin"] - f["t_ini"] for n, f in enumerate(before)},
+        here = {n for n, found in enumerate(editorial_angles.followed(old, new)) if found}
+        before, angles = {n: f for n, f in enumerate(angles["fixes"]) if f["camera"] in here}, later(angles, lead)
+        long = {n: min(angles["fixes"][n]["t_fin"], length) - angles["fixes"][n]["t_ini"] for n in before}
+        gone["shots"] = _shrunk({n: f["t_fin"] - f["t_ini"] for n, f in before.items()},
                                 {n: seconds for n, seconds in long.items() if seconds >= editorial_angles.MIN_FIX})
+        gone["unseen"] = len(angles["fixes"]) - len(before)
         angles = editorial_angles.remap(angles, old, new)
         if angles.get("transcript") == store.source_digest:
             angles["transcript"] = target.source_digest

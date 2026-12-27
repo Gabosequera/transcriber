@@ -1215,6 +1215,9 @@ class FlowTests(unittest.TestCase):
         self.assertEqual(self.doc()["steps"]["sync"]["note"], "1 archivo apartado\n" + w.gone)
         w.sources.on_ready({"operation": "cameras", "sync": []})  # Lo que llega después no lo repite.
         self.assertNotIn(w.gone, w.flow._remarks())
+        w.sources.on_ready({"operation": None, "gone": "1 plano corregido usaba una cámara que ya no está."})  # «Quitar».
+        self.assertEqual(self.doc()["steps"]["sync"]["note"],
+                         "1 archivo apartado\n1 plano corregido usaba una cámara que ya no está.")
         self.check_clean()
 
     def test_a_mix_added_to_a_transcribed_episode_is_asked_without_comparing_again(self):
