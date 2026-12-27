@@ -812,8 +812,10 @@ class LayersController:
                 a, b = sorted((d["t0"], d["t1"]))
                 self.zone_dialog(layers.new_item(a, b, label=""), create=True)
             elif d["kind"] == "box" and moved:
-                self.apply_box(d["lid"], min(d["t0"], d["t1"]), max(d["t0"], d["t1"]),
-                               subtract=d["subtract"])
+                a, b = sorted((d["t0"], d["t1"]))
+                if self.apply_box(d["lid"], a, b, subtract=d["subtract"]):
+                    editor.status(f"{format_time(a)} → {format_time(b)} · {'Restado de' if d['subtract'] else 'Añadido a'} "
+                                  f"«{self.find(d['lid'])[0]['name']}»")
             elif d["kind"] == "marquee" and moved:
                 self._marquee(d)
             elif d["kind"] == "move" and moved:
@@ -855,7 +857,8 @@ class LayersController:
         lid, ids = edits.marquee_select(lanes, d["t0"], d["t1"])
         if not ids:
             self.clear_selection(d["lid"])
-            editor.status("marquesina vacía")
+            editor.status("No hay nada en ese tramo."
+                          + (" Para crear un recorte usa Corte (C)." if d["lid"].startswith("trims:") else ""))
             return
         self.select([(lid, iid, 0) for iid in ids])
         layer, _ = self.find(lid)

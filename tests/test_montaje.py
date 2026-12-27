@@ -554,6 +554,10 @@ class LoanTests(unittest.TestCase):
         self.m._trim_to_playhead("start")
         self.assertEqual((self.ranges(), self.ed.t_play), ([(64, 70), (75, 80)], 0.0))
 
+    def test_the_lanes_have_a_name_to_read(self):
+        self.ed.video_height = 60
+        self.assertEqual([row["title"] for row in self.m.lanes()], ["V2", "V1", "Temas"])
+
     def test_a_failed_save_changes_nothing(self):
         def fail(doc):
             raise OSError("disco lleno")

@@ -988,6 +988,8 @@ class DraftReview:
             if status == "accepted" and mark:
                 mark = {**mark, "revision": self.w.trims["revision"]}  # Al rehacer, los recortes ya van por otra.
             draft = archive.update(draft, status=status, applied=mark)
+            said = {"accepted": "Borrador aplicado", "dismissed": "Versión descartada"}.get(status, "Borrador pendiente")
+            self.w.pipeline_title.configure(text="Podcast · " + said, text_color=SUCCESS if status == "accepted" else MUTED)
         if status not in ARCHIVED:
             if unapplied or not self.pending:
                 self.current, self.compatible, self.report, self._seen = draft, False, None, None

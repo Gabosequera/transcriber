@@ -269,6 +269,29 @@ class DocumentTests(test_review.Workspace):
         w.layers.undo(redo=True)
         self.assertEqual(self.documents(), after)
 
+    def test_the_title_follows_the_draft_when_it_is_undone(self):
+        self.propose()
+        self.review.accept(ask=False)
+        for redo, title in ((False, "Podcast · Borrador pendiente"), (True, "Podcast · Borrador aplicado")):
+            self.w.layers.undo(redo=redo)
+            self.assertEqual(self.w.pipeline_title.configure.call_args.kwargs["text"], title)
+
+    def drag(self, tool, lane, a, b, state=0):
+        """Un arrastre sobre el hueco de un carril."""
+        layers, g = self.w.layers, (4, 1000)
+        layers.tool, self.w.editor.f_marca = tool, Mock()
+        for phase, t in (("press", a), ("motion", (a + b) / 2), ("motion", b), ("release", b)):
+            layers.gesture(lane, phase, SimpleNamespace(x=self.w.editor._t2x(t, g), y=20, state=state), g, 10)
+
+    def test_a_drag_says_how_it_ended(self):
+        self.drag("select", "trims:main", 2, 6)
+        self.assertEqual(self.said, "No hay nada en ese tramo. Para crear un recorte usa Corte (C).")
+        self.drag("select", "autor", 2, 6, state=1)  # Con Mayúsculas selecciona, no crea una zona.
+        self.assertEqual(self.said, "No hay nada en ese tramo.")
+        self.drag("cut", "trims:main", 2, 6)
+        self.assertEqual(len(self.w.trims["cuts"]), 1)
+        self.assertEqual(self.said, "00:00:02.000 → 00:00:06.000 · Añadido a «Recortes»")
+
     def test_an_edit_that_cannot_be_saved_leaves_no_trace(self):
         self.propose()
         self.review.set_keep("w24-26", True)

@@ -2147,7 +2147,7 @@ class EditorMedios:
             if r > 0.002:                      # cuerpo RMS simétrico, más brillante
                 dr.line([(px, mid - r * amp), (px, mid + r * amp)], fill="#4ade80")
         if gan > 1.05:
-            dr.text((ancho - 30, 3), f"×{gan:.0f}", fill="#777")
+            dr.text((ancho - 30, 3), f"x{gan:.0f}", fill="#777")  # Esa letra no tiene «×».
         ph = ImageTk.PhotoImage(img)           # ref VIVA en self._wave_imgs (si no: blanco)
         self._wave_imgs[fila] = ph
         self._wave_keys[fila] = clave
@@ -2570,14 +2570,7 @@ class EditorMedios:
             self._play_metrics = dict(start=t0,rate=self.rate,
                                       first_frame_ms=round(pf*1000,1) if pf else None,
                                       audio_spawn_ms=round(audio_ms,1),audio_clock_ms=None)
-            self.status(f"▶ {int(t0 // 60)}:{t0 % 60:04.1f} · pistas "
-                        + ("+".join(str(p + 1) for p in pistas))
-                        + (f" · video {self._vses.fps * self._vses.rate:g}fps@{self._vses.w}px"
-                           + (f", 1er frame {pf * 1000:.0f}ms" if pf is not None else "")
-                           if self._vses else " · sin pista de video")
-                        + f" · audio spawn {audio_ms:.0f}ms"
-                        + (f" · ×{self.rate:g}" if abs(self.rate - 1.0) > 1e-9 else "")
-                        + (" (audio mudo)" if self.repro.mudo else ""))
+            self.status("Reproduciendo")
         # ---- fase playback ----
         if not self._video_clock and not self.repro.playing():
             self._stop_preview(audio=False)    # baja stream/prefetch; epoch nuevo
@@ -2618,15 +2611,13 @@ class EditorMedios:
                     self._stop_preview()
                     self.btn_play.configure(text="▶")
                     self.t_play = piece["seq_fin"]
+                    self._refrescar_status()
                 return
             self.t_play = self.mapa_tiempo.from_source(clock_position, piece)
         else:
             self.t_play = clock_position
         if not self._video_clock and self._play_metrics.get("audio_clock_ms") is None:
             self._play_metrics["audio_clock_ms"] = round(self.repro.clock.first_clock_s*1000,1)
-            self.status(f"▶ reloj de audio · 1er frame {self._play_metrics.get('first_frame_ms')} ms"
-                        f" · audio spawn {self._play_metrics.get('audio_spawn_ms')} ms"
-                        f" · audio listo {self._play_metrics['audio_clock_ms']} ms")
             import json, app_paths
             try:
                 app_paths.LOGS_DIR.mkdir(parents=True,exist_ok=True)
@@ -2742,6 +2733,7 @@ class EditorMedios:
                 self._stop_preview()
                 self.btn_play.configure(text="▶")
                 self._set_playhead(self.t_play, frame=True)
+                self._refrescar_status()
             return
         if not self.info:
             return

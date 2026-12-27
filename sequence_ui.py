@@ -929,7 +929,7 @@ class Sources:
                     6,
                     center,
                     anchor="w",
-                    text=names.get(name, name)[:32],
+                    text=(names.get(name) or lane.get("title", name))[:32],
                     font=("TkDefaultFont", 11, "bold"),
                     fill="#dbad70" if name == "autor" else "#adbacd",
                 )

@@ -340,6 +340,14 @@ class MonitorTests(unittest.TestCase):
         self.play(19)
         self.assertIsNone(self.ed._vnext)
 
+    def test_a_playback_that_stops_no_longer_says_it_plays(self):
+        ed = self.ed
+        ed.repro, ed.btn_play, ed._reverse, ed._warmup, ed._video_clock = Mock(), Mock(), False, None, True
+        ed.t_play, ed._playback_activo, ed._stop_preview, ed._set_playhead = 5.0, lambda: True, Mock(), Mock()
+        ed._refrescar_status, ed.nav = Mock(), Mock()
+        ed._play()
+        ed._refrescar_status.assert_called_once_with()
+
     def test_an_original_that_is_gone_stops_the_playback_and_says_so(self):
         ed = self.ed
         ed.repro, ed.btn_play, ed._warmup, ed._gap_until = Mock(), Mock(), None, None

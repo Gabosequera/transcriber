@@ -323,10 +323,10 @@ class MontageController:
         tracks = montaje.track_ids(doc) if doc else ["V1"]
         out = []
         for tid in reversed(tracks):            # la más alta arriba
-            out.append(dict(nombre=LANE_PREFIX + tid, alto=self.lane_height,
+            out.append(dict(nombre=LANE_PREFIX + tid, title=tid, alto=self.lane_height,
                             dibujar=lambda c, g, y, t=tid: self.draw(t, c, g, y),
                             gesto=lambda phase, e, g, y, t=tid: self.gesture(t, phase, e, g, y)))
-        out.append(dict(nombre=TOPICS_LANE, alto=TOPICS_H, dibujar=self.draw_topics))
+        out.append(dict(nombre=TOPICS_LANE, title="Temas", alto=TOPICS_H, dibujar=self.draw_topics))
         return out
 
     def _clips_of(self, track):

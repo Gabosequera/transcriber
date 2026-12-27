@@ -150,7 +150,7 @@ class EditingView:
             if stale:
                 text += "\nEl pedido para otro agente es anterior a estos recortes."
         elif self.w.result:
-            text = "Analiza silencios o arrastra en el carril Recortes."
+            text = "Analiza silencios o arrastra en el carril Recortes con la herramienta Corte (C)."
         else:
             text = "Procesa las voces para detectar silencios."
         self.w.trims_status.configure(text=text)
