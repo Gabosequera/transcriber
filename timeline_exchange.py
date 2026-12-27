@@ -467,11 +467,14 @@ def _sequence(parent, data, name, files, *, number=1, prefix="", frame=None):
                 streams = node(file, "media")
                 if source["video"]:
                     picture(node(streams, "video"), source["video"], src_rate)
-                for i, stream in enumerate(source["pistas"], 1):
+                # Premiere only finds the first channel of a wider track unless each one is described apart.
+                sounds = [(stream, width) for stream in source["pistas"] for width in (
+                    [stream["canales"]] if stream["canales"] <= 2 else [1] * stream["canales"])]
+                for i, (stream, width) in enumerate(sounds, 1):
                     sound = node(streams, "audio")
                     if stream.get("sample_rate"):
                         node(node(sound, "samplecharacteristics"), "samplerate", stream["sample_rate"])
-                    node(sound, "channelcount", stream["canales"])
+                    node(sound, "channelcount", width)
                     node(sound, "trackindex", i)
             ref = node(item, "sourcetrack")
             node(ref, "mediatype", row["kind"])

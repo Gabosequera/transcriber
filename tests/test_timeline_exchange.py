@@ -128,6 +128,8 @@ class Exchange(unittest.TestCase):
             root = ET.fromstring(xml.xmeml({"fps": Fraction(25), "video": {}, "duration": 50, "markers": [], "tracks": lanes}, "x"))
             ids = [c.get("id") for c in root.iter("clipitem")]
             self.assertEqual(len(ids), len(set(ids)))
+            for file in (f for f in root.iter("file") if len(f)):  # De una pista más ancha, Premiere solo encuentra el primer canal.
+                self.assertLessEqual(max(int(n.text) for n in file.findall("media/audio/channelcount")), 2)
             return [(t.get("currentExplodedTrackIndex"), [int(c.findtext("sourcetrack/trackindex")) for c in t.findall("clipitem")])
                     for t in root.findall(".//audio/track")]
 
