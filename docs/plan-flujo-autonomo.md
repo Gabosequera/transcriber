@@ -24,8 +24,10 @@ después los contratos. Los contratos mandan. Quien necesite cambiar uno lo anot
 | 4 | Correcciones de la ronda 1, en ocho áreas con dueño único por archivo y otro agente que repite cada fallo. Cierre sobre 5ca994d: 951 pruebas, seis ensayos y el episodio entero con 1231 comprobaciones | Hecho |
 | 4 | Ronda 2 sobre el resultado, y las que hagan falta hasta que una salga limpia | Hecha: 29 fallos, 5 graves, todos corregidos, y 17 más que salieron al comprobarlos |
 | 4 | Ronda 3, sobre el resultado | Hecha: 16 fallos, 2 graves. Todos corregidos, y 10 más que salieron al comprobarlos. Cierre sobre 6e030a5 con 1069 pruebas |
-| 4 | Ronda 4, sobre lo cambiado desde la 3 | En curso |
-| 5 | Episodio real en copia aislada, guía y README | Pendiente |
+| 4 | Ronda 4, sobre lo cambiado desde la 3 | Hecha: 15 fallos, 3 graves. Todos corregidos. Con todo unido: 1086 pruebas, seis ensayos y el episodio con 1435 comprobaciones |
+| 4 | Importación en Premiere 2027, con medios inventados: cortes, cámaras, tamaños y shorts en 9:16, exactos al fotograma. Salió que se perdía el canal derecho de un micro estéreo y la segunda voz de un video de OBS | Hecha y corregida |
+| 4 | Ronda 5, sobre lo cambiado desde la 4 y lo que ninguna miró | En curso |
+| 5 | Episodio real en copia aislada: preparado sin errores. Falta el resto de medidas. Guía y README | En curso |
 | 6 | Primera versión: commit, push y release | Pendiente |
 | 7 | MCP, avisos y agente orquestador | Escrito entero en la rama `mcp-agente`, con IA simulada. Otro agente rompe y cierra herramientas e interfaz. Se une tras la primera versión |
 | 8 | Whisper en la GPU del Mac y optimización, en un clon aparte | Hecho en la rama del clon. Se une tras la primera versión |
@@ -42,6 +44,12 @@ después los contratos. Los contratos mandan. Quien necesite cambiar uno lo anot
   velocidad más lenta que admite el panel, unos 83 ms.
 - Silenciar una pista (M/S) no afecta a las exportaciones.
 - Whisper va en la CPU: la GPU llega en la versión siguiente.
+- La copia exacta por bloques falla con un MKV con fotogramas B. No publica nada y pide elegir otro formato.
+- Al mezclar una cámara HDR (HLG) con una normal, el vídeo no convierte el color de ninguna.
+- Un clip con cámara elegida a mano que solo cubre una parte se ve en negro ahí en el monitor. El XML pone la otra cámara.
+- Quien solo se oye por una cámara, con micros sueltos, no suena en «para compartir» hasta marcar VOZ y procesar.
+- Con dos cámaras y sin micros, el XML lleva activo el sonido de las dos.
+- Un borrador hecho el 27-12 con una versión de desarrollo puede pedir una propuesta nueva. La 0.6.0 no se ve afectada.
 
 ## Reglas para todos
 

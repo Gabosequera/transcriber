@@ -753,6 +753,14 @@ del contenedor: `t0 + t_proyecto`), compartido por ambos bloques; los hijos y
 REAL. Rechaza recortes (unir segmentos exige recodificar). El id de carpeta incluye el
 formato salvo para `h264`, así una exportación previa conserva su nombre.
 
+### Canales en el XML para Premiere
+
+Comprobado importando en Premiere 2027. `sourcetrack/trackindex` de un clip de audio cuenta **canales** del
+archivo, no pistas: la segunda pista estéreo de un MP4 de OBS empieza en el 3. Cada canal es una `<track>`.
+Las dos de una pista estéreo llevan `premiereTrackType="Stereo"`, `totalExplodedTrackCount="2"` y su
+`currentExplodedTrackIndex`, y Premiere las une. De una pista con más de dos canales solo encuentra el primero,
+salvo que `file/media` tenga un `<audio>` con `channelcount` 1 por canal.
+
 ### Reproductor — objetivo E
 
 Reloj de salida de FFplay, warm-up sin audio prematuro, preview 30 fps/tick 16 ms,
