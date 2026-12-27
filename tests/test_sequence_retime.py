@@ -423,6 +423,18 @@ class Reprojection(unittest.TestCase):
             self.assertEqual(sequence_retime.stranded(state, store, montage, 10), expected, (marks, cuts, clips))
         self.assertEqual(sequence_retime.later([[0, 12], [10, 14]], -10), [[0, 2], [0, 4]])
 
+    def test_a_pause_that_was_kept_before_the_new_start_is_gone(self):
+        trims = editorial_trims.new_document(self.fp, 24)
+        editorial_trims.add_cut(trims, 9, 10)
+        pause = lambda key, a, b: {"key": key, "t_ini": a, "t_fin": b, "seconds": b - a, "reason": "Da énfasis."}
+        trims["pauses"] = {"pace": "balanced", "kept": [pause("p0-1", 2.5, 4.0), pause("p1-2", 12.0, 13.5)]}
+        state = {"marks": [], "layers": [], "trims": trims, "loop": None, "position": 0.0, "view": [0.0, 20.0]}
+        sequence_retime.bring_forward(state, None, None, 6.0)
+        self.assertEqual(state["trims"]["pauses"], {"pace": "balanced", "kept": [pause("p1-2", 6.0, 7.5)]})
+        self.assertEqual([(p["t_ini"], p["t_fin"]) for p in trims["pauses"]["kept"]], [(2.5, 4), (12, 13.5)])  # As it was.
+        state["trims"]["pauses"] = None  # Cuts that were applied without looking at the pauses.
+        sequence_retime.shift(state, 6.0)
+
     def test_removing_a_voice_points_to_the_corrections_of_the_others(self):
         with tempfile.TemporaryDirectory() as tmp:
             source, target = Path(tmp, "a.json"), Path(tmp, "b.json")

@@ -117,6 +117,8 @@ def shift(state, seconds):
                  view=[max(0.0, state["view"][0] + seconds), state["view"][1]])
     if state["loop"] and state["loop"][0] == state["loop"][1]:
         state["loop"] = None  # It was all before the new start.
+    if kept := ((state["trims"] or {}).get("pauses") or {}).get("kept"):  # So are those pauses.
+        state["trims"]["pauses"]["kept"] = [p for p in kept if p["t_fin"] - p["t_ini"] >= editorial_trims.MIN_CUT_SECONDS]
 
 
 def bring_forward(state, store, montage, seconds):
