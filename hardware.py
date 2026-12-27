@@ -558,6 +558,15 @@ def reading_model(name, source=None):
         raise UserError(text) from e
 
 
+def downloaded(repo, *files):
+    """La carpeta de un modelo de Hugging Face si `files` ya están en el disco; si falta alguno, su nombre.
+
+    Con el nombre, transformers pregunta por cada archivo aunque lo tenga, y sin internet eso son minutos."""
+    from huggingface_hub import try_to_load_from_cache
+    found = [try_to_load_from_cache(repo, name) for name in files]
+    return os.path.dirname(found[0]) if all(isinstance(path, str) for path in found) else repo
+
+
 def download_failed(error) -> bool:
     """¿Falló la conexión? Mira también las causas, porque las bibliotecas envuelven un error en otro."""
     while error is not None:

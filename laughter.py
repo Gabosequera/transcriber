@@ -70,12 +70,14 @@ def _load():
         Model.kill_subprocess_randomly = lambda self: None
         import hardware
         with hardware.reading_model("de risa", HF_MODEL):
-            mp = hf_hub_download(repo_id=HF_MODEL, filename="model.safetensors")
+            name = "model.safetensors"
+            folder = hardware.downloaded(HF_MODEL, name)
+            mp = hf_hub_download(HF_MODEL, name) if folder == HF_MODEL else os.path.join(folder, name)
             state = safetensors.torch.load_file(mp, "cpu")
 
         def _build(d):
             with hardware.reading_model("de risa", BASE):
-                m = Model(BASE, torch.device("cpu"), 16000)
+                m = Model(hardware.downloaded(BASE, "config.json", "model.safetensors"), torch.device("cpu"), 16000)
             m.load_state_dict(state)
             m.device = torch.device(d)               # adonde el modelo lleva sus entradas
             return m.to(m.device).eval()

@@ -94,9 +94,12 @@ def _load_audio():
         from transformers import Wav2Vec2Processor
         cls = _emotion_class()
 
+        source = hardware.downloaded(
+            AUDEERING, "config.json", "preprocessor_config.json", "vocab.json", "model.safetensors")
+
         def read(kind):
             with hardware.reading_model("de emoción", AUDEERING):
-                return kind.from_pretrained(AUDEERING)
+                return kind.from_pretrained(source)
 
         proc = read(Wav2Vec2Processor)
         model, _dev = hardware.load_model_safe(lambda d: read(cls).eval().to(d))

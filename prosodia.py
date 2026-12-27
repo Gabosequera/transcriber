@@ -71,9 +71,12 @@ def _load_model():
 
         model_class = _model_class()
 
+        source = hardware.downloaded(
+            AUDEERING, "config.json", "preprocessor_config.json", "vocab.json", "model.safetensors")
+
         def read(kind):
             with hardware.reading_model("de emoción", AUDEERING):
-                return kind.from_pretrained(AUDEERING)
+                return kind.from_pretrained(source)
 
         processor = read(Wav2Vec2Processor)
         model, _ = hardware.load_model_safe(lambda device: read(model_class).eval().to(device))

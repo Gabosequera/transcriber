@@ -153,6 +153,12 @@ class WorkerProcessTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "^MPS backend out of memory$"), model():
             raise RuntimeError("MPS backend out of memory")
 
+    def test_a_downloaded_model_opens_from_its_folder_without_asking_the_network(self):
+        hub = mock.Mock(try_to_load_from_cache=lambda repo, name: {"config.json": "/hub/x/config.json"}.get(name))
+        with mock.patch.dict("sys.modules", huggingface_hub=hub):
+            self.assertEqual(hardware.downloaded("a/b", "config.json"), "/hub/x")
+            self.assertEqual(hardware.downloaded("a/b", "config.json", "model.safetensors"), "a/b")
+
     def test_cancelling_midway_ends_the_process(self):
         cancel = threading.Event()
 
