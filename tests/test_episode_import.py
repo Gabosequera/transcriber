@@ -850,6 +850,33 @@ class ImportTests(EpisodeCase):
         self.assertEqual(found, [whole, whole + 20, whole + 2, whole, length + 4])
         self.assertEqual(w.editor.reg.marcas[0]["t"], length + 4)
 
+    def test_a_voice_that_waits_for_its_place_holds_its_own_end(self):
+        """It stays where every import starts while the others make room or go back, and the episode still reaches it."""
+        w, folder = self.w, self.folder()
+        late = self.sound("Tarde", self.host, START + 9, START + 31, folder)
+        first = self.sound("Antes", self.guest, START, START + 30, folder)
+        apart = self.sound("Aislado", scene(np.random.default_rng(31), 40)[0], 0, 36, folder)
+        with mock.patch.object(self.sources, "restore"), mock.patch.object(self.sources.cameras, "show"), \
+                mock.patch("sequence_retime.publish_edits"):
+            for files in ([apart, first], [apart]):
+                w.info = w.result = None
+                self.sources.import_episode([late])
+                self.drain()
+                self.transcribe("Tarde")
+                self.sources.import_episode(files)
+                self.assertIsInstance(self.drain(), list)
+                self.transcribe("Tarde")
+                w.flow.adrift = {str(apart): "Aislado"}
+                if len(files) == 1:
+                    self.assertEqual(w.info["duracion"], 36)
+                    self.sources.import_episode([first])
+                    self.assertIsInstance(self.drain(), list)
+                    self.transcribe("Tarde")
+                self.assertEqual(w.info["duracion"], 36)
+                self.sources.add([], rows=[r for r in self.sources.snapshot() if r["label"] != "Antes"])
+                self.assertIsInstance(self.drain(), list)
+                self.assertEqual(w.info["duracion"], 36)
+
     def test_the_zones_of_a_deleted_layer_do_not_hold_a_microphone(self):
         w, folder = self.w, self.folder()
         late = self.sound("Tarde", self.host, START + 9, STOP - 12, folder)

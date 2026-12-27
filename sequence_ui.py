@@ -323,9 +323,14 @@ class Sources:
                 if length is not None:
                     doc["program"] = length
                 info = seq.compose(path, doc, cached=base)
-                end = self.voice_end(info, () if operation in ("move", "sync") else existing)
-                ahead = state.get("lead", 0.0)
+                ahead, early = state.get("lead", 0.0), "early" in state
                 own = sequence_retime.own_length(store.master, base, ahead) if carried else length
+                known = existing
+                if operation in ("move", "sync"):
+                    known = ()
+                elif early or removing and ahead:  # A voice that waits for its place has not moved with the others.
+                    known = [row for row in existing if row["kind"] == "video"]
+                end = self.voice_end(info, known)
                 if removing and length and 0 < (soon := sequence_retime.held_end(base, info, own, ahead)) < length:
                     sequence_retime.end_sooner(state, store, montage, soon, length - soon)
                     length = soon
@@ -334,7 +339,7 @@ class Sources:
                     # A move may also shorten the episode, but never leave out a mark or a zone. Once there are words to
                     # keep, only what a voice still to be transcribed had made longer.
                     if operation != "move" or carried or not end:
-                        end = max(end, own if operation == "move" else length)
+                        end = max(end, own if operation == "move" or early else length)
                     if placed > round(end, 3):
                         end = math.ceil(round(placed * 1000, 3)) / 1000
                     if end != doc["program"]:
