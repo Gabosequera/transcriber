@@ -442,7 +442,10 @@ def resolve(pause, action):
 
 
 def decide(analysis, answers, *, log=None):
-    """La decisión de cada pausa. La app aplica lo que la IA pide solo si cabe, y avisa en `log` de lo demás."""
+    """La decisión de cada pausa. La app aplica lo que la IA pide solo si cabe, y avisa en `log` de lo demás.
+
+    Si no cabe, la pausa se queda y su motivo es lo que la salva, no el que dio la IA para cortarla.
+    """
     log = log or (lambda message: None)
     pauses = {p["id"]: p for p in analysis["pauses"]}
     said = {}
@@ -471,6 +474,7 @@ def decide(analysis, answers, *, log=None):
         if action != "keep" and not resolve(pause, action):
             log(f"La pausa {name} no deja margen para cortarla sin tocar la voz. Se conserva.")
             action = "keep"
+            reason = pause["why"] if pause["kind"] == "protected" else "Ya dura casi lo mismo que quedaría al acortarla."
         result[name] = {"action": action, "reason": reason, "by": "ai"}
     return result
 

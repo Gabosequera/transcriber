@@ -260,7 +260,7 @@ class Sesion:
 
         hardware._CONFIG = state / "config.json"
         if not hardware._CONFIG.exists():
-            anotar(hardware._CONFIG, {"whisper_model": self.order["model"], "export_format": "h264"})
+            anotar(hardware._CONFIG, {"whisper_model": self.order["model"], "export_format": "h264-elegido"})
         self._cerrojo()
         self._vigilar()
         self._ventanas()

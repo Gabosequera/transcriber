@@ -741,7 +741,10 @@ Los helpers de texto (`clock`, `ranges_summary`, `elide`) son puros y viven en
 `editorial_layers.py` para que los tests no necesiten Tk ni CustomTkinter.
 
 **Formatos de salida** (`podcast_export.FORMATS`, selector «Salida» del panel, clave
-persistida en `config.json` como `export_format`): `h264` (por defecto, sin cambios),
+persistida en `config.json` como `export_format`): `share` (H.264 con todas las voces en una
+pista, sin proyecto hijo; viene elegido si suenan varias pistas y no se exporta por bloques),
+`h264` (una pista por micro; viene elegido en los demás casos, y si lo elige la persona se
+guarda como `h264-elegido`, porque `h264` a secas es el valor inicial de la configuración),
 `hevc` (x265 CRF 22, `hvc1`), `prores` (prores_ks 422 HQ 10 bits + PCM 24 en `.mov`) y
 `copy` (`-c copy`). La copia mueve cada límite entre bloques al fotograma clave anterior
 (`keyframe_before` = seek por índice con `ffprobe -read_intervals T%+#1`, en el reloj

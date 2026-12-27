@@ -501,6 +501,25 @@ class ShortsTests(unittest.TestCase):
         self.w.layers.undo()
         self.assertIn(ids[3], [s["short_id"] for s in self.s.document["shorts"]])
 
+    def test_the_title_tells_what_there_is_after_undoing(self):
+        title = self.w.pipeline_title = SimpleNamespace(text="", cget=lambda _: title.text)
+        title.configure = lambda **new: vars(title).update(new)
+        self.search()
+        self.assertEqual(title.text, "Shorts · 5 propuestas listas. Ábrelas en la ventana de shorts.")
+        for redo, said in ((False, "Todavía no hay shorts."),
+                           (True, "5 propuestas listas. Ábrelas en la ventana de shorts.")):
+            self.w.layers.undo(redo=redo)
+            self.assertEqual(title.text, "Shorts · " + said)
+        for short in self.s.document["shorts"]:
+            self.s.set_state(short["short_id"], "accepted")
+        for redo, said in ((False, "1 propuesta lista. Ábrela en la ventana de shorts."),
+                           (True, "No queda ninguno por decidir.")):
+            self.w.layers.undo(redo=redo)
+            self.assertEqual(title.text, "Shorts · " + said)
+        title.text = "Podcast · Borrador aplicado"
+        self.w.layers.undo()
+        self.assertEqual(title.text, "Podcast · Borrador aplicado", "Arriba ya se contaba otra cosa.")
+
     def test_a_short_is_adjusted_in_the_timeline_and_the_person_returns(self):
         self.w.cut(20, 30)
         self.with_shorts(short((0, 40, "Historia")), short((50, 60, "B"), state="disabled"), short((100, 130, "C")),

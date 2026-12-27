@@ -53,7 +53,8 @@ def _now():
 def new(pace="balanced"):
     return {"schema": SCHEMA, "run": None, "created_at": _now(), "updated_at": None, "finished_at": None,
             "options": options({"pace": pace}), "files": [], "media": None, "steps": {step: _row() for step in STEPS},
-            "import": None, "question": None, "looked": None, "kept": None, "least": None, "error": None, "seen": False}
+            "import": None, "question": None, "looked": None, "kept": None, "synced": None, "least": None, "error": None,
+            "seen": False}
 
 
 def _row():
@@ -85,7 +86,7 @@ def validate(doc):
                 or not all(isinstance(path, str) for path in clean["files"])
                 or not isinstance(clean["media"], (str, type(None)))
                 or not all(isinstance(clean[k], (dict, type(None))) for k in ("import", "question", "error"))
-                or not all(isinstance(mark, str) for name in ("looked", "kept") for mark in clean[name] or ())
+                or not all(isinstance(mark, str) for name in ("looked", "kept", "synced") for mark in clean[name] or ())
                 or clean["question"] and not {"guess", "key"} <= clean["question"].keys()
                 or clean["error"] and clean["error"]["step"] not in STEPS):
             raise ValueError("El archivo del flujo está incompleto.")

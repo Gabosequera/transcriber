@@ -3,6 +3,8 @@ from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+import automatico_ui
+import podcast_export
 from inspector.ai import AIView
 from inspector.export import ExportView
 from inspector.state import DEFAULT_WIDTH, MIN_WIDTH, Availability, fitted_width
@@ -69,6 +71,7 @@ class InspectorTests(unittest.TestCase):
         w = view.w = MagicMock(exchange_buttons={}, angles=SimpleNamespace(active=False))
         w.codex.review.pending, w.montage.lent = pending, lent
         w.montage.doc = {"keep_gaps": lent is None}
+        w._export_format.return_value = "h264"
         view._view, view._render_format = None, MagicMock()
         for name in ("sequence", "render", "cuts", "clips", "blocks"):
             setattr(view, name, MagicMock())
@@ -82,14 +85,34 @@ class InspectorTests(unittest.TestCase):
         w = view.w = MagicMock()
         view.destination = MagicMock()
         for fmt in ("h264", "share", "hevc", "prores"):
-            for video in ({}, None):
+            for video in ({"codec": "h264"}, None):
                 w._export_format.return_value = fmt
                 for count, expected in ((1, False), (3, fmt != "share")):
-                    w.info = {"path": "Episodio.tseq", "video": video and {"codec": "h264"}, "pistas": [{}] * count}
+                    w.info = {"path": "Episodio.tseq", "video": video, "pistas": [{}] * count}
                     w.format_help.cget.return_value = ""
                     view._render_format(self.ready)
                     said = w.format_help.configure.call_args.kwargs["text"]
                     self.assertEqual("suele sonar solo la primera" in said, expected, (fmt, video, count))
+                    self.assertEqual("no crea un proyecto" in said, fmt == "share" and count > 1, (fmt, video, count))
+
+    def test_every_voice_goes_in_one_track_unless_somebody_chose_another_format(self):
+        app, saved, w = automatico_ui.AutomaticWorkspace, {}, MagicMock()
+        view = ExportView.__new__(ExportView)
+        view.w, w._export_format = w, lambda **which: app._export_format(w, **which)
+        labels = {key: spec["label"] for key, spec in podcast_export.FORMATS.items()}
+        with patch("automatico_ui.hardware", load=lambda: saved, set_=lambda **new: saved.update(new)):
+            for start in ({}, {"export_format": "h264"}):  # Lo guardaba cualquier otro ajuste sin que nadie lo eligiera.
+                saved.clear()
+                saved.update(start)
+                for count, whole, blocks, said in ((1, "h264", "h264", "sin recortes."), (0, "h264", "h264", "sin recortes."),
+                                                   (3, "share", "h264", "un proyecto para seguir editándolos.")):
+                    w.info = {"pistas": [{}] * count}
+                    self.assertEqual((w._export_format(), w._export_format(blocks=True)), (whole, blocks))
+                    self.assertTrue(view._blocks().endswith(said), view._blocks())
+            for fmt, label in labels.items():
+                app._format_changed(w, label)
+                self.assertEqual({w._export_format(), w._export_format(blocks=True)}, {fmt})
+                self.assertEqual("no se crean proyectos" in view._blocks(), fmt == "share")
 
     def test_export_tells_a_pending_draft_and_an_open_short(self):
         sequence, cuts, _, button = self.export(replace(self.ready, active_cuts=False), pending=True)

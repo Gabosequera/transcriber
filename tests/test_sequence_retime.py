@@ -262,6 +262,22 @@ class Reprojection(unittest.TestCase):
             state = {"processed": False, "order": [], "marks": [], "trims": None, "lead": 6.0}
             sequence_retime.publish_edits(self.old, dict(new, duracion=30), state, store, None, None)
             self.assertNotIn("gone", state)
+            # The corrections that used a camera that was removed are told apart from the ones of the lost time.
+            state = {"processed": False, "order": [], "marks": [], "trims": None}
+            new.update(path=str(root / "otra/Secuencia.tseq"), videos=[{"path": "b.mov", "parts": [{"path": "b.mov"}]}])
+            sequence_retime.publish_edits(self.old, new, state, store, None, None)
+            self.assertEqual(read_json(root / "otra/editorial/views/angles.json")["fixes"], [])
+            self.assertEqual(state["gone"], "4 planos corregidos usaban una cámara que ya no está. Eso solo queda en la "
+                                            "versión anterior: Archivo → Recuperar versión.")
+            self.old["videos"] = [*pictures, new["videos"][0]]
+            angles.update(cameras=[[], []], fixes=[dict(f, camera=int(n == 3)) for n, f in enumerate(angles["fixes"])])
+            editorial_angles.save_document(root / "old/views/angles.json", angles)
+            state = {"processed": False, "order": [], "marks": [], "trims": None, "lead": -6.0}
+            new.update(path=str(root / "dos/Secuencia.tseq"), duracion=18, videos=pictures)
+            sequence_retime.publish_edits(self.old, new, state, store, None, None)
+            self.assertEqual(state["gone"], "En el rato que desaparece había 1 short y parte de otro, y 2 planos "
+                             "corregidos. 1 plano corregido usaba una cámara que ya no está. Eso solo queda en la "
+                             "versión anterior: Archivo → Recuperar versión.")
 
     def test_a_transcribed_episode_goes_along_and_comes_back(self):
         lead, tracks = 11.695, [{"kind": "audio"}, {"kind": "audio"}, {"kind": "video"}]
@@ -345,6 +361,50 @@ class Reprojection(unittest.TestCase):
             # Dice lo mismo que el primero, así que aquel también vuelve a valer.
             self.assertEqual({k: again[k] for k in ("said", "intervals", "turn", "issues", "pauses")},
                              {k: draft[k] for k in ("said", "intervals", "turn", "issues", "pauses")})
+
+    def test_a_sooner_end_asks_about_zones_and_clips_and_shortens_the_cuts_and_the_blocks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for i, track in enumerate(self.old["pistas"]):
+                track.update(source_path=f"/tmp/mic{i}.wav", source_index=0, offset=0, scale=1)
+            self.master["media"]["duration"] = 24
+            store = editorial_layers.LayerStore(Path(tmp, "old"), self.master)
+            zones = editorial_layers.new_layer(self.master, "Zonas")
+            store.save(dict(zones, items=[editorial_layers.new_item(2, 21)]))
+            montage, _ = editorial_montaje.add_clip(editorial_montaje.new_document(self.fp, 24), 3, 19)
+            trims = editorial_trims.new_document(self.fp, 24)
+            editorial_trims.add_cut(trims, 17, 24)
+            trims["pauses"] = {"kept": [{"t_ini": a, "t_fin": b} for a, b in ((3, 4), (17.5, 19), (20, 22))]}
+            state = {"processed": True, "order": [], "marks": [], "trims": trims}
+            for left in (zones["layer_id"], None):
+                with self.assertRaisesRegex(ValueError, "acaba 6,0 s antes. Quita antes las marcas y las zonas .* clips"):
+                    sequence_retime.end_sooner(state, store, montage, 18.0, 6.0)
+                store.delete(left) if left else montage["clips"][0].update(source_fin=18)
+            sequence_retime.end_sooner(state, store, montage, 18.0, 6.0)
+            self.assertEqual([(p["t_ini"], p["t_fin"]) for p in state["trims"]["pauses"]["kept"]], [(3, 4), (17.5, 18)])
+            plan = {"schema": "editorial-chunks/1", "chunks": [{"chunk_id": n, "t_ini": a, "t_fin": b} for n, a, b in (
+                ("a", 0.0, 9.5), ("b", 9.5, 20.0), ("c", 20.0, 24.0))]}
+            new = dict(copy.deepcopy(self.old), path=str(Path(tmp, "Secuencia.tseq")), duracion=18.0,
+                       sequence={"tracks": [{"kind": "audio"}] * 2})
+            sequence_retime.publish_edits(self.old, new, state, store, plan, montage)
+            views, times = Path(tmp, "editorial/views"), lambda rows: [(r["t_ini"], r["t_fin"]) for r in rows]
+            self.assertEqual(times(read_json(views / "chunks.json")["chunks"]), [(0, 9.5), (9.5, 18)])
+            self.assertEqual(times(read_json(views / "trims.json")["cuts"]), [(17, 18)])
+
+    def test_the_end_goes_back_only_for_the_voice_that_ended_later(self):
+        def episode(*ends, **times):
+            rows = [{"kind": "audio", "path": name, "source_path": name, "delta": 0, "duracion": end}
+                    for name, end in zip("abc", ends) if end]
+            return {"pistas": rows, "sequence": dict(tracks=rows, **times), "duracion": times.get("program", 0)}
+
+        one, two = ({"tracks": {n: {"stream_index": n} for n in range(count)}} for count in (1, 2))
+        long = episode(22, 30, program=40, base_program=25)  # Something placed after the voices holds it at 40.
+        # Once every voice is transcribed, how long it was before the last one arrived no longer counts.
+        self.assertEqual([sequence_retime.own_length(master, long, lead) for master, lead in ((one, 0), (one, 5), (two, 0))],
+                         [25, 30, 40])
+        self.assertEqual(sequence_retime.own_length(one, episode(22, 30, program=40)), 40)
+        self.assertEqual([sequence_retime.held_end(long, episode(*left), 25) for left in ((22, 30), (22, 0), (22, 0, 27))],
+                         [0, 25, 27])
+        self.assertEqual(sequence_retime.held_end(episode(22, 30, 10), long, 25), 0)
 
     def test_a_first_block_that_is_now_too_long_stays_behind(self):
         with tempfile.TemporaryDirectory() as tmp:

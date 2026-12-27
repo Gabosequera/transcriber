@@ -685,6 +685,29 @@ class RegistroReemplazarTests(unittest.TestCase):
                 reg.reemplazar([dict(id="m0001", tipo="region", t_ini=5, t_fin=1)])
             self.assertEqual(reg.marcas, snapshot)                     # la transacción restauró
 
+    def test_a_damaged_file_says_whether_the_copy_of_the_app_was_used(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(marcas, "STORE_DIR", Path(tmp, "store")):
+            video, fp = Path(tmp) / "clip.mp4", dict(size=1, hash_muestreado="a", inventario_sha256="b")
+            side, store = marcas.sidecar_path(video), marcas.store_path(fp)
+            marcas.Registro(video, fp, 60.0).agregar_punto(3)
+            for copied, said, apart in ((True, "su archivo no se pudo leer y se usa la copia que guarda la app.", ""),
+                                        (False, "no se pudieron leer.", "clip")):
+                with self.subTest(copied=copied):
+                    if copied:
+                        marcas._escribir_atomico(store, side.read_text(encoding="utf-8"))
+                    else:
+                        store.unlink()
+                    side.write_text("{roto", encoding="utf-8")
+                    reg = marcas.Registro(video, fp, 60.0)
+                    self.assertEqual(([m["t"] for m in reg.marcas], len(reg.avisos)), ([3] if copied else [], 1))
+                    self.assertTrue(reg.avisos[0].startswith(said), reg.avisos)
+                    reg.agregar_punto(7)
+                    self.assertEqual(reg.apartado[:4], apart)  # Al guardar, solo se avisa de lo que se perdió.
+                    self.assertEqual([p.read_text(encoding="utf-8") for p in Path(tmp).glob("*dañado*")], ["{roto"])
+                    self.assertEqual([m["t"] for m in marcas.Registro(video, fp, 60.0).marcas], [3, 7] if copied else [7])
+                    for path in Path(tmp).glob("*dañado*"):
+                        path.unlink()
+
 
 class NoteTests(unittest.TestCase):
     """La nota de una zona, que se escribe en el panel del editor."""

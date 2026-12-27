@@ -16,7 +16,7 @@ MAX_WORD_SECONDS = 1.5
 VOICED = 0.8  # s. Lo que dura como mucho la voz de una palabra. El resto suele ser pausa.
 MIN_WORD = 0.04  # s. El alineador deja palabras sin duración y un subtítulo ocupa al menos un fotograma.
 
-LAP = 0.05  # s. Más que un fotograma a 23,976 por segundo, el más largo de los habituales.
+LAP = 0.084  # s. Dos fotogramas a 23,976 por segundo, los más largos de los habituales. Ahí dentro siempre hay uno entero.
 
 LINE = 36  # Letras de un bloque de subtítulos.
 READ, PACE = 0.5, 30  # Un bloque se ve al menos medio segundo y no obliga a leer más de 30 letras por segundo.
@@ -159,6 +159,7 @@ def _phrase(rows):
 
 
 def podcast(master, document, target, *, allow_empty=False):
+    """Los recortes activos. Los de menos de dos fotogramas quedan fuera, porque por uno solo el panel rechaza el archivo."""
     plan = _base(master, "cuts")
     total = plan["source_duration_seconds"]
     target = finite_time(target, name="Objetivo")
@@ -202,6 +203,10 @@ def podcast(master, document, target, *, allow_empty=False):
             )
         )
     _lap(cuts)
+    # A uno corto pegado a otro ya lo cubre su vecino. Solo se pierde lo que quitaría uno suelto.
+    cuts = [c for c in cuts if c["end"] - c["start"] >= LAP - 1e-9]
+    if active and not cuts and not allow_empty:
+        raise ValueError("Los recortes activos duran menos de dos fotogramas y el panel de Premiere no los admite.")
     return _finish(dict(plan, target_seconds=target, cuts=cuts))
 
 

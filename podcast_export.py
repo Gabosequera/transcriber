@@ -56,7 +56,21 @@ FORMATS = {
                       "ProRes, DNxHR, raw) y no aplica recortes."),
 }
 DEFAULT_FORMAT = "h264"
+# La configuración se guarda entera con cualquier ajuste, y «h264» es su valor inicial. Si alguien lo elige, se anota así.
+CHOSEN_DEFAULT = "h264-elegido"
 COPY_CONTAINERS = {"mp4", "mov", "mkv", "webm", "m4a", "mp3", "flac", "wav", "ogg", "opus", "aac"}
+
+
+def chosen_format(saved):
+    """El formato que eligió la persona, o None si lo guardado es solo el valor inicial."""
+    if saved == CHOSEN_DEFAULT:
+        return DEFAULT_FORMAT
+    return saved if saved in FORMATS and saved != DEFAULT_FORMAT else None
+
+
+def mixes(fmt, info) -> bool:
+    """El archivo lleva todas las voces en una pista. Es final: no crea un proyecto para seguir editándolo."""
+    return bool(FORMATS[fmt].get("mix")) and len(info["pistas"]) > 1
 
 
 def output_container(spec, source, has_video) -> str:
@@ -279,12 +293,30 @@ def filter_script(kept, n_audio: int, has_video: bool, *, cameras=None, clock=No
     return ";\n".join(lines) + "\n"
 
 
-def _mixed(graph, count) -> str:
+def _heard(info, master):
+    """Las pistas que se juntan. Sin micros sueltos la voz sale de una cámara, y el sonido de las demás la repetiría."""
+    rows, tracks = media_sequence.tracks(info), info["pistas"]
+    if not master or media_sequence.microphones(rows):
+        return range(len(tracks))
+    spoken = {tracks[t["stream_index"]].get("source_path") for t in master["tracks"].values()}
+    cameras = [{rows[i]["path"] for i in camera} for camera in media_sequence.cameras(rows)]
+    files = set().union(*(camera for camera in cameras if camera & spoken))
+    return [i for i, track in enumerate(tracks) if track.get("source_path") in files] or range(len(tracks))
+
+
+def _mixed(graph, info, master) -> str:
     """El mismo grafo con las pistas sumadas en una, al volumen de cada micro. El limitador evita que saturen a la vez."""
-    # Una pista de un archivo suelto puede empezar más tarde, y `amix` no mira los tiempos.
-    lines = [f"[ac{i}]aresample=48000:async=1:first_pts=0,aformat=channel_layouts=stereo[in{i}]" for i in range(count)]
-    lines.append("".join(f"[in{i}]" for i in range(count))
-                 + f"amix=inputs={count}:normalize=0,alimiter=limit=0.9:level=disabled[mix]")
+    lines, heard = [], _heard(info, master)
+    for i, track in enumerate(info["pistas"]):
+        if i not in heard:
+            lines.append(f"[ac{i}]anullsink")
+            continue
+        # `aformat` le quita 3 dB a un micro mono al pasarlo a estéreo.
+        stereo = "pan=stereo|c0=c0|c1=c0" if track.get("canales") == 1 else "aformat=channel_layouts=stereo"
+        # Una pista de un archivo suelto puede empezar más tarde, y `amix` no mira los tiempos.
+        lines.append(f"[ac{i}]aresample=48000:async=1:first_pts=0,{stereo}[in{i}]")
+    lines.append("".join(f"[in{i}]" for i in heard)
+                 + f"amix=inputs={len(heard)}:normalize=0,alimiter=limit=0.9:level=disabled[mix]")
     return graph.rstrip("\n") + ";\n" + ";\n".join(lines) + "\n"
 
 
@@ -393,7 +425,7 @@ def export_plan(master_path, document, source, output_dir, *, trims=None, fmt=DE
     origin = 0.0 if linked else info["t0"] - float(_container_start(source))
     has_video = bool(info.get("video"))
     n_audio = len(info["pistas"])
-    mixed = bool(spec.get("mix")) and n_audio > 1
+    mixed = mixes(fmt, info)
     sounds = ["[mix]"] if mixed else [f"[ac{i}]" for i in range(n_audio)]
     frame = 1.0 / ((info.get("video") or {}).get("fps") or 25) if has_video else 0.03
     extension = output_container(spec, source, has_video)
@@ -442,7 +474,7 @@ def export_plan(master_path, document, source, output_dir, *, trims=None, fmt=DE
                 clock = (info.get("frame_rate") or (info.get("video") or {}).get("fps") or 25) if linked else None
                 picture = _picture(info, relative, shots, clock, origin=block[0]) if shots else None
                 graph = filter_script(relative, n_audio, has_video, clock=clock, picture=picture)
-                script.write_text(_mixed(graph, n_audio) if mixed else graph, encoding="utf-8")
+                script.write_text(_mixed(graph, info, master) if mixed else graph, encoding="utf-8")
                 # `-t` de ENTRADA: solo se lee el bloque; el script evita el límite de
                 # longitud de la línea de comandos de Windows con cientos de segmentos.
                 if linked:
@@ -605,13 +637,15 @@ def export_montage(master_path, montage, source, output_dir, *, fmt=DEFAULT_FORM
         picture = _picture(info, segments, shots, clock, positions=positions,
                            cameras=[piece.get("camera") for piece in pieces])
         key["shots"] = _changes(shots)
+    if mixes(fmt, info):  # Con otra VOZ marcada, el mismo montaje suena distinto.
+        key["heard"] = list(_heard(info, master))
     destination = output / f"montaje-{digest_json(key)[:12]}"
     if destination.exists():
         raise FileExistsError(f"La exportación ya existe: {destination}")
     cancel = cancel or threading.Event()
     has_video = bool(info.get("video"))
     n_audio = len(info["pistas"])
-    mixed = bool(spec.get("mix")) and n_audio > 1
+    mixed = mixes(fmt, info)
     sounds = ["[mix]"] if mixed else [f"[ac{i}]" for i in range(n_audio)]
     frame = 1.0 / ((info.get("video") or {}).get("fps") or 25) if has_video else 0.03
     extension = output_container(spec, source, has_video)
@@ -625,7 +659,7 @@ def export_montage(master_path, montage, source, output_dir, *, fmt=DEFAULT_FORM
         script = stage / "montaje.filters.txt"
         graph = filter_script(segments, n_audio, has_video, cameras=cameras, clock=clock,
                               positions=positions, picture=picture)
-        script.write_text(_mixed(graph, n_audio) if mixed else graph, encoding="utf-8")
+        script.write_text(_mixed(graph, info, master) if mixed else graph, encoding="utf-8")
         command = ["ffmpeg", "-hide_banner", "-nostdin", "-n"]
         command += media_sequence.export_inputs(info, 0.0, duration, script, hold=True,
                                                 cameras=[run[3] for run in picture] if picture else cameras)

@@ -44,7 +44,7 @@ class GuideTests(unittest.TestCase):
             saved = self.podcast({"target_seconds": 3})
         self.assertEqual(ask.call_count, 2)
         self.assertEqual(saved["status"], "warning")
-        self.assertEqual(saved["issues"], [{"start": 2, "end": 2.4, "note": issue["note"]}])
+        self.assertEqual(saved["issues"], [{"start": 2, "end": 2.48, "note": issue["note"]}])
         self.assertEqual(self.archive.active(), saved)
         self.assertEqual(self.cuts["cuts"], [])
         self.assertEqual(

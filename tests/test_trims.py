@@ -12,7 +12,9 @@ import soundfile as sf
 
 import editorial_chunks
 import editorial_io
+import editorial_montaje
 import editorial_trims
+import media_sequence
 import medios
 import podcast_export
 
@@ -400,7 +402,6 @@ class TrimExportTests(unittest.TestCase):
 
     def test_a_file_to_share_has_every_voice_in_its_only_track(self):
         """Fuera de la app solo suena la primera pista. La segunda empieza 0,4 s más tarde y no se adelanta."""
-        import editorial_montaje
         import numpy as np
 
         def tones(file, start, end):
@@ -425,6 +426,79 @@ class TrimExportTests(unittest.TestCase):
                 self.assertEqual((tones(output / name, 0.05, 0.35), tones(output / name, 0.6, 2)),
                                  ([True, False], [True, True]))
                 self.assertIsNone(editorial_io.read_json(output / "exports.json")["files"][0].get("project_master"))
+
+    def test_a_file_to_share_keeps_the_level_of_every_microphone(self):
+        """Un micro mono y otro estéreo, a 44,1 y a 48 kHz, suenan como en su archivo. Tres a la vez no saturan."""
+
+        def level(file, hertz):
+            raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(file), "-ar", "48000", "-f", "f32le", "-"],
+                                 capture_output=True, check=True, **medios.flags_subprocess()).stdout
+            sound = np.frombuffer(raw, "<f4").reshape(-1, 2)[4800:91200]
+            at = np.arange(len(sound)) / 48000
+            return 2 * abs((sound * np.exp(-2j * np.pi * hertz * at)[:, None]).mean(0)), abs(sound).max()
+
+        for loud, spread in ((0.2, 0.01), (0.9, None)):
+            with self.subTest(loud), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                source = root / "tres.mkv"
+                voices, command = ((440, 44100, 1), (700, 48000, 2), (1100, 48000, 1)), ["ffmpeg", "-v", "error"]
+                for hertz, rate, channels in voices:
+                    tone = "|".join([f"{loud}*sin(2*PI*{hertz}*t)"] * channels)
+                    command += ["-f", "lavfi", "-i", f"aevalsrc={tone}:s={rate}:d=2"]
+                command += ["-map", "0", "-map", "1", "-map", "2", "-c:a", "pcm_s16le", str(source)]
+                subprocess.run(command, check=True, **medios.flags_subprocess())
+                info = medios.inspeccionar(source)
+                montage, _ = editorial_montaje.add_clip(
+                    editorial_montaje.new_document(medios.fingerprint(source, info), info["duracion"]), 0.0, 2.0)
+                output = podcast_export.export_montage(None, montage, source, root / "out", fmt="share") / "montaje.m4a"
+                actual = medios.inspeccionar(output)
+                self.assertEqual([(t["canales"], t["sample_rate"]) for t in actual["pistas"]], [(2, 48000)])
+                self.assertAlmostEqual(actual["duracion"], 2.0, delta=0.05)
+                for hertz, *_ in voices:
+                    sides, peak = level(output, hertz)
+                    self.assertAlmostEqual(*sides, delta=0.01)
+                    self.assertLess(peak, 1.0)
+                    if spread:
+                        self.assertAlmostEqual(sides[0], loud, delta=spread, msg=hertz)
+
+    def test_without_microphones_only_the_cameras_with_a_voice_are_heard(self):
+        """La voz sale de una cámara, aunque esté partida en dos archivos. La otra la repetiría desde lejos."""
+        hertz = (440, 700, 1100)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            rows = []
+            for name, tone, offset in (("lejos", 440, 0), ("cerca 1", 700, 0), ("cerca 2", 1100, 1)):
+                subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=red:size=64x48:rate=25:d=1", "-f",
+                                "lavfi", "-i", f"sine=frequency={tone}:sample_rate=48000:duration=1", "-c:v", "mpeg4",
+                                "-c:a", "pcm_s16le", str(root / f"{name}.mov")], check=True, **medios.flags_subprocess())
+                rows += [{"kind": kind, "path": str(root / f"{name}.mov"), "stream": 0, "label": name, "offset": offset,
+                          "scale": 1.0, **({"group": "cam"} if kind == "video" and "cerca" in name else {})}
+                         for kind in ("video", "audio")]
+            source = editorial_io.atomic_write_json(root / "S.tseq", {
+                "schema": media_sequence.SCHEMA, "tracks": rows, "camera": 0})
+            info = medios.inspeccionar(source)
+            trims = editorial_trims.new_document(info["sequence_fp"], info["duracion"])
+            editorial_trims.add_cut(trims, 0.9, 1.1)
+            montage, _ = editorial_montaje.add_clip(
+                editorial_montaje.new_document(info["sequence_fp"], info["duracion"]), 0.2, 1.8)
+            for voices, expected in (((1,), [False, True, True]), ((0,), [True, False, False]), ((0, 1), [True, True, True])):
+                master = editorial_io.atomic_write_json(root / "master.json", {
+                    "schema": "editorial-master/1", "project": {"name": "demo"},
+                    "media": {"duration": info["duracion"], "fingerprint": info["sequence_fp"]},
+                    "conversation": {"utterances": [], "clean_utterance_ids": []},
+                    "tracks": {f"V{i}": {"stream_index": i, "words": [], "utterances": []} for i in voices}})
+                for file in (podcast_export.export_plan(master, None, source, root / "out", trims=trims,
+                                                        fmt="share") / "001.mp4",
+                             podcast_export.export_montage(master, montage, source, root / "out",
+                                                           fmt="share") / "montaje.mp4"):
+                    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(file), "-map", "0:a", "-ac", "1", "-ar",
+                                          "8000", "-f", "f32le", "-"], capture_output=True, check=True,
+                                         **medios.flags_subprocess()).stdout
+                    sound = np.frombuffer(raw, "<f4")
+                    at = np.arange(len(sound)) / 8000
+                    self.assertEqual([bool(abs((sound * np.exp(-2j * np.pi * h * at)).mean()) > 0.01) for h in hertz],
+                                     expected, (voices, file.name))
 
     def test_cut_across_block_boundary_and_plain_export_stays_untouched(self):
         with tempfile.TemporaryDirectory() as tmp:

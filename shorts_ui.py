@@ -375,6 +375,8 @@ class Shorts:
         else:
             self._save(snapshot)
         self._changed()
+        if str(self.w.pipeline_title.cget("text")).startswith("Shorts · "):  # Si no, arriba ya se cuenta otra cosa.
+            self.w.pipeline_title.configure(text="Shorts · " + self._standing(), text_color=MUTED)
 
     def _changed(self):
         self._sync()
@@ -805,9 +807,21 @@ class Shorts:
         self.saved = saved if document["notice"] and saved["checkpoint"] else None
         if not self.saved:
             job["path"].unlink(missing_ok=True)
+        return self._ready(document) or "No se encontró ningún short nuevo."
+
+    @staticmethod
+    def _ready(document):
         found = sum(s["state"] == "proposed" for s in document["shorts"])
-        return (f"{_many(found, 'propuesta lista', 'propuestas listas')}. Ábrelas en la ventana de shorts."
-                if found else "No se encontró ningún short nuevo.")
+        return (f"{_many(found, 'propuesta lista. Ábrela', 'propuestas listas. Ábrelas')} en la ventana de shorts."
+                if found else "")
+
+    def _standing(self):
+        """Lo que hay después de deshacer o rehacer."""
+        if not self.document or not self.document["shorts"]:
+            return "Todavía no hay shorts."
+        if any(shorts.unread(s) for s in self.document["shorts"]):
+            return self._halted(self.document)
+        return self._ready(self.document) or "No queda ninguno por decidir."
 
     @staticmethod
     def _halted(document):

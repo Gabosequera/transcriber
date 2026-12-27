@@ -142,7 +142,7 @@ class DefaultRuleTests(Episode):
         self.assertNotIn("pauses", a.document)
         self.assertEqual(a.pieces[0], {
             "key": "w5-8", "type": "content", "numbers": [1], "pause": None, "title": "Desvío", "reason": "No aporta",
-            "action": "remove", "kind": None, "by": "ai", "t_ini": 2.0, "t_fin": 3.9, "enabled": True, "kept": False,
+            "action": "remove", "kind": None, "by": "ai", "t_ini": 2.0, "t_fin": 3.92, "enabled": True, "kept": False,
             "edited": False, "limits": [0.0, self.total]})
 
     def test_a_pause_that_is_no_longer_there_is_ignored_with_a_notice(self):
@@ -171,16 +171,16 @@ class ContentTests(Episode):
     def test_nothing_is_left_between_a_cut_and_the_pause_beside_it(self):
         left = self.plan([item(8, 10)])
         self.assertEqual(trims.enabled_intervals(left.document)[0], (3.5, 7.75))
-        self.assertEqual((self.piece(left, "p10-11")["t_ini"], self.row(left, "P001")["left"]), (4.9, 0.15))
+        self.assertEqual((self.piece(left, "p10-11")["t_ini"], self.row(left, "P001")["left"]), (5.1, 0.15))
         right = self.plan([item(11, 13)])
-        self.assertEqual(trims.enabled_intervals(right.document)[0], (5.3, self.end(13)))
+        self.assertEqual(trims.enabled_intervals(right.document)[0], (5.3, self.end(13) + 0.02))
         both = self.plan([item(8, 10), item(11, 13)])
-        self.assertEqual(trims.enabled_intervals(both.document)[0], (3.5, self.end(13)))
+        self.assertEqual(trims.enabled_intervals(both.document)[0], (3.5, self.end(13) + 0.02))
         tight = self.plan([item(18, 20)], [answer("P002", "tighten")])
         self.assertIn((self.start(18), round(self.start(21) - 0.35, 3)), trims.enabled_intervals(tight.document))
 
     def test_a_word_a_laugh_or_an_unknown_sound_in_between_is_never_swallowed(self):
-        expected = [[3.5, 4.4], [5.3, 7.75]]
+        expected = [[3.5, 4.42], [5.3, 7.75]]
         self.assertEqual(self.plan([item(8, 9)]).intervals[:2], expected)
         self.master["tracks"]["A"]["laughter"] = [{"t_ini": 4.92, "t_fin": 5.05}]
         self.assertEqual(self.plan([item(8, 10)]).intervals[1], [5.3, 7.75])
@@ -188,10 +188,33 @@ class ContentTests(Episode):
         self.measured["pauses"][0]["context"]["left"] = "sound"
         self.assertEqual(self.plan([item(8, 10)]).intervals[1], [5.3, 7.75])
 
+    def test_a_cut_reaches_a_measured_pause_and_leaves_it_whole(self):
+        for name, first, last, after, interval in (("P002", 18, 20, 20, [self.start(18), self.end(20) + 0.2]),
+                                                   ("P002", 21, 23, 20, [self.start(21), self.end(23) + 0.02])):
+            with self.subTest(first=first):
+                report = self.plan([item(first, last)], [answer(name, "keep")])
+                self.assertIn([round(t, 3) for t in interval], report.intervals)
+                self.assertEqual(self.row(report, name)["left"], self.row(report, name)["seconds"])
+        # Una pausa corta, de las que no se listan, también dice dónde calla.
+        brief = {**self.measured["pauses"].pop(1), "t_ini": self.end(20) + 0.25}
+        self.measured["brief"] = [brief]
+        self.assertIn([self.start(18), round(self.end(20) + 0.25, 3)], self.plan([item(18, 20)]).intervals)
+        brief["t_ini"] = self.end(20) + 0.5  # Tan lejos ya no dice si lo de en medio es de la palabra.
+        self.assertIn([self.start(18), round(self.end(20) + 0.08, 3)], self.plan([item(18, 20)]).intervals)
+
+    def test_near_the_minimum_a_pause_goes_before_the_tails_of_the_cuts(self):
+        cuts = [item(3, 4), item(14, 15), item(24, 25), item(34, 35)]
+        loose = self.plan(cuts)
+        self.assertEqual(loose.intervals[0], [self.start(3), self.end(4) + 0.02])
+        self.options["target_seconds"] = self.total - 0.9 * 4 - 2.45 * 2  # Justo lo que piden los cortes y las pausas.
+        report = self.plan(cuts)
+        self.assertEqual([r["action"] for r in report.pauses], [r["action"] for r in loose.pauses])
+        self.assertEqual(report.intervals[0], [self.start(3), self.end(4)])
+
     def test_a_silence_alone_between_two_cuts_is_not_left_floating(self):
         cuts = [item(18, 20), item(21, 23)]
         report = self.plan(cuts)
-        self.assertIn((self.start(18), self.end(23)), trims.enabled_intervals(report.document))
+        self.assertIn((self.start(18), self.end(23) + 0.02), trims.enabled_intervals(report.document))
         self.assertIn("sola", self.row(report, "P002")["reason"])
         self.assertEqual(self.row(self.plan(cuts, [answer("P002", "keep")]), "P002")["action"], "keep")
         self.assertEqual(self.row(self.plan([item(28, 30), item(31, 33)]), "P003")["action"], "keep")
@@ -251,9 +274,11 @@ class AdjustmentTests(Episode):
         half = self.plan([item(5, 8)], edits={"w5-8": {"t_fin": 4.63}})
         self.assertEqual(([p["code"] for p in half.problems], self.piece(half, "w5-8")["kept"]), (["laughter"], False))
         self.assertEqual([c["enabled"] for c in half.document["cuts"]], [True, True])
-        # Repetir los tiempos de la propuesta no es un ajuste.
-        same = self.plan([item(3, 8)], edits={"w3-8": {"t_ini": 1.0, "t_fin": 3.9}})
-        self.assertFalse(self.piece(same, "w3-8")["edited"])
+        # Con las reglas anteriores, un borde justo en la palabra repite la propuesta. Ahora el corte llega más allá.
+        for blocks in (True, False):
+            same = edit.podcast_plan(self.master, self.cuts, self.options, cep.words(self.master), [], [item(3, 8)],
+                                     edits={"w3-8": {"t_ini": 1.0, "t_fin": 3.9}}, blocks=blocks)
+            self.assertEqual((same.intervals, self.piece(same, "w3-8")["edited"]), ([[1.0, 3.9]], not blocks))
 
     def test_edges_stop_at_the_limits(self):
         self.zones = [self.zone(0.4, 0.9), self.zone(4.6, 4.8)]
@@ -276,7 +301,7 @@ class AdjustmentTests(Episode):
     def test_overlapping_cuts_are_one_union_and_two_adjustable_pieces(self):
         items = [item(3, 8, "Uno"), item(6, 9, "Dos")]
         report = self.plan(items)
-        self.assertEqual((report.intervals[0], len(report.pieces)), ([1.0, 4.4], 4))
+        self.assertEqual((report.intervals[0], len(report.pieces)), ([1.0, 4.42], 4))
         moved = self.plan(items, edits={"w6-9": {"t_fin": 4.6}})
         self.assertEqual(moved.intervals[0], [1.0, 4.6])
         kept = self.plan(items, edits={"w6-9": {"keep": True}})
@@ -284,7 +309,7 @@ class AdjustmentTests(Episode):
         self.assertEqual(self.piece(kept, "w3-8")["limits"], [0.0, 2.5])
         self.assertEqual([p["enabled"] for p in kept.pieces[:2]], [True, False])
         inside = self.plan([item(3, 12), item(6, 7)], edits={"w6-7": {"keep": True}})
-        self.assertEqual(inside.intervals[:2], [[1.0, 2.5], [3.4, self.end(12)]])
+        self.assertEqual(inside.intervals[:2], [[1.0, 2.5], [3.4, self.end(12) + 0.02]])
 
     def test_repeated_items_share_one_piece(self):
         report = self.plan([item(3, 8), item(3, 8)])
@@ -313,7 +338,7 @@ class AdjustmentTests(Episode):
 
     def test_a_dragged_pause_is_not_stretched_to_the_cut_beside_it(self):
         report = self.plan([item(8, 10)], edits={"p10-11": {"t_ini": 6.0}})
-        self.assertEqual(report.intervals[:2], [[3.5, 4.9], [6.0, 7.75]])
+        self.assertEqual(report.intervals[:2], [[3.5, 5.1], [6.0, 7.75]])
 
     def test_a_stretched_pause_stops_at_what_the_user_kept(self):
         far = {"p10-11": {"t_fin": self.end(24)}}
@@ -399,7 +424,7 @@ class ApplyTests(Episode):
         doc = self.plan([item(8, 10), item(50, 52)]).document
         blocks, = edit.projection("Podcast", doc, source)
         self.assertEqual([(b["start"], b["end"]) for b in blocks],
-                         [(0, 3.5), (4.9, self.start(50)), (self.end(52), self.total)])
+                         [(0, 3.5), (5.1, self.start(50)), (self.end(52) + 0.02, self.total)])
         # Si el usuario estira una pausa sobre lo que se dice, eso sí se quita de la conversación.
         doc = self.plan(edits={"p10-11": {"t_fin": self.end(13)}}).document
         blocks, = edit.projection("Podcast", doc, source)
@@ -469,7 +494,7 @@ class ProposalTests(RequestTests):
         self.assertEqual((draft["status"], draft["turn"]["options"]["pauses"]), ("approved", "balanced"))
         self.assertIn("3 se acortan o se quitan", next(u.text for u in self.updates if u.kind == "draft"))
         audit = self.prompt(1)
-        self.assertIn(f"[[0,0.0,0.0],[1,{self.start(50)},{self.end(52)}],[2,{self.total},{self.total}]]", audit)
+        self.assertIn(f"[[0,0.0,0.0],[1,{self.start(50)},{self.end(52) + 0.02}],[2,{self.total},{self.total}]]", audit)
         self.assertEqual(self.inspect(draft).intervals, draft["intervals"])
         self.assertTrue(podcast.can_apply(draft, self.inspect(draft)))
 
@@ -643,7 +668,8 @@ class ConversationTests(RequestTests):
 
     def test_an_adjusted_draft_from_before_keeps_its_rules_and_its_montage(self):
         edits = {"p10-11": {"t_fin": self.end(24)}, "w14-16": {"keep": True}}
-        parent = self.archive.update(self.propose([item(14, 16)]), resolver=podcast.BLOCKS)
+        with patch.object(edit, "_REST", 0):  # Antes un corte no avanzaba en el silencio.
+            parent = self.archive.update(self.propose([item(14, 16)]), resolver=podcast.BLOCKS)
         child = self.send(APPROVED, parent=parent, recheck=True, edits=edits)
         self.assertEqual((child["resolver"], child["intervals"][0][1]), (podcast.BLOCKS, self.end(24)))
         self.assertEqual(self.inspect(child).intervals, child["intervals"])
@@ -697,7 +723,7 @@ class LaterEditsTests(RequestTests):
         shorter = {"replaces": [2], "reason": "Respeta la zona.", "cuts": [item(8, 9)]}
         fixed = self.talk(self.draft, changes=[shorter], **self.known)
         self.assertEqual((fixed["status"], fixed["rejected"]), ("approved", []))
-        self.assertIn([self.end(7), self.end(9)], fixed["intervals"])  # Pegado al corte a mano, sin resto.
+        self.assertIn([self.end(7), self.end(9) + 0.02], fixed["intervals"])  # Pegado al corte a mano, sin resto.
         for draft in (checked, asked, fixed):
             self.assertEqual(self.inspect(draft, basis=self.now).intervals, draft["intervals"])
 

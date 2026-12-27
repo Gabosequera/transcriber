@@ -89,6 +89,8 @@ class Workspace:
                                               keep=mock.Mock())
         self.activity = types.SimpleNamespace(request_cancel=lambda: self.cancel.set(), update_progress=mock.Mock())
         self.mics = types.SimpleNamespace(embeddings=True)
+        self.run_button = types.SimpleNamespace(configure=lambda command: setattr(self, "press_process", command))
+        self._process_tracks = lambda: self.process()
         self.sources = types.SimpleNamespace(import_episode=self.import_episode, on_ready=None, loading=False,
                                              cameras=types.SimpleNamespace(available=False, show=mock.Mock()))
         self.layers = types.SimpleNamespace(store=None, history=HistoryStack())
@@ -811,6 +813,92 @@ class FlowTests(unittest.TestCase):
                 self.assertEqual((w.flow.state["state"], w.imported, w.sound), ("done", [], ["a.wav"]))
                 self.check_clean()
 
+    def test_processing_with_files_added_after_the_last_sync_offers_to_sync_them_first(self):
+        def stopped(*pictures, here=False):
+            """Se detiene al transcribir y llegan dos micros más, donde caen todos. Lo primero puede estar ya importado."""
+            self.setUp()
+            w = self.w
+            w.sound, w.chosen, w.pictures = [], [], list(pictures)
+            w.fail["transcript"] = "Falta memoria."
+            if here:
+                w.media()
+            w.flow.start([] if here else self.files[4 - len(pictures):])
+            w.run()
+            w.fail.clear()
+            w.sound, w.chosen = ["a.wav", "b.wav"], [0, 1]
+            w.media(program=3600.0)
+            w.sources.on_ready({"operation": None})
+            return self.open(w)  # Y con la app cerrada entre medias.
+
+        def asked(w, answer=None):
+            with mock.patch("project_ui.Question") as question:
+                question.return_value.ask.return_value = answer
+                w.press_process()
+            return question.call_args and question.call_args.args[1:]
+
+        # Una sola cámara no llegó a sincronizarse con nada.
+        for pictures, here in ((("c.mov", "d.mov"), False), (("d.mov",), False), (("d.mov",), True)):
+            with self.subTest(pictures, here=here):
+                w = stopped(*pictures, here=here)
+                calls = list(w.calls)
+                title, heading, text, answers = asked(w)
+                self.assertEqual((title, heading), ("Procesar pistas", "Falta sincronizar 2 archivos"))
+                self.assertIn("«a» y «b» llegaron después de la última sincronía y siguen al principio", text)
+                self.assertIn("se envía a Codex", text)
+                self.assertEqual([label for label, _ in answers], ["Sincronizar antes", "Procesar así"])
+                w.run()
+                self.assertEqual(w.calls, calls)  # Cancelar no empieza nada.
+                asked(w, "sync")
+                w.run()
+                self.assertEqual((w.flow.state["state"], w.calls[len(calls):][:2]), ("done", ["sync", "transcript"]))
+                self.assertEqual(w.flow.late, [])
+                w = stopped(*pictures, here=here)
+                asked(w, "process")
+                self.assertTrue(w.processing)
+                w.fail["transcript"] = "Falta memoria."
+                w.turn()
+                self.assertIsNone(asked(w))  # Ya dijo que están bien.
+                w.fail.clear()
+                w.turn()
+                self.assertEqual((w.calls[-1], w.flow.state["state"]), ("transcript", "pending"))
+        # Quien los ha colocado, los ha sincronizado aparte, los ha quitado o no usa este flujo no ve nada.
+        for case in ("a mano", "aparte", "ya estaban en su sitio", "quitados", "sin flujo"):
+            with self.subTest(case):
+                w = stopped("c.mov", "d.mov")
+                if case == "a mano":
+                    w.media(moved=2.0, program=3600.0)
+                elif case == "aparte":
+                    w.sources.on_ready({"operation": "sync", "sync": w.report(w.sound)})
+                elif case == "ya estaban en su sitio":
+                    w.flow.observe({"tipo": "already_synced", "skipped": []})
+                elif case == "quitados":
+                    w.sound, w.chosen = [], []
+                    w.media(program=3600.0)
+                else:
+                    w.flow.doc = None
+                self.assertIsNone(asked(w))
+                self.assertTrue(w.processing)
+        w = stopped("c.mov", "d.mov")  # Añadir y sincronizar otra cámara no dice nada de los micros.
+        w.pictures.append("e.mov")
+        w.media(program=3600.0)
+        w.sources.on_ready({"operation": "cameras", "sync": w.report(["e.mov"])})
+        self.assertEqual(w.flow.late, ["a", "b"])
+        w.sources.cameras.available = True  # Con transcripción, lo que se añade se sincroniza solo.
+        self.assertEqual(w.flow.late, [])
+        w.sources.cameras.available = False
+        w.sound, w.pictures = ["a.wav"], []
+        w.media(program=3600.0)
+        self.assertEqual(w.flow.late, [])  # Uno solo no tiene con qué compararse.
+        # «Sincronizar» no mueve los micros de un episodio preparado: el que no iba en 0 sigue sin sitio.
+        for event in ({"tipo": "already_synced", "skipped": ["b"]}, None):
+            with self.subTest(event):
+                w = stopped("c.mov", "d.mov")
+                if event:
+                    w.flow.observe(event)
+                else:
+                    w.sources.on_ready({"operation": "sync", "sync": w.report(["a.wav", "c.mov"]), "skipped": ["b"]})
+                self.assertEqual((w.flow.late, asked(w)[1]), (["b"], "Falta sincronizar 1 archivo"))
+
     def test_a_project_that_cannot_be_saved_fails_without_a_window(self):
         import automatico_ui
         import project_ui
@@ -1243,6 +1331,9 @@ class FlowTests(unittest.TestCase):
         self.assertEqual(self.doc()["steps"]["sync"]["note"], "1 archivo apartado\n" + w.gone)
         w.sources.on_ready({"operation": "cameras", "sync": []})  # Lo que llega después no lo repite.
         self.assertNotIn(w.gone, w.flow._remarks())
+        w.sources.on_ready({"operation": None, "gone": "1 plano corregido usaba una cámara que ya no está."})  # «Quitar».
+        self.assertEqual(self.doc()["steps"]["sync"]["note"],
+                         "1 archivo apartado\n1 plano corregido usaba una cámara que ya no está.")
         self.check_clean()
 
     def test_a_mix_added_to_a_transcribed_episode_is_asked_without_comparing_again(self):

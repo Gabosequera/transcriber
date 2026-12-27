@@ -734,6 +734,149 @@ class ImportTests(EpisodeCase):
                          {"words": [3.25], "program": STOP - START - 9, "cuts": [(0, 1.4)], "mark": 5})
         self.assertFalse(self.done[-1]["speech_moved"])
 
+    def test_removing_the_added_voice_that_ended_later_gives_the_episode_its_length_back(self):
+        import editorial_trims
+
+        w, folder, length = self.w, self.folder(), STOP - START - 9
+        short = self.sound("Corto", self.host, START, START + length, folder)
+        late = self.sound("Tarde", self.host, START + 9, STOP - 12, folder)
+        other = self.sound("Otro", self.guest, START, STOP - 4, folder)
+        program = lambda: round(w.info["duracion"], 3)
+
+        def without(*labels):
+            self.sources.add([], rows=[r for r in self.sources.snapshot() if r["label"] not in labels])
+            return self.drain()
+
+        def prepared(*files):
+            w.info = w.result = w.layers.store = w.trims = None
+            self.sources.import_episode(files)
+            self.drain()
+            self.transcribe(*(Path(f).stem for f in files if Path(f).suffix == ".wav"))
+            w.codex.carried.return_value = None
+            w.layers.store.master.update(conversation={}, project={"name": "x"})
+            w.layers.store.master["tracks"]["A"]["words"] = []
+            w.trims = editorial_trims.new_document(w.info["sequence_fp"], w.info["duracion"])
+            editorial_trims.add_cut(w.trims, 0, 1.4)
+            w.editor.reg = mock.Mock(marcas=[{"id": "m0001", "tipo": "punto", "t": 5.0, "decision": None}])
+
+        with mock.patch.object(self.sources, "restore"), mock.patch.object(self.sources.cameras, "show"):
+            prepared(short, self.wide)  # The camera records until later, and does not count.
+            before = w.info["sequence_fp"]
+            self.assertEqual(program(), length)
+            self.sources.import_episode([self.mic_b])
+            self.assertIsInstance(self.drain(), list)
+            self.reopen()
+            self.assertEqual(program(), STOP - START)
+            state = self.done[-1]
+            self.sources.add([], rows=state["before"], operation="undo", program=state["before_program"])
+            self.drain()
+            self.assertEqual((program(), w.info["sequence_fp"]), (length, before))
+            self.reopen()
+            self.sources.import_episode([self.mic_b])
+            self.drain()
+            self.reopen()
+            # What somebody placed in that time is asked about. What was only cut there goes with it.
+            for span in ((length - 2, length + 3), (length + 4, length + 6)):
+                editorial_trims.add_cut(w.trims, *span)
+            w.editor.reg.marcas.append({"id": "m0002", "tipo": "punto", "t": length + 1.0, "decision": None})
+            self.assertIn("Sin la voz que acababa después, el episodio acaba 9,0 s antes. Quita antes las marcas",
+                          without("Micro 2"))
+            self.assertEqual(program(), STOP - START)
+            w.editor.reg.marcas.pop()
+            self.assertIsInstance(without("Micro 2"), list)
+            self.assertEqual((program(), w.info["sequence_fp"], self.done[-1]["sooner"]), (length, before, 9))
+            trims = json.loads((Path(w.info["path"]).parent / "editorial/views/trims.json").read_text())
+            self.assertEqual(([(c["t_ini"], c["t_fin"]) for c in trims["cuts"]], trims["duration"]),
+                             ([(0, 1.4), (length - 2, length)], length))
+            type(self.sources).restore(self.sources, self.done[-1])
+            self.assertIn(mock.call("Sin la voz que acababa después, el episodio acaba 9,0 s antes."),
+                          w._append_log.call_args_list)
+            # Another voice that also ends later holds the end. Without it, both sides go back.
+            prepared(late)
+            self.sources.import_episode([self.mic_b, other])  # They started 9 s earlier and end later.
+            self.drain()
+            self.reopen()
+            ahead = self.done[-1]["lead"]
+            self.assertEqual(program(), STOP - START)
+            self.assertIsInstance(without("Micro 2"), list)
+            self.assertEqual(program(), STOP - START - 4)
+            self.reopen()
+            self.assertIsInstance(without("Otro"), list)
+            self.assertEqual((program(), self.done[-1]["lead"]), (STOP - START - 21, -ahead))
+            # A project that does not say how long it was stays as it is.
+            prepared(short)
+            self.sources.import_episode([self.mic_b])
+            self.drain()
+            self.reopen()
+            del w.info["sequence"]["base_program"]
+            self.assertIsInstance(without("Micro 2"), list)
+            self.assertEqual(program(), STOP - START)
+
+    def test_an_added_voice_holds_only_the_end_that_it_reaches_now(self):
+        import editorial_trims
+
+        w, length = self.w, STOP - START - 9
+        short = self.sound("Corto", self.host, START, START + length, self.folder())
+        self.new()
+        self.sources.add([str(short), str(self.wide)])
+        self.drain()
+        # The camera records until later, and somebody wrote something down there before preparing the episode.
+        w.editor.reg = mock.Mock(marcas=[{"id": "m0001", "tipo": "punto", "t": length + 4.0, "decision": None}])
+        found = []
+
+        def landed():
+            self.assertIsInstance(self.drain(), list)
+            self.reopen()
+            found.append(round(w.info["duracion"], 3))
+
+        with mock.patch.object(self.sources, "restore"), mock.patch.object(self.sources.cameras, "show"):
+            self.sources.import_episode()
+            self.drain()
+            self.transcribe("Corto")
+            w.codex.carried.return_value = None
+            w.layers.store.master.update(conversation={}, project={"name": "x"})
+            w.trims = editorial_trims.new_document(w.info["sequence_fp"], w.info["duracion"])
+            editorial_trims.add_cut(w.trims, 0, 1.4)
+            self.sources.import_episode([self.mic_b])
+            landed()
+            for start in (20.0, 2.0, 0.0):  # Somebody drags it too far and comes back.
+                rows = self.sources.snapshot()
+                sequence.retime(next(r for r in rows if r["label"] == "Micro 2"), start, 1.0)
+                self.sources.add([], rows=rows, operation="move")
+                landed()
+            self.sources.add([], rows=[r for r in self.sources.snapshot() if r["label"] != "Micro 2"])
+            landed()
+        whole = STOP - START
+        self.assertEqual(found, [whole, whole + 20, whole + 2, whole, length + 4])
+        self.assertEqual(w.editor.reg.marcas[0]["t"], length + 4)
+
+    def test_a_voice_that_waits_for_its_place_holds_its_own_end(self):
+        """It stays where every import starts while the others make room or go back, and the episode still reaches it."""
+        w, folder = self.w, self.folder()
+        late = self.sound("Tarde", self.host, START + 9, START + 31, folder)
+        first = self.sound("Antes", self.guest, START, START + 30, folder)
+        apart = self.sound("Aislado", scene(np.random.default_rng(31), 40)[0], 0, 36, folder)
+        with mock.patch.object(self.sources, "restore"), mock.patch.object(self.sources.cameras, "show"), \
+                mock.patch("sequence_retime.publish_edits"):
+            for files in ([apart, first], [apart]):
+                w.info = w.result = None
+                self.sources.import_episode([late])
+                self.drain()
+                self.transcribe("Tarde")
+                self.sources.import_episode(files)
+                self.assertIsInstance(self.drain(), list)
+                self.transcribe("Tarde")
+                w.flow.adrift = {str(apart): "Aislado"}
+                if len(files) == 1:
+                    self.assertEqual(w.info["duracion"], 36)
+                    self.sources.import_episode([first])
+                    self.assertIsInstance(self.drain(), list)
+                    self.transcribe("Tarde")
+                self.assertEqual(w.info["duracion"], 36)
+                self.sources.add([], rows=[r for r in self.sources.snapshot() if r["label"] != "Antes"])
+                self.assertIsInstance(self.drain(), list)
+                self.assertEqual(w.info["duracion"], 36)
+
     def test_the_zones_of_a_deleted_layer_do_not_hold_a_microphone(self):
         w, folder = self.w, self.folder()
         late = self.sound("Tarde", self.host, START + 9, STOP - 12, folder)
@@ -806,6 +949,36 @@ class ImportTests(EpisodeCase):
         clocks = {r["label"]: sequence.timing(r)[0] for r in self.sources.snapshot()}
         self.assertAlmostEqual(clocks["Tarde"], 9, delta=0.01)
         self.assertEqual(clocks["Aislado"], 0)
+
+    def test_without_the_first_microphone_the_one_that_waited_is_still_without_a_place(self):
+        w, root = self.w, self.folder()
+        far = scene(np.random.default_rng(31), 40)
+        late = self.sound("Tarde", self.host, START + 9, STOP, root)
+        other = self.sound("Otro", self.guest, START + 12, STOP - 3, root)
+        apart = self.sound("Aislado", far[0], 5, 35, root)
+        covers = self.movie("Cubre", "red", (self.room[: far.shape[1]] + far.sum(0)) * 0.6, 0, 40)
+        places = lambda: {r["label"]: round(sequence.timing(r)[0], 2) for r in self.sources.snapshot()}
+
+        def lost():
+            w.flow.adrift = {e["path"]: e["label"] for e in self.done[-1]["sync"] if e["status"] == "unplaced"}
+            return list(w.flow.adrift.values())
+
+        for files in ([late, apart], [apart, late], [late, other, apart]):
+            with self.subTest([path.stem for path in files]), mock.patch.object(self.sources, "restore"):
+                w.info, w.editor.reg, w.flow.adrift = None, None, {}
+                self.sources.import_episode([self.mic_b, *files])
+                self.drain()
+                self.assertEqual(lost(), ["Aislado"])
+                self.sources.add([], rows=[r for r in self.sources.snapshot() if r["label"] != "Micro 2"])
+                self.drain()
+                self.sources.import_episode()
+                self.assertIsInstance(self.drain(), list)
+                self.assertAlmostEqual(self.done[-1]["lead"], -9, delta=0.01)  # What was decided goes with the voices.
+                self.assertEqual(lost(), ["Aislado"])
+                self.assertEqual({k: v for k, v in places().items() if k != "Otro"}, {"Tarde": 0, "Aislado": 0})
+                self.sources.import_episode([covers])  # What the strip asks for.
+                self.drain()
+                self.assertEqual((lost(), places()["Aislado"], places()["Tarde"]), ([], 0, 9))
 
     def test_a_transcribed_voice_that_moves_back_does_not_shorten_the_episode(self):
         self.sources.import_episode([self.mic_a, self.mic_b])

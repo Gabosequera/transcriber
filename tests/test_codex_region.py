@@ -79,8 +79,8 @@ class RegionTests(unittest.TestCase):
             self.assertIn("palabra5", text)
             self.assertNotIn("palabra2", text)
             self.assertNotIn("palabra9", text)
-        self.assertEqual(saved["document"]["cuts"][0]["t_ini"], 4)
-        self.assertEqual(saved["intervals"], [[4, 4.4]])
+        self.assertEqual(saved["document"]["cuts"][0]["t_ini"], 3.92)
+        self.assertEqual(saved["intervals"], [[3.92, 4.48]])
         self.assertEqual(self.doc["cuts"], [])
 
     def test_out_of_scope_proposal_is_saved_and_set_aside_without_retry(self):
@@ -106,7 +106,7 @@ class RegionTests(unittest.TestCase):
             cut = trims.add_cut(self.doc, a, b, origin="ai", enabled=enabled)
             cut.update(codex=True, editorial_pass=name)
         doc = self.apply(7, 7)
-        self.assertEqual([c["t_ini"] for c in doc["cuts"]], [1, 2, 4, 5, 7])
+        self.assertEqual([c["t_ini"] for c in doc["cuts"]], [1, 2, 4, 5, 6.92])
         self.assertAside(self.plan(2, 2), "region")
         self.assertAside(self.plan(8, 8), "region")
         self.assertAside(self.plan(4, 4), "fixed")
@@ -115,7 +115,7 @@ class RegionTests(unittest.TestCase):
 
     def test_a_long_word_before_the_range_does_not_block_it_but_a_zone_does(self):
         self.words[1]["t_fin"] = 3.2
-        self.assertEqual(self.plan(3, 4).intervals, [[3, 4.4]])
+        self.assertEqual(self.plan(3, 4).intervals, [[3, 4.48]])  # Sin salir del rango por la izquierda.
         zones = [{"state": "accepted", "ranges": [{"t_ini": 4, "t_fin": 5}]}]
         self.assertAside(self.plan(4, 4, zones), "zone")
 
@@ -157,6 +157,28 @@ class RegionTests(unittest.TestCase):
             self.assertEqual(frames, whole, rate)
         self.assertEqual(trims.merge_intervals((c["start"], c["end"]) for c in plan["cuts"]),
                          trims.enabled_intervals(self.doc))
+
+    def test_a_cut_too_short_for_the_panel_is_left_out_and_the_rest_travels(self):
+        """El panel rechaza el archivo entero si un corte se queda sin ningún fotograma."""
+        rates = 24000 / 1001, 24, 25, 30000 / 1001, 30, 50, 60
+        for a in range(40):  # Uno de 50 a 100 ms en cualquier punto, suelto o pegado a otro por uno o los dos lados.
+            for length in (0.05, 0.06, 0.083, 0.084, 0.1):
+                start, end = round(1 + a / 1000, 3), round(1 + a / 1000 + length, 3)
+                for near in ((), ((0.5, start),), ((end, 1.5),), ((0.5, start), (end, 1.5))):
+                    doc = {**self.doc, "cuts": []}
+                    for x, y in (*near, (start, end), (6, 7)):
+                        trims.add_cut(doc, x, y)
+                    plan = edit.cep.podcast(self.store.master, doc, 5)
+                    for c in plan["cuts"]:
+                        for rate in rates:
+                            self.assertGreater(floor(c["end"] * rate + 1e-8), ceil(c["start"] * rate - 1e-8), (c, rate))
+                    whole = trims.enabled_intervals(doc)
+                    self.assertEqual(trims.merge_intervals((c["start"], c["end"]) for c in plan["cuts"]),
+                                     whole if near or length >= 0.084 else whole[1:])
+        alone = {**self.doc, "cuts": []}
+        trims.add_cut(alone, 1.01, 1.06)
+        self.assertRaisesRegex(ValueError, "menos de dos fotogramas", edit.cep.podcast, self.store.master, alone, 5)
+        self.assertEqual(edit.cep.podcast(self.store.master, alone, 5, allow_empty=True)["cuts"], [])
 
     def test_silence_respects_laughter_and_unlisted_interjections_on_other_mics(self):
         self.opts["editorial_pass"] = "Silencios"

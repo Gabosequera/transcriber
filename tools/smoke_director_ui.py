@@ -204,7 +204,7 @@ def session(root, manifest, phase, shot=None):
             look(18, 0)
             look(28, 2)
             w.inspector.select("Salida")
-            w.format_menu.set("H.264 (compatible)")
+            w._format_changed("H.264 (compatible)")
             w.trim_export_button.invoke()
             ready(lambda: w._export_child is not None, 120)
             render(w, director)

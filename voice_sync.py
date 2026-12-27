@@ -469,11 +469,12 @@ def align_tracks(rows, camera=0, *, fixed=(), only=None, keep_origin=False, repo
     return aligned, skipped
 
 
-def _place_microphones(files, voices, tmp, report, cancel, log):
+def _place_microphones(files, voices, tmp, report, cancel, log, adrift=()):
     """Microphones of one recorder share its clock and stay together. Only a clear lag, repeated along
     the take, places another recorder. Returns the ones with sound, to compare the cameras with them.
 
-    An entry with a `reason` could not be compared, and a camera may still say where it goes."""
+    An entry with a `reason` could not be compared, and a camera may still say where it goes. Nobody chose the place
+    of the `adrift` ones, so they start with the first voice, as when they arrived."""
     from media_sequence import retime, timing
 
     origin, base, heard = timing(files[voices[0]][0])[0], None, []
@@ -482,7 +483,7 @@ def _place_microphones(files, voices, tmp, report, cancel, log):
         check(cancel)
         group = files[path]
         for row in group:
-            retime(row, timing(row)[0] - origin, 1.0)
+            retime(row, 0.0 if path in adrift else timing(row)[0] - origin, 1.0)
         start, label = timing(group[0])[0], group[0]["label"]
         entry = dict(path=path, label=label, role="mic", status="same", offset=start)
         report.append(entry)
@@ -724,14 +725,15 @@ def _parts_of(mix, tracks, rate):
     return (gains, whole, share) if gains.max() > 0 and gains.min() > -0.05 * gains.max() else None
 
 
-def align_episode(rows, *, keep=(), report=None, cancel=None, log=lambda text: None):
+def align_episode(rows, *, keep=(), adrift=(), report=None, cancel=None, log=lambda text: None):
     """Place a whole recording before it is transcribed. Microphones hold the clock, cameras follow them.
 
     The microphone that started first is at zero. Returns the rows of the episode and the files that do not
     belong to it, with the reason. Without microphones, the camera with the clearest sound takes their place.
     `report` receives each measurement. A microphone whose place is unknown is there as `unplaced`, and the
     one that looks like a processed mix has the path and label of its `parts`.
-    The files of `keep` were chosen by hand, and none of them is discarded as a mix of the others."""
+    The files of `keep` were chosen by hand, and none of them is discarded as a mix of the others. The `adrift`
+    ones came out as `unplaced` before and are still there, so the others hold the clock."""
     import copy
 
     from media_sequence import microphones, retime, timing
@@ -743,9 +745,10 @@ def align_episode(rows, *, keep=(), report=None, cancel=None, log=lambda text: N
         files.setdefault(row["path"], []).append(row)
     mics = microphones(rows)
     voices, pending = [p for p in files if p in mics], [p for p in files if p not in mics]
+    voices.sort(key=lambda p: p in adrift)
     with tempfile.TemporaryDirectory(prefix="transcriptor-audio-") as tmp:
-        place = _place_microphones if voices else _clearest_camera
-        references = place(files, voices or pending, Path(tmp), report, cancel, log)
+        references = (_place_microphones(files, voices, Path(tmp), report, cancel, log, adrift) if voices else
+                      _clearest_camera(files, pending, Path(tmp), report, cancel, log))
     pending = [p for p in pending if p not in references]
     # Equal files may be two microphones that do not hear each other or two parts of one. A camera can tell.
     lost = {e["path"]: e for e in report if "reason" in e and e["status"] in ("same", "unplaced")}

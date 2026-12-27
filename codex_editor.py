@@ -406,6 +406,10 @@ BLOCKING = {"format", "duration", "limit", "target", "document"}
 _TOLERANCE = 0.001  # Un cruce de un milisegundo procede del redondeo y es inaudible.
 _FUSE = 2.5  # Segundos. Más que cualquier margen que una pausa deje a la voz de al lado.
 _MAX_CUTS = 1000  # Los que admite el panel de Premiere.
+# El alineador acierta dónde empieza una palabra, pero da por acabadas muchas que aún suenan.
+_REST = 0.08  # s. Lo que avanza un recorte en el silencio, y lo que deja libre antes de una palabra que se queda.
+_DECAY = 0.4  # s. Lo que deja libre después de una palabra que se queda.
+_CALM = 0.3  # s. Con una pausa medida así de cerca se sabe dónde calla, y el recorte llega justo hasta ella.
 
 
 class Material:
@@ -509,6 +513,41 @@ def _join(report, ready, pieces, keys, edits, measured, fixed, heard, walls, bud
                 pieces[keys[last]]["t_fin"] = start
         if until is None or end >= until:
             until, last = end, n
+
+
+def _hush(report, ready, pieces, keys, edits, material, gone, removed, calm, walls, budget):
+    """Lleva los bordes de cada recorte hasta donde calla lo que quita. Si no, el final de su última palabra queda suelto.
+
+    Nunca llega a una palabra que se queda ni entra en `walls`, y no mueve un borde que puso el usuario o que ya está en
+    lo que quita otra decisión, `removed`. calm son las pausas medidas, que se deciden aparte y quedan enteras. budget
+    son los segundos que aún se pueden quitar.
+    """
+    source, starts = material.source, material.index.starts
+    for n in sorted(ready, key=report.ranges.get):
+        a, b = report.ranges[n]
+        low, high, start, end = 0.0, math.inf, a - _REST, b + _REST
+        for x, y in _near(walls, a - _CALM, b + _CALM):
+            low, high = max(low, y if x < a else 0.0), min(high, x if y > b else math.inf)
+        for i in range(bisect_left(starts, a - _CALM - _DECAY - cep.MAX_WORD_SECONDS), bisect_left(starts, b + _CALM + _REST)):
+            # Al milisegundo, como los bordes. Tras cambiar la sincronía las palabras llevan seis decimales.
+            x, y = round(source[i]["t_ini"], 3), round(source[i]["t_fin"], 3)
+            if x < a:
+                low = max(low, y if gone[i] else y + _DECAY)
+            if x >= b or y > b:
+                high = min(high, x if gone[i] else x - _REST)
+        i, j = bisect_right(calm, a, key=lambda p: p[1]), bisect_left(calm, b, key=lambda p: p[0])
+        if i and calm[i - 1][1] >= a - _CALM:
+            start = calm[i - 1][1]
+        if j < len(calm) and calm[j][0] <= b + _CALM:
+            end = calm[j][0]
+        touch = edits.get(keys[n]) or {}
+        start = a if "t_ini" in touch or _near(removed, a, a) else round(min(a, max(start, low)), 3)
+        end = b if "t_fin" in touch or _near(removed, b, b) else round(max(b, min(end, high)), 3)
+        gain = a - start + end - b
+        if 0 < gain <= budget:
+            budget -= gain
+            report.ranges[n] = start, end
+            pieces[keys[n]].update(t_ini=start, t_fin=end)
 
 
 def _clock(t):
@@ -817,6 +856,9 @@ def podcast_plan(master, cuts, options, source, zones, items, *, pauses=None, an
         if moved is None:
             report.adjust("edits", "Tu ajuste no cabe junto a lo protegido. Se usa la propuesta.", [n])
             moved = False, False
+        elif exact:
+            # Como el corte llega más allá de la palabra, dejarlo justo en ella también es moverlo.
+            moved = "t_ini" in touch, "t_fin" in touch
         free = any(moved)
         if free:
             a, b = start, end
@@ -912,10 +954,26 @@ def podcast_plan(master, cuts, options, source, zones, items, *, pauses=None, an
                     if not gone[i] and clipped(max(_voiced(source[i]), start), min(source[i]["t_fin"], end)) > 0.1]
             if tail:
                 report.adjust("timing", f"Puede cortar el final de {_quote(tail)}. Escucha este empalme.", [n])
-        out = trims.merge_intervals([*removed, *(report.ranges[n] for n in ready)])
-        outside = [(0, region[0]), (region[1], total)] if region else []
-        _join(report, ready, pieces, keys, edits, pauses, removed, heard, (laughs, walls, saved, outside),
-              total - math.fsum(b - a for a, b in out) - target if timed else math.inf)
+        a, b = region or (begins, ends)
+        outside = [(0, a), (min(b, limit), math.inf)]
+
+        def spent():
+            """Lo que ya se quita y los segundos que quedan hasta el mínimo de duración."""
+            out = trims.merge_intervals([*removed, *(report.ranges[n] for n in ready)])
+            return out, total - math.fsum(b - a for a, b in out) - target if timed else math.inf
+
+        _join(report, ready, pieces, keys, edits, pauses, removed, heard, (laughs, walls, saved, outside), spent()[1])
+        out, budget = spent()
+        calm = trims.merge_intervals((p["t_ini"], p["t_fin"]) for k in ("pauses", "brief") for p in (pauses or {}).get(k, ()))
+        pad = trims.DEFAULT_SILENCE["laughter_pad"]
+        if timed and calm:
+            # Cerca del mínimo de duración, cortar las pausas va antes que estos restos.
+            import pause_analysis
+            wanted = pause_analysis.decide(pauses, answers if isinstance(answers, list) else [])
+            budget -= math.fsum(y - x for p in pauses["pauses"]
+                                for x, y in [pause_analysis.resolve(p, wanted[p["id"]]["action"]) or (0, 0)])
+        _hush(report, ready, pieces, keys, edits, material, gone, removed, calm, trims.merge_intervals(
+            [*((a - pad, b + pad) for a, b in laughs), *walls, *saved, *outside, *out, *calm]), budget)
     for group in _groups(report.ranges, ready):
         start, end = report.ranges[group[0]][0], max(report.ranges[n][1] for n in group)
         if len(group) > 1:

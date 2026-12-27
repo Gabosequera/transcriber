@@ -97,6 +97,11 @@ fuera. Para recuperarlos, usa **Archivo → Recuperar versión**. Si en ese rato
 empieza un clip de Montaje, la app se para y te pide que los quites antes. Al clip le basta con que
 recortes su inicio: con el cabezal donde deba empezar, **Q** lo recorta y cierra el hueco.
 
+**Si quitas un micro añadido que acababa después.** El episodio ya transcrito vuelve a durar lo que duraba
+antes de añadirlo, o hasta donde llegue otro micro. Con el rato del final pasa lo mismo que con el del
+principio: los cortes que estaban solo en él se van, y si hay marcas, zonas o clips de Montaje que lleguen
+a él, la app se para y te pide que los quites antes.
+
 ### Qué pregunta y cuándo
 
 | Cuándo | Qué pregunta | Qué haces |
@@ -104,6 +109,7 @@ recortes su inicio: con el cabezal donde deba empezar, **Q** lo recorta y cierra
 | Al empezar, si no hay nada importado | Los archivos y, si aún no hay proyecto, la carpeta | Elige todos los archivos a la vez. La carpeta debe estar vacía |
 | Al sincronizar, si no sabe dónde va un micro | «No se sabe dónde va…» | Arrastra esa pista a su sitio o añade una cámara que grabara a la vez. Después pulsa **Continuar** |
 | Al sincronizar, si un archivo parece la suma de otros | «… parece la mezcla de…» | Quítalo en **Pistas**. Si es otra voz, pulsa **Continuar** y no vuelve a preguntar por él |
+| Al pulsar **Procesar pistas**, si has añadido archivos después de sincronizar | «Falta sincronizar 2 archivos» | Pulsa **Sincronizar antes**, que hace lo mismo que **Continuar**. **Procesar así** los deja donde están |
 | Al pedir los cortes, si falta la sesión | «… no tiene la sesión iniciada» | Pulsa **Conectar y reintentar** y aprueba el acceso en el navegador, o **Seguir sin IA** |
 | Al final, si no está claro | «¿Quién sale en cada cámara?» | Marca quién aparece en cada imagen y pulsa **Usar estas cámaras** |
 
@@ -160,7 +166,12 @@ Pulsa una fila para ir a ese punto. Los botones de abajo cambian según lo que s
 | **Visto** | Lo da por bueno y pasa a lo siguiente |
 | **Anterior** / **Siguiente** | Recorren la lista |
 
-El menú de arriba enseña solo un tipo. No hace falta verlo todo para aplicar los cortes.
+Tras **Conservar** o **Quitar**, la fila ya cuenta como vista y **Visto** pasa a la siguiente. Para volver a
+dejarla sin ver, púlsala otra vez y usa **Sin ver**.
+
+El menú de arriba enseña solo un tipo. **Dar … por vistas** marca de una vez todas las que enseña la lista,
+por ejemplo las pausas. No cambia ningún corte y **⌘Z** lo deshace. No hace falta verlo todo para aplicar
+los cortes.
 
 ### Ajustar un corte o una pausa
 
@@ -287,6 +298,8 @@ la nueva va a una carpeta `Versión 2` y la anterior no se toca.
   tiempos del short ya montado.
 - Cada bloque es de una sola voz. Si dos personas hablan a la vez o se contestan con palabras sueltas muy
   seguidas, un bloque puede salir algo más tarde para que dé tiempo a leerlo y no se mezclen las frases.
+  También puede salir antes de que acabe la frase en curso: un «claro» o un «sí» de otra persona se enseña
+  mientras aún suena el final de esa frase, que ya se ha podido leer.
 - Se hacen al exportar. Si cambias un short, exporta otra vez.
 - El texto es el de la transcripción. Si una palabra está mal escrita, corrígela en Premiere.
 
@@ -417,6 +430,8 @@ partes o corregir algo.
   Si añades un micro que empezó antes, todo el episodio se desplaza con sus cortes, marcas, montaje y
   shorts, para no perder lo que grabó. Si lo quitas sin haberlo transcrito, todo vuelve a su sitio.
   También se conserva la transcripción al reordenar pistas o añadir cámaras.
+  Si quitas una cámara, los planos que habías corregido con ella solo quedan en la versión anterior.
+  El **Registro** dice cuántos son.
   Procesa de nuevo para incorporar voces nuevas o recalcular el aislamiento.
   Quitar una voz transcrita deja la transcripción en la versión anterior. Para volver a ella, usa
   **Archivo → Recuperar versión**.
@@ -726,7 +741,7 @@ incluir. La app vuelve a calcular el archivo desde el timeline actual.
 
 | Modo | Archivo | Contenido |
 |---|---|---|
-| Podcast | `*.cuts.json` · `podcast-cuts/1` | Recortes activos, tiempos, motivos y uniones |
+| Podcast | `*.cuts.json` · `podcast-cuts/1` | Recortes activos, tiempos, motivos y uniones. Los de menos de dos fotogramas quedan fuera, y la app dice cuántos |
 | Shorts | `*.shorts.json` · `podcast-shorts/1` | Piezas y segmentos en orden, subtítulos por palabra con final visible hasta el siguiente bloque |
 
 Abre el panel CEP correspondiente a Recortes de podcast o Shorts y carga ese
@@ -1045,8 +1060,8 @@ En proyectos antiguos puedes elegir la carpeta de salida. Si hay cortes propuest
 [pregunta antes](#si-hay-cortes-sin-aplicar).
 
 - `001.mp4`, `002.mp4`… un archivo por bloque (o uno solo si no hay bloques), con la
-  unión de los recortes activos quitada, todas las pistas de audio con sus offsets, video
-  H.264 (CRF 20) y audio AAC 192 kb/s. Fuentes de solo audio salen como `.m4a`.
+  unión de los recortes activos quitada, las voces en una sola pista o cada micro en la suya
+  según el formato, video H.264 (CRF 20) y audio AAC 192 kb/s. Fuentes de solo audio salen como `.m4a`.
 - `accepted-plan.json`, `accepted-trims.json` (recortes y segmentos conservados) y
   `exports.json` (archivos, duración conservada y quitada por bloque).
 
@@ -1058,19 +1073,25 @@ carpetas a medias. La velocidad depende de la resolución, la duración y la CPU
 
 **Salida → Exportar bloques** (solo en el padre) hace lo mismo sin aplicar recortes.
 
-El selector de **Salida → Renderizar archivos** se recuerda entre sesiones y se aplica a los tres renders.
+En **Salida → Renderizar archivos** se elige el formato. Con dos o más micros viene elegido **H.264 (para
+compartir)**, también al exportar un short abierto en el timeline. Si eliges otro, se recuerda entre sesiones y se
+aplica a los tres renders. **Exportar bloques** es para seguir editando: mientras no elijas un formato, sale en
+**H.264 (compatible)**, con un proyecto hijo por bloque.
 La copia exacta solo está disponible para bloques sin ajustes de sincronía.
 
 | Salida | Qué hace | Cuándo usarla |
 |---|---|---|
-| H.264 (compatible) | Recodifica (x264 CRF 20, AAC 192 kb/s), corte exacto | Por defecto. Conserva la pista de cada micro y crea un proyecto hijo |
-| H.264 (para compartir) | Lo mismo, con todas las voces juntas en una sola pista | Subir, compartir. No crea un proyecto hijo |
+| H.264 (compatible) | Recodifica (x264 CRF 20, AAC 192 kb/s), corte exacto | Seguir editando aquí. Conserva la pista de cada micro y crea un proyecto hijo. Por defecto con un solo micro |
+| H.264 (para compartir) | Lo mismo, con todas las voces juntas en una sola pista | Por defecto con dos o más micros. Subir, compartir. No crea un proyecto hijo, salvo con un solo micro |
 | HEVC (más pequeño) | Recodifica (x265 CRF 22), corte exacto | Mitad de tamaño; varias veces más lento en CPU |
 | ProRes 422 HQ (edición) | Recodifica a 10 bits en `.mov`, audio PCM 24 bits | Seguir editando en Premiere/Resolve; archivos muy grandes |
 | Copia exacta (sin recodificar) | Copia los streams tal cual, muy rápido | Footage raw/intra o cuando la calidad debe ser la del original |
 
 Salvo en **H.264 (para compartir)**, cada micro sale en su propia pista. El reproductor del sistema, como casi todos,
 solo hace sonar la primera, así que fuera de la app se oiría a una sola persona.
+
+Sin micros sueltos, **H.264 (para compartir)** lleva solo el sonido de la cámara de la que sale la voz, para que no se
+repita con eco. Si en otra cámara habla alguien más, marca **VOZ** en su pista y vuelve a procesar.
 
 La copia exacta conserva el códec, el contenedor y la calidad byte a byte, pero solo puede
 empezar en un fotograma clave: cada límite entre bloques se mueve al clave anterior y lo
@@ -1094,7 +1115,7 @@ transcripción y señales, en tiempos de su propio video. `derivation.segments`
 permite volver a cada tramo del padre, incluso con recortes. Analizar silencios
 extrae audio del hijo una vez para medir RMS; no ejecuta modelos de nuevo.
 
-**El hijo hereda las capas.** «Exportar con recortes» copia al proyecto hijo la capa
+**El hijo hereda las capas.** Salvo en **H.264 (para compartir)**, «Exportar con recortes» copia al proyecto hijo la capa
 «Temas y subtemas», tus capas de pedidos y las capas de la AI, con cada rango
 intersectado con lo que se conservó y trasladado al reloj del video corto: un tema que
 caía entero dentro de un recorte desaparece (y sus subtemas con él); uno que cruzaba un
@@ -1166,7 +1187,7 @@ En modo Montaje valen las mismas herramientas y teclas que en los carriles:
 La reproducción puede tardar al cambiar de clip porque abre el siguiente tramo.
 **Exportar montaje** genera un video con los segmentos en orden. Elige un formato
 con recodificación. Puedes hacerlo antes de transcribir. Si procesaste las voces,
-también obtendrás un proyecto hijo con palabras y capas remapeadas.
+también obtendrás un proyecto hijo con palabras y capas remapeadas, salvo en **H.264 (para compartir)**.
 
 En **Edición → Montaje**, **Conservar huecos** respeta la posición de los clips
 al reproducir y exportar. Los intervalos vacíos antes del primer clip activo y
@@ -1328,8 +1349,8 @@ fuera un tramo es aporte, no contenido. La censura la haces tú después en Reso
    `montaje-pass<n>.json`. La línea de estado dice «Montaje importado (pasada n)».
 3. Revisa en modo Montaje: reproduce, acepta (`E`), mueve, sube a V2, borra. Pulsa otra
    vez **Montaje por temas** para la pasada siguiente con tus correcciones protegidas,
-   y al final **Exportar montaje**: ese video (con su proyecto hijo) es el que va a
-   Resolve.
+   y al final **Exportar montaje**: ese video es el que va a Resolve. Para que lleve cada
+   micro en su pista y un proyecto hijo, elige antes **H.264 (compatible)** o **ProRes 422 HQ (edición)**.
 
 ## Archivos del proyecto
 

@@ -245,8 +245,18 @@ class AdjustTests(Workspace):
             self.w.editor.said.clear()
             self.w.codex = Studio(self.w)
             self.w.codex.review.restore(announce=announce)
-            self.assertEqual(self.w.codex.review.proposal, document)
+            self.assertEqual(podcast.decisions(self.w.codex.review.proposal), podcast.decisions(document))
             self.assertEqual(any("Borrador guardado" in text for text in self.w.editor.said), announce)
+
+    def test_an_edge_left_right_at_the_word_is_also_an_adjustment(self):
+        self.propose()
+        piece, end = self.shown("w24-26"), self.end(26)
+        self.assertGreater(piece["t_fin"], end)  # Llega hasta donde calla la palabra.
+        moved = self.review.set_range("w24-26", piece["t_ini"], end)
+        self.assertEqual((moved["t_ini"], moved["t_fin"], moved["edited"], moved["by"]), (piece["t_ini"], end, True, "user"))
+        self.review.accept(ask=False)
+        # Marcado así, otra pasada de la IA no se lo lleva.
+        self.assertEqual([c["edited"] for c in self.w.trims["cuts"] if c["t_fin"] == end], [True])
 
     def test_an_edge_stops_at_its_limits_and_the_impossible_is_explained(self):
         self.propose()
@@ -770,6 +780,24 @@ class RequestTests(Workspace):
                 codex._pace_menu()
             codex.pace.set.assert_called_once_with(codex_ui.PACES.get(label, codex_ui.UNTOUCHED))
 
+    def test_exporting_says_which_cuts_premiere_does_not_admit(self):
+        codex, target = self.w.codex, Path(self.enterContext(TemporaryDirectory())).resolve() / "episodio.cuts.json"
+        codex.win, codex.mode, codex.status, codex.store = Mock(), Mock(), Mock(), self.w.layers.store
+        codex.options = lambda: {"target_seconds": 5}
+        codex.mode.get.return_value = "Podcast"
+        for spans, note in (([(1, 2)], ""), ([(1, 2), (2, 2.06)], ""), ([(1, 2), (1.5, 1.56)], ""),
+                            ([(1, 2), (3.01, 3.06)], " sin 1 corte de menos de dos fotogramas, que el panel no admite,"),
+                            ([(1, 2), (3.01, 3.06), (4, 4.06)],
+                             " sin 2 cortes de menos de dos fotogramas, que el panel no admite,")):
+            self.w.trims["cuts"] = []
+            for a, b in spans:
+                trims.add_cut(self.w.trims, a, b)
+            with patch("codex_ui.filedialog.asksaveasfilename", return_value=str(target)), \
+                    patch.object(self.w.projects, "exports", lambda _: target.parent, create=True):
+                codex.export()
+            codex.status.assert_called_with(f"JSON de Podcast guardado{note} en {target}")
+            self.assertEqual(len(read_json(target)["cuts"]), 1)
+
     def test_a_range_seen_with_cuts_is_understood_in_fuente(self):
         self.propose()
         self.assertIsNone(self.w.codex.marked())
@@ -1180,6 +1208,58 @@ class ReviewListTests(Workspace):
             self.assertEqual((said, undone[:8]), (same, "Deshecho"))
             self.assertIn("Deshacer lo recupera", said)
 
+    def test_all_the_rows_on_screen_are_seen_at_once_and_undone(self):
+        """Con el filtro en Pausas solo se marcan las pausas. Nada se decide y ⌘Z no toca lo que se vio aparte."""
+        self.propose()
+        rows, history = self.w.review_list, self.w.layers.history
+        everything = rows.count
+        rows.mark("pause:p10-11")
+        edits, steps = self.review.edits, len(history)
+        rows.show("pause")
+        with patch("review_list.atomic_write_json", side_effect=atomic_write_json) as write:
+            self.assertEqual(rows.mark_shown(), 3)
+            write.assert_called_once()
+        self.assertEqual(self.w.editor.said[-1], "3 cosas vistas · Deshacer lo recupera")
+        self.assertEqual((rows.mark_shown(), rows.count, len(history)), (0, everything - 4, steps + 1))
+        self.assertIs(self.review.edits, edits)
+        self.assertEqual({i["type"] for i in rows.items() if i["seen"]}, {"pause"})
+
+        rows.mark("pause:p20-21", False)  # Fila a fila se sigue pudiendo cambiar, antes y después de deshacer.
+        rows.mark("cut:w3-5")
+        rows.decide("cut:w24-26", "keep")
+        for _ in range(2):
+            self.w.layers.undo()
+        self.assertEqual(self.w.editor.said[-1], "Deshecho: 3 cosas vistas")
+        self.assertEqual([i["id"] for i in rows.items() if i["seen"]], ["cut:w3-5", "pause:p10-11"])
+        self.w.layers.undo(redo=True)
+        self.assertEqual([i["id"] for i in rows.items() if i["type"] == "pause" and not i["seen"]], [])
+        self.assertEqual(ReviewList(self.w).items(), rows.items(), "Al abrir el proyecto otra vez sigue igual.")
+
+    def test_the_button_of_seen_does_not_turn_around_under_the_finger(self):
+        """Después de decidir o de ver lo último, otro clic en el mismo sitio no lo desmarca. Al volver a la fila, sí."""
+        self.propose()
+        rows = self.w.review_list
+        rows.detail, seen = Mock(), Mock()
+        rows.buttons = {"seen": (seen, {"row": 2})}
+
+        def button():
+            rows._show_actions()
+            return seen.configure.call_args_list[-1].kwargs.get("text") or seen.configure.call_args_list[-2].kwargs["text"]
+
+        rows.show("cut")
+        rows.go("cut:w3-5")
+        rows._decide("keep")
+        self.assertEqual((rows.find("cut:w3-5")["seen"], button()), (True, "Visto"))
+        rows._toggle_seen()
+        self.assertEqual((rows.find("cut:w3-5")["seen"], rows.selected), (True, "cut:w24-26"))
+        for _ in range(2):
+            rows._toggle_seen()
+            self.assertEqual((rows.selected, rows.find("cut:w24-26")["seen"], button()), ("cut:w24-26", True, "Visto"))
+        rows.go("cut:w24-26")
+        self.assertEqual(button(), "Sin ver")
+        rows._toggle_seen()
+        self.assertEqual((rows.find("cut:w24-26")["seen"], button()), (False, "Visto"))
+
     def test_voice_corrections_that_were_lost_wait_in_the_list(self):
         rows, voices = self.w.review_list, self.w.voices
         first = voices.review.lanes["A"].rows[0]
@@ -1233,6 +1313,7 @@ class ReviewListTests(Workspace):
         rows = self.w.review_list
         rows.page, rows.canvas = Mock(), Mock()
         rows.filter, rows.summary, rows.scrollbar, rows.fonts = Mock(), Mock(), Mock(), (Mock(), Mock())
+        rows.all_seen = Mock()
         for font in rows.fonts:
             font.measure = lambda text: len(text) * 6
         rows._show_actions, rows._show = Mock(), False
@@ -1242,6 +1323,7 @@ class ReviewListTests(Workspace):
         with patch.object(rows, "_collect", return_value=many):
             rows._render()
             self.assertEqual(rows.canvas.create_rectangle.call_count, 2 * 11)
+            rows.all_seen.configure.assert_called_with(text="Dar 900 por vistas")
             self.assertEqual(rows._at(SimpleNamespace(y=0))["id"], "pause:p99-100")
         rows.canvas.configure.assert_called_with(scrollregion=(0, 0, 1, ANY))
 
