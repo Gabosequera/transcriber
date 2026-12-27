@@ -852,6 +852,15 @@ class FlowTests(unittest.TestCase):
         w.media(program=3600.0)
         w.sources.on_ready({"operation": "cameras", "sync": w.report(["e.mov"])})
         self.assertEqual(w.flow.late, ["a", "b"])
+        # «Sincronizar» no mueve los micros de un episodio preparado: el que no iba en 0 sigue sin sitio.
+        for event in ({"tipo": "already_synced", "skipped": ["b"]}, None):
+            with self.subTest(event):
+                w = stopped("c.mov", "d.mov")
+                if event:
+                    w.flow.observe(event)
+                else:
+                    w.sources.on_ready({"operation": "sync", "sync": w.report(["a.wav", "c.mov"]), "skipped": ["b"]})
+                self.assertEqual((w.flow.late, asked(w)[1]), (["b"], "Falta sincronizar 1 archivo"))
 
     def test_a_project_that_cannot_be_saved_fails_without_a_window(self):
         import automatico_ui

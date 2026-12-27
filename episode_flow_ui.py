@@ -862,11 +862,14 @@ class Flow:
         if sync["state"] == "skipped" and alone or sync["state"] == "done" and sync["key"] == self._media_key():
             self._compared()
 
-    def _compared(self, paths=None):
-        """Anota que esos archivos, o todos, ya se han sincronizado o están donde la persona quiere."""
+    def _compared(self, paths=None, skipped=()):
+        """Anota que esos archivos, o todos, ya se han sincronizado o están donde la persona quiere.
+
+        «Sincronizar» desde el timeline puede dejar alguno sin colocar: de ese se sigue avisando."""
         known = self.doc["synced"]  # La primera vez, los demás son aquellos con los que se han comparado.
         marks = {self._mark(row["path"]) for row in seq.tracks(self.w.info)
-                 if paths is None or known is None or row["path"] in paths}
+                 if (paths is None or known is None or row["path"] in paths)
+                 and (row.get("label") or Path(row["path"]).stem) not in skipped}
         self.doc["synced"] = sorted(marks.union(known or ()))
 
     def _decided(self, *, asked=False):
@@ -917,7 +920,8 @@ class Flow:
         found = {k: copy.deepcopy(state[k]) for k in flow.SUMMARY if k in state}
         known = self.doc["import"]
         if "sync" in state:  # «Añadir cámaras a este episodio» solo mide lo que llega.
-            self._compared({entry["path"] for entry in state["sync"]} if state.get("operation") == "cameras" else None)
+            self._compared({entry["path"] for entry in state["sync"]} if state.get("operation") == "cameras" else None,
+                           state.get("skipped", ()) if state.get("operation") == "sync" else ())
         # Lo que ya estaba no se vuelve a medir, así que sigue pareciendo una mezcla.
         parts = {entry["path"]: entry["parts"] for entry in (known or {}).get("sync") or () if "parts" in entry}
         for entry in found.get("sync", ()):
@@ -1311,7 +1315,7 @@ class Flow:
                 self.doc["finished_at"] = None  # Sin la transcripción no hay nada que revisar.
                 self._emit(flow.close(self.doc, "review", "failed", message=event["error"]))
             elif kind == "already_synced" and self.doc:  # «Sincronizar» desde el timeline.
-                self._compared()
+                self._compared(skipped=event["skipped"])
                 self._save()
         elif kind == "overall":
             done = event.get("fraction") or 0.0
