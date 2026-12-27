@@ -102,6 +102,7 @@ class Flow:
         self._edition = None  # Cómo estaban el borrador, los cortes y las cámaras al mirarlos por última vez.
         self.strip = Strip(self, workspace.f)
         workspace.sources.on_ready = self.imported
+        workspace.run_button.configure(command=self.process)
         workspace.listeners["flow"] = self.event
         workspace.listeners["progress"] = self.observe
 
@@ -147,6 +148,7 @@ class Flow:
             return
         before, self._edition = copy.deepcopy(self.doc), self._signature()
         self._answered_apart()
+        self._synced()
         if self.w.codex.ready():
             self._solved()
             self._outdated()
@@ -514,6 +516,19 @@ class Flow:
         return names
 
     @property
+    def late(self):
+        """Los que llegaron después de la última sincronía y siguen al principio, donde caen todos: nadie los ha colocado.
+
+        En un episodio ya transcrito no hay ninguno: allí lo que se añade se sincroniza solo."""
+        w, known, here = self.w, self.doc and self.doc["synced"], {}
+        if known is None or "sequence" not in (w.info or {}) or w.sources.cameras.available:
+            return []
+        for row in seq.tracks(w.info):
+            here.setdefault(row["path"], []).append(row)
+        return [rows[0].get("label") or Path(path).stem for path, rows in here.items() if len(here) > 1
+                and self._mark(path) not in known and all(seq.timing(row) == (0, 1) for row in rows)]
+
+    @property
     def mixed(self):
         """Los micros que parecen la mezcla de otros y nadie ha dicho que sean otra voz. Se pregunta una vez por archivo."""
         w, seem = self.w, [e for e in ((self.doc or {}).get("import") or {}).get("sync") or () if "parts" in e]
@@ -622,6 +637,7 @@ class Flow:
         getattr(self, "_do_" + step)()
 
     def _begin(self, step):
+        self._synced()
         flow.start(self.doc, step)
         self.fraction, self.detail, self.since = None, "", time.monotonic()
         self._save()
@@ -838,6 +854,21 @@ class Flow:
     def _marks(self, camera):
         return [self._mark(part["path"]) for part in camera["parts"]]
 
+    def _synced(self):
+        """Si la sincronía hecha es de los archivos que hay, los anota. Un archivo solo no tiene con qué compararse."""
+        if not self.w.info:
+            return
+        sync, alone = self.doc["steps"]["sync"], len({row["path"] for row in seq.tracks(self.w.info)}) == 1
+        if sync["state"] == "skipped" and alone or sync["state"] == "done" and sync["key"] == self._media_key():
+            self._compared()
+
+    def _compared(self, paths=None):
+        """Anota que esos archivos, o todos, ya se han sincronizado o están donde la persona quiere."""
+        known = self.doc["synced"]  # La primera vez, los demás son aquellos con los que se han comparado.
+        marks = {self._mark(row["path"]) for row in seq.tracks(self.w.info)
+                 if paths is None or known is None or row["path"] in paths}
+        self.doc["synced"] = sorted(marks.union(known or ()))
+
     def _decided(self, *, asked=False):
         """Anota las cámaras ya decididas. Una sin nadie queda así a propósito y una nueva se pregunta."""
         if asked or self.assigned:
@@ -885,6 +916,8 @@ class Flow:
         """Guarda cómo ha quedado cada archivo. Lo que se añade después se suma a lo que ya se sabía."""
         found = {k: copy.deepcopy(state[k]) for k in flow.SUMMARY if k in state}
         known = self.doc["import"]
+        if "sync" in state:  # «Añadir cámaras a este episodio» solo mide lo que llega.
+            self._compared({entry["path"] for entry in state["sync"]} if state.get("operation") == "cameras" else None)
         # Lo que ya estaba no se vuelve a medir, así que sigue pareciendo una mezcla.
         parts = {entry["path"]: entry["parts"] for entry in (known or {}).get("sync") or () if "parts" in entry}
         for entry in found.get("sync", ()):
@@ -1277,6 +1310,9 @@ class Flow:
             if kind == "ui_error" and self.doc and self.doc["finished_at"] and not self.w.codex.ready():
                 self.doc["finished_at"] = None  # Sin la transcripción no hay nada que revisar.
                 self._emit(flow.close(self.doc, "review", "failed", message=event["error"]))
+            elif kind == "already_synced" and self.doc:  # «Sincronizar» desde el timeline.
+                self._compared()
+                self._save()
         elif kind == "overall":
             done = event.get("fraction") or 0.0
             self.base, self.width = done, done - self.base
@@ -1323,6 +1359,30 @@ class Flow:
             self.resume()
         else:
             self.prepare()
+
+    def process(self):
+        """El botón «Procesar pistas». Si hay archivos sin sincronizar, lo dice antes de empezar."""
+        if not self.running and not self.w.timing.busy() and (late := self.late):
+            from project_ui import Question
+
+            one = len(late) == 1
+            text = (f"{named(late)} {'llegó' if one else 'llegaron'} después de la última sincronía y "
+                    f"{'sigue' if one else 'siguen'} al principio del timeline. Si no {'empezó' if one else 'empezaron'} a "
+                    "grabar a la vez que lo demás, el episodio saldrá descuadrado.\n\n"
+                    f"«Sincronizar antes» {'lo' if one else 'los'} coloca por su sonido y sigue con «Preparar episodio» "
+                    "hasta dejarlo listo para revisar.")
+            if self.doc["options"]["ai"]:
+                text += f" {self._privacy()}"
+            answer = Question(self.w.f.winfo_toplevel(), "Procesar pistas",
+                              f"Falta sincronizar {count(len(late), 'archivo', 'archivos')}", text,
+                              [("Sincronizar antes", "sync"), ("Procesar así", "process")]).ask()
+            if answer == "sync":
+                self.press(self.go_on)
+            if answer != "process":
+                return
+            self._compared()  # No se vuelve a preguntar por ellos.
+            self._save()
+        self.w._process_tracks()
 
     def apply(self):
         """El botón «Aplicar cortes». Si quedan avisos, pregunta antes."""
