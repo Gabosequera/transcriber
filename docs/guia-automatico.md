@@ -292,6 +292,8 @@ la nueva va a una carpeta `Versión 2` y la anterior no se toca.
   tiempos del short ya montado.
 - Cada bloque es de una sola voz. Si dos personas hablan a la vez o se contestan con palabras sueltas muy
   seguidas, un bloque puede salir algo más tarde para que dé tiempo a leerlo y no se mezclen las frases.
+  También puede salir antes de que acabe la frase en curso: un «claro» o un «sí» de otra persona se enseña
+  mientras aún suena el final de esa frase, que ya se ha podido leer.
 - Se hacen al exportar. Si cambias un short, exporta otra vez.
 - El texto es el de la transcripción. Si una palabra está mal escrita, corrígela en Premiere.
 
