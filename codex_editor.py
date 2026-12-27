@@ -851,7 +851,9 @@ def podcast_plan(master, cuts, options, source, zones, items, *, pauses=None, an
         if key in pieces:
             pieces[key]["numbers"].append(n)
         else:
-            pieces[key] = _piece(key, "content", start, end, None, numbers=[n], title=texts[n][0], reason=texts[n][1],
+            # Lo apartado empieza por lo que hay que decidir. Quien lo quita desde la lista no lee nada más.
+            pieces[key] = _piece(key, "content", start, end, None, numbers=[n], title=texts[n][0],
+                                 reason=" ".join([*(note for _, note in conflicts), texts[n][1]]),
                                  by="user" if free or touch.get("keep") else "ai", enabled=not conflicts,
                                  edited=bool(free or touch.get("keep")))
         if touch.get("keep"):

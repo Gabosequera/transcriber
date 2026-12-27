@@ -22,6 +22,7 @@ import editorial_angles
 import editorial_trims as trims
 import marcas
 import pause_analysis
+import premiere_json as cep
 import review_list
 from agent_process import LoginRequired
 from angles_control import Angles
@@ -952,6 +953,18 @@ class LaneTests(Workspace):
             self.review.lane.remove()
             self.assertEqual(self.w.editor.said[-1], said + " al aplicar · Deshacer lo recupera")
             self.assertEqual(self.review.lane.chosen()["reason"], why)
+
+    def test_a_cut_set_aside_says_what_it_would_take_with_it(self):
+        """Quien pulsa «Quitar» en la lista no ha abierto la ventana del borrador."""
+        n = [w["text"] for w in cep.words(self.w.layers.store.master)].index("eco1") + 1
+        self.propose({"summary": "", "items": [item(n, n, "Eco")], "pauses": []}, APPROVED)
+        key, rows, lane = f"w{n}-{n}", self.w.review_list, self.review.lane
+        note = self.review.report.problems[0]["note"]
+        self.assertIn("que suena a la vez y se queda", note)
+        said = lambda: (rows.find("cut:" + key)["detail"], lane._described(self.shown(key))[1]["comment"])
+        self.assertEqual((rows.find("cut:" + key)["state"], said()), ("aside", (f"{note} No aporta",) * 2))
+        rows.decide("cut:" + key, "remove")  # Ya está decidido: vuelve a leerse por qué se quita.
+        self.assertEqual((rows.find("cut:" + key)["state"], said()), ("cut", ("No aporta",) * 2))
 
     def test_removing_what_a_manual_cut_already_covers_says_so(self):
         """La pieza deja de estar en el carril."""
