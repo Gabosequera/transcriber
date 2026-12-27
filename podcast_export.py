@@ -205,17 +205,24 @@ def _linked_filter(kept, n_audio, has_video, cameras, clock, positions, picture=
             raise ValueError("El montaje dura menos de un fotograma.")
         lines.append("".join(clips) + f"concat=n={len(clips)}:v=1:a=0,"
                      f"settb=expr={fps.denominator}/{fps.numerator},setpts=N,{VIDEO_PAD}[vout]")
+    cuts = [(round(source * 48000), round(b * 48000) - round(a * 48000)) for source, a, b, _ in spans]
+    size = math.isqrt(len(spans) - 1) + 1  # Two short levels, as in the picture.
+    groups = [range(k, min(k + size, len(spans))) for k in range(0, len(spans), size)]
     for i in range(n_audio):
         tags = [f"a{i}_{k}" for k in range(len(spans))]
-        lines.append(f"[0:a:{i}]aresample=48000,apad=pad_len=2,asplit={len(tags)}"
-                     + "".join(f"[{tag}]" for tag in tags))
-        for tag, (source, a, b, previous) in zip(tags, spans):
-            start = round(source * 48000)
-            samples = round(b * 48000) - round(a * 48000)
-            gap = round(a * 48000) - round(previous * 48000)
-            pad = f",adelay={gap}S:all=1" if gap else ""
-            lines.append(f"[{tag}]atrim=start_sample={start}:end_sample={start + samples},"
-                         f"asetpts=N/SR/TB{pad}[{tag}t]")
+        lines.append(f"[0:a:{i}]aresample=48000,apad=pad_len=2,asplit={len(groups)}"
+                     + "".join(f"[h{i}_{g}]" for g in range(len(groups))))
+        for g, group in enumerate(groups):
+            # The clips of Montaje may come in any order.
+            begin, stop = min(cuts[k][0] for k in group), max(sum(cuts[k]) for k in group)
+            lines.append(f"[h{i}_{g}]atrim=start_sample={begin}:end_sample={stop},asplit={len(group)}"
+                         + "".join(f"[{tags[k]}]" for k in group))
+            for k in group:
+                (source, samples), (_, a, _, previous) = cuts[k], spans[k]
+                gap = round(a * 48000) - round(previous * 48000)
+                pad = f",adelay={gap}S:all=1" if gap else ""
+                lines.append(f"[{tags[k]}]atrim=start_sample={source - begin}:end_sample={source - begin + samples},"
+                             f"asetpts=N/SR/TB{pad}[{tags[k]}t]")
         lines.append("".join(f"[{tag}t]" for tag in tags)
                      + f"concat=n={len(tags)}:v=0:a=1,asetpts=N/SR/TB[ac{i}]")
     return ";\n".join(lines) + "\n"

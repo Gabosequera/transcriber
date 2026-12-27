@@ -2,6 +2,7 @@
 
 import json
 import random
+import re
 import shutil
 import subprocess
 import tempfile
@@ -509,6 +510,18 @@ class GraphTests(unittest.TestCase):
         self.assertIn("concat=n=600:v=1", script)
         self.assertIn("asplit=1[a0_0]", script)
         self.assertNotIn("nullsink", script)
+
+    def test_hundreds_of_cuts_share_the_sound_in_groups_in_any_order(self):
+        kept = [(float(k * 7 % 600), k * 7 % 600 + .5) for k in range(600)]
+        script = export.filter_script(kept, 1, False, clock="25")
+        self.assertLessEqual(max(int(n.split("[")[0]) for n in script.split("asplit=")[1:]), 25)
+        trims = {tag: (int(a), int(b)) for tag, a, b in re.findall(r"\[(\w+)\]atrim=start_sample=(\d+):end_sample=(\d+)", script)}
+        for group, tags in re.findall(r"\[(h\w+)\]atrim=[^,]+,asplit=\d+((?:\[\w+\])+)", script):
+            begin, stop = trims[group]
+            for tag in re.findall(r"\w+", tags):
+                a, b = (begin + t for t in trims[tag])
+                self.assertEqual((a, b), tuple(round(t * 48000) for t in kept[int(tag.split("_")[1])]))
+                self.assertLessEqual(b, stop)
 
 
 if __name__ == "__main__":
