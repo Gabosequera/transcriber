@@ -191,13 +191,13 @@ def make_room(rows, first, report, adrift=()):
     return seconds
 
 
-def take_room(rows, existing, adrift=()):
-    """The opposite: without the microphone that held the start, the next one takes its place. Returns how many seconds.
+def take_room(rows, existing, adrift=(), spoken=()):
+    """The opposite: without the microphone that held the start, the next voice takes its place. Returns how many seconds.
 
-    The `adrift` ones still wait where every import starts."""
+    The `adrift` ones still wait where every import starts. A `spoken` file is a voice, even if it is the sound of a camera."""
     def start(tracks):
-        mics = seq.microphones(tracks) - set(adrift)
-        return min((seq.timing(row)[0] for row in tracks if row["kind"] == "audio" and row["path"] in mics), default=0.0)
+        voices = seq.microphones(tracks) - set(adrift) | set(spoken)
+        return min((seq.timing(row)[0] for row in tracks if row["kind"] == "audio" and row["path"] in voices), default=0.0)
 
     seconds = math.floor(round(start(rows) * 1000, 3)) / 1000
     if not start(existing) < EARLY <= seconds:

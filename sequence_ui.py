@@ -293,14 +293,14 @@ class Sources:
                         return
                 moved = lead  # Only to undo one of these or to do it again.
                 # Without a transcribed voice there will be another import, and that one goes back.
-                removing = (not operation and rows and carried
-                            and sequence_retime.transcribed(store.master, base) <= {row["path"] for row in rows})
+                spoken = sequence_retime.transcribed(store.master, base) if carried else set()
+                removing = not operation and rows and carried and spoken <= {row["path"] for row in rows}
                 if operation in ("sync", "cameras", "move"):
                     if voice := sequence_retime.early(result, existing):
                         moved = sequence_retime.make_room(result, voice, state.get("sync", ()), state["adrift"])
                         state["early"] = voice["label"]
                         length = length and round(length + moved, 6)
-                elif removing and (room := sequence_retime.take_room(rows, existing, state["adrift"])):
+                elif removing and (room := sequence_retime.take_room(rows, existing, state["adrift"], spoken)):
                     sequence_retime.bring_forward(state, store, montage, room)
                     length = length and round(length - room, 6)
                 if moved < 0 and sequence_retime.stranded(state, store, montage, -moved):

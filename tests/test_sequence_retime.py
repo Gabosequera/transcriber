@@ -468,6 +468,12 @@ class Reprojection(unittest.TestCase):
                                ([row("B", 0.03)], [row("A", 0.0), row("B", 0.03)]), ([camera], [first, camera])):
             before = copy.deepcopy(rows)
             self.assertEqual((sequence_retime.take_room(rows, existing), rows), (0, before))
+        # The sound of a camera is a voice once its words are in the episode.
+        voice = row("cam", 0.0)
+        rows = [camera, voice, row("B", 9.0)]
+        self.assertEqual(sequence_retime.take_room(rows, [first, *rows], spoken={"/cam.wav"}), 0)
+        voice["offset"] = 5.0
+        self.assertEqual(sequence_retime.take_room(rows, [first, *rows], spoken={"/cam.wav"}), 5)
 
     def test_what_would_be_left_with_nothing_is_noticed(self):
         zones = editorial_layers.new_layer(self.master, "Zonas")
