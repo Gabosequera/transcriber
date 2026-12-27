@@ -2,6 +2,7 @@ import queue
 import sys
 import tempfile
 import unittest
+from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock, patch
@@ -76,6 +77,19 @@ class Rescue(unittest.TestCase):
         note.assert_not_called()
         self.assertTrue(self.p.flush())
         note.assert_called_once_with()
+
+    def test_the_copy_that_was_not_opened_stays_as_a_version(self):
+        self.p.flush()
+        self.p.open_data, last = Mock(), {"copia": "lo que solo estaba aquí"}
+        atomic_write_json(self.project.recovery, last)
+        with patch.object(ps.Project, "open_state", lambda project, path: (project.load(), "Faltan archivos.")):
+            for answer, fails in ((True, None), (False, OSError("Disco de solo lectura")), (False, None)):
+                project_ui.messagebox.askyesno.return_value = answer
+                with patch("project_ui.os.replace", side_effect=fails) if fails else nullcontext():
+                    self.p.open(self.project.file)
+                self.assertEqual(self.project.recovery.exists(), bool(answer or fails))
+        self.assertEqual(read_json(self.project.versions()[0]), last)
+        self.assertEqual(self.p.open_data.call_count, 3)
 
     def test_the_question_about_the_last_copy_says_what_each_answer_does(self):
         opened, ask = [], project_ui.messagebox.askyesno

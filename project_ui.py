@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import os
 import sys
+import time
+from contextlib import suppress
 from copy import deepcopy
 from pathlib import Path
 from tkinter import filedialog, messagebox
@@ -369,13 +372,16 @@ class Projects:
                 # Con un proyecto que se lee, «No» lo abre. Si se eligió la copia, no la cambia por él.
                 readable = project.last is not None and Path(path).name != storage.RECOVERY
                 answers = ("Sí: abrir esa copia, sin lo que cambiaste después.\n"
-                           "No: abrir el proyecto como está, sin esos archivos." if readable else
+                           "No: abrir el proyecto como está, sin esos archivos. "
+                           "La copia queda en «Recuperar versión»." if readable else
                            "Sí: abrir la última copia legible.\nNo: no abrir nada.")
                 if warning and not messagebox.askyesno("Recuperar proyecto", f"{warning}\n\n{answers}"):
                     if not readable:
                         project.release()
                         return
                     data = project.load()
+                    with suppress(OSError):  # Pasa a ser una versión más. El próximo guardado la pisaría.
+                        os.replace(project.recovery, project.history / f"revision-{time.time_ns()}.json")
             self.open_data(project, data)
         except (ValueError, OSError) as error:
             messagebox.showerror("Abrir proyecto", explain(error))
