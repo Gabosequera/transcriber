@@ -464,6 +464,21 @@ class RenderTests(unittest.TestCase):
         again = export.export_montage(master, doc, path, self.root / "new", shots=None, **options)
         self.assertEqual(again.name, plain.name)
 
+    def test_a_variable_camera_renders_on_the_grid_of_its_timelines(self):
+        import editorial_io
+
+        phone = self.root / "Móvil.mov"
+        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=red:size=64x48:rate=30:d=7", "-f", "lavfi",
+                        "-i", "sine=duration=7", "-vf", "select='mod(n,7)'", "-fps_mode", "vfr", "-c:v", "mpeg4", str(phone)],
+                       check=True, **medios.flags_subprocess())
+        path, info = sequence.publish(sequence.collect([phone]), self.root, "Móvil")
+        doc, _ = montage.add_clip(montage.new_document(info["sequence_fp"], info["duracion"]), .5, 6.5)
+        folder = export.export_montage(None, doc, path, self.root / "out", fmt="prores")
+        self.assertEqual(editorial_io.read_json(folder / "exports.json")["warnings"], [])
+        self.assertEqual(ET.parse(folder / "montaje.xml").findtext("sequence/duration"), "150")
+        self.assertEqual(len(self.colors(folder / "montaje.mov")), 150)
+        self.assertIn("00:00:00:12 00:00:06:12 00:00:00:00 00:00:06:00", (folder / "montaje.edl").read_text())
+
     def test_exact_copy_accepts_a_single_camera(self):
         red, blue = self.root / "red.mov", self.root / "blue.mov"
         for file in (red, blue):

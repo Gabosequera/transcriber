@@ -175,6 +175,29 @@ class Exchange(unittest.TestCase):
                          [24, 25, 30, Fraction(30000, 1001), 50, 12])
         self.assertEqual(medios.nominal_rate("630762000/26309473", "24000/1001"), "24000/1001")
 
+    def test_a_variable_camera_keeps_its_place_as_first_and_as_second(self):
+        self.assertEqual([medios.nominal_rate(v, "30/1") for v in ("240000/1001", "15000/1001", "12/1", "28/1")],
+                         ["240000/1001", "15000/1001", "12/1", "28/1"])
+        ranges = [(0, 7.3), (900, 1000.111), (7000, 7100)]
+        cuts = {"cuts": [{"enabled": True, "t_ini": a, "t_fin": b} for a, b in ranges]}
+        for average, grid in (("1967/66", "30000/1001"), ("24420/991", "25/1")):  # A phone that skips 1 % or 17 %.
+            for camera in (0, 1):
+                with self.subTest(average=average, camera=camera):
+                    info = fixture(25)
+                    clocks = [medios.nominal_rate(average, "30/1"), "25/1"][::-1 if camera else 1]
+                    info["frame_rate"] = clocks[0]
+                    for n, row in enumerate(info["sequence"]["tracks"][:2]):
+                        source, prints = info["_sources"][row["path"]]
+                        info["_sources"][row["path"]] = dict(source, frame_rate=clocks[n], timecode=None), prints
+                    self.assertIn(grid, clocks)
+                    root = ET.fromstring(xml.xmeml(xml.plan(info, cuts=cuts), "Móvil"))
+                    rate = root.find("sequence/rate")
+                    fps = int(rate.findtext("timebase")) * (Fraction(1000, 1001) if rate.findtext("ntsc") == "TRUE" else 1)
+                    for track, row in zip(root.findall(".//video/track"), info["sequence"]["tracks"]):
+                        for clip, start in zip(track.findall("clipitem"), (7.3, 1000.111, 7100)):
+                            self.assertAlmostEqual(float(int(clip.findtext("in")) / fps) + row.get("offset", 0), start,
+                                                   delta=float(1 / fps))
+
     def episode(self):
         """Two microphones as the clock, a camera with drift and another split across two files."""
         info = fixture("630762000/26309473")

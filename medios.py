@@ -273,12 +273,18 @@ def standard_rate(value) -> Fraction | None:
 
 def nominal_rate(average, declared) -> str | None:
     """El promedio delata una tasa variable. Si apenas se aparta de una normalizada, esa es
-    la tasa del clip: 630762000/26309473 es 24000/1001. La declarada solo suple su falta."""
+    la tasa del clip: 630762000/26309473 es 24000/1001. La declarada solo suple su falta.
+    Un archivo de fotogramas variables cuenta en la normalizada más próxima: todo lo que se
+    exporta comparte esa cuadrícula y Premiere no admite otra."""
     values = [v for v in (average, declared) if v and v.split("/")[0] != "0" and v.split("/")[-1] != "0"]
     if not values:
         return None
-    rate = standard_rate(values[0])
-    return f"{rate.numerator}/{rate.denominator}" if rate else values[0]
+    fps = Fraction(values[0])
+    rate = standard_rate(fps)
+    if not rate:
+        whole = fps in (round(fps), Fraction(round(fps) * 1000, 1001))
+        rate = fps if whole else min(FRAME_RATES, key=lambda r: abs(r - fps))
+    return f"{rate.numerator}/{rate.denominator}"
 
 
 def inspeccionar(path) -> dict:

@@ -634,7 +634,7 @@ def export_montage(master_path, montage, source, output_dir, *, fmt=DEFAULT_FORM
                 chronological=False, positions=positions)
         atomic_write_json(stage / "accepted-montage.json", document)
         # El render ya se validó. Un formato de intercambio incompatible no debe descartarlo.
-        fps = (info.get("video") or {}).get("fps") or 25.0
+        fps = float(timeline_exchange.rate(clock))
         from editorial_io import atomic_write_text
         atomic_write_text(stage / "montaje.edl", editorial_montaje.to_cmx3600(document, fps, reel=source.stem[:8]))
         warnings = []
