@@ -193,7 +193,7 @@ def smoke():
         w._background(wait_cancel, label="codex")
         update()
     finally:
-        app._cerrar()
+        app.tk.eval("::tk::mac::Quit") if sys.platform == "darwin" else app._cerrar()  # ⌘Q tiene que cerrar igual que el botón.
     w.worker.join(timeout=2)
     assert w.cancel.is_set() and not w.worker.is_alive()
     assert not failures, failures
