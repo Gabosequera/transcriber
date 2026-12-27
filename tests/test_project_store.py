@@ -190,6 +190,20 @@ os._exit(0)
         self.assertEqual((folder / clips).read_text(), "{")
         self.assertFalse((folder / marks).exists())
 
+    def test_a_project_from_a_newer_version_is_not_replaced_by_an_old_copy(self):
+        for number in (1, 2):
+            self.project.save(ps.snapshot(editor={"position": number}))
+        newer = dict(read_json(self.project.file), schema="transcriptor-project/2")
+        atomic_write_json(self.project.file, newer)
+        with self.assertRaisesRegex(ps.NewerProject, "Actualiza la app"):
+            ps.Project(self.project.root).open_state(self.project.file)
+        atomic_write_json(self.project.recovery, newer)
+        self.project.file.write_text("{")  # La copia más reciente también es de la versión nueva.
+        with self.assertRaises(ps.NewerProject):
+            ps.Project(self.project.root).open_state(self.project.file)
+        atomic_write_json(self.project.recovery, dict(newer, schema="otra cosa"))
+        self.assertIn("No se pudo leer", ps.Project(self.project.root).open_state(self.project.file)[1])
+
     def test_rotation_only_removes_generated_revisions(self):
         foreign = self.project.history / "revision-manual.json"
         foreign.write_text("respaldo personal")

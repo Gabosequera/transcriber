@@ -36,6 +36,10 @@ EDIT_FILES = (
 )
 
 
+class NewerProject(ValueError):
+    """Guardado por una versión posterior de la app. No está dañado y no se cambia por una copia antigua."""
+
+
 class ChangedMedia(ValueError):
     """Originales que ya no son los que se guardaron. `paths` son sus rutas en el proyecto."""
 
@@ -120,7 +124,11 @@ def _check_edit(name, text):
 
 
 def validate(data):
-    if not isinstance(data, dict) or data.get("schema") != SCHEMA:
+    schema = data.get("schema") if isinstance(data, dict) else None
+    if schema != SCHEMA:
+        number = re.fullmatch(r"transcriptor-project/(\d+)", str(schema))
+        if number and int(number[1]) > int(SCHEMA.rpartition("/")[2]):
+            raise NewerProject("Este proyecto lo guardó una versión más nueva de Transcriptor. Actualiza la app para abrirlo.")
         raise ValueError("Formato de proyecto desconocido.")
     if not {"active", "sequence", "fingerprint"}.issubset(data):
         raise ValueError("El manifiesto está incompleto.")
@@ -311,6 +319,8 @@ class Project:
         for candidate in [self.recovery, *self.versions()]:
             try:
                 return self.load(candidate)
+            except NewerProject:
+                raise
             except (OSError, ValueError):
                 continue
         raise ValueError("No se encontró una copia válida del proyecto.")
@@ -320,6 +330,8 @@ class Project:
         explicit = Path(path).resolve() == self.recovery
         try:
             current = self.load()
+        except NewerProject:
+            raise
         except (ValueError, OSError):
             return self.load_recovery(), "No se pudo leer el proyecto o una de sus ediciones."
         if explicit:
