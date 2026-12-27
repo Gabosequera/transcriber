@@ -279,12 +279,16 @@ def filter_script(kept, n_audio: int, has_video: bool, *, cameras=None, clock=No
     return ";\n".join(lines) + "\n"
 
 
-def _mixed(graph, count) -> str:
+def _mixed(graph, tracks) -> str:
     """El mismo grafo con las pistas sumadas en una, al volumen de cada micro. El limitador evita que saturen a la vez."""
-    # Una pista de un archivo suelto puede empezar más tarde, y `amix` no mira los tiempos.
-    lines = [f"[ac{i}]aresample=48000:async=1:first_pts=0,aformat=channel_layouts=stereo[in{i}]" for i in range(count)]
-    lines.append("".join(f"[in{i}]" for i in range(count))
-                 + f"amix=inputs={count}:normalize=0,alimiter=limit=0.9:level=disabled[mix]")
+    lines = []
+    for i, track in enumerate(tracks):
+        # `aformat` le quita 3 dB a un micro mono al pasarlo a estéreo.
+        stereo = "pan=stereo|c0=c0|c1=c0" if track.get("canales") == 1 else "aformat=channel_layouts=stereo"
+        # Una pista de un archivo suelto puede empezar más tarde, y `amix` no mira los tiempos.
+        lines.append(f"[ac{i}]aresample=48000:async=1:first_pts=0,{stereo}[in{i}]")
+    lines.append("".join(f"[in{i}]" for i in range(len(tracks)))
+                 + f"amix=inputs={len(tracks)}:normalize=0,alimiter=limit=0.9:level=disabled[mix]")
     return graph.rstrip("\n") + ";\n" + ";\n".join(lines) + "\n"
 
 
@@ -442,7 +446,7 @@ def export_plan(master_path, document, source, output_dir, *, trims=None, fmt=DE
                 clock = (info.get("frame_rate") or (info.get("video") or {}).get("fps") or 25) if linked else None
                 picture = _picture(info, relative, shots, clock, origin=block[0]) if shots else None
                 graph = filter_script(relative, n_audio, has_video, clock=clock, picture=picture)
-                script.write_text(_mixed(graph, n_audio) if mixed else graph, encoding="utf-8")
+                script.write_text(_mixed(graph, info["pistas"]) if mixed else graph, encoding="utf-8")
                 # `-t` de ENTRADA: solo se lee el bloque; el script evita el límite de
                 # longitud de la línea de comandos de Windows con cientos de segmentos.
                 if linked:
@@ -625,7 +629,7 @@ def export_montage(master_path, montage, source, output_dir, *, fmt=DEFAULT_FORM
         script = stage / "montaje.filters.txt"
         graph = filter_script(segments, n_audio, has_video, cameras=cameras, clock=clock,
                               positions=positions, picture=picture)
-        script.write_text(_mixed(graph, n_audio) if mixed else graph, encoding="utf-8")
+        script.write_text(_mixed(graph, info["pistas"]) if mixed else graph, encoding="utf-8")
         command = ["ffmpeg", "-hide_banner", "-nostdin", "-n"]
         command += media_sequence.export_inputs(info, 0.0, duration, script, hold=True,
                                                 cameras=[run[3] for run in picture] if picture else cameras)
