@@ -785,17 +785,17 @@ class RequestTests(Workspace):
         codex.win, codex.mode, codex.status, codex.store = Mock(), Mock(), Mock(), self.w.layers.store
         codex.options = lambda: {"target_seconds": 5}
         codex.mode.get.return_value = "Podcast"
-        for spans, note in (([(1, 2)], ""), ([(1, 2), (3.01, 3.06)], " · Sin 1 corte de menos de dos fotogramas, "),
-                            ([(1, 2), (3.01, 3.06), (4, 4.06)], " · Sin 2 cortes de menos de dos fotogramas, ")):
+        for spans, note in (([(1, 2)], ""), ([(1, 2), (2, 2.06)], ""), ([(1, 2), (1.5, 1.56)], ""),
+                            ([(1, 2), (3.01, 3.06)], " sin 1 corte de menos de dos fotogramas, que el panel no admite,"),
+                            ([(1, 2), (3.01, 3.06), (4, 4.06)],
+                             " sin 2 cortes de menos de dos fotogramas, que el panel no admite,")):
             self.w.trims["cuts"] = []
             for a, b in spans:
                 trims.add_cut(self.w.trims, a, b)
             with patch("codex_ui.filedialog.asksaveasfilename", return_value=str(target)), \
                     patch.object(self.w.projects, "exports", lambda _: target.parent, create=True):
                 codex.export()
-            said = codex.status.call_args.args[0]
-            self.assertTrue(said.startswith(f"JSON de Podcast guardado en {target}{note}"), said)
-            self.assertEqual(note == "", said.endswith(".json"))
+            codex.status.assert_called_with(f"JSON de Podcast guardado{note} en {target}")
             self.assertEqual(len(read_json(target)["cuts"]), 1)
 
     def test_a_range_seen_with_cuts_is_understood_in_fuente(self):

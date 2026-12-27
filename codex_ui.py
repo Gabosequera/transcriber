@@ -1414,12 +1414,15 @@ class Studio:
                 )
             atomic_write_json(path, plan)
             rows = (self.w.info or {}).get("sequence", {}).get("tracks", [])
-            note = ""
-            short = sum(c["enabled"] for c in self.w.trims["cuts"]) - len(plan["cuts"]) if mode == "Podcast" else 0
+            note = lost = ""
+            # Uno corto pegado a otro viaja dentro de él. Solo falta el que está suelto.
+            sent = trims.merge_intervals((c["start"], c["end"]) for c in plan.get("cuts", ()))
+            active = trims.enabled_intervals(self.w.trims) if mode == "Podcast" else []
+            short = sum(not edit.intersects(sent, *cut) for cut in active)
             if short:
-                note = f" · Sin {short} corte{'s' * (short > 1)} de menos de dos fotogramas, que el panel no admite."
+                lost = f" sin {short} corte{'s' * (short > 1)} de menos de dos fotogramas, que el panel no admite,"
             if any(r.get("offset") or r.get("scale", 1) != 1 for r in rows):
-                note += " · Usa la misma sincronía en Premiere. El JSON contiene los cortes en tiempo de secuencia."
-            self.status(f"JSON de {mode} guardado en {path}{note}")
+                note = " · Usa la misma sincronía en Premiere. El JSON contiene los cortes en tiempo de secuencia."
+            self.status(f"JSON de {mode} guardado{lost} en {path}{note}")
         except Exception as error:
             self.status(explain(error), True)
