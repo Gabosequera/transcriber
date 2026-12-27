@@ -13,7 +13,8 @@ Partes: claude y codex (los dos desde los archivos, con el mismo XML al final), 
 mentiroso, terco, mudo, repetidor, moribundo y obediente), externo (uno de fuera, por el puente), cierres (en cada trabajo
 largo), persona (toca lo suyo a la vez), ajeno (un trabajo de la persona y su «Cancelar»), limites, cuenta, dudosas,
 una_camara, sin_camara, exigencia (defectos sembrados que no pueden llegar al XML), despues (exportar otra vez y
-deshacer), aplicado y tiempos. `base` deja un episodio preparado y sin propuesta, y muchas parten de una copia suya. Las
+deshacer), aplicado, deshecho, version y cambio (con el encargo a medias: deshacer lo del agente, recuperar otra versión
+y cambiar de proyecto) y tiempos. `base` deja un episodio preparado y sin propuesta, y muchas parten de una copia suya. Las
 opciones son las de `tools/smoke_episode_ui.py`, que pone las sesiones, los medios y el lector del XML.
 """
 
@@ -24,6 +25,7 @@ import json
 import os
 import random
 import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -582,7 +584,7 @@ def externo(s):
     s.acaba()
     bien(s)
     alive = ensayo.procesos
-    with patch.object(ensayo, "procesos", lambda *who: [row for row in alive(*who) if "/mcp_bri" not in row]):
+    with patch.object(ensayo, "procesos", lambda *who: [row for row in alive(*who) if row.split()[0] != str(one.process.pid)]):
         s.cerrar()  # El puente es de su agente y sigue aunque la app se cierre.
     reply = one("estado")
     s.igual(reply.get("error"), "app_cerrada", "Con la app cerrada, el puente lo dice")
@@ -597,7 +599,7 @@ def externo(s):
 
 
 # ---------------------------------------------------------------- cierres ----
-def cortado(s, when, ready, *, kill=False):
+def cortado(s, when, ready, *, kill=False, quit=False):
     """Deja el encargo a medias en ese punto."""
     s.hasta(ready, 400, when)
     s.gira(0.2)
@@ -606,6 +608,9 @@ def cortado(s, when, ready, *, kill=False):
     s.state["hechas"] = s.state.get("hechas", []) + s.consultas()
     if kill:
         s.matar()
+    if quit:  # ⌘Q en vez del botón rojo.
+        app = s.app
+        app._cerrar = lambda: app.tk.eval("::tk::mac::Quit")
     s.cerrar(working=True)
 
 
@@ -632,7 +637,7 @@ def en_whisper(s):
 def en_analisis(s):
     sigue(s, "Whisper")
     s.fake.delay = 8
-    cortado(s, "el análisis", lambda: s.trabaja("analisis") and "critic_thread" in s.consultas())
+    cortado(s, "el análisis", lambda: s.trabaja("analisis") and "critic_thread" in s.consultas(), quit=True)
 
 
 def en_propuesta(s):
@@ -1005,6 +1010,7 @@ def aplicado_seguir(s):
     s.hasta(lambda: s.d.doc and not any(s.d.doc["jobs"].values()), 60, "el encargo abierto")
     s.personaje()
     s.toca("resume")
+    s.hasta(lambda: s.d.doc["status"] != "pausado", 30, "el encargo en marcha")
     s.acaba()
     s.igual(sorted(s.exportados()), ["episodio", "shorts"], "Lo que queda exportado")
     s.comprueba(Path(s.state["primero"]).is_file(), "El primer archivo sigue en su sitio")
@@ -1064,6 +1070,82 @@ def dos_horas(master):
     long["media"] = {**long["media"], "duration": total * turns}
     return long
 
+# ---------------------------------------------------------------- con el encargo a medias ----
+def seguir(s):
+    """Continúa hasta el final. Contesta si la app vuelve a preguntar quién sale en cada cámara."""
+    s.toca("resume")
+    s.hasta(lambda: s.d.working, 30, "el encargo en marcha")
+
+    def each():
+        if s.w.flow.question and not s.w.flow.window and s.w.angles.available:
+            s.w.flow.answer_cameras(reparto(s))
+
+    s.acaba(each=each)
+    bien(s)
+
+
+def parado(s, ready, what):
+    s.hasta(lambda: ready() and s.d._free(), 300, what)
+    s.d.pause()
+    s.hasta(lambda: not s.d.turning and s.d._free(), 30, "todo parado")
+    s.gira(0.6)
+
+
+def deshecho(s):
+    """Deshacer lo del agente reabre lo que había aprobado, y lo que hace después también se puede deshacer."""
+    s.abrir_listo()
+    s.encargar()
+    parado(s, lambda: s.w.trims["cuts"], "los cortes aplicados")
+    s.responde("askokcancel", True)
+    s.toca("undo")
+    s.gira(0.3)
+    s.igual((s.w.trims["cuts"], list(s.doc["gates"])), ([], ["preparar"]), "Cortes y puertas al deshacer")
+    seguir(s)
+    s.gira(0.6)
+    s.igual(s.d.stuck, "", "Por qué no se puede volver a deshacer")
+    s.cerrar()
+
+
+def version(s):
+    """Otra versión del proyecto, de antes de repartir las cámaras: el encargo se para y empieza desde lo que hay en ella."""
+    s.abrir_listo()
+    s.encargar()
+    parado(s, lambda: "cortes" in s.doc["gates"], "los cortes aprobados")
+    projects = s.w.projects
+    projects.open(projects.current.versions()[0], version=True)
+    s.listo(lambda: s.w.codex.ready() and not projects.pending, 90, "la otra versión abierta")
+    s.gira(1.5)
+    s.igual((s.doc["status"], s.doc["why"], list(s.doc["gates"])),
+            ("pausado", "Se abrió otra versión del episodio.", ["preparar"]), "El encargo en la otra versión")
+    seguir(s)
+    s.cerrar()
+
+
+def cambio(s):
+    """Cambiar de proyecto para el trabajo del agente. Al volver no se repite nada hasta continuar."""
+    s.abrir_listo()
+    projects, first, other = s.w.projects, s.w.projects.current.file, s.work / "Otro"
+    shutil.rmtree(other, ignore_errors=True)
+    s.encargar()
+
+    def ready():
+        s.fake.delay = 3 if s.doc["gates"] else 0
+        return s.trabaja("propuesta") and "podcast" in s.consultas()
+
+    s.hasta(ready, 200, "la propuesta en marcha")
+    s.responde("askokcancel", True)
+    projects.new(str(other))
+    s.hasta(lambda: projects.current.root.name == "Otro", 60, "el otro proyecto")
+    s.fake.delay = 0
+    s.gira(1.5)
+    s.igual((s.d.doc, s.d._awake, s.d.turning), (None, None, False), "Lo que queda del encargo en el otro proyecto")
+    projects.open(first)
+    s.listo(lambda: s.w.info and s.w.codex.ready() and s.d.doc, 90, "el primero abierto otra vez")
+    s.gira(1)
+    s.igual((s.doc["status"], s.consultas().count("podcast")), ("pausado", 1), "El encargo al volver")
+    seguir(s)
+    s.cerrar()
+
 
 PARTS = {  # nombre: (sesiones, la copia de la que parte, la copia que deja)
     "claude": ((claude,), None, None),
@@ -1088,6 +1170,9 @@ PARTS = {  # nombre: (sesiones, la copia de la que parte, la copia que deja)
     "exigencia": ((exigencia,), "preparado", None),
     "despues": ((despues, despues_reabrir), "preparado", None),
     "aplicado": ((aplicado, aplicado_seguir), "preparado", None),
+    "deshecho": ((deshecho,), "preparado", None),
+    "version": ((version,), "preparado", None),
+    "cambio": ((cambio,), "preparado", None),
     "tiempos": ((tiempos,), "preparado", None),
 }
 

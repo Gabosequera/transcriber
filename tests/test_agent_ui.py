@@ -6,7 +6,7 @@ import queue
 import threading
 import time
 import unittest
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -17,6 +17,7 @@ import agent_ui
 import ai_agents
 import app_paths
 import dialogs
+import editorial_io
 import mcp_server
 from agent_process import LoginRequired
 from agent_session import GONE, Result
@@ -71,6 +72,7 @@ class Tools:
         self.w, self.d = w, director
         self.ran, self.ends, self.recovered, self.seen, self.touched, self.restored = [], {}, None, [], [], []
         self.answer, self.words, self.contents, self.outs, self.last = None, "w1", {}, {}, None
+        self._study = None
 
     def run(self, client, name, args):
         self.ran.append((client.id, name))
@@ -293,6 +295,7 @@ class StartTests(Case):
 
     def test_signing_in_is_offered_and_continues(self):
         self.begin()
+        self.d.pause()
         self.models = Mock(side_effect=[LoginRequired("Inicia sesión en Claude."), LoginRequired(""), CATALOG])
         self.w.codex.catalogs.clear()
         self.d.resume()
@@ -335,6 +338,22 @@ class StartTests(Case):
         self.assertEqual(self.d.doc["status"], "pausado")
         self.assertIn("no ofrece", self.d.doc["why"])
 
+    def test_the_form_knows_that_the_account_is_signed_out(self):
+        self.models = Mock(side_effect=LoginRequired("Inicia sesión en Claude."))
+        self.assertEqual(self.d.look("claude"), {})
+        self.until(lambda: "claude" in self.w.codex.signed_out)
+        self.d.look("claude")
+        self.assertEqual(self.models.call_count, 1)
+
+    def test_another_account_that_does_not_fit_leaves_the_order_as_it_was(self):
+        doc = self.begin()
+        doc.update(status="limite", limit={"until": time.time() + 999, "tries": 0})
+        self.w.codex.catalogs = {"codex": {"m": ["high"]}}
+        self.d.resume({"agent": "codex", "model": "otro", "effort": "high"})
+        self.quiet()
+        self.assertEqual((doc["status"], doc["agent"]["agent"]), ("limite", "claude"))  # Sigue solo a su hora.
+        self.assertIn("no ofrece", self.d.strip.say.call_args.args[0])
+
 
 class PermissionTests(Case):
     def test_only_who_directs_writes(self):
@@ -366,6 +385,15 @@ class PermissionTests(Case):
         with patch.object(agent_ui, "ALONE", 0):
             self.assertTrue(self.ask(ELSE, "pedir_propuesta")["ok"])
         self.assertEqual(self.d.leader[0], ELSE)
+
+    def test_who_directs_keeps_the_pen_while_its_job_runs(self):
+        self.d.allow(True)
+        self.begin(gates=["preparar"], driver="externo")
+        self.ask(OUT, "pedir_propuesta")
+        self.d.launch("propuesta", "h", {}, lambda _id: None)
+        self.d.leader = OUT, time.monotonic() - agent_ui.ALONE - 1  # El trabajo dura más de 15 min.
+        self.d.tick()
+        self.assertEqual(self.ask(ELSE, "pedir_propuesta")["error"], "sin_permiso")
 
     def test_the_app_agent_takes_over_and_the_outsider_loses_the_pen(self):
         self.d.allow(True)
@@ -410,6 +438,15 @@ class PermissionTests(Case):
         self.assertEqual((access.exists(), self.d.server._keys, self.d.outsiders), (False, {}, False))
         self.w.f.bound["<FocusIn>"](SimpleNamespace(widget=self.w.f))
         self.assertFalse(access.exists())
+
+    def test_access_that_cannot_be_written_does_not_stop_the_order(self):
+        self.d.allow(True)
+        self.begin(gates=["preparar"])
+        (self.state / mcp_server.ACCESS).write_text("{}")
+        with patch.object(mcp_server, "publish", side_effect=OSError(28, "lleno")):
+            self.w.f.bound["<FocusIn>"](SimpleNamespace(widget=self.w.f))
+        self.assertEqual(self.d.doc["status"], "activo")
+        self.assertTrue(self.w.log)
 
 
 class CallTests(Case):
@@ -507,6 +544,51 @@ class CallTests(Case):
             self.assertEqual([row["tipo"] for row in box[0]["avisos"]], ["rectificacion"])
             self.assertNotIn("corto", box[0])
 
+    def test_a_short_job_that_ends_as_the_person_stops_it_is_still_told(self):
+        self.d.allow(True)
+        self.d.doc["driver"] = "externo"
+
+        def rectify(_client, _name, _args):
+            job = self.d.launch("rectificacion", "h", {}, lambda _id: None, quick=True)
+            return {"trabajo": {"id": job, "tipo": "rectificacion", "estado": "en_marcha", "texto": ""}}
+
+        self.d.tools.answer = rectify
+        _thread, box = self.ask(OUT, "rectificar", {"cortes": []}, attend=False)
+        self.until(lambda: self.d._waiting)
+        self.d.tools.touched.append({"text": "Deshizo.", "read": "leer_cortes", "pause": "Has deshecho un cambio."})
+        self.w.layers.history.listener("deshecho", object())
+        self.d.tools.ends["t-01"] = {"result": "terminado", "text": "61 cortes", "read": "leer_cortes", "stop": None}
+        self.d.tick()
+        self.until(lambda: box)
+        self.assertEqual([row["texto"] for row in box[0]["avisos"]], ["Deshizo.", "61 cortes"])
+        self.assertEqual(self.said, [])  # La paró la persona, y el otro agente sigue ahí.
+
+    def test_a_refusal_that_cannot_be_saved_is_also_answered(self):
+        """Sin respuesta, el agente esperaría 35 s."""
+        with self.thinking() as own:
+            self.d.tools.answer = Mock(side_effect=Refused("ocupada", "Hay un trabajo en marcha.", next="Espera."))
+            with patch.object(agent_run, "save", side_effect=OSError(28, "lleno")):
+                self.assertEqual(self.ask(own, "exportar")["error"], "interno")
+
+    def test_a_notice_whose_answer_was_lost_is_told_again(self):
+        doc = self.d.doc
+        doc["driver"] = "externo"
+        self.d.allow(True)
+        self.ask(OUT, "pedir_propuesta")
+        agent_run.notice(doc, "persona", "terminado", "Cambió cortes.", "leer_cortes")
+        with patch.object(agent_run, "save", side_effect=OSError(28, "lleno")):
+            self.assertEqual(self.ask(OUT, "pedir_propuesta")["avisos"], [])
+        self.assertEqual([row["tipo"] for row in self.ask(OUT, "pedir_propuesta")["avisos"]], ["persona"])
+
+    def test_an_order_withdrawn_as_it_is_refused_spends_no_notice(self):
+        self.d.doc["driver"] = "externo"
+        self.ask(OUT, "pedir_propuesta")
+        self.d.pause()
+        agent_run.notice(self.d.doc, "analisis", "terminado", "5 hallazgos", "leer_analisis")
+        future = Mock(done=lambda: False, set_running_or_notify_cancel=lambda: False)
+        self.d._attend({"future": future, "client": OUT, "name": "exportar", "args": {}, "order": self.d.doc["id"], "until": 0})
+        self.assertEqual(self.d.doc["notices"][-1]["state"], "pendiente")
+
     def test_an_order_that_works_forgets_the_empty_turns(self):
         self.d.doc.update(idle=2, wanted=5)
         with self.thinking() as own:
@@ -559,6 +641,28 @@ class WaitTests(Case):
         self.assertEqual(self.said, [])  # Ya lo sabe: no hace falta llamar a la persona.
         self.assertEqual(len(self.wait(1, 0)["avisos"]), 1)  # Por si la respuesta se perdió.
         self.assertEqual(self.wait(9, 0)["avisos"], [])
+
+    def test_a_turn_cut_short_cannot_order_anything_else(self):
+        with self.thinking() as own:
+            key = self.d.turn.key
+            self.assertIn(key, self.d.server._keys)
+            self.d.pause()
+            self.assertNotIn(key, self.d.server._keys)
+            self.assertEqual(self.ask(own, "exportar")["error"], "pausado")
+
+    def test_what_was_held_back_is_told_with_a_later_notice(self):
+        """Los hallazgos esperan a la preparación: su número puede ser menor que el del último aviso dado."""
+        doc = self.d.doc
+        doc["jobs"]["prep"] = {"id": "t-09", "boot": self.d.boot, "kind": "preparacion"}
+        agent_run.notice(doc, "analisis", "terminado", "5 hallazgos", "leer_analisis", "t-02")
+        agent_run.notice(doc, "persona", "terminado", "Cambió cortes.", "leer_cortes")
+        last = doc["notices"][-1]["seq"]
+        seen = self.ask(OUT, "esperar_aviso", {"desde": 0, "segundos": 0})["avisos"]
+        self.assertNotIn("analisis", [row["tipo"] for row in seen])
+        doc["jobs"]["prep"] = None
+        agent_run.notice(doc, "preparacion", "terminado", "Listo", "leer_pausas", "t-09")
+        rows = self.ask(OUT, "esperar_aviso", {"desde": last, "segundos": 0})["avisos"]
+        self.assertEqual([row["tipo"] for row in rows], ["analisis", "preparacion"])
 
     def test_the_person_is_told_when_nobody_waits(self):
         self.job()
@@ -627,6 +731,67 @@ class JobTests(Case):
         self.assertEqual(self.d.doc["gates"]["camaras"], {"exempt": "Una sola cámara"})
         self.assertIn("preparar", self.d.doc["gates"])
         self.quiet()
+
+    def test_a_job_whose_end_cannot_be_known_is_closed_as_failed(self):
+        self.begin(gates=["preparar"])
+        self.d.launch("propuesta", "h", {}, lambda _id: None)
+        with patch.object(self.d.tools, "finished", side_effect=KeyError("x")):
+            self.d.tick()
+        self.assertIsNone(self.d.doc["jobs"]["main"])
+        self.assertEqual(self.d.doc["notices"][-1]["result"], "fallido")
+        self.assertEqual(len(self.w.f.errors), 1)
+
+    def test_a_preparation_that_fails_leaves_its_gate_open(self):
+        self.begin()
+        self.d.launch("preparacion", "h", {}, lambda _id: None, slot="prep")
+        self.end("fallido", slot="prep")
+        self.d.tick()
+        self.assertEqual((self.d.doc["gates"], self.d.doc["notices"][-1]["result"]), ({}, "fallido"))
+
+    def test_an_export_cut_by_closing_the_app_is_still_wanted(self):
+        """`Tools` retira «Exportar lo aplicado» cuando una exportación falla, y esta solo se interrumpió."""
+        doc = self.begin(gates=["preparar"])
+        doc["closing"] = True
+        self.d.launch("exportacion", "h", {}, lambda _id: None, by="app")
+        self.d.close()
+        self.d = self.director()
+        self.d.load()
+
+        def recover(_job):
+            agent_run.pause(self.d.doc, "La app se cerró")
+            return {"result": "interrumpido", "text": "La app se cerró", "read": "estado", "stop": None}
+
+        self.d.tools.recover = recover
+        self.d.tick()
+        self.assertEqual((self.d.doc["jobs"]["main"], self.d.doc["closing"]), (None, True))
+
+    def test_a_job_that_stops_the_order_also_cuts_the_turn(self):
+        self.begin(gates=["preparar"])
+        with self.thinking():
+            self.d.launch("propuesta", "h", {}, lambda _id: None)
+            self.end("interrumpido", "Inicia sesión en Claude", stop="cuenta")
+            self.d.tick()
+            self.assertEqual(self.d.doc["status"], "pausado")
+            self.assertTrue(self.d.turn.cancel.is_set())
+
+    def test_a_diary_that_cannot_be_written_does_not_leave_the_gate_open(self):
+        """Repetir `preparar` no la cerraría: ya está hecho."""
+        self.begin()
+        self.d.launch("preparacion", "h", {}, lambda _id: None, slot="prep")
+        self.end(slot="prep")
+        with patch.object(agent_run, "log", side_effect=OSError(28, "lleno")):
+            self.d._guard(self.d.tick)
+        saved = agent_run.load(self.d.folder)
+        self.assertEqual((saved["status"], "preparar" in saved["gates"], saved["jobs"]["prep"]), ("pausado", True, None))
+
+    def test_cancelling_the_first_job_of_another_order_also_pauses(self):
+        for _ in range(2):  # Los dos trabajos se llaman t-01.
+            self.begin(gates=["preparar"])
+            self.d.launch("propuesta", "h", {}, lambda _id: None)
+            self.end("cancelado")
+            self.d.tick()
+            self.d._called.add("t-01")  # Como si este lo hubiera cancelado el agente.
+            self.assertEqual(self.d.doc["status"], "pausado")
 
     def test_cancelling_from_the_header_pauses(self):
         self.begin(gates=["preparar"])
@@ -725,15 +890,14 @@ class JobTests(Case):
         self.d.tools.last = finish
         self.d.tools.recovered = {"result": "terminado", "text": "XML escrito", "read": "estado", "stop": None}
         self.d.load()
-        self.assertEqual((self.d.doc["status"], self.d.doc["closing"]), ("pausado", False))
+        self.assertEqual((self.d.doc["status"], self.d.doc["closing"]), ("pausado", True))
         self.d.tick()
         wanted.pop(0)
         self.assertIsNone(self.d.doc["jobs"]["main"])
-        self.d.resume()
+        self.d.resume()  # No hay que volver a pedirlo, y el agente no sigue corrigiendo.
         self.quiet()
-        self.d.doc.update(status="pregunta", question={"kind": "tope", "cap": "calls", "text": "", "options": []})
-        self.d.answer("exportar")
         self.d.tick()
+        self.assertEqual(self.turns, [])
         self.assertEqual(self.d.doc["jobs"]["main"]["digest"], "shorts")
         self.end()
         wanted.pop(0)
@@ -803,6 +967,27 @@ class PersonTests(Case):
             self.d.tick()
         self.assertEqual((doc["status"], doc["waiting"], self.kinds()[-1]), ("activo", False, "respuesta"))
 
+    def test_saying_it_before_being_asked_also_counts(self):
+        doc = self.begin(gates=["preparar"])
+        doc["waiting"], self.w.flow.assigned = True, True
+        with patch.object(agent_run, "step", return_value=None):
+            self.d.tick()
+            self.d.tick()
+        self.assertEqual((doc["waiting"], self.kinds().count("respuesta")), (False, 1))
+
+    def test_a_question_about_other_voices_goes_back_to_the_agent(self):
+        """Al corregir las voces la pregunta de las cámaras ya no vale y se retira: nadie podría contestarla."""
+        doc = self.begin(gates=["preparar"])
+        doc.update(status="pregunta", waiting=True, question={"kind": "camaras", "text": "Falta que digas quién sale.", "options": []})
+        self.w.flow.question = None
+        with patch.object(agent_run, "step", return_value=None):
+            self.d.tick()
+            self.assertEqual((doc["status"], doc["question"], doc["waiting"]), ("activo", None, False))
+            doc.update(status="pregunta", waiting=True, question={"kind": "tope", "cap": "calls", "text": "", "options": []})
+            self.d.tick()
+        self.assertEqual((doc["status"], doc["waiting"]), ("pregunta", False))  # Esa sigue en pie.
+        self.assertNotIn("respuesta", self.kinds())
+
     def test_undoing_everything_respects_what_the_person_did(self):
         doc = self.begin(gates=["preparar"])
         atomic_write_json(self.d.folder / "antes.json", {
@@ -817,9 +1002,79 @@ class PersonTests(Case):
         self.assertIn("cambiaste los cortes", question.call_args.args[3])
         self.assertEqual(self.d.tools.restored, [["voices", "angles", "shorts", "draft"]])
         self.assertEqual(self.d.stuck, "Ya está deshecho.")
-        self.d._undone = None
+        self.w.layers.history.listener("deshecho", object())  # Con ⌘Z vuelve lo del agente.
+        self.assertEqual(self.d.stuck, "")
         self.w.voices.master, self.w.session = {"n": 2}, "s2"
         self.assertIn("ya no es el mismo", self.d.stuck)
+
+    def before(self):
+        atomic_write_json(self.d.folder / "antes.json", {"session": "s1", "words": "w1", "docs": {"trims": {}}})
+        self.d.pause()
+
+    def test_undoing_everything_reopens_what_was_approved_and_is_told(self):
+        doc = self.begin(gates=["preparar", "cortes"])
+        self.d.tools.contents = {"cortes": "cortes-1"}
+        self.before()
+        self.d.tools.restore = lambda _docs: self.d.tools.contents.update(cortes="cortes-0")
+        with patch.object(agent_ui.messagebox, "askokcancel", return_value=True):
+            self.d.undo_all()
+        saved = agent_run.load(self.d.folder)
+        self.assertNotIn("cortes", saved["gates"])
+        self.assertEqual(saved["notices"][-1]["text"], "La persona ha deshecho lo que hiciste. Se reabre cortes.")
+        self.d.resume()  # Lo que haga desde ahora también se puede deshacer.
+        self.quiet()
+        self.d.pause()
+        self.assertEqual((self.d.stuck, doc["status"]), ("", "pausado"))
+
+    def test_what_she_has_just_cut_survives_undoing_the_rest(self):
+        self.begin(gates=["preparar"])
+        self.before()
+
+        def changed(_act, _entry):
+            self.d.doc["person"]["recortes"] = []
+            return {"text": "Cambió recortes.", "read": "leer_cortes", "pause": None}
+
+        self.d.tools.changed = changed
+        self.w.layers.history.listener("hecho", object())  # Aún no ha pasado el medio segundo.
+        with patch("project_ui.Question") as question:
+            question.return_value.ask.return_value = True
+            self.d.undo_all()
+        self.assertEqual(self.d.tools.restored, [[]])
+
+    def test_continuing_after_undoing_does_not_stop_again(self):
+        self.begin(gates=["preparar"])
+        self.d.pause()
+        self.w.codex.busy = True
+        self.touch("deshecho", pause="Has deshecho un cambio del agente")
+        self.d.resume()
+        self.quiet()
+        self.w.codex.busy = False
+        self.d.tick()
+        self.assertEqual(self.d.doc["status"], "activo")
+
+    def test_what_she_did_while_the_app_was_busy_is_kept_on_leaving(self):
+        for leave in (lambda: self.d.close(), lambda: self.d.leave(self.d.reset), lambda: self.d.reset()):
+            with self.subTest(leave):
+                self.d = self.director()
+                self.begin(gates=["preparar", "cortes"])
+                self.d.tools.contents = {"cortes": "otro"}
+                self.touch()
+                leave()
+                saved = agent_run.load(self.root / "Proyecto/AI/agente")
+                self.assertEqual((saved["notices"][-1]["kind"], "cortes" in saved["gates"]), ("persona", False))
+                self.d.folder = self.root / "Proyecto/AI/agente"
+
+    def test_what_she_does_waits_for_the_transcript_and_needs_an_order(self):
+        self.touch()
+        self.assertEqual(self.d._touches, [])
+        self.d.tools.touched.clear()
+        self.begin(gates=["preparar"])
+        self.w.open = False
+        self.touch()
+        self.d.tick()
+        self.w.open = True
+        self.d.tick()
+        self.assertEqual(self.kinds()[-1], "persona")
 
 
 class ProjectTests(Case):
@@ -868,6 +1123,14 @@ class ProjectTests(Case):
         self.assertEqual(self.diary("turno"), [])
         self.assertIsNotNone(doc)
 
+    def test_the_late_end_of_another_order_is_not_taken_for_this_one(self):
+        self.begin(gates=["preparar"])
+        with self.thinking():
+            self.w.events.put({"tipo": "agent:ended", "n": self.d.doc["turn"]["n"], "order": "otro", "agent": AGENT, "key": "x",
+                               "result": Result("cuenta", None, 0, 0, "Inicia sesión en Claude.")})
+            self.pump()
+            self.assertEqual((self.d.doc["status"], bool(self.d.doc["turn"])), ("activo", True))
+
     def test_leaving_waits_for_the_job_to_end(self):
         self.begin(gates=["preparar"])
         self.d.launch("propuesta", "h", {}, lambda _id: None)
@@ -881,6 +1144,17 @@ class ProjectTests(Case):
         self.d.tools.ends[self.d.doc["jobs"]["main"]["id"]] = {"result": "cancelado", "text": "", "read": "", "stop": None}
         self.w.f.turn()
         then.assert_called_once()
+
+    def test_opening_another_while_it_stops_forgets_the_first(self):
+        self.begin(gates=["preparar"])
+        then = Mock()
+        self.w.codex.busy = True
+        self.d.leave(then)
+        self.d.reset()
+        self.w.codex.busy = False
+        self.w.f.turn()
+        then.assert_not_called()
+        self.assertEqual(self.w.f.errors, [])
 
     def test_a_damaged_order_does_not_stop_the_project(self):
         (self.d.folder / "encargo.json").parent.mkdir(parents=True, exist_ok=True)
@@ -896,6 +1170,50 @@ class ProjectTests(Case):
             self.d._guard(self.d.tick)
         self.assertEqual(self.d.doc["status"], "pausado")
         self.assertEqual(self.turns, [])
+
+    def test_a_turn_that_could_not_start_or_be_written_down_does_not_block_the_next(self):
+        for where in ("save", "log"):
+            with self.subTest(where):
+                self.begin(gates=["preparar"], notices=True)
+                real, failed = getattr(agent_run, where), []
+
+                def fails(folder, *args, real=real, failed=failed):
+                    if not failed and (args[0]["turn"] if len(args) == 1 else args[1] == "turno"):
+                        failed.append(1)
+                        raise OSError(28, "lleno")
+                    return real(folder, *args)
+
+                with patch.object(agent_run, where, fails):
+                    self.d._guard(self.d.tick)
+                    self.until(lambda: not (self.d.turn and self.d.turn.thread.is_alive()))
+                    with suppress(OSError):
+                        self.pump()
+                self.assertEqual((self.d.doc["turn"], failed), (None, [1]))
+                self.d.pause()
+                self.d.resume()
+                self.quiet()
+                before = len(self.turns)
+                self.d.tick()
+                self.quiet()
+                self.assertEqual(len(self.turns), before + 1)
+                self.d.pause()
+
+    def test_a_project_that_moved_is_not_made_again(self):
+        self.begin(gates=["preparar"])
+        editorial_io.watch_project(self.root / "Proyecto/x.transcriptor")
+        self.addCleanup(editorial_io.forget_project, self.root / "Proyecto/x.transcriptor")
+        (self.root / "Proyecto").rename(self.root / "Movido")
+        with self.assertRaises(FileNotFoundError):
+            self.d.log("app", "aviso", {})
+        self.assertFalse((self.root / "Proyecto").exists())
+
+    def test_the_mac_can_sleep_when_the_project_changes(self):
+        process = Mock()
+        with patch.object(agent_ui.sys, "platform", "darwin"), patch.object(agent_ui.subprocess, "Popen", process):
+            self.begin(gates=["preparar"])
+            self.d._watch()
+            self.d.reset()
+        process.return_value.kill.assert_called_once()
 
 
 class CloseTests(Case):
@@ -921,6 +1239,25 @@ class CloseTests(Case):
         self.assertTrue(saved["jobs"]["main"])  # Al abrir se mira si acabó.
         self.assertIsNone(read_json(self.state / mcp_server.ACCESS)["server"])
         self.assertEqual(self.d.call(OUT, "estado", {})["error"], "app_cerrada")
+
+    def test_the_analysts_do_not_outlive_the_app(self):
+        self.begin(gates=["preparar"])
+        cancel = threading.Event()
+        thread = threading.Thread(target=lambda: cancel.wait() and time.sleep(0.1), daemon=True)
+        self.d.tools._study = SimpleNamespace(cancel=cancel, thread=thread)
+        thread.start()
+        self.d.close()
+        self.assertFalse(thread.is_alive())
+
+    def test_a_turn_that_does_not_die_in_time_is_left_written_down(self):
+        """`sweep` lo cierra al volver a abrir."""
+        self.begin(gates=["preparar"])
+        self.d.doc["turn"] = {"n": 1, "pid": 4321, "mark": "marca"}
+        thread = Mock(is_alive=Mock(return_value=True))
+        self.d.turn = agent_ui.Turn(1, "k", threading.Event(), thread)
+        self.d.close()
+        self.assertEqual(agent_run.load(self.d.folder)["turn"]["pid"], 4321)
+        thread.is_alive.return_value = False
 
     def test_a_step_that_fails_does_not_stop_the_rest(self):
         self.begin()

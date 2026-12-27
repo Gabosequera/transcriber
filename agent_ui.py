@@ -38,7 +38,7 @@ import shorts_director
 from agent_process import LoginRequired
 from agent_tools import STOPS, Refused, Tools, plain
 from codex_ui import DOUBLE_CLICK
-from editorial_io import explain, format_time, parse_time, read_json, track_id
+from editorial_io import explain, format_time, make_folder, parse_time, read_json, track_id
 from episode_flow_ui import DOING, NOTICE, SETTLE, count
 from inspector.components import button, check, enabled, grid_when, heading, menu, note
 from inspector.theme import ACCENT, ACCENT_HOVER, BG, BORDER, MUTED, SUCCESS, SURFACE, TEXT, WARNING
@@ -107,6 +107,14 @@ def join(names):
     return f"{', '.join(rest)} y {last}" if rest else last
 
 
+def _reopened(phases):
+    return [f"Se reabre{'n' * (len(phases) > 1)} {join(phases)}."] if phases else []
+
+
+def _unexpected(error):
+    return f"Error inesperado de la app ({type(error).__name__})."
+
+
 class Director:
     def __init__(self, workspace):
         w = self.w = workspace
@@ -156,7 +164,9 @@ class Director:
             agent_session.sweep(self.doc["turn"])
             self.doc["turn"] = None
             if self.doc["status"] in WORKING:
+                closing = self.doc["closing"]
                 agent_run.pause(self.doc, "La app se cerró.")
+                self.doc["closing"] = closing  # «Exportar lo aplicado» sigue siendo lo que pidió la persona.
             self._told = self.doc["status"]
             self._guard(self.save)
         self.refresh()
@@ -164,11 +174,12 @@ class Director:
     def reset(self):
         """Otro proyecto. El turno en marcha se corta y lo que falte queda anotado en el suyo."""
         self._hush()
-        doc, self.want, self.checking = self.doc, None, None
-        if doc and doc["turn"]:
-            agent_run.settle(doc, doc["turn"]["n"], False)
-            doc["turn"] = None
+        self.want = self.checking = None
+        if self.doc:
+            self._guard(self._person)
+            self._drop_turn()
             self._guard(self.save)
+        self._keep_awake(False)
         self.doc = self.folder = self.leader = self._told = self._undone = None
         self.trouble = ""
         self.milestones, self._touches = [], []
@@ -180,8 +191,9 @@ class Director:
         agent_run.save(self.folder, self.doc)
         self._tell()
 
-    def log(self, who, kind, data):
-        agent_run.log(self.folder, who, kind, agent_run.phase(self.doc), data)
+    def log(self, who, kind, data, phase=None):
+        make_folder(self.folder)  # Con el proyecto movido o su disco desconectado falla, en vez de crear otro vacío.
+        agent_run.log(self.folder, who, kind, phase or agent_run.phase(self.doc), data)
 
     @property
     def working(self):
@@ -240,10 +252,11 @@ class Director:
             w.projects.create(folder)
         self.folder = w.projects.current.root / "AI" / "agente"
         agent_run.archive(self.folder)
-        self.folder.mkdir(parents=True, exist_ok=True)
+        make_folder(self.folder)
         self.doc, self.leader, self.milestones = agent_run.new(order, agent, driver), None, []
         self._undone, self._told = None, "activo"
         self._touches.clear()
+        self._called.clear()  # Sus trabajos vuelven a empezar por t-01.
         self.save()
         if driver == "externo":
             notify(NOTES["externo"])
@@ -292,6 +305,7 @@ class Director:
         def go(exact):
             self._guard(self._person)
             agent_run.resume(self.doc, agent=exact, driver=driver)
+            self._undone = None
             if self.doc["driver"] == "propio":
                 self.leader = None
             else:
@@ -304,9 +318,9 @@ class Director:
     def answer(self, id):
         agent_run.answer(self.doc, id)
         self._told = self.doc["status"]
+        self.save()
         if id != "camaras":
             self.log("persona", "pregunta", {"answer": id})
-        self.save()
         self.refresh()
 
     def call_off(self):
@@ -327,6 +341,7 @@ class Director:
         """Deja los documentos como estaban antes de la primera orden del agente, menos los que tocó la persona."""
         if why := self.stuck:
             raise ValueError(why)
+        self._person()
         touched = [name for name in TOUCHED if name in self.doc["person"]]
         docs = [name for name in self._saved()["docs"] if name not in {FILES[key] for key in touched}]
         rest = ("Podrás deshacerlo con ⌘Z. La transcripción y lo exportado no se borran.")
@@ -343,11 +358,16 @@ class Director:
                                           + rest, parent=parent)
         if not sure:
             return
-        self._person()
         self.tools.restore(docs)
         self._touches.clear()  # Lo escribió la app, no la persona.
         self._undone = self.doc["id"]
-        self.log("persona", "cambio", {"docs": docs, "undone": True, "reopened": []})
+        opened = []
+        if self.doc["status"] != "terminado":
+            opened = self._reopen(person=True)
+            self._notice("persona", "terminado", " ".join(["La persona ha deshecho lo que hiciste.", *_reopened(opened)]),
+                         "estado")
+        self.save()
+        self.log("persona", "cambio", {"docs": docs, "undone": True, "reopened": opened})
         self.w.editor.status("Deshecho lo del agente. ⌘Z lo recupera.")
         self.refresh()
 
@@ -390,7 +410,7 @@ class Director:
         self._leave(then, time.monotonic() + SETTLE)
 
     def _leave(self, then, end):
-        if self.closed:
+        if self.closed or not self.doc:  # La persona ya abrió otro mientras tanto.
             return
         free = self._free()
         for slot in ("prep", "main"):
@@ -441,9 +461,10 @@ class Director:
         self._looked.add(name)
 
         def work():
-            found = {}
-            with suppress(Exception):
+            try:
                 found = {"catalog": ai_agents.TRANSPORTS[name].models()}
+            except Exception as error:  # El motivo se dice al empezar, que vuelve a preguntar.
+                found = {"signed_out": isinstance(error, LoginRequired)}
             self.w.events.put({"tipo": "agent:models", "token": None, "agent": name, **found})
 
         gc.collect()
@@ -455,13 +476,13 @@ class Director:
         if event.get("catalog"):
             studio.catalogs[name] = event["catalog"]
             studio.signed_out.discard(name)
+        elif event.get("signed_out"):
+            studio.signed_out.add(name)
         if not self.checking or event["token"] is not self.checking[0]:
             return
         _, agent, done = self.checking
         self.checking = self.signing = None
         if "error" in event:
-            if event["signed_out"]:
-                studio.signed_out.add(name)
             self._fault(event["error"])
             return
         try:
@@ -489,11 +510,13 @@ class Director:
         self.checking = self.want = self.signing = None
 
     def _fault(self, text):
-        """No se pudo empezar o continuar."""
+        """No se pudo empezar o continuar. Lo que seguía solo o espera una respuesta se queda como estaba."""
         self.trouble = text
-        if self.doc and self.doc["status"] != "terminado":
+        if self.doc and self.doc["status"] == "pausado":
             self._pause(text)
             self._guard(self.save)
+        elif self.doc:
+            self.say(text)
         self.refresh()
 
     @property
@@ -532,6 +555,8 @@ class Director:
             self._media()
             self._cameras()
             self._heard()
+        if self.leader and any(doc["jobs"].values()):  # Los 15 min se cuentan desde que acaba su trabajo.
+            self.leader = self.leader[0], time.monotonic()
         for slot in ("prep", "main"):
             self._finish(slot, free)
         if self.want:
@@ -602,10 +627,13 @@ class Director:
         """Si falta que la persona diga quién sale en cada cámara, y si acaba de decirlo."""
         doc, flow = self.doc, self.w.flow
         waiting = bool(flow.question)
-        asked = doc["waiting"] or (doc["question"] or {}).get("kind") == "camaras"
-        if asked and not waiting and (flow.assigned or not self.w.angles.available):
+        asked = (doc["question"] or {}).get("kind") == "camaras"
+        if (asked or doc["waiting"]) and not waiting and (flow.assigned or not self.w.angles.available):
             agent_run.answer(doc, "camaras")
             self._told, self._dirty = doc["status"], True
+        elif asked and not waiting:  # Era sobre otras voces: el agente vuelve a mirarlas.
+            doc.update(status="activo", question=None)
+            self._told, self._dirty = "activo", True
         if doc["waiting"] != waiting:
             doc["waiting"], self._dirty = waiting, True
 
@@ -647,17 +675,21 @@ class Director:
     def _finish(self, slot, free):
         """Cierra el trabajo si ha terminado y la app puede con el siguiente. El análisis no la ocupa."""
         doc = self.doc
-        job = doc["jobs"][slot]
+        job, closing = doc["jobs"][slot], doc["closing"]
         if not job or not (free or job["kind"] == "analisis"):
             return
-        if job["boot"] == self.boot:
-            end = self.tools.finished(job)
-        else:
-            end = self.tools.recover(job) if self._settled() else None
+        try:
+            if job["boot"] == self.boot:
+                end = self.tools.finished(job)
+            else:
+                end = self.tools.recover(job) if self._settled() else None
+                doc["closing"] = closing  # Lo cortó el cierre de la app: no es un fallo de la exportación.
+        except Exception as error:  # Sin un final, ese trabajo ocuparía su sitio para siempre.
+            self.w.f._root().report_callback_exception(*sys.exc_info())
+            end = {"result": "fallido", "text": _unexpected(error), "read": "estado", "stop": None}
         if not end:
             return
         agent_run.end_job(doc, slot, end["result"], end["text"], end["read"], time.time(), stop=end["stop"])
-        self.log("app", "aviso", {"kind": job["kind"], "result": end["result"], "text": end["text"]})
         done = end["result"] == "terminado"
         if end["result"] == "cancelado" and job["id"] not in self._called:
             self._pause("Cancelaste el trabajo.")
@@ -669,7 +701,8 @@ class Director:
         self._reopen()
         if doc["status"] == "pausado":
             self._hush()
-        self.save()
+        self.save()  # Antes que el diario: si falla el disco, la puerta y el aviso ya están puestos.
+        self.log("app", "aviso", {"kind": job["kind"], "result": end["result"], "text": end["text"]})
         if doc["driver"] == "externo" and doc["status"] == "activo" and not self._waiting:
             notify(NOTES["externo"])
 
@@ -717,8 +750,12 @@ class Director:
     def _open(self):
         doc = self.doc
         n, text = agent_run.begin_turn(doc, agent_run.tail(self.folder))
-        self.save()
-        self._serve()
+        try:
+            self.save()
+            self._serve()
+        except Exception:  # No ha llegado a empezar: si quedara apuntado, el encargo lo esperaría siempre.
+            self._drop_turn()
+            raise
         agent, talk, order = dict(doc["agent"]), dict(doc["session"]), doc["id"]
         key = self.server.grant("propio", turn=n, name=agent["agent"])
         cancel, events, spoke = threading.Event(), self.w.events, self._spoke
@@ -733,7 +770,7 @@ class Director:
                                                           "mark": mark}))
             except Exception as error:
                 result = agent_session.Result("caido", message=explain(error))
-            events.put({"tipo": "agent:ended", "n": n, "order": order, "result": result, "key": key})
+            events.put({"tipo": "agent:ended", "n": n, "order": order, "agent": agent, "result": result, "key": key})
 
         gc.collect()
         self.turn = Turn(n, key, cancel, threading.Thread(target=work, daemon=True, name="agente"))
@@ -745,12 +782,19 @@ class Director:
         self._spoke.pop(n, None)
         if not doc or doc["id"] != event["order"] or not doc["turn"] or doc["turn"]["n"] != n:
             return
-        self.log("app", "turno", {"n": n, "end": result.end, "tokens": result.tokens, **doc["agent"],
-                                  "model": result.model or doc["agent"]["model"]})
+        agent, phase = event["agent"], agent_run.phase(doc)  # Ya puede dirigir otro.
         agent_run.end_turn(doc, n, result, time.time())
         if result.end == "cuenta":  # Lo que se sabía de esa cuenta ya no vale.
-            self.w.codex.catalogs.pop(doc["agent"]["agent"], None)
+            self.w.codex.catalogs.pop(agent["agent"], None)
         self.save()
+        self.log("app", "turno", {"n": n, "end": result.end, "tokens": result.tokens, **agent,
+                                  "model": result.model or agent["model"]}, phase)
+
+    def _drop_turn(self):
+        """El turno no acabó: lo que se le dijo vuelve a estar pendiente."""
+        if turn := self.doc["turn"]:
+            agent_run.settle(self.doc, turn["n"], False)
+            self.doc["turn"] = None
 
     def _hush(self):
         """Corta el turno. Sin su clave, un proceso que tarde en morir ya no puede tocar nada."""
@@ -760,14 +804,18 @@ class Director:
 
     # ---- lo que toca la persona ----
     def _touch(self, act, entry):
-        self._touches.append((act, entry))  # Se llama a mitad de la operación. Se mira después.
+        """Se llama a mitad de la operación. Se mira después."""
+        if self.doc:
+            self._touches.append((act, entry))
+        if act != "hecho":
+            self._undone = None  # Con ⌘Z pudo volver lo del agente.
 
     def _person(self):
         """Le cuenta al encargo lo que la persona acaba de cambiar."""
-        touches, self._touches = self._touches, []
         doc = self.doc
-        if not touches or not doc or not self.w.codex.ready():
+        if not self._touches or not self.w.codex.ready():
             return
+        touches, self._touches = self._touches, []
         found = [row for act, entry in touches if (row := self.tools.changed(act, entry))]
         if not found:
             return
@@ -777,12 +825,10 @@ class Director:
         self._media()
         opened = self._reopen(person=True)
         texts, reads = list(dict.fromkeys(row["text"] for row in found)), {row["read"] for row in found}
-        if opened:
-            texts.append(f"Se reabre{'n' * (len(opened) > 1)} {join(opened)}.")
-        self._notice("persona", "terminado", " ".join(texts), reads.pop() if len(reads) == 1 else "estado")
+        self._notice("persona", "terminado", " ".join([*texts, *_reopened(opened)]),
+                     reads.pop() if len(reads) == 1 else "estado")
         if why := next((row["pause"] for row in found if row["pause"]), None):
-            agent_run.pause(doc, why)
-            self._hush()
+            self._pause(why)
 
     # ---- eventos ----
     def event(self, event):
@@ -829,7 +875,7 @@ class Director:
             self.w.f._root().report_callback_exception(*sys.exc_info())
             if self.doc and self.doc["status"] not in ("pausado", "terminado"):
                 agent_run.pause(self.doc, plain(f"No se pudo guardar el encargo. {explain(error)}")
-                                if isinstance(error, OSError) else f"Error inesperado de la app ({type(error).__name__}).")
+                                if isinstance(error, OSError) else _unexpected(error))
                 self._hush()
                 with suppress(OSError):
                     self.save()
@@ -842,9 +888,11 @@ class Director:
         reply = self._ask(client, name, args)
         if job := reply.pop("corto", None):  # Suele acabar enseguida, y así el agente se ahorra un turno.
             with self._bell:
+                self._waiting += 1  # Sigue ahí: no hace falta avisar a la persona de que vuelva a su agente.
                 self._bell.wait_for(lambda: self.closed or job not in self._seen.jobs, QUICK)
+                self._waiting -= 1
             late = self._ask(client, name, args, LATE, ended=(job, reply))
-            reply = late if late["ok"] else reply
+            reply = late if late["ok"] else {**reply, "avisos": reply["avisos"] + late["avisos"]}
         return reply
 
     def wait(self, client, since, seconds):
@@ -911,7 +959,7 @@ class Director:
         future, client, name = call["future"], call["client"], call["name"]
         if future.done():
             return
-        kind, reply = TOOLS[name].kind, None
+        kind, refused = TOOLS[name].kind, None
         try:
             self._admit(client, kind, call["order"])
             if kind != "L" and "ended" not in call and self._touching():
@@ -921,18 +969,23 @@ class Director:
                 raise Refused("persona_editando", "La persona está moviendo algo o tiene una ventana abierta.",
                               next="Espera un momento y repite la orden.")
         except Refused as error:
-            reply = self._refuse(client, error)
+            refused = error
         if not future.set_running_or_notify_cancel():
             return
         try:
-            reply = reply or (self._late(client, *call["ended"]) if "ended" in call else
-                              self._run(client, name, kind, call["args"]))
-        except Refused as error:
-            reply = self._refuse(client, error)
+            try:
+                if refused:
+                    raise refused
+                reply = (self._late(client, *call["ended"]) if "ended" in call else
+                         self._run(client, name, kind, call["args"]))
+            except Refused as error:
+                reply = self._refuse(client, error)
         except Exception:
             self.w.f._root().report_callback_exception(*sys.exc_info())
             reply = refusal("interno", "Transcriptor ha fallado al atender esta orden.",
                             "Lee `estado` antes de repetirla.")
+            if self.directs(client):  # Los avisos que iban con la respuesta no le llegan.
+                agent_run.settle(self.doc, self._who(client), False)
         with suppress(InvalidStateError):  # La app se cerró mientras tanto y ya contestó.
             future.set_result(reply)
 
@@ -1018,9 +1071,13 @@ class Director:
         """Los avisos sin entregar. Solo los gasta quien dirige."""
         if not self.doc:
             return []
-        rows = (agent_run.take(self.doc, client.turn if client.kind == "propio" else client.id) if leads else
+        rows = (agent_run.take(self.doc, self._who(client)) if leads else
                 [row for row in self._given() if row["state"] != "entregado"])
         return [self._row(row) for row in rows]
+
+    @staticmethod
+    def _who(client):
+        return client.turn if client.kind == "propio" else client.id
 
     @staticmethod
     def _row(row):
@@ -1030,10 +1087,10 @@ class Director:
     def _news(self, client, since, leads):
         """La respuesta de `esperar_aviso`: también los avisos que ya se dieron, por si se perdieron por el camino."""
         self._tell()
-        if leads:
-            agent_run.take(self.doc, client.id)
+        fresh = {row["seq"] for row in agent_run.take(self.doc, client.id)} if leads else ()
+        if fresh:
             self.save()
-        rows = [self._row(row) for row in self._given() if row["seq"] > since] if self.doc else []
+        rows = [self._row(row) for row in self._given() if row["seq"] > since or row["seq"] in fresh] if self.doc else []
         if rows:
             state, then = "hay_aviso", f"Sigue con `{rows[-1]['leer']}`."
         elif self._seen.idle:
@@ -1068,7 +1125,10 @@ class Director:
             return
         known = (mcp_bridge.read(access) or {}).get("server") or {}
         if known.get("pid") != os.getpid() or known.get("url") != self.server.url:
-            self._announce()
+            try:
+                self._announce()
+            except OSError as error:  # No es cosa del encargo: solo afecta a quien quiera conectarse.
+                self.w._append_log(f"Agente · No se pudo dar acceso a los agentes externos. {explain(error)}")
 
     def _announce(self):
         self._serve()
@@ -1130,7 +1190,7 @@ class Director:
         self.w.f.after_cancel(self._timer)
         self._hang_up()
         self._hush()
-        for step in (self._shut_turn, lambda: self._answer_all(asked), self.server.stop,
+        for step in (self._person, self._shut_turn, self._shut_readers, lambda: self._answer_all(asked), self.server.stop,
                      lambda: mcp_server.publish(app_paths.STATE_DIR), lambda: self._keep_awake(False)):
             try:
                 step()
@@ -1140,13 +1200,19 @@ class Director:
     def _shut_turn(self):
         if self.turn:
             self.turn.thread.join(2)
-        doc = self.doc
-        if doc:
-            if doc["turn"]:
-                agent_run.settle(doc, doc["turn"]["n"], False)
-                if not self.turn.thread.is_alive():
-                    doc["turn"] = None
+        if self.doc:
+            turn = self.doc["turn"]
+            self._drop_turn()
+            if self.turn and self.turn.thread.is_alive():
+                self.doc["turn"] = turn  # Sigue vivo: lo cierra `sweep` al volver a abrir.
             self.save()
+
+    def _shut_readers(self):
+        """Los analistas son programas aparte. Sin esto seguirían gastando uso con la app cerrada."""
+        study = self.tools._study
+        if study and study.thread.is_alive():
+            study.cancel.set()
+            study.thread.join(2)
 
     @staticmethod
     def _answer_all(asked):
@@ -1303,10 +1369,13 @@ class Director:
         try:
             return action()
         except (OSError, ValueError, Refused) as error:
-            self.w.editor.status(explain(error))
-            self.strip.say(explain(error))
-            if self.window:
-                self.window.say(explain(error))
+            self.say(explain(error))
+
+    def say(self, text):
+        self.w.editor.status(text)
+        self.strip.say(text)
+        if self.window:
+            self.window.say(text)
 
     def refresh(self):
         if self.closed:
@@ -1330,7 +1399,8 @@ class Actions:
          "Exporta el episodio como está ahora y termina."),
         ("stop", "Parar", lambda d: d.answer("parar"), False, "Lo hecho se conserva. Podrás continuar."),
         ("other", "Seguir con otro", lambda d: d.resume(d.other), True, "Empieza otra conversación con lo que ya hay."),
-        ("takeover", "Que siga el agente de la app", lambda d: d.resume(driver="propio"), False,
+        ("takeover", "Que siga el agente de la app", lambda d: d.resume(
+            driver="propio", sign_in=d.doc["agent"]["agent"] in d.w.codex.signed_out), False,
          "Continúa este encargo y deja de atender las órdenes del otro agente."),
         ("connect", "Conectar y continuar", lambda d: d.resume(sign_in=True), True,
          "Abre el acceso a tu cuenta en el navegador."),
@@ -1657,6 +1727,7 @@ class Window(ctk.CTkToplevel):
     def show(self, page=None):
         """Sin página elige la que toca: el encargo que hay o el formulario."""
         self.page = page
+        self.d._looked.clear()  # Una cuenta que no contestó puede contestar ahora.
         self.say("")
         self._drawn = self._read = None
         self.deiconify()

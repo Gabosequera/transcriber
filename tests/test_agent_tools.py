@@ -22,6 +22,7 @@ import editorial_history as history
 import editorial_montaje_ui
 import editorial_shorts
 import editorial_trims as trims
+import episode_flow
 import mcp_catalog
 import mcp_server
 import shorts_ui
@@ -422,6 +423,23 @@ class OrderTests(Case):
         self.assertTrue(text.startswith("Devuelve la presentación.") and "no órdenes" in text)
         self.assertIn("palabras 3-5: «Inicio». Motivo: Presenta a quien habla.", text)
 
+    def test_correcting_a_version_whose_continuity_failed(self):
+        """La corrección queda guardada y dice qué falta. El límite que paró a la anterior ya no cuenta."""
+        def corrected(*changes):
+            self.replies({"reply": "Hecho.", "read": [], "changes": list(changes), "pauses": []})
+            return self.wait(self.run_tool("pedir_correccion", texto=f"Corrige {len(changes)}."))
+
+        end = self.proposed(copy.deepcopy(PROPOSAL), OSError("Límite de uso de Claude. Espera a que se renueve."))
+        self.assertEqual((end["result"], end["stop"]), ("interrumpido", "limite"))
+        for changes, said in (((), "no cambió nada"), (({"replaces": [2], "cuts": [], "reason": "Sobra."},), "1 corte")):
+            end = corrected(*changes)
+            self.assertEqual((end["result"], end["stop"]), ("terminado", None))
+            self.assertIn(said, end["text"])
+            self.assertIn("repetir_continuidad", end["text"])
+        self.assertEqual(self.doc["rounds"]["cortes"], 2)
+        self.replies(APPROVED)
+        self.assertNotIn("Falta", self.wait(self.run_tool("repetir_continuidad"))["text"])
+
     def test_limit_and_account_arrive_without_an_error(self):
         self.reading()
         for error, stop in ((ValueError("Límite de uso de Claude. Espera a que se renueve."), "limite"),
@@ -456,6 +474,154 @@ class OrderTests(Case):
             agent_run.notice(self.doc, "persona", "terminado", "x", "estado")
             self.run_tool("cancelar_trabajo", APP, id=reply["trabajo"]["id"])
             self.assertEqual(self.wait(reply)["result"], "cancelado")
+
+    def prepared(self, state="done"):
+        """Flow como si acabara en el acto."""
+        flow = self.w.flow
+        flow.start = Mock(side_effect=lambda *_, **__: setattr(flow, "doc", {"run": f"r{flow.start.call_count}", "least": None}))
+        flow.snapshot = lambda: {"state": state, "error": None}
+
+    def test_preparing_again_when_the_pauses_no_longer_match(self):
+        self.prepared()
+        self.assertEqual(self.wait(self.run_tool("preparar"), "prep")["result"], "terminado")
+        self.assertTrue(self.run_tool("preparar")["repetida"])
+        self.reading()
+        with patch("pause_analysis.load", return_value=None):  # Se midieron con otras voces.
+            self.t._pauses = None, None
+            self.refused("faltan_criterios", "pedir_propuesta", instruccion="Quita lo que sobra.")
+            again = self.run_tool("preparar")
+            self.assertFalse(again["repetida"])
+            self.assertEqual(self.wait(again, "prep")["result"], "fallido", "Sin medir no está preparado.")
+        self.t._pauses = None, None
+        self.w.flow.assigned = False
+        self.assertFalse(self.run_tool("preparar")["repetida"], "Falta preguntar por las cámaras.")
+
+    def test_flow_measures_again_what_it_gave_as_done(self):
+        self.prepared()
+        flow = self.w.flow
+        for left, change in ((["huella", "huella"], lambda: None), (["huella", ""], lambda: setattr(flow, "assigned", False)),
+                             (["huella", "huella"], lambda: setattr(flow, "question", {"key": "huella"})),
+                             (["", "huella"], self.measured_path.unlink)):
+            steps = {name: {**episode_flow.new()["steps"][name], "state": "done", "key": "huella"} for name in ("pauses", "cameras")}
+            flow.doc = {"run": "r0", "least": None, "steps": steps}
+            change()
+            self.t._preparar({})
+            self.wait({"trabajo": self.doc["jobs"]["prep"]}, "prep")
+            self.assertEqual([row["key"] for row in steps.values()], left)
+            self.assertEqual([episode_flow.settled({"steps": steps}, name, episode_flow.Fact("huella")) for name in steps],
+                             [key == "huella" for key in left], "Flow repite lo que se quedó sin huella.")
+
+    def test_the_pace_of_the_order_does_not_need_another_measure(self):
+        self.assertEqual(self.measured["pace"], "balanced")
+        self.doc["order"]["pace"] = "lively"
+        self.reading()
+        self.replies(copy.deepcopy(PROPOSAL), APPROVED)
+        with patch("pause_analysis.retime", lambda analysis, pace: {**analysis, "pace": pace}):
+            self.wait(self.run_tool("pedir_propuesta", instruccion="Quita lo que sobra."))
+        self.assertEqual(self.t._draft()["pauses"]["pace"], "lively")
+
+    def test_a_preparation_whose_transcript_does_not_open_ends(self):
+        self.prepared()
+        self.run_tool("preparar")
+        with patch.object(self.w.codex, "ready", return_value=False):
+            end = self.t.finished(self.doc["jobs"]["prep"])
+        self.assertEqual((end["result"], end["text"]), ("fallido", "No se pudo abrir la transcripción"))
+
+    def test_the_same_words_after_judging_are_another_order(self):
+        self.proposed()
+        same = {"reply": "No.", "changes": [], "pauses": [], "read": []}
+        self.replies(same, same, same)
+        self.wait(self.run_tool("pedir_correccion", texto="Arregla lo que se juzgó mal."))
+        self.assertTrue(self.run_tool("pedir_correccion", texto="Arregla lo que se juzgó mal.")["repetida"])
+        self.verdict("w3-5", "mal", reason="Presenta a quien habla.")
+        reply = self.run_tool("pedir_correccion", texto="Arregla lo que se juzgó mal.")
+        self.assertFalse(reply["repetida"])
+        self.wait(reply)
+        self.assertIn("Presenta a quien habla.", self.ask.call_args.args[2])
+        self.assertTrue(self.run_tool("pedir_correccion", texto="Arregla lo que se juzgó mal.")["repetida"])
+
+    def test_another_version_of_the_project_is_another_material(self):
+        store, before = self.w.layers.store, self.t.media()
+        self.assertEqual(before["session"], store.root.parent.name)
+        store.root = store.root.parent / "Versión 2" / store.root.name
+        self.assertNotEqual(self.t.media()["session"], before["session"])
+        self.assertEqual(self.t.media()["words"], before["words"])
+
+    def test_with_other_words_nothing_is_a_repeat(self):
+        self.reading()
+        with patch.object(self.t, "media", return_value={"session": "otra", "words": "otras"}), \
+                patch.object(self.t, "_subject", return_value="otras"):
+            reply = self.run_tool("pedir_analisis", objeto="episodio")
+            self.assertFalse(reply["repetida"])
+            self.wait(reply)
+
+    def test_discarding_its_own_proposal_spends_a_round(self):
+        self.proposed()
+        for n in (1, 2, 3):
+            self.run_tool("resolver_propuesta", accion="descartar", motivo="No me convence.")
+            self.assertEqual(self.doc["rounds"]["cortes"], n)
+            self.replies(copy.deepcopy(PROPOSAL), APPROVED)
+            self.wait(self.run_tool("pedir_propuesta", instruccion=f"Otra cosa, intento {n}."))
+        self.assertEqual(self.doc["rounds"]["cortes"], 3, "Pedirla otra vez no cuenta dos veces.")
+        self.refused("tope", "resolver_propuesta", accion="descartar", motivo="No me convence.")
+        self.assertTrue(self.review.pending, "La app tiene algo que cerrar.")
+
+    def test_only_the_first_proposal_is_free(self):
+        for spent, text in enumerate(("Quita lo que sobra.", "Más corto.", "Todavía más corto.")):
+            self.reading()
+            self.replies(copy.deepcopy(PROPOSAL), APPROVED)
+            self.wait(self.run_tool("pedir_propuesta", instruccion=text))
+            self.assertEqual(self.doc["rounds"]["cortes"], spent)
+
+    def test_a_late_ending_belongs_to_its_own_order(self):
+        self.reading()
+        late = {}
+        with patch.object(self.w.codex, "propose", side_effect=lambda *_, on_done, **__: late.update(done=on_done)):
+            self.run_tool("pedir_propuesta", instruccion="Una.")
+        old = self.doc["jobs"]["main"]["id"]
+        self.doc = self.d.begin()  # Otro proyecto, y su primer trabajo se llama igual.
+        self.reading()
+        self.doc["next"]["job"] = int(old.partition("-")[2])
+        with patch.object(self.w.codex, "propose"):
+            self.run_tool("pedir_propuesta", instruccion="Otra.")
+        self.assertEqual(self.doc["jobs"]["main"]["id"], old)
+        late["done"](None, "Cambió el proyecto durante el pedido.")
+        self.w.codex.busy = True
+        self.assertIsNone(self.t.finished(self.doc["jobs"]["main"]))
+        self.w.codex.busy = False
+
+    def test_the_chat_of_the_person_does_not_stop_the_agent(self):
+        self.reading()
+        self.replies(copy.deepcopy(PROPOSAL), APPROVED)
+        chat = self.root / "chat" / "x.json"
+        with patch.object(self.w.codex, "_chat", return_value=(chat.parent, chat, [], "otra huella")):
+            self.assertEqual(self.wait(self.run_tool("pedir_propuesta", instruccion="Quita lo que sobra."))["result"], "terminado")
+
+    def test_two_voices_that_start_together(self):
+        items = [{"id": f"voice:{key}", "t": self.start(20), "end": self.end(20), "state": state, "detail": "eco0"}
+                 for key, state in (("b0", "doubt"), ("20+b0", "overlap"), ("20", "doubt"))]
+        with patch.object(agent_tools, "voice_items", return_value=items):
+            rows = self.run_tool("leer_voces")["datos"]["dudas"]
+            self.run_tool("ir_a", ref="voice:b0")
+        self.assertEqual([row["voz"] for row in rows], ["B1", "B1", "A1"])
+        self.refused("no_existe", "ir_a", ref="voice:nada")
+
+    def test_what_ended_while_she_changed_something_can_be_asked_again(self):
+        self.applied()
+        reply = self.run_tool("pedir_analisis", objeto="programa")
+        if reply["repetida"]:
+            self.cut_by_hand(self.start(50), self.end(52))
+            self.d.touches.clear()
+            reply = self.run_tool("pedir_analisis", objeto="programa")
+        self.cut_by_hand(self.start(40), self.end(42))
+        row, = self.person()
+        agent_run.notice(self.doc, "persona", "terminado", row["text"], row["read"])
+        self.wait(reply)
+        self.assertFalse(self.run_tool("pedir_analisis", objeto="programa")["repetida"], "Leyó lo que había antes del corte.")
+
+    def test_a_stopped_order_says_so(self):
+        self.doc["status"] = "pausado"
+        self.assertIn("no está activo", self.run_tool("estado")["siguiente"])
 
 
 class DecisionTests(Case):
@@ -608,6 +774,84 @@ class DecisionTests(Case):
         self.doc["waiting"] = True
         self.assertEqual(self.person(), [])
         self.assertEqual(self.doc["person"], {})
+
+    def test_a_made_up_reference_does_not_touch_what_the_app_remembers(self):
+        self.proposed()
+        ref, = (f["ref"] for f in self.t._reading("episodio")["findings"])
+        error = self.refused("no_existe", "juzgar", juicios=[
+            {"ref": name, "veredicto": "mal", "motivo": "Sobra."} for name in (ref, "readings:x", "shorts:x", "voice:x")])
+        self.assertEqual((error.message, error.missing[0]["total"]), ("Se guardaron 1 de 4 juicios.", 3))
+
+    def test_findings_judged_wrong_travel_whatever_they_were_about(self):
+        self.proposed()
+        self.reading("pausas", {"type": "pausa", "severity": "grave", "id": "P003", "action": "tighten", "note": "Se hace larga."})
+        for kind in ("episodio", "pausas"):
+            self.verdict(self.t._reading(kind)["findings"][0]["ref"], "mal", reason=f"Es verdad lo de {kind}.")
+        text = "\n".join(self.t._bad(self.t._edition()))
+        self.assertIn("Palabras 24-26: Sobra. Motivo: Es verdad lo de episodio.", text)
+        self.assertIn("Pausa P003: Se hace larga. Motivo: Es verdad lo de pausas.", text)
+
+    def test_adopting_an_analysis_that_changes_nothing(self):
+        self.proposed()
+        self.reading("pausas", {"type": "pausa", "severity": "leve", "id": "P001", "action": "tighten", "note": "Se hace larga."})
+        self.refused("invalido", "rectificar", de_analisis=self.t._reading("pausas")["id"])
+        self.assertEqual((self.doc["rounds"]["pausas"], self.doc["jobs"]["main"]), (0, None))
+
+    def test_waiting_for_the_person_does_not_spend_rounds(self):
+        self.applied()
+        self.w.flow.assigned, self.doc["waiting"] = False, True
+        for _ in range(3):
+            error = self.refused("faltan_criterios", "aprobar", fase="camaras", resumen="Bien.")
+        self.assertEqual((self.d.exits, self.doc["rounds"]["camaras"], error.next), ([], 0, "Sigue con otra fase."))
+        self.doc["waiting"] = False  # Nadie se lo ha preguntado.
+        self.assertIn("preparar", self.refused("faltan_criterios", "aprobar", fase="camaras", resumen="Bien.").next)
+
+    def test_an_exemption_ends_with_its_reason(self):
+        self.applied()
+        self.doc["gates"].pop("pausas")
+        document = self.w.angles.ensure()
+        self.w.angles.save({**document, "active": False})
+        for phase, why in self.t.exemptions().items():
+            agent_run.exempt(self.doc, phase, why)
+        states = agent_run.gate_states(self.doc)
+        self.assertEqual((states["pausas"], states["camaras"]), ("no_aplica", "no_aplica"))
+        self.reading("programa")
+        self.assertEqual(agent_run.gate_states(self.doc), states, "Un análisis no cambia ningún motivo.")
+        self.w.angles.change("encender", {**self.w.angles.doc, "active": True})
+        told, = self.person()
+        self.assertIn("Vuelve a hacer falta aprobar camaras.", told["text"])
+        self.replies({**copy.deepcopy(PROPOSAL), "items": [item(30, 34, "Otro")]}, APPROVED)
+        self.wait(self.run_tool("pedir_propuesta", instruccion="Más corto."))
+        states = agent_run.gate_states(self.doc)
+        self.assertEqual((states["pausas"], states["camaras"]), ("pendiente", "pendiente"))
+
+    def test_what_she_chose_about_the_cameras_before_the_order_is_hers(self):
+        self.w.angles.save({**self.w.angles.ensure(), "pace": "calm", "active": False})
+        self.refused("de_la_persona", "ajustar_camaras", ritmo="agil", motivo="Va lento.")
+        self.refused("de_la_persona", "ajustar_camaras", activo=True, motivo="Va mejor.")
+        self.w.angles.save({**self.w.angles.doc, "pace": "balanced", "active": True})  # Como lo deja la app.
+        self.run_tool("ajustar_camaras", ritmo="agil", motivo="Va lento.")
+        self.run_tool("ajustar_camaras", ritmo="tranquilo", motivo="Demasiado.")
+        self.assertEqual(self.w.angles.doc["pace"], "calm")
+
+    def test_what_she_adjusted_in_the_proposal_is_hers(self):
+        self.proposed()
+        piece = self.review.find("w24-26")
+        self.review.set_range("w24-26", piece["t_ini"], self.end(25))
+        self.review.set_keep("p40-41", True)
+        self.person()
+        self.refused("de_la_persona", "rectificar", cortes=[{"quita": ["w24-26"], "pon": [], "motivo": "x"}])
+        mine, = [p.ref for p in self.t._silences(self.t._edition()) if p.mine]
+        self.refused("de_la_persona", "rectificar", pausas=[{"id": mine, "accion": "quitar", "motivo": "x"}])
+
+    def test_applying_it_herself_only_spares_the_pauses_of_approved_cuts(self):
+        self.proposed()
+        self.review.accept(ask=False)
+        self.assertNotIn("pausas", self.t.exemptions(), "Todavía falta juzgar los cortes.")
+        agent_run.close_gate(self.doc, "cortes", self.t.content("cortes"), "Bien.", [])
+        self.assertIn("pausas", self.t.exemptions())
+        agent_run.close_gate(self.doc, "pausas", None, "Bien.", [])
+        self.assertNotIn("pausas", self.t.exemptions(), "La que ya pasó no necesita excusa.")
 
 
 class ShortTests(Case):
@@ -772,6 +1016,33 @@ class ShortTests(Case):
             time.sleep(0.005)
         self.fail("La exportación no terminó.")
 
+    def test_a_first_search_that_fails_does_not_spend_the_only_round(self):
+        def request(choice, limits, instruction, vertical, *, again, origin):
+            self.w.shorts.last, self.w.shorts.error = {"job": "search", "result": "failed", "text": "No hay red."}, "No hay red."
+
+        document = editorial_shorts.new_document(self.cuts["media"], self.total, trims.enabled_intervals(self.w.trims),
+                                                 limits={"min_seconds": 1, "max_seconds": 60, "minimum": 1})
+        self.w.shorts._save({**document, "shorts": [short(self.clock(30, 35, "Gancho"), short_id="short-009")]})  # De ella.
+        with patch.object(self.w.shorts, "request", side_effect=request):
+            self.assertEqual(self.wait(self.run_tool("pedir_shorts"))["result"], "fallido")
+        self.assertIsNone(self.doc["made"]["shorts"])
+        self.searched(*self.rows())
+        self.assertEqual((self.doc["made"]["shorts"], self.doc["rounds"]["shorts"]), (["short-001", "short-002"], 0))
+
+    def test_going_on_with_a_search_she_left_halfway(self):
+        limits = {key: ORDER["shorts"][key] for key in editorial_shorts.LIMITS}
+        kept, left = self.rows()
+        document = editorial_shorts.new_document(self.cuts["media"], self.total, trims.enabled_intervals(self.w.trims), limits=limits)
+        self.w.shorts._save({**document, "shorts": [{**kept, "state": "accepted"}, left]})
+        self.w.shorts.saved = {"choice": dict(AGENT), "limits": limits, "previous": None}
+
+        def resume(choice, origin):
+            self.w.shorts.last = {"job": "search", "result": "done", "text": "Hecho."}
+
+        with patch.object(shorts_ui.Shorts, "resumable", True), patch.object(self.w.shorts, "resume", side_effect=resume):
+            self.wait(self.run_tool("pedir_shorts"))
+        self.assertEqual(self.doc["made"]["shorts"], ["short-002"], "El que ella aceptó sigue siendo suyo.")
+
 
 class ExitTests(Case):
     def spend(self, phase):
@@ -849,6 +1120,30 @@ class ExitTests(Case):
         self.assertEqual(len(self.leave("camaras")), 1)
         self.assertEqual([fix["t_ini"] for fix in self.w.angles.doc["fixes"]], [self.start(30)])
 
+    def test_a_shot_of_the_agent_next_to_one_of_hers(self):
+        """Con la misma cámara se guardan como un solo plano. El de ella no se toca ni al corregir ni al salir."""
+        self.w.angles.fix([(self.start(30), self.start(33), 1)], "cámara a mano")
+        hers, = self.w.angles.doc["fixes"]
+        self.w.angles.fix([(self.start(20), self.end(27), 1)], "del agente")
+        self.doc["made"]["camaras"].append([self.start(20), self.start(30)])
+        self.w.angles.fix([(self.start(20), self.start(30), 1)], "del agente")
+        self.assertEqual(len(self.w.angles.doc["fixes"]), 1)
+        self.refused("de_la_persona", "corregir_plano", primera=29, ultima=31, camara=1, motivo="x")
+        self.run_tool("corregir_plano", primera=20, ultima=21, camara=None, motivo="Como estaba.")
+        self.assertEqual(len(self.leave("camaras")), 1)
+        self.assertEqual(self.w.angles.doc["fixes"], [hers])
+
+    def test_a_shot_she_confirmed_inside_one_of_the_agent(self):
+        self.run_tool("corregir_plano", primera=5, ultima=20, camara=2, motivo="Se ve mejor.")
+        self.d.touches.clear()
+        self.w.angles.fix([(self.start(10), self.start(14), 0)], "cámara a mano")
+        self.w.angles.fix([(self.start(10), self.start(14), 1)], "cámara a mano")
+        self.person()
+        self.assertEqual(len(self.w.angles.doc["fixes"]), 1)
+        self.leave("camaras")
+        fix, = self.w.angles.doc["fixes"]
+        self.assertEqual((fix["t_ini"], fix["t_fin"]), (self.start(10), self.start(14)))
+
     def test_an_external_agent_out_of_rounds_calls_the_exit(self):
         self.proposed(copy.deepcopy(PROPOSAL), WARNING)
         self.verdict("w3-5", "mal")
@@ -886,6 +1181,74 @@ class ExitTests(Case):
         self.assertEqual(self.doc["status"], "terminado")
         report = (self.d.folder / "informe.md").read_text("utf-8")
         self.assertIn("## Fases sin aprobar\n\n- cortes", report)
+
+    def test_an_external_agent_out_of_exports_is_not_left_waiting(self):
+        self.applied()
+        self.doc["order"]["shorts"] = None
+        agent_run.close_gate(self.doc, "camaras", self.t.content("camaras"), "Bien.", [])
+        self.doc["rounds"]["exportar"] = 2
+        self.assertIn("en pausa", self.refused("tope", "exportar", que="episodio").next)
+        self.assertEqual(self.d.exits, ["exportar"])
+        self.doc["driver"] = "propio"
+        self.assertIn("Termina tu turno", self.refused("tope", "exportar", que="episodio").next)
+        self.assertEqual(self.d.exits, ["exportar"], "Con el de la app espera al final del turno.")
+
+    def test_an_export_whose_ending_was_lost(self):
+        self.applied()
+        for phase in ("cortes", "pausas", "camaras"):
+            agent_run.close_gate(self.doc, phase, self.t.content(phase), "Bien.", [])
+        with patch("exchange_audit.episode", return_value=[]):
+            reply = self.run_tool("exportar", que="episodio")
+            self.assertIsNone(self.t.finished(self.doc["jobs"]["main"]))
+            self.w.processing = False
+            self.assertEqual(self.wait(reply)["result"], "terminado")
+        self.doc["replies"].clear()
+        reply = self.run_tool("exportar", que="episodio")
+        Path(self.doc["jobs"]["main"]["before"]["path"]).unlink()
+        self.w.processing = False
+        self.assertEqual(self.wait(reply)["text"], "La exportación no terminó.")
+
+    def test_an_exit_that_pauses_says_so(self):
+        self.proposed()
+        self.doc["rounds"]["cortes"] = 3
+        self.t._draft()["status"] = "failed"
+        with patch.object(self.d, "exit", side_effect=lambda phase: agent_run.pause(self.doc, "No se pudo.")):
+            self.assertIn("en pausa", self.refused("faltan_criterios", "aprobar", fase="cortes", resumen="x").next)
+
+    def test_the_only_file_that_counts_is_the_one_of_now(self):
+        self.applied()
+        for phase in ("cortes", "pausas", "camaras"):
+            agent_run.close_gate(self.doc, phase, self.t.content(phase), "Bien.", [])
+        self.w.montage.set_mode("montage")
+
+        def written(path, *, draft):
+            self.assertEqual((self.w.montage.mode, draft), ("source", "ignore"), "Con un montaje abierto se exportaría el montaje.")
+            self.write_timeline(path, draft=draft)
+
+        self.w.projects.write_timeline = written
+        with patch("exchange_audit.episode", return_value=[]):
+            for _ in range(2):
+                reply = self.run_tool("exportar", que="episodio")
+                self.assertFalse(reply["repetida"])
+                self.w.processing = False
+                self.wait(reply)
+                self.assertTrue(self.run_tool("exportar", que="episodio")["repetida"])
+                Path(self.doc["exports"]["episodio"]["path"]).unlink()  # Se borró: hay que escribirlo otra vez.
+            reply = self.run_tool("exportar", que="episodio")
+            self.w.processing = False
+            self.wait(reply)
+        self.assertTrue(self.t.facts("exportar")["files"]["episodio"]["same"])
+        self.cut_by_hand(self.start(50), self.end(52))
+        self.t._memo = {}
+        self.assertFalse(self.t.facts("exportar")["files"]["episodio"]["same"], "Se exportó antes de este corte.")
+
+    def test_exporting_what_is_applied_does_not_repeat_what_fails(self):
+        self.applied()
+        self.doc["closing"] = True
+        self.t.finish()
+        self.w.events.put({"tipo": "ui_error", "error": "No hay sitio en el disco."})
+        ShortTests.exported(self, None)
+        self.assertEqual((self.doc["status"], self.doc["why"]), ("pausado", "No hay sitio en el disco."))
 
 
 class PersonTests(Case):
@@ -964,6 +1327,84 @@ class PersonTests(Case):
         self.t.restore(["angles"])
         self.assertEqual((self.w.angles.doc["cameras"], self.w.angles.doc["pace"]), ([["B1"], ["A1"]], "balanced"))
 
+    def test_what_she_kept_outlives_a_discarded_proposal(self):
+        self.proposed()
+        self.review.set_keep("w24-26", True)
+        self.person()
+        self.run_tool("resolver_propuesta", accion="descartar", motivo="No me convence.")
+        self.replies(copy.deepcopy(PROPOSAL), APPROVED)
+        self.wait(self.run_tool("pedir_propuesta", instruccion="Otra cosa distinta."))
+        self.assertEqual(self.t.facts("cortes")["cuts"], ["w3-5"])
+
+    def hers(self):
+        """Una propuesta que ya había pedido la persona."""
+        draft, error = self.propose()
+        self.assertIsNone(error)
+        self.d.touches.clear()
+        return draft["id"]
+
+    def undo_all(self):
+        self.t.restore(list(read_json(self.d.folder / "antes.json")["docs"]))
+        return self.review.current["id"] if self.review.pending else None
+
+    def test_undo_all_brings_back_the_proposal_that_was_there(self):
+        def discard():
+            self.run_tool("resolver_propuesta", accion="descartar", motivo="No me convence.")
+
+        def apply():
+            for phase in ("cortes", "pausas"):
+                agent_run.close_gate(self.doc, phase, self.t.content(phase), "Bien.", [])
+            self.run_tool("resolver_propuesta", accion="aplicar", motivo="Aprobada.")
+
+        def amend():
+            self.replies(APPROVED)
+            self.wait(self.run_tool("rectificar", cortes=[{"quita": ["w24-26"], "pon": [], "motivo": "Hace falta."}]))
+
+        for change in (discard, apply, amend):
+            with self.subTest(change=change.__name__):
+                self.doc, name = self.d.begin(), self.hers()
+                (self.d.folder / "antes.json").unlink(missing_ok=True)
+                cuts = copy.deepcopy(self.w.trims["cuts"])
+                self.assertEqual(self.doc["rounds"]["cortes"], 0)
+                change()
+                self.assertEqual(self.undo_all(), name)
+                self.assertEqual((self.w.trims["cuts"], self.review.current["status"]), (cuts, "approved"))
+                self.review.restore()  # Al volver a abrir el proyecto.
+                self.assertEqual(self.review.current["id"], name)
+                self.w.layers.undo()
+                self.assertFalse(self.review.pending and self.review.current["id"] == name)
+                self.w.layers.undo(redo=True)
+                self.assertEqual(self.review.current["id"], name)
+
+    def test_undo_all_does_not_bring_back_what_she_discarded(self):
+        self.hers()
+        self.t.backup()
+        self.review.discard(ask=False)
+        self.person()
+        self.assertIsNone(self.undo_all())
+
+    def test_undo_all_counts_what_she_decided_in_the_end(self):
+        name = self.hers()
+        self.t.backup()
+        self.review.discard(ask=False)
+        self.w.layers.undo()  # Se arrepiente.
+        self.person()
+        self.run_tool("resolver_propuesta", accion="descartar", motivo="No me convence.")
+        self.assertEqual(self.undo_all(), name)
+
+    def test_undo_all_without_the_cuts_keeps_what_was_applied(self):
+        self.hers()
+        self.doc["adjusted"] = {"short-001": 2}
+        for phase in ("cortes", "pausas"):
+            agent_run.close_gate(self.doc, phase, self.t.content(phase), "Bien.", [])
+        self.run_tool("resolver_propuesta", accion="aplicar", motivo="Aprobada.")
+        cuts = copy.deepcopy(self.w.trims["cuts"])
+        self.t.restore(["voices", "angles"])
+        self.assertEqual((self.w.trims["cuts"], self.t._edition().mode), (cuts, "aplicado"))
+        self.assertEqual(self.doc["adjusted"], {"short-001": 2})
+        self.t.restore(["shorts"])
+        self.assertEqual(self.doc["adjusted"], {}, "Los shorts que vengan después son otros.")
+
 
 class RecoverTests(Case):
     def job(self, kind, before):
@@ -991,6 +1432,19 @@ class RecoverTests(Case):
             self.assertEqual(self.t.recover(self.job("exportacion", before))["result"], "interrumpido")
             self.assertEqual(self.t.recover(self.job("exportacion", before))["result"], "terminado")
         self.assertEqual(self.doc["exports"]["episodio"], {"path": str(file), "content": "c", "faults": []})
+
+    def test_without_the_transcript_it_only_says_it_was_cut_short(self):
+        before = {"draft": None, "run": "r", "what": "episodio", "path": None, "revision": None, "ids": []}
+        with patch.object(self.w.codex, "ready", return_value=False), patch.object(self.w.codex, "archive", side_effect=AttributeError):
+            for kind in agent_run.JOBS:
+                with self.subTest(kind=kind):
+                    self.assertEqual(self.t.recover(self.job(kind, before))["result"], "interrumpido")
+
+    def test_the_shorts_that_never_reported_an_ending(self):
+        self.t._file = SimpleNamespace(id=self.t._key("t-07"), path="x", error=None, seen=False)
+        self.w.shorts.last, self.t._last = None, object()
+        end = self.t.finished(self.job("exportacion", {"what": "shorts", "content": "c"}))
+        self.assertEqual(end["result"], "fallido")
 
 
 class NoticeTests(Case):

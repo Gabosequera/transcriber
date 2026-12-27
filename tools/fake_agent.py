@@ -239,8 +239,9 @@ class Diligente:
         """Los hallazgos vigentes de esos analistas. Si no los hay, los pide y espera."""
         found = self.app("leer_analisis")
         if not found["ok"] or found.get("objeto") != kind or not found["vigente"]:
-            self.do("pedir_analisis", objeto=kind)
-            raise Again
+            found = self.do("pedir_analisis", objeto=kind)
+            if "id" not in found:
+                raise Again
         return self.pages("leer_analisis", id=found["id"])
 
     def quote(self, word):
@@ -259,6 +260,9 @@ class Diligente:
         reply = self.do("aprobar", fase=phase, resumen=summary)
         if reply["ok"]:
             return
+        if "`preparar`" in (reply.get("siguiente") or ""):  # Se abrió una versión sin cámaras repartidas.
+            self.do("preparar")
+            raise Over
         self.missing(phase, reply)
         rows = [{"ref": ref, "motivo": "No queda forma de mejorarlo."}
                 for row in reply.get("faltan", ()) for ref in row["refs"] or [row["codigo"]]]

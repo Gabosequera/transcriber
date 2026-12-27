@@ -13,6 +13,7 @@ import threading
 import time
 import unicodedata
 from collections import Counter
+from itertools import pairwise
 from pathlib import Path
 from types import SimpleNamespace
 from typing import NamedTuple
@@ -52,6 +53,7 @@ DEVICES = ("claude", "claude-code")  # Los que admiten páginas largas.
 ANYWHERE = {"estado", "preparar", "cancelar_trabajo", "reproducir"}  # Sin transcripción también valen.
 ONCE = {"juzgar", "aprobar", "terminar", "cancelar_trabajo"}  # Su respuesta no se guarda para repetirla.
 STILL = {*ONCE, "preparar", "pedir_analisis", "exportar"}  # No cambian ningún documento del episodio.
+TOLD = {"pedir_propuesta", "pedir_correccion", "propuesta", "correccion"}  # Órdenes y trabajos que llevan lo ya juzgado.
 
 DOCS = {"trims": "recortes", "voices": "voces", "angles": "camaras", "shorts": "shorts"}
 SPOKEN = {"trims": "los recortes", "voices": "las voces", "angles": "las cámaras", "shorts": "los shorts",
@@ -161,10 +163,10 @@ class Tools:
         self.w, self.d = w, director
         self.client = self.digest = None
         self._memo = {}  # Lo que se calcula una vez por orden.
-        self._words = None, None, None, None  # (transcripción, palabras, índice, voces que hablan)
+        self._words = None, None, None, None, None  # (transcripción, palabras, índice, voces que hablan, su huella)
         self._now = None, None  # (de qué salió, la edición)
         self._pauses = None, None  # (de qué salió, la medición de pausas)
-        self._ends = {}  # {trabajo: (borrador, error, cancelado)}
+        self._ends = {}  # {(encargo, trabajo): (borrador, error, cancelado)}
         self._study = self._file = self._last = None  # El análisis, la exportación y el último final de los shorts.
         review = w.codex.review
         w.layers.register("draft", lambda: review.edits, review._save)
@@ -202,7 +204,7 @@ class Tools:
             text = next((args[key] for key in ("instruccion", "texto", "motivo", "informe") if args.get(key)), "")
             self.d.log("orquestador", "orden", {"tool": name, "job": (reply["trabajo"] or {}).get("id"), "text": text[:2000]})
         if mcp_catalog.TOOLS[name].kind == "E" and name not in ONCE:
-            agent_run.remember(doc, self.digest, self._state(), reply)
+            agent_run.remember(doc, self.digest, self._state(name), reply)
         return reply
 
     @staticmethod
@@ -213,8 +215,8 @@ class Tools:
     def _again(self, name):
         """La misma orden sigue en marcha, o ya se hizo y no ha cambiado nada desde entonces."""
         doc = self.d.doc
-        found = None if name in ONCE else agent_run.repeated(doc, self.digest, self._state())
-        if not found:
+        found = None if name in ONCE else agent_run.repeated(doc, self.digest, self._state(name))
+        if not found or name == "preparar" and "reply" in found and (not self.w.codex.ready() or self._undone()):
             return None
         if "job" in found:
             job = next(job for job in doc["jobs"].values() if job and job["id"] == found["job"])
@@ -222,6 +224,19 @@ class Tools:
         reply = found["reply"]
         path = reply["datos"].get("archivo")
         return None if path and not self._there(path) else {**reply, "repetida": True}
+
+    def _undone(self):
+        """Los pasos de `preparar` cuyo resultado ya no vale: la medición de las pausas y quién sale en cada cámara."""
+        flow, steps = self.w.flow, []
+        if self._pace() != "none" and not self._measured():
+            steps.append("pauses")
+        if self.w.angles.available and not (flow.assigned or flow.question):
+            steps.append("cameras")
+        return steps
+
+    def _key(self, job):
+        """El nombre de un trabajo entre todos los encargos de este arranque: en cada uno se cuentan desde t-01."""
+        return self.d.doc["id"], job
 
     def _there(self, what):
         file = self.d.doc["exports"][what]
@@ -252,16 +267,21 @@ class Tools:
 
     def _round(self, phase):
         """La fase que gasta la orden, si le quedan rondas."""
-        most = agent_run.ROUNDS[phase]
+        most, outside = agent_run.ROUNDS[phase], self.d.doc["driver"] == "externo"
         if self.d.doc["rounds"][phase] >= most:
-            raise Refused("tope", f"Ya se usaron las {most} rondas de {phase}.",
-                          next="Aprueba con reservas lo que las admita o termina tu turno: la app cerrará la fase.")
+            if outside and phase == "exportar":  # Con un externo no hay final de turno al que esperar.
+                self.d.exit(phase)
+            raise Refused("tope", f"Ya se usaron las {most} rondas de {phase}.", next=(
+                "El encargo queda en pausa hasta que la persona lo mire." if outside else
+                "Termina tu turno: la app parará el encargo con el motivo.") if phase == "exportar" else (
+                "Aprueba con reservas lo que las admita" + (". Si queda algo grave, la app cierra la fase." if outside else
+                                                            " o termina tu turno: la app cerrará la fase.")))
         return phase
 
     def _afford(self, calls):
         if not agent_run.fits(self.d.doc, calls):
             raise Refused("tope", f"Esta orden puede gastar {_many(calls, 'consulta', 'consultas')} y no caben en el tope.",
-                          next="Haz lo que no gaste consultas y termina tu turno. La app preguntará a la persona.")
+                          next="Haz lo que no gaste consultas. Después, la app preguntará a la persona. " + self._wait())
 
     def _plain(self, text):
         """`plain`, sin los nombres del proyecto abierto. El texto entero va al registro."""
@@ -289,7 +309,8 @@ class Tools:
         master = self.w.voices.master
         if self._words[0] is not master:
             words = cep.words(master)
-            self._words = master, words, cep.WordIndex(words), {voice_key(word) for word in words}
+            self._words = (master, words, cep.WordIndex(words), {voice_key(word) for word in words},
+                           pages.digest([word["word_id"] for word in words]))
         return self._words[1:3]
 
     def _voices(self):
@@ -440,14 +461,17 @@ class Tools:
         return flow["options"]["pace"] if flow else "balanced"
 
     def _measured(self):
-        """La medición guardada de las pausas, o None si ya no vale."""
-        master, path = self.w.voices.master, self.w.layers.store.root / "views" / "pauses.json"
+        """La medición guardada de las pausas, con el ritmo del encargo, o None si ya no vale."""
+        master, path, pace = self.w.voices.master, self.w.layers.store.root / "views" / "pauses.json", self._pace()
         try:
-            key = master, path.stat().st_mtime_ns
+            key = master, path.stat().st_mtime_ns, pace
         except OSError:
             return None
-        if not self._pauses[0] or self._pauses[0][0] is not master or self._pauses[0][1] != key[1]:
-            self._pauses = key, pause_analysis.load(path, master)
+        if not self._pauses[0] or self._pauses[0][0] is not master or self._pauses[0][1:] != key[1:]:
+            found = pause_analysis.load(path, master)
+            if found and pace not in ("none", found["pace"]):  # Flow no mide otra vez por cambiar el ritmo.
+                found = pause_analysis.retime(found, pace)
+            self._pauses = key, found
         return self._pauses[1]
 
     def _silences(self, ed):
@@ -892,10 +916,19 @@ class Tools:
                             "despues": pages.said(words, range(b + 1, min(len(words), b + NEAR) + 1))} for a, b in row.spans]},
             then="Júzgalo con `juzgar` y decide con `editar_short`.")
 
-    def _leer_voces(self, args):
-        ed, words, rows = self._edition(), self._text()[0], []
+    def _doubts(self):
+        """[(duda, primera, última)] de quien habla. La primera es de esa voz, aunque otra empiece a la vez."""
+        words, program = self._text()[0], self._edition().program
+        numbers, rows = {word["word_id"]: n for n, word in enumerate(words, 1)}, []
         for item in voice_items(self.w.voices.review):
-            a, b = ed.program.inside(item["t"], item["end"])
+            a, b = program.inside(item["t"], item["end"])
+            a = numbers.get(item["id"].removeprefix("voice:").rpartition("+")[2], a)
+            rows.append((item, a, max(a, b)))
+        return rows
+
+    def _leer_voces(self, args):
+        words, rows = self._text()[0], []
+        for item, a, b in self._doubts():
             rows.append(pages.Row(item["id"], {
                 "ref": item["id"], "tipo": {"doubt": "dudosa", "overlap": "a_la_vez"}[item["state"]],
                 "voz": voice_key(words[a - 1]), "primera": a, "ultima": b}, {item["id"]: item["detail"]}))
@@ -975,7 +1008,9 @@ class Tools:
 
     def _preparar(self, args):
         w, order = self.w, self.d.doc["order"]
-        ready = w.codex.ready()
+        ready, steps = w.codex.ready(), (w.flow.doc or {}).get("steps")
+        for step in self._undone() if ready and steps else ():
+            steps[step]["key"] = ""  # Si no, Flow lo da por hecho aunque su resultado ya no esté.
 
         def go(_name):
             w.flow.start(None if w.info else order["files"],
@@ -1005,7 +1040,7 @@ class Tools:
         choice, folder = dict(doc["agent"]), self.d.folder
 
         def go(name):
-            self._study = study = SimpleNamespace(id=name, cancel=threading.Event(), error=None, thread=None)
+            self._study = study = SimpleNamespace(id=name, key=self._key(name), cancel=threading.Event(), error=None, thread=None)
             study.thread = threading.Thread(target=self._read, args=(study, kind, material, content, choice, folder),
                                             daemon=True, name="analistas")
             study.thread.start()
@@ -1060,7 +1095,8 @@ class Tools:
     def _draft_order(self, kind, start, *, round=None, quick=False, before=None, by="orquestador"):
         """Lanza algo que acaba en otra versión de la propuesta. `start(on_done, elección)`."""
         def go(name):
-            start(lambda draft, error: self._ends.update({name: (draft, error, self.w.cancel.is_set())}),
+            key = self._key(name)
+            start(lambda draft, error: self._ends.update({key: (draft, error, self.w.cancel.is_set())}),
                   dict(self.d.doc["agent"]))
 
         return self._start(kind, {"draft": self.d.doc["draft"], **(before or {})}, go, round=round, quick=quick, by=by)
@@ -1071,7 +1107,7 @@ class Tools:
             raise Refused("faltan_criterios", "Falta un análisis del episodio con estas palabras.",
                           next="Llama a `pedir_analisis` con objeto `episodio` y lee lo que diga.")
         measured = None if pace == "none" else self._measured()
-        if pace != "none" and (not measured or measured["pace"] != pace):
+        if pace != "none" and not measured:
             raise Refused("faltan_criterios", "Falta medir las pausas de lo que hay ahora.", next="Llama a `preparar`.")
         draft = self._draft()
         alive = draft and (draft["status"] == "accepted" or draft["status"] not in podcast.ARCHIVED
@@ -1125,8 +1161,10 @@ class Tools:
                 ed.program.base(c.first, c.last))
         for ref, span, note in self._warnings(ed):
             add(ref, f"Aviso entre las palabras {span[0]} y {span[1]}" if span else "Aviso", note)
-        for f in self._findings("programa"):
+        for f in [*self._findings("episodio"), *self._findings("programa")]:
             add(f["ref"], f"Palabras {f['first']}-{f['last']}", f["note"])
+        for f in self._findings("pausas"):
+            add(f["ref"], f"Pausa {f['id']}", f["note"])
         for pauses in (False, True):
             for ref, note in self._rejected(ed, pauses):
                 add(ref, "No se aplicó", note)
@@ -1158,6 +1196,9 @@ class Tools:
                 puts.append({"first": first, "last": last, "title": put["titulo"], "reason": put["motivo"]})
             changes.append({"replaces": numbers, "cuts": puts, "reason": row["motivo"]})
         pauses = self._answers(ed, args)
+        if not changes and not pauses:
+            raise Refused("invalido", "Ese análisis no cambia ninguna pausa: ya están como dice o las decidió la persona.",
+                          next="Lee `leer_pausas` y sigue.")
         only = not changes
         spends = self._round("pausas" if only else "cortes")
         if not only:
@@ -1239,6 +1280,10 @@ class Tools:
             spends = self._round("shorts")
         self._afford(20)
         there = [s["short_id"] for s in (shorts.document or {}).get("shorts", ())]
+        if half:  # Al continuar, los que nadie había decidido nacen otra vez con el mismo número.
+            before = {s["short_id"] for s in (saved["previous"] or {}).get("shorts", ())}
+            before |= {s["short_id"] for s in (shorts.document or {}).get("shorts", ()) if editorial_shorts.decided(s)}
+            there = [name for name in there if name in before]
 
         def go(_name):
             self._last = shorts.last
@@ -1246,7 +1291,8 @@ class Tools:
             if half:
                 shorts.resume(choice, origin="agente")
             else:
-                shorts.request(choice, limits, args["instruccion"], order["vertical"], again=bool(there), origin="agente")
+                shorts.request(choice, limits, args["instruccion"], order["vertical"], origin="agente",
+                               again=bool(shorts.document and shorts.document["shorts"]))
 
         return self._start("shorts", {"revision": (shorts.document or {}).get("revision"), "ids": there}, go, round=spends)
 
@@ -1270,7 +1316,7 @@ class Tools:
             before["path"] = str(path)
 
             def go(name):
-                self._file = SimpleNamespace(id=name, path=str(path), error=None, faults=None, missing=0, seen=False, audit=(
+                self._file = SimpleNamespace(id=self._key(name), path=str(path), error=None, faults=None, missing=0, seen=False, audit=(
                     lambda: exchange_audit.episode(path, info, cuts, shots)))
                 w.projects.write_timeline(str(path), draft="ignore")
                 if w._worker_label != "export:timeline" or not w.processing:
@@ -1279,7 +1325,7 @@ class Tools:
             def go(name):
                 self._last, vertical = w.shorts.last, w.shorts.vertical
                 path = str(w.shorts.export()[0])
-                self._file = SimpleNamespace(id=name, path=path, error=None, faults=None, missing=0, seen=False, audit=(
+                self._file = SimpleNamespace(id=self._key(name), path=path, error=None, faults=None, missing=0, seen=False, audit=(
                     lambda: exchange_audit.shorts(path, info, w.shorts.rows, vertical)))
                 return {"path": path}
 
@@ -1330,7 +1376,7 @@ class Tools:
             if self.w.flow.running:
                 self.w.flow.cancel()
         elif job["kind"] == "analisis":
-            if self._study and self._study.id == job["id"]:
+            if self._study and self._study.key == self._key(job["id"]):
                 self._study.cancel.set()
         elif self.w.processing:
             self.w.activity.request_cancel()
@@ -1347,12 +1393,13 @@ class Tools:
     def _close(self, job, end):
         """Completa el final y guarda la respuesta de lo que salió bien, por si se repite la orden."""
         self._memo = {}
+        self._expired()
         end = {"result": "terminado", "stop": None, **end}
         data = end.pop("data", {})
         # Si la persona cambió algo mientras tanto, el resultado habla de otra cosa y la orden se puede repetir.
         touched = any(row["kind"] == "persona" and row["at"] >= job["at"] for row in self.d.doc["notices"])
         if end["result"] == "terminado" and job["by"] == "orquestador" and not touched:
-            agent_run.remember(self.d.doc, job["digest"], self._state(), self._reply(
+            agent_run.remember(self.d.doc, job["digest"], self._state(job["kind"]), self._reply(
                 data, job=self._running(job, "terminado", end["text"]), then=f"Lee `{end['read']}`."))
         if self.d.doc["closing"] and end["result"] != "terminado":
             agent_run.pause(self.d.doc, end["text"])  # «Exportar lo aplicado» no se repite solo.
@@ -1377,8 +1424,10 @@ class Tools:
         found = flow.snapshot()
         if found["state"] in ("done", "pending"):
             if not self.w.codex.ready():
-                return None
+                return {"result": "fallido", "text": "No se pudo abrir la transcripción", "read": "estado"}
             silences = self._measured()
+            if not silences and self._pace() != "none":
+                return {"result": "fallido", "text": "No se midieron las pausas de lo que hay ahora", "read": "estado"}
             text = (f"{_many(len(silences['pauses']), 'pausa medida', 'pausas medidas')}" if silences else
                     "El episodio está transcrito")
             if flow.question:
@@ -1389,7 +1438,8 @@ class Tools:
 
     def _studied(self, job):
         study, name = self._study, "a" + job["id"].removeprefix("t")
-        if study and study.id == job["id"] and study.thread.is_alive():
+        study = study if study and study.key == self._key(job["id"]) else None
+        if study and study.thread.is_alive():
             return None  # Antes de mirar el archivo: el hilo pudo escribirlo justo después de mirar.
         reading = next((r for r in self._readings() if r["id"] == name), None)
         if reading:
@@ -1397,26 +1447,36 @@ class Tools:
             text = _many(len(reading["findings"]), "hallazgo", "hallazgos") + (
                 f", {_many(grave, 'grave', 'graves')}" if grave else "")
             return {"text": text, "read": "leer_analisis", "data": {"id": name}}
-        if not study or study.id != job["id"]:
+        if not study:
             return {"result": "interrumpido", "text": "El análisis no terminó", "read": "estado"}
         return self._broken("estado", study.error, signed_out=isinstance(study.error, LoginRequired),
                             cancelled=study.cancel.is_set() or isinstance(study.error, InterruptedError))
 
     def _drafted(self, job):
         """El final de una propuesta, una corrección, una rectificación, la continuidad o una salida."""
-        if job["id"] not in self._ends:
+        key = self._key(job["id"])
+        if key not in self._ends:
             return None if self.w.codex.busy else {"result": "interrumpido", "text": "La consulta no terminó",
                                                    "read": "leer_cortes"}
-        draft, error, cancelled = self._ends.pop(job["id"])
+        draft, error, cancelled = self._ends.pop(key)
         notes = ()
         if draft:
-            self.d.doc["draft"] = draft["id"]
-            notes = draft.get("note") or "", *(draft.get("rejected") or ())
+            self.d.doc["draft"] = draft["id"]  # Si no cambió nada, la nota es de la versión de partida.
+            notes = "" if self._idle(job, draft) else draft.get("note") or "", *(draft.get("rejected") or ())
         stopped = any(sign in text for text in notes for _, sign in STOPS)
-        if cancelled or stopped or error or not draft or draft["status"] not in ("approved", "warning"):
+        if cancelled or stopped or error or not draft or not self._served(job, draft):
             return self._broken("leer_cortes", error, *notes, cancelled=cancelled,
                                 signed_out=self.d.doc["agent"]["agent"] in self.w.codex.signed_out)
         return self._settled(job, draft)
+
+    @staticmethod
+    def _idle(job, draft):
+        """Se contestó a la corrección sin cambiar nada."""
+        return job["kind"] == "correccion" and not (draft.get("changes") or draft.get("pause_changes"))
+
+    def _served(self, job, draft):
+        """La consulta dio lo suyo. Corregir una versión sin la continuidad revisada deja otra que tampoco la tiene."""
+        return draft["status"] in ("approved", "warning", "pending") or draft["status"] != "checking" and self._idle(job, draft)
 
     def _settled(self, job, draft):
         ed = self._edition()
@@ -1435,14 +1495,22 @@ class Tools:
             made = [ed.program.name(*span, "")[0] for change in draft.get("changes") or () for span in change["ranges"] if span]
             data = {"cortes": [ref for ref in made if ref]}
             text += f". Resultaron {', '.join(data['cortes'][:12])}" if data["cortes"] else ""
+        text += ". La corrección no cambió nada" if self._idle(job, draft) else ""
+        if draft["status"] not in ("approved", "warning"):
+            text += (". Falta revisar la continuidad con `repetir_continuidad`" if ed.report.document else
+                     ". Hay cortes que no se pueden aplicar")
         return {"text": text, "read": "leer_cortes", "data": data}
 
-    def _adopt(self, before):
-        """Anota como del agente los shorts que trajo su búsqueda. Devuelve cuántos esperan una decisión."""
+    def _adopt(self, before, done=True):
+        """Anota como del agente los shorts que trajo su búsqueda. Devuelve cuántos esperan una decisión.
+
+        La que falla sin traer ninguno es como si no se hubiera hecho: la siguiente sigue siendo la primera."""
         doc, there = self.d.doc, (self.w.shorts.document or {}).get("shorts", ())
-        mine = doc["made"]["shorts"] or []
-        doc["made"]["shorts"] = [s["short_id"] for s in there if s["short_id"] in mine or s["short_id"] not in before["ids"]]
-        return sum(s["state"] == "proposed" and s["short_id"] in doc["made"]["shorts"] for s in there)
+        known = doc["made"]["shorts"]
+        found = [s["short_id"] for s in there if s["short_id"] in (known or ()) or s["short_id"] not in before["ids"]]
+        if done or found:
+            doc["made"]["shorts"] = found
+        return sum(s["state"] == "proposed" and s["short_id"] in found for s in there)
 
     def _searched(self, job):
         shorts = self.w.shorts
@@ -1453,7 +1521,7 @@ class Tools:
         last, notice = shorts.last, (shorts.document or {}).get("notice") or ""
         if last["result"] == "cancelled":
             return self._broken("leer_shorts", None, cancelled=True)
-        found = self._adopt(job["before"]) if last["result"] == "done" or shorts.document else 0
+        found = self._adopt(job["before"], last["result"] == "done")
         texts = shorts.error, notice if shorts.saved else "", last["text"]
         if last["result"] == "failed" or any(sign in text for text in texts for _, sign in STOPS):
             return self._broken("leer_shorts", *texts, signed_out=self.d.doc["agent"]["agent"] in shorts.signed_out)
@@ -1463,15 +1531,20 @@ class Tools:
 
     def _exported(self, job):
         file, what, shorts = self._file, job["before"]["what"], self.w.shorts
-        if not file or file.id != job["id"]:
+        if not file or file.id != self._key(job["id"]):
             return {"result": "interrumpido", "text": "La exportación no terminó", "read": "estado"}
         if what == "shorts" and not file.error and not file.seen:
             if shorts.job:
                 return None
-            if shorts.last is self._last or shorts.last["result"] != "done":
+            if shorts.last is self._last or not shorts.last or shorts.last["result"] != "done":
                 file.error = shorts.error or (shorts.last or {}).get("text") or "La exportación no terminó."
             else:
                 self._check_file()
+        elif not file.error and not file.seen and not self.w.processing:  # Se perdió el evento de su final.
+            if Path(file.path).is_file():
+                self._check_file()
+            else:
+                file.error = "La exportación no terminó."
         if file.error:
             return self._broken("estado", file.error, cancelled=self.w.cancel.is_set())
         if file.faults is None:
@@ -1495,7 +1568,9 @@ class Tools:
         self._memo, before, doc = {}, job["before"], self.d.doc
         lost = {"result": "interrumpido", "text": "La app se cerró antes de que terminara", "read": "estado"}
         end = lost
-        if job["kind"] == "preparacion":
+        if not self.w.codex.ready():
+            pass  # Sin la transcripción no hay nada que mirar.
+        elif job["kind"] == "preparacion":
             flow = self.w.flow
             if flow.doc and flow.doc["run"] == before["run"] and flow.snapshot()["state"] == "done":
                 end = self._prepared(job) or lost
@@ -1512,7 +1587,7 @@ class Tools:
             draft = self._child(job)
             if draft:
                 doc["draft"] = draft["id"]
-                if draft["status"] in ("approved", "warning"):
+                if self._served(job, draft):
                     end = self._settled(job, draft)
         return self._close(job, end)
 
@@ -1553,9 +1628,10 @@ class Tools:
         kind = ref.partition(":")[0] if ":" in ref else "short" if ref.startswith("short-") else "corte"
         sites = {"aviso": self._warning_sites, "rechazo": self._refusal_sites, "hallazgo": self._finding_sites,
                  "plano": self._shot_sites, "short": self._short_sites}.get(kind, self._cut_sites)
-        if kind not in self._memo:
-            self._memo[kind] = sites()
-        site = self._memo[kind].get(ref)
+        key = "sites", kind
+        if key not in self._memo:
+            self._memo[key] = sites()
+        site = self._memo[key].get(ref)
         if site is None:
             raise Refused("no_existe", "Esa referencia ya no existe. Las lecturas dan las de ahora.")
         if isinstance(site, str):
@@ -1598,6 +1674,8 @@ class Tools:
         pause = next((p for p in self._silences(self._edition()) if p.ref == ref), None)
         if pause:
             return pause.after, pause.before
+        if ref.startswith("voice:"):
+            return next(((a, b) for item, a, b in self._doubts() if item["id"] == ref), (None, None))
         try:
             site = self._site(ref)
         except Refused:
@@ -1763,6 +1841,8 @@ class Tools:
             return self._reply({"fase": phase, "puerta": states[phase]}, again=True, then=self._todo())
         if phase == "shorts" and not doc["order"]["shorts"]:
             raise Refused("invalido", "El encargo no pide shorts.", next="Lee `estado`.")
+        if phase == "camaras" and self.w.angles.available:
+            self._directed()  # Mientras falte la respuesta de la persona no se gasta ninguna ronda.
         faults = agent_gates.check(phase, self.facts(phase), [
             {"ref": row["ref"], "reason": row["motivo"]} for row in args["reservas"]])
         self.d.log("app", "puerta", {"gate": phase, "pass": not faults, "faults": [f.code for f in faults]})
@@ -1779,7 +1859,8 @@ class Tools:
                 then = "Las reservas solo valen con las rondas gastadas. Arregla lo que falta y vuelve a aprobar."
             if spent and grave and doc["driver"] == "externo" and all(row["phase"] != phase for row in doc["exits"]):
                 self.d.exit(phase)  # Con un externo no hay final de turno al que esperar.
-                then = "No quedaban rondas y la app cierra la fase por su cuenta. " + self._wait()
+                then = ("No quedaban rondas y la app cierra la fase por su cuenta. " + self._wait() if doc["status"] == "activo"
+                        else "La app no pudo cerrar la fase. El encargo queda en pausa hasta que la persona lo mire.")
             raise Refused("faltan_criterios", f"La puerta de {phase} no pasa.", missing=missing, next=then)
         reserves = [self._item(row["ref"], row["motivo"], "Reserva del agente") for row in args["reservas"]]
         agent_run.close_gate(doc, phase, self.content(phase), args["resumen"], reserves)
@@ -1802,13 +1883,14 @@ class Tools:
     def exemptions(self):
         """{fase: por qué no hace falta}."""
         doc, angles, found = self.d.doc, self.w.angles, {}
+        paused = doc["gates"].get("pausas", {"exempt": ""} if "cortes" in doc["gates"] else {})
         if doc["order"]["shorts"] is None:
             found["shorts"] = "El encargo no pide shorts"
         if not self.w.codex.ready():
             return found
         if doc["order"]["pace"] == "none":
             found["pausas"] = "Sin tocar pausas"
-        elif "cortes" in doc["gates"] and "pausas" not in doc["gates"] and self._edition().mode == "aplicado":
+        elif "exempt" in paused and self._edition().mode == "aplicado":
             found["pausas"] = "Los cortes ya estaban aplicados"
         if not angles.available:
             found["camaras"] = "No hay varias cámaras"
@@ -1816,14 +1898,29 @@ class Tools:
             found["camaras"] = "La persona apagó el director de cámaras"
         return found
 
+    def _expired(self):
+        """Quita las exenciones cuyo motivo ya no vale: hay una propuesta nueva, u otras cámaras que revisar."""
+        gates = self.d.doc["gates"]
+        if not self.w.codex.ready():
+            return []
+        now = self.exemptions()
+        gone = [phase for phase, gate in gates.items() if "exempt" in gate and phase not in now]
+        for phase in gone:
+            del gates[phase]
+        return gone
+
     # ---- decidir ----
     def _resolver_propuesta(self, args):
         doc, review, ed = self.d.doc, self.w.codex.review, self._edition()
         if ed.mode != "borrador":
             raise Refused("faltan_criterios", "No hay ninguna propuesta abierta.", next="Lee `estado`.")
         if args["accion"] == "descartar":
+            again = ed.draft["turn"].get("origin") == "agente"
+            if again:  # Descartar la suya y pedir otra es otra ronda, como corregirla.
+                self._round("cortes")
             review.discard(ask=False)
             doc["draft"] = None
+            doc["rounds"]["cortes"] += again
             return self._reply(then="Pide otra con `pedir_propuesta` o sigue con lo aplicado.")
         self._passed("cortes", "pausas")
         seconds = ed.program.seconds
@@ -1914,8 +2011,8 @@ class Tools:
         if not self.w.angles.available:
             raise Refused("invalido", "Este episodio no tiene varias cámaras.", next="Lee `estado`.")
         if not self.w.flow.assigned:
-            raise Refused("faltan_criterios", "Falta que la persona diga quién sale en cada cámara.",
-                          next="Sigue con otra fase.")
+            raise Refused("faltan_criterios", "Falta que la persona diga quién sale en cada cámara.", next=(
+                "Sigue con otra fase." if self.d.doc["waiting"] else "Llama a `preparar`: la app mirará las cámaras otra vez."))
         return self.w.angles.ensure()
 
     def _ajustar_camaras(self, args):
@@ -1928,20 +2025,18 @@ class Tools:
         wanted = {key: value for key, value in wanted.items() if document[key] != value}
         if not wanted:
             return self._reply(again=True)
-        if any(key in doc["person"].get("camaras", ()) for key in wanted):
+        usual, own = {"pace": ("balanced", doc["order"]["pace"]), "active": (True,)}, doc["person"].get("camaras", ())
+        if any(key in own or key not in doc["made"]["camaras"] and document[key] not in usual[key] for key in wanted):
             raise Refused("de_la_persona", "Eso de las cámaras lo eligió la persona.", next="Corrige planos sueltos.")
         self.w.angles.change("ritmo del agente", {**document, **wanted})
         doc["made"]["camaras"] += [key for key in wanted if key not in doc["made"]["camaras"]]
         return self._reply(then="Lee `leer_camaras`: los planos han cambiado.")
 
-    def _fixed(self, fix):
-        """Si esa corrección de cámara es del agente."""
-        doc, middle = self.d.doc, (fix["t_ini"] + fix["t_fin"]) / 2
-
-        def among(rows):
-            return any(isinstance(row, list) and row[0] <= middle <= row[1] for row in rows)
-
-        return among(doc["made"]["camaras"]) and not among(doc["person"].get("camaras", ()))
+    def _ours(self, fix):
+        """Los trozos de esa corrección de cámara que puso el agente. Dos seguidas con la misma cámara se guardan unidas."""
+        made, hers = ([row for row in self.d.doc[who].get("camaras", ()) if isinstance(row, list)] for who in ("made", "person"))
+        return [part for a, b in trims.merge_intervals(made) for part in trims.kept_segments(
+            hers, max(a, fix["t_ini"]), min(b, fix["t_fin"]), min_keep=editorial_angles.MIN_FIX)]
 
     def _corregir_plano(self, args):
         doc, angles, words = self.d.doc, self.w.angles, self._text()[0]
@@ -1952,7 +2047,8 @@ class Tools:
         a, b = round(words[first - 1]["t_ini"], 3), round(max(w["t_fin"] for w in words[first - 1:last]), 3)
         there = [fix for fix in document["fixes"] if fix["t_ini"] < b and a < fix["t_fin"]]
         returned = [row for row in doc["person"].get("camaras", ()) if isinstance(row, list) and row[0] < b and a < row[1]]
-        if returned or not all(map(self._fixed, there)):
+        if returned or any(trims.kept_segments(self._ours(fix), max(a, fix["t_ini"]), min(b, fix["t_fin"]), min_keep=0.002)
+                           for fix in there):
             raise Refused("de_la_persona", "Ahí eligió la cámara la persona.", next="Señala un tramo que no lo toque.")
         if camera is None and not there:
             return self._reply(again=True)
@@ -2110,14 +2206,14 @@ class Tools:
 
     def _exit_camaras(self):
         document, ed = self._directed(), self._edition()
-        gone, items = [fix for fix in document["fixes"] if self._fixed(fix)], []
-        for fix in gone:
-            a, b = ed.program.inside(fix["t_ini"], fix["t_fin"])
-            items.append({"ref": pages.ref("plano", fix["camera"] + 1, a, b), "title": "Devuelto por la app",
+        gone, items = [(*part, fix["camera"]) for fix in document["fixes"] for part in self._ours(fix)], []
+        for start, end, camera in gone:
+            a, b = ed.program.inside(start, end)
+            items.append({"ref": pages.ref("plano", camera + 1, a, b), "title": "Devuelto por la app",
                           "reason": "Vuelve a elegir la cámara el director automático.",
                           "first": min(a, b), "last": max(a, b)})
         if gone:
-            self.w.angles.fix([(fix["t_ini"], fix["t_fin"], None) for fix in gone], "planos devueltos por la app")
+            self.w.angles.fix([(a, b, None) for a, b, _ in gone], "planos devueltos por la app")
         return self._left("camaras", items, f"La app devolvió {_many(len(items), 'plano', 'planos')} al director automático",
                           "leer_camaras")
 
@@ -2198,6 +2294,8 @@ class Tools:
         draft = self._draft()
         if draft and draft["status"] not in podcast.ARCHIVED and not self.w.codex.compatible(draft):
             texts.append("La propuesta ya no vale: hace falta otra `pedir_propuesta`.")
+        if again := self._expired():
+            texts.append(f"Vuelve a hacer falta aprobar {' y '.join(again)}.")
         reads = {READS[name] for name in docs}
         return {"text": " ".join(texts), "read": reads.pop() if len(reads) == 1 and not versions else
                 "leer_cortes" if versions else "estado", "pause": pause}
@@ -2212,6 +2310,9 @@ class Tools:
         """(texto, si la persona descartó la versión del encargo) de una propuesta que se aplicó, descartó o reabrió."""
         doc, state = self.d.doc, (entry.before if act == "deshecho" else entry.after)["draft:" + name]
         status = state and state["status"]
+        if entry.origin == "persona":
+            rows = [row for row in doc["person"].get("propuestas", ()) if row != name]
+            doc["person"]["propuestas"] = rows if act == "deshecho" else [*rows, name]
         if status == "accepted":
             doc["draft"] = name
             return "La persona ha aplicado la propuesta." if act == "hecho" else (
@@ -2250,9 +2351,11 @@ class Tools:
         base = {"fixes": [], "pace": "balanced", "active": True}
         old, new = ({**base, **(value["angles"] or {})} for value in (entry.before, entry.after))
         found = [key for key in ("pace", "active") if old[key] != new[key]]
-        spans = [[fix["t_ini"], fix["t_fin"]] for side, other in ((old, new), (new, old)) for fix in side["fixes"]
-                 if fix not in other["fixes"]]
-        return found + spans
+        # Solo el trozo que cambia: dos planos seguidos con la misma cámara se guardan unidos.
+        edges = sorted({fix[key] for side in (old, new) for fix in side["fixes"] for key in ("t_ini", "t_fin")})
+        spans = trims.merge_intervals((a, b) for a, b in pairwise(edges) if len({next(
+            (fix["camera"] for fix in side["fixes"] if fix["t_ini"] <= a < fix["t_fin"]), None) for side in (old, new)}) > 1)
+        return found + [list(span) for span in spans]
 
     def _own_shorts(self, entry, mine):
         old, new = ({s["short_id"]: s for s in (value["shorts"] or {"shorts": ()})["shorts"]}
@@ -2268,8 +2371,8 @@ class Tools:
         """De qué episodio y de qué palabras habla el encargo. None sin transcripción."""
         if not self.w.codex.ready():
             return None
-        words = self._text()[0]
-        return {"session": self.w.layers.store.root.name, "words": pages.digest([word["word_id"] for word in words])}
+        self._text()
+        return {"session": self.w.layers.store.root.parent.name, "words": self._words[4]}
 
     def revisions(self):
         """{documento: huella de lo que dice}, para saber si algo cambió."""
@@ -2280,8 +2383,9 @@ class Tools:
         return {"borrador": draft and pages.digest(draft["id"], draft["_digest"], layers._doc_revision("draft")),
                 **{name: layers._doc_revision(key) for name, key in names.items()}}
 
-    def _state(self):
-        return pages.digest(self.revisions())
+    def _state(self, order):
+        """La huella de todo lo que puede cambiar la respuesta de esa orden, o de su trabajo."""
+        return pages.digest(self.revisions(), self.media(), self.d.doc["judgements"] if order in TOLD else None)
 
     def backup(self):
         """Guarda una vez cómo estaba todo antes de la primera orden que cambia algo."""
@@ -2291,6 +2395,7 @@ class Tools:
         layers, review, media = self.w.layers, self.w.codex.review, self.media()
         atomic_write_json(path, {
             "schema": BEFORE, "at": agent_run._now(), **media, "draft": review.current["id"] if review.pending else None,
+            "status": review.current["status"] if review.pending else None,
             "docs": {name: layers._doc_snapshot(name) for name in (*DOCS, "draft")}})
 
     def restore(self, docs):
@@ -2310,8 +2415,11 @@ class Tools:
                 continue
             if draft["turn"].get("origin") == "agente" and draft["created"] >= saved["at"].replace("T", " "):
                 drafts.append(draft)
-                layers.register("draft:" + draft["id"], lambda name=draft["id"]: review._status(name),
-                                lambda value, name=draft["id"]: review._reopen(name, value))
+        back = self._draft_before(saved, docs)
+        moved = [*([back] if back else []), *drafts]  # Al deshacer se va al revés, y lo último decide cuál se ve.
+        for draft in moved:
+            layers.register("draft:" + draft["id"], lambda name=draft["id"]: review._status(name),
+                            lambda value, name=draft["id"]: review._reopen(name, value))
 
         def write():
             for name in docs:
@@ -2319,13 +2427,28 @@ class Tools:
                     layers._doc_restore(name, self._cast(saved["docs"][name]) if name == "angles" else saved["docs"][name])
             for draft in drafts:
                 archive.update(draft, status="dismissed")
+            if back:  # Con `ahead` sigue a la vista aunque el agente hiciera otras después.
+                archive.update(back, status=saved["status"], applied=None, ahead=archive.list_recent()[0]["id"])
 
         with layers.history.by("app"):
-            layers.transact("deshacer lo del agente", [*docs, *("draft:" + draft["id"] for draft in drafts)], write)
+            layers.transact("deshacer lo del agente", [*docs, *("draft:" + draft["id"] for draft in moved)], write)
             layers._after_write()
             review.restore(announce=False)
             w.angles.edited()
-        doc["draft"], self._memo = saved["draft"], {}
+        doc["draft"], self._memo = back and back["id"], {}
+        if "shorts" in docs:
+            doc["adjusted"] = {}  # Los que vengan después empiezan a contar por short-001.
+
+    def _draft_before(self, saved, docs):
+        """La propuesta que había a la vista antes del encargo, salvo que la persona ya decidiera sobre ella."""
+        name = saved["draft"]
+        if not name or name in self.d.doc["person"].get("propuestas", ()):
+            return None
+        try:
+            draft = self.w.codex.archive().load(name)
+        except (OSError, ValueError):
+            return None
+        return None if draft["status"] == "accepted" and "trims" not in docs else draft
 
     def _cast(self, snapshot):
         """Quién sale en cada cámara no es un cambio del agente: se queda."""

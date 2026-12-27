@@ -438,8 +438,9 @@ class DraftReview:
 
         Quien aplicó una versión teniendo otra más reciente ya eligió. Esa no vuelve sola. Quien deshizo una con otra
         más reciente abierta se quedó con la que deshizo, y es la que se le enseña mientras no pida otra."""
-        applied, draft = self.recover(), self.studio.archive().active()
-        if draft and (undone := self._undone(draft["id"])):
+        applied, archive = self.recover(), self.studio.archive()
+        draft, rows = archive.active(), archive.list_recent()
+        if rows and (undone := self._undone(rows[0]["id"])):  # Descartar después la más reciente no la esconde.
             return applied, undone, False
         return applied, draft, bool(draft and applied and applied["applied"]["over"] == draft["id"])
 
@@ -851,7 +852,8 @@ class DraftReview:
                 raise ValueError("Espera a que termine el trabajo en curso.")
             if not draft or draft["status"] in ARCHIVED:
                 raise ValueError("No hay ningún borrador abierto que descartar.")
-            lost = self._orphans(draft)
+            # Si la descarta el agente, lo que decidió la persona vale para la siguiente que tenga ese corte.
+            lost = self._orphans(draft) if self.w.layers.history.origin == "persona" else set()
             if ask and lost and not messagebox.askyesno(
                 "Descartar el borrador",
                 f"También se descarta {count(len(lost), 'ajuste tuyo', 'ajustes tuyos')}. Puedes recuperarlo con ⌘Z. "
@@ -996,23 +998,26 @@ class DraftReview:
             draft = self.studio.archive().load(identifier)
         except (OSError, ValueError):
             return None
-        return {"status": draft["status"], "applied": draft.get("applied")}
+        return {"status": draft["status"], "applied": draft.get("applied"), "ahead": draft.get("ahead")}
 
     def _reopen(self, identifier, saved):
         """Deshacer o rehacer el cierre de una versión. `follow` la enseña después, si aún vale."""
         archive = self.studio.archive()
-        draft, status, mark = archive.load(identifier), saved["status"], saved["applied"]
-        unapplied = draft["status"] == "accepted" and status not in ARCHIVED
-        if draft["status"] != status:
+        draft, status, mark, ahead = archive.load(identifier), saved["status"], saved["applied"], saved["ahead"]
+        unapplied, moved = draft["status"] == "accepted" and status not in ARCHIVED, draft["status"] != status
+        if moved or draft.get("ahead") != ahead:
             if status == "accepted" and mark:
                 mark = {**mark, "revision": self.w.trims["revision"]}  # Al rehacer, los recortes ya van por otra.
-            newest = archive.active()
-            draft = archive.update(draft, status=status, applied=mark,
-                                   ahead=newest["id"] if unapplied and newest else None)
+            if unapplied and (newest := archive.active()):
+                ahead = newest["id"]
+            draft = archive.update(draft, status=status, applied=mark, ahead=ahead)
+        if moved:
             said = {"accepted": "Borrador aplicado", "dismissed": "Versión descartada"}.get(status, "Borrador pendiente")
             self.w.pipeline_title.configure(text="Podcast · " + said, text_color=SUCCESS if status == "accepted" else MUTED)
         if status not in ARCHIVED:
-            if unapplied or not self.pending:
+            if not moved and not ahead and self.current and self.current["id"] == identifier:
+                draft = self._standing()[1] or draft  # Deja de ir por delante: vuelve la que hubiera después.
+            if unapplied or not self.pending or draft["id"] != identifier:
                 self.current, self.compatible, self.report, self._seen = draft, False, None, None
         elif self.current and (status == "accepted" or self.current["id"] == identifier):
             self.clear()

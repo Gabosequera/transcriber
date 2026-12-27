@@ -147,7 +147,7 @@ TOOLS = _tools(
          ("fase", "resumen"), fase=_one("cortes", "pausas", "camaras", "shorts"), resumen=_TEXT,
          reservas=_list(_object(("ref", "motivo"), ref=_TEXT, motivo=_TEXT), 0, default=[])), "E"),
     ("resolver_propuesta", "Aplica la propuesta al timeline o la descarta. Para aplicar, los cortes y las pausas "
-     "tienen que estar aprobados.",
+     "tienen que estar aprobados. Descartar una tuya gasta una ronda.",
      _object(("accion", "motivo"), accion=_one("aplicar", "descartar"), motivo=_TEXT), "E"),
     ("editar_cortes", "Cambia los cortes ya aplicados, si no hay una propuesta pendiente. `crear` lleva `primera` y "
      "`ultima`; `quitar`, solo `ref`; `ajustar`, los tres. Devuelve las referencias que resultaron.", _object(

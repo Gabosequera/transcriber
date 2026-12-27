@@ -177,6 +177,7 @@ class App(ctk.CTk):
         if sys.platform == "darwin":
             from workspace_controls import install_menus
             install_menus(self, self.automatico)
+            self.createcommand("::tk::mac::Quit", self._cerrar)  # Sin esto ⌘Q sale en el acto, sin guardar ni parar nada.
             self.automatico.agent.button(self.header, self._abrir_agente).grid(row=0, column=3, padx=(16, 0))
         self._tab_activa = self.tabs.get()
         self._mostrar_vista("automatico")

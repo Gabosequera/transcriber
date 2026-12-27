@@ -1,9 +1,11 @@
 """Transporte JSONL con un proceso local de prueba, sin sesión ni llamadas a Codex."""
 
 import json
+import os
 import subprocess
 import sys
 import threading
+import time
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -173,6 +175,24 @@ class TransportTests(unittest.TestCase):
         self.assertFalse(
             self.marker.exists(), "La CLI siguió hasta el final tras cancelar."
         )
+
+    def test_nothing_survives_the_app(self):
+        """Los hilos mueren con ella sin llegar a parar el programa que siguen."""
+        app = dedent("""
+            import subprocess, sys, threading, time
+            from agent_process import follow
+            p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"], stdin=subprocess.PIPE,
+                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True)
+            threading.Thread(target=follow, args=(p, "", threading.Event(), 60, print), kwargs={"name": "x"}, daemon=True).start()
+            time.sleep(0.3)
+            print(p.pid)
+        """)
+        root = Path(codex_local.__file__).parent
+        pid = subprocess.run([sys.executable, "-c", app], cwd=root, capture_output=True, text=True, check=True).stdout
+        with self.assertRaises(ProcessLookupError):
+            for _ in range(40):  # Lo recoge el sistema.
+                os.kill(int(pid), 0)
+                time.sleep(0.05)
 
     def test_deadline_while_stdout_is_silent(self):
         with self.assertRaises(TimeoutError):

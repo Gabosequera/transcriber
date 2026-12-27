@@ -1051,7 +1051,7 @@ class Studio:
         if any(p.is_symlink() for p in (path.parent, path.parent.parent, self.base, self.base.parent)):
             raise ValueError("Selecciona una carpeta local sin enlaces simbólicos para los chats.")
         make_folder(path.parent, 0o700)
-        if not repair and stamp(path) != seen:
+        if mine and not repair and stamp(path) != seen:
             raise ValueError("Otra ventana cambió el chat. Vuelve a seleccionarlo.")
         if mine and (self.win or not repair):
             self._remember(mode, options, memory, model, effort)

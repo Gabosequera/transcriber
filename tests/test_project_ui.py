@@ -72,6 +72,19 @@ class Rescue(unittest.TestCase):
         self.assertEqual(self.asked[-1][2], ["find", "retry"])
         self.assertEqual(read_json(self.project.file)["editor"], {"position": 7})
 
+    def test_the_agent_leaves_one_project_and_opens_the_other(self):
+        seen, w = [], self.p.w
+        w.agent.reset.side_effect = lambda: seen.append(("suelta", self.p.current))
+        w.agent.load.side_effect = lambda: seen.append(("abre", self.p.current))
+        w.flow.reset.side_effect = lambda: seen.append(("prepara", self.p.current))
+        other = ps.Project(self.root / "Otro")
+        other.create()
+        self.addCleanup(forget_project, other.file)
+        self.p.activate(other)
+        self.assertEqual(seen, [("suelta", self.project), ("prepara", self.project), ("abre", other)])
+        self.p.activate(other)  # Guardar otra vez el mismo no lo suelta.
+        self.assertEqual(len(seen), 3)
+
     def test_saving_includes_the_note_being_written(self):
         note = self.p.w.editor._marca_prompt
         self.assertTrue(self.p.flush(automatic=True))  # Este no parte en varios cambios lo que se escribe.

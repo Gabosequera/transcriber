@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import atexit
 from dataclasses import dataclass
 from contextlib import closing
 import json
@@ -13,6 +14,7 @@ import time
 
 
 LEFTOVER = 5  # s. Lo que se espera a que suelte la salida algo que el CLI dejó en marcha al acabar.
+_running = set()
 
 
 @dataclass(frozen=True)
@@ -64,11 +66,19 @@ def stop(p):
         kill_group(p)
 
 
+@atexit.register
+def _stop_all():
+    """Los hilos que los siguen mueren con la app, a veces antes de haberlos parado."""
+    for p in tuple(_running):
+        stop(p)
+
+
 def follow(p, prompt, cancel, timeout, handle, *, name):
     """Drain JSONL while sending a potentially large prompt, even if the CLI pauses."""
     # Only the threads wait for the pipes, and each one closes its own. A process that the CLI leaves behind may keep
     # them open, even outside its group, and then neither its end nor cancelling would be noticed.
     source, target, p.stdout, p.stdin = p.stdout, p.stdin, None, None
+    _running.add(p)
     lines = queue.SimpleQueue()
 
     def send():
@@ -108,6 +118,7 @@ def follow(p, prompt, cancel, timeout, handle, *, name):
                 handle(json.loads(line))
     finally:
         stop(p)
+        _running.discard(p)
         writer.join(1)
         p.wait()
     if cancel.is_set():
