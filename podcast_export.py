@@ -296,14 +296,28 @@ def filter_script(kept, n_audio: int, has_video: bool, *, cameras=None, clock=No
 
 
 def _heard(info, master):
-    """Las pistas que se juntan. Sin micros sueltos la voz sale de una cámara, y el sonido de las demás la repetiría."""
+    """Las pistas que se juntan. El sonido de una cámara repetiría desde lejos la voz de los micros o de otra cámara, así
+    que solo entra si se transcribió. Si se transcribieron varias pistas de un archivo, las demás suelen ser su mezcla."""
     rows, tracks = media_sequence.tracks(info), info["pistas"]
-    if not master or media_sequence.microphones(rows):
+    if not master:
         return range(len(tracks))
-    spoken = {tracks[t["stream_index"]].get("source_path") for t in master["tracks"].values()}
-    cameras = [{rows[i]["path"] for i in camera} for camera in media_sequence.cameras(rows)]
-    files = set().union(*(camera for camera in cameras if camera & spoken))
-    return [i for i, track in enumerate(tracks) if track.get("source_path") in files] or range(len(tracks))
+    takes = {rows[i]["path"]: n for n, camera in enumerate(media_sequence.cameras(rows)) for i in camera}
+    mics, spoken = media_sequence.microphones(rows), {}  # {toma: sus pistas transcritas}
+
+    def source(track):
+        path = track.get("source_path")
+        return path, takes.get(path, path), track.get("source_index")
+
+    for voice in master["tracks"].values():
+        _, take, stream = source(tracks[voice["stream_index"]])
+        spoken.setdefault(take, set()).add(stream)
+
+    def heard(track):
+        path, take, stream = source(track)
+        voices = spoken.get(take, ())
+        return stream in voices if len(voices) > 1 else bool(voices) or path in mics
+
+    return [i for i, track in enumerate(tracks) if heard(track)] or range(len(tracks))
 
 
 def _mixed(graph, info, master) -> str:
