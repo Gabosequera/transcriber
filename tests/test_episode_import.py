@@ -807,6 +807,36 @@ class ImportTests(EpisodeCase):
         self.assertAlmostEqual(clocks["Tarde"], 9, delta=0.01)
         self.assertEqual(clocks["Aislado"], 0)
 
+    def test_without_the_first_microphone_the_one_that_waited_is_still_without_a_place(self):
+        w, root = self.w, self.folder()
+        far = scene(np.random.default_rng(31), 40)
+        late = self.sound("Tarde", self.host, START + 9, STOP, root)
+        other = self.sound("Otro", self.guest, START + 12, STOP - 3, root)
+        apart = self.sound("Aislado", far[0], 5, 35, root)
+        covers = self.movie("Cubre", "red", (self.room[: far.shape[1]] + far.sum(0)) * 0.6, 0, 40)
+        places = lambda: {r["label"]: round(sequence.timing(r)[0], 2) for r in self.sources.snapshot()}
+
+        def lost():
+            w.flow.adrift = {e["path"]: e["label"] for e in self.done[-1]["sync"] if e["status"] == "unplaced"}
+            return list(w.flow.adrift.values())
+
+        for files in ([late, apart], [apart, late], [late, other, apart]):
+            with self.subTest([path.stem for path in files]), mock.patch.object(self.sources, "restore"):
+                w.info, w.editor.reg, w.flow.adrift = None, None, {}
+                self.sources.import_episode([self.mic_b, *files])
+                self.drain()
+                self.assertEqual(lost(), ["Aislado"])
+                self.sources.add([], rows=[r for r in self.sources.snapshot() if r["label"] != "Micro 2"])
+                self.drain()
+                self.sources.import_episode()
+                self.assertIsInstance(self.drain(), list)
+                self.assertAlmostEqual(self.done[-1]["lead"], -9, delta=0.01)  # What was decided goes with the voices.
+                self.assertEqual(lost(), ["Aislado"])
+                self.assertEqual({k: v for k, v in places().items() if k != "Otro"}, {"Tarde": 0, "Aislado": 0})
+                self.sources.import_episode([covers])  # What the strip asks for.
+                self.drain()
+                self.assertEqual((lost(), places()["Aislado"], places()["Tarde"]), ([], 0, 9))
+
     def test_a_transcribed_voice_that_moves_back_does_not_shorten_the_episode(self):
         self.sources.import_episode([self.mic_a, self.mic_b])
         self.drain()

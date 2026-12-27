@@ -395,7 +395,8 @@ class Sources:
                              "Ningún archivo elegido es un audio o un video.")
         # What came back after an earlier sync was brought back on purpose.
         keep = here if ((w.info or {}).get("sequence") or {}).get("program") is not None else ()
-        rows, strangers = align_episode(seq.without_guides(rows), keep=keep, report=report, cancel=w.cancel, log=log)
+        rows, strangers = align_episode(seq.without_guides(rows), keep=keep, adrift=state["adrift"], report=report,
+                                        cancel=w.cancel, log=log)
         outsiders += strangers
         report += copied.values()
         mics = [row for row in rows if row["kind"] == "audio" and row["path"] in seq.microphones(rows)]
@@ -410,7 +411,8 @@ class Sources:
         if lead:
             seq.lead_voice(rows, lead["path"], lead["stream"])
         # A voice that started earlier pushes the others, and what somebody placed on the timeline goes along.
-        starts = {seq.key(row): seq.timing(row)[0] for row in existing if row["kind"] == "audio"}
+        starts = {seq.key(row): seq.timing(row)[0] for row in existing
+                  if row["kind"] == "audio" and row["path"] not in state["adrift"]}
         moves = [seq.timing(row)[0] - starts[seq.key(row)] for row in rows if seq.key(row) in starts]
         moved = moves[0] if moves else 0.0
         if moved < 0:  # Without the voice that started earlier, the others go back to the beginning.
