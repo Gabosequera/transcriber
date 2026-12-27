@@ -282,6 +282,13 @@ class LayersController:
         self._record(label, before)
         return result
 
+    def transact_marks(self, label, doc_ids, fn):
+        """`transact` para lo que se escribe desde el editor: I/O, X, el panel y Supr. Como en los carriles,
+        el borrador, los planos y la lista por revisar siguen después a la zona."""
+        result = self.transact(label, doc_ids, fn)
+        self.w.angles.edited()
+        return result
+
     def _record(self, label, before):
         after = {doc: self._doc_snapshot(doc) for doc in before}
         self.history.record(label, before, after, {doc: self._digest(value) for doc, value in after.items()})

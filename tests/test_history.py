@@ -392,6 +392,22 @@ class DocumentTests(test_review.Workspace):
         w.montage.add_range(2.0, 6.0)
         self.assertEqual(len(w.montage.own["clips"]), 1)
 
+    def test_a_zone_marked_from_the_editor_changes_the_draft_at_once(self):
+        self.propose()
+        w, ed = self.w, self.w.editor
+        ed.reg = marcas.Registro(self.root / "ensayo.tseq", self.cuts["media"], self.total, local=True)
+        ed.transaccion = w.layers.transact_marks
+        seen = lambda: [(c["t_ini"], c["t_fin"]) for c in self.review.proposal["cuts"] if c["enabled"]]
+        before = seen()
+        start, end = before[0]
+        zone = ed._tx("región IN/OUT", lambda: ed.reg.agregar_region(start, end))
+        self.assertEqual(seen(), before)  # Una nota no decide nada.
+        ed._tx("decisión de la marca", lambda: ed.reg.editar(zone, decision="incluir"))
+        self.assertNotIn((start, end), seen())
+        self.assertEqual([*w.program.cuts], seen())  # Es lo que enseña «Con cortes».
+        ed._tx("borrar marca", lambda: ed.reg.borrar(zone))
+        self.assertEqual(seen(), before)
+
     def test_cameras_of_a_newer_version_are_kept_aside(self):
         w, path = self.w, self.root / "views/angles.json"
         newer = json.dumps({**read_json(path), "schema": "editorial-angles/9"})

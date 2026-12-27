@@ -382,7 +382,7 @@ class AutomaticWorkspace:
         self.editor.canvas.configure(bg="#0b0d10")
         # las marcas que escribe el editor (M, I/O, X, prompt, arrastre) entran al
         # historial de deshacer del proyecto (diseño §4)
-        self.editor.transaccion = self.layers.transact
+        self.editor.transaccion = self.layers.transact_marks
         # Segunda fila de herramientas bajo el transporte.
         # Selección / Corte con tooltip (atajo vigente), botones de edición y capas
         import toolbar_ui
