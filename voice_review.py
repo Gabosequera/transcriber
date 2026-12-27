@@ -374,6 +374,21 @@ def carry(old, new, before, after):
     return {**edits, **runs}, sorted(lost, key=lambda r: r["t"])
 
 
+def _relocated(lost, old, new, before, after):
+    """Las correcciones pendientes, con el nombre y el sitio que tiene ahora su pista. Sin su pista no hay qué corregir."""
+    sources = {track["label"]: before[track["stream_index"]] for track in old.base["tracks"].values()}
+    places = {after[track["stream_index"]][:2]: (track["label"], *after[track["stream_index"]][2:])
+              for track in new.base["tracks"].values()}
+    moved = []
+    for row in lost:
+        path, stream, offset, scale = sources.get(row["track"], (None,) * 4)
+        if (path, stream) in places:
+            label, start, rate = places[path, stream]
+            moved.append({**row, "track": label, **{
+                k: round(start + (row[k] - offset) / scale * rate, 3) for k in ("t", "t_fin") if k in row}})
+    return sorted(moved, key=lambda r: r["t"])
+
+
 def follow(root, master_path, master, info):
     """Antes de publicar otra transcripción, le pasa las correcciones de la anterior. Devuelve qué contar."""
     root, master_path = Path(root), Path(master_path)
@@ -393,11 +408,11 @@ def follow(root, master_path, master, info):
         old, new = Review(root, read_json(master_path)), Review(path.parent.parent, master)
         if old.error or new.error:
             raise ValueError(old.error or new.error)
-        waiting = [row for row, _, _ in old.unsolved()]
+        waiting = [row for row, _, _ in old.unsolved()]  # Las que ya se habían pedido y nadie ha repetido.
         if old.key == new.key or not (old.edits or waiting):
             return []
         edits, lost = carry(old, new, before, after)
-        lost = sorted([*waiting, *lost], key=lambda r: r["t"])
+        lost = _relocated([*waiting, *lost], old, new, before, after)
         edits = {**new.edits, **edits}
         new._validate(edits)
         doc = read_json(path)

@@ -151,6 +151,29 @@ class ReviewTests(unittest.TestCase):
         after.save(after.changed(spoken, UNKNOWN))
         self.assertEqual(Review(self.root, new).unsolved(), [])
 
+    def test_a_correction_still_to_repeat_survives_another_transcription(self):
+        for edits in ({}, {"A0": "B-MIC"}):
+            with self.subTest(edits=edits):
+                self.base = copy.deepcopy(self.original)
+                new = self.again()
+                review = Review(self.root, self.base)
+                review.lost = [{"track": "Mic B", "t": 6.0, "t_fin": 6.9, "voice": "Eva", "text": "Lo publiqué."},
+                               {"track": "Mic B", "t": 3.0, "t_fin": 4.4, "voice": "Eva", "text": "Grabé un piloto."}]
+                review.save(edits)
+                messages = follow(self.root, self.published, new, self.info)
+                self.assertIn("Mic B 0:03.0 «Grabé un piloto.» → Eva; Mic B 0:06.0 «Lo publiqué.»", messages[-1])
+                after = Review(self.root, new)
+                self.assertEqual((len(after.edits), [r["t"] for r in after.lost]), (len(edits), [3, 6]))
+                after.save(after.changed(["B-w-001", "B-w-002", "B-w-003"], "@Eva"))
+                self.assertEqual([row["t"] for row, _, _ in after.unsolved()], [6])
+                # La que ya se repitió no vuelve a pedirse.
+                atomic_write_json(self.published, new)
+                again = copy.deepcopy(new)
+                again["tracks"]["A"]["words"][3]["text"] = "después?"
+                follow(self.root, self.published, again, self.info)
+                self.assertEqual([r["t"] for r in Review(self.root, again).lost], [6])
+                review.path.unlink()
+
     def test_a_sentence_corrected_halfway_is_not_solved_yet(self):
         review = Review(self.root, self.base)
         review.lost = [{"track": "Mic B", "t": 3.0, "t_fin": 4.4, "voice": "Eva", "text": "Grabé un piloto."}]
@@ -168,7 +191,9 @@ class ReviewTests(unittest.TestCase):
             {"kind": "video", "path": "v.mov", "stream": 0}, {"kind": "audio", "path": "0.wav", "stream": 0},
             {"kind": "audio", "path": "1.wav", "stream": 0, "offset": 1.0}]})
         atomic_write_json(first / "editorial/Secuencia.editorial.master.json", self.base)
-        Review(first / "editorial", self.base).save({"A0": REJECT, "B1": "@Eva"})
+        before = Review(first / "editorial", self.base)
+        before.lost = [{"track": f"Mic {t}", "t": 5.9, "t_fin": 6.9, "voice": "Eva", "text": "Lo publiqué."} for t in "AB"]
+        before.save({"A0": REJECT, "B1": "@Eva"})
         atomic_write_json(second / "editorial/views/voice-review.json",
                           {"schema": "voice-review/1", "sources": {}, "from": "uno"})
         del new["tracks"]["A"]
@@ -182,8 +207,10 @@ class ReviewTests(unittest.TestCase):
         new["tracks"]["A"], new["speakers"] = track, {"A-MIC": {"label": "Luis", "track_id": "A"}}
         info = {"path": "x.tseq", "pistas": [{"idx": 0, "source_path": "1.wav", "source_index": 0}]}
         messages = follow(second / "editorial", second / "editorial/Secuencia.editorial.master.json", new, info)
-        self.assertEqual(messages, ["Correcciones de voz conservadas · 1 palabra"])
-        self.assertEqual(Review(second / "editorial", new).edits, {"A-w-001": "@Eva"})
+        self.assertEqual(messages[0], "Correcciones de voz conservadas · 1 palabra")
+        after = Review(second / "editorial", new)
+        self.assertEqual(after.edits, {"A-w-001": "@Eva"})
+        self.assertEqual([(r["track"], r["t"], r["t_fin"]) for r in after.lost], [("Mic B", 4.9, 5.9)])
 
     def test_stale_window_does_not_overwrite(self):
         first = Review(self.root, self.base)
