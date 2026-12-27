@@ -90,9 +90,14 @@ def last(value):
     return max((b for _, b in stretches(value)), default=0.0)
 
 
+def _zones(store):
+    """The layers of the session. A deleted one still holds its zones, but there is nothing left to remove."""
+    return [layer for layer in store.layers.values() if not layer.get("deleted")] if store else []
+
+
 def placed_end(state, store, montage):
     """Where the last thing that somebody placed on the timeline ends. `shift` has already moved `state`."""
-    rest = last([list(store.layers.values()) if store else [], montage])
+    rest = last([_zones(store), montage])
     return max(last([state.get("marks"), state.get("trims")]), rest and rest + state.get("lead", 0.0))
 
 
@@ -100,7 +105,7 @@ def stranded(state, store, montage, start):
     """Whether something placed on the timeline would be left with nothing if it began at this second.
 
     A clip of Montaje cannot even begin before: it would shrink and leave a hole until the next one."""
-    placed = [state["marks"], (state["trims"] or {}).get("cuts"), list(store.layers.values()) if store else [], montage]
+    placed = [state["marks"], (state["trims"] or {}).get("cuts"), _zones(store), montage]
     return any(b < start or a < b < start + editorial_trims.MIN_CUT_SECONDS for a, b in stretches(placed)) or any(
         clip["source_ini"] < start - 0.001 for clip in (montage or {}).get("clips", ()))
 
@@ -395,7 +400,8 @@ def publish_edits(old, new, state, store, plan, montage):
     for layer in store.layers.values() if store else []:
         target.save(
             {
-                **later(layer, lead),
+                # Of a deleted layer only its name still counts. Its zones may have no place in this episode.
+                **later({**layer, "items": []} if layer.get("deleted") else layer, lead),
                 "media_fingerprint": identity(fp),
                 "source_master_digest": target.source_digest,
             }

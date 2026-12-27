@@ -734,6 +734,45 @@ class ImportTests(EpisodeCase):
                          {"words": [3.25], "program": STOP - START - 9, "cuts": [(0, 1.4)], "mark": 5})
         self.assertFalse(self.done[-1]["speech_moved"])
 
+    def test_the_zones_of_a_deleted_layer_do_not_hold_a_microphone(self):
+        w, folder = self.w, self.folder()
+        late = self.sound("Tarde", self.host, START + 9, STOP - 12, folder)
+        # Micro 2 starts 9 s earlier. Before the episode is prepared, it also says where it ends.
+        for prepared, zone, reason in ((True, (2, 4), "el episodio empieza 9,0 s más tarde"),
+                                       (False, (35, 38), "el episodio acabaría en 0:30.0")):
+            with self.subTest(prepared=prepared), mock.patch.object(self.sources, "restore"), \
+                    mock.patch.object(self.sources.cameras, "show"):
+                w.info = w.result = w.layers.store = None
+                if prepared:
+                    self.sources.import_episode([late])
+                    self.drain()
+                    self.transcribe("Tarde")
+                    w.codex.carried.return_value = None
+                    w.layers.store.master.update(conversation={}, project={"name": "x"})
+                    self.sources.import_episode([self.mic_b])
+                    self.drain()
+                    path = Path(w.info["path"]).parent / "editorial"
+                    w.layers.store = editorial_layers.LayerStore(
+                        path, json.loads((path / "Secuencia.editorial.master.json").read_text()))
+                    w.result = {"master": "x"}
+                else:
+                    self.new()
+                    self.sources.add([str(self.mic_b), str(self.sound("Corto", self.host, START, START + 30, folder))])
+                    self.drain()
+                store = w.layers.store
+                layer = editorial_layers.new_layer(store.master, "Ideas", master_digest=store.source_digest)
+                layer["items"] = [editorial_layers.new_item(*zone)]
+                store.save(layer)
+                self.sources.add([], rows=[r for r in self.sources.snapshot() if r["label"] != "Micro 2"])
+                self.assertIn(reason, self.drain())
+                store.delete(layer["layer_id"])
+                self.sources.add([], rows=[r for r in self.sources.snapshot() if r["label"] != "Micro 2"])
+                self.assertIsInstance(self.drain(), list)
+                self.assertEqual(len(w.info["pistas"]), 1)
+                # An old answer from an agent still cannot bring it back.
+                gone = Path(w.info["path"]).parent / "editorial/layers" / (layer["layer_id"] + ".json")
+                self.assertTrue(json.loads(gone.read_text())["deleted"])
+
     def test_a_microphone_that_goes_back_alone_does_not_take_the_decisions_along(self):
         self.sources.import_episode([self.mic_a, self.mic_b])
         self.drain()
