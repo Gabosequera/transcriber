@@ -15,6 +15,7 @@ from bisect import bisect_left
 from pathlib import Path
 from tkinter import messagebox
 
+import editorial_angles
 import editorial_montaje as montaje
 import editorial_nav
 from editorial_io import format_time, keep_aside
@@ -987,17 +988,24 @@ class MontageController:
         self.transact("cerrar huecos en " + self.target, lambda: self.save(doc))
 
     def assign_camera(self, index):
-        doc = copy.deepcopy(self.ensure_doc())
-        if index is not None and not 0 <= index < len(self.w.info.get("videos", [])):
+        doc, cameras = copy.deepcopy(self.ensure_doc()), self.w.info.get("videos", [])
+        if index is not None and not 0 <= index < len(cameras):
             raise ValueError("La cámara no está disponible.")
-        for cid in self.selection:
-            clip = montaje.clip_by_id(doc, cid)
+        clips = [montaje.clip_by_id(doc, cid) for cid in self.selection]
+        # En el monitor saldría en negro, y al exportar, otra cámara.
+        blind = 0 if index is None else sum(
+            not editorial_angles.recorded(cameras[index], c["source_ini"], c["source_fin"]) for c in clips)
+        if blind:
+            raise ValueError(f"V{index + 1} no tiene imagen en " + (
+                "ese tramo." if len(clips) == 1 else f"{blind} de los {len(clips)} clips elegidos."))
+        for clip in clips:
             if index is None:
                 clip.pop("camera", None)
             else:
                 clip["camera"] = index
             clip["edited"] = True
         self.transact("cambiar cámara", lambda: self.save(doc))
+        self.w.editor.status("Cámara cambiada · Deshacer lo recupera")
 
     def _menu_action(self, fn, *args):
         if self.w.sources.loading or self.w.worker and self.w.worker.is_alive():

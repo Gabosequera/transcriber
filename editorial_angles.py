@@ -219,8 +219,8 @@ def _recording(camera):
 
 
 def recorded(camera, start, end):
-    """Whether a camera has enough picture there to be chosen by hand."""
-    return _overlap([(start, end)], _recording(camera)) >= MIN_FIX
+    """Whether a camera has enough picture there to be chosen by hand. A shorter stretch needs all of it."""
+    return _overlap([(start, end)], _recording(camera)) >= min(MIN_FIX, end - start) - 1e-6
 
 
 # ---- decisions ----
