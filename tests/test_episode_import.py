@@ -812,6 +812,44 @@ class ImportTests(EpisodeCase):
             self.assertIsInstance(without("Micro 2"), list)
             self.assertEqual(program(), STOP - START)
 
+    def test_an_added_voice_holds_only_the_end_that_it_reaches_now(self):
+        import editorial_trims
+
+        w, length = self.w, STOP - START - 9
+        short = self.sound("Corto", self.host, START, START + length, self.folder())
+        self.new()
+        self.sources.add([str(short), str(self.wide)])
+        self.drain()
+        # The camera records until later, and somebody wrote something down there before preparing the episode.
+        w.editor.reg = mock.Mock(marcas=[{"id": "m0001", "tipo": "punto", "t": length + 4.0, "decision": None}])
+        found = []
+
+        def landed():
+            self.assertIsInstance(self.drain(), list)
+            self.reopen()
+            found.append(round(w.info["duracion"], 3))
+
+        with mock.patch.object(self.sources, "restore"), mock.patch.object(self.sources.cameras, "show"):
+            self.sources.import_episode()
+            self.drain()
+            self.transcribe("Corto")
+            w.codex.carried.return_value = None
+            w.layers.store.master.update(conversation={}, project={"name": "x"})
+            w.trims = editorial_trims.new_document(w.info["sequence_fp"], w.info["duracion"])
+            editorial_trims.add_cut(w.trims, 0, 1.4)
+            self.sources.import_episode([self.mic_b])
+            landed()
+            for start in (20.0, 2.0, 0.0):  # Somebody drags it too far and comes back.
+                rows = self.sources.snapshot()
+                sequence.retime(next(r for r in rows if r["label"] == "Micro 2"), start, 1.0)
+                self.sources.add([], rows=rows, operation="move")
+                landed()
+            self.sources.add([], rows=[r for r in self.sources.snapshot() if r["label"] != "Micro 2"])
+            landed()
+        whole = STOP - START
+        self.assertEqual(found, [whole, whole + 20, whole + 2, whole, length + 4])
+        self.assertEqual(w.editor.reg.marcas[0]["t"], length + 4)
+
     def test_the_zones_of_a_deleted_layer_do_not_hold_a_microphone(self):
         w, folder = self.w, self.folder()
         late = self.sound("Tarde", self.host, START + 9, STOP - 12, folder)

@@ -324,22 +324,23 @@ class Sources:
                     doc["program"] = length
                 info = seq.compose(path, doc, cached=base)
                 end = self.voice_end(info, () if operation in ("move", "sync") else existing)
-                # How long it was before any voice made it longer.
-                own, ahead = ((base or {}).get("sequence") or {}).get("base_program"), state.get("lead", 0.0)
-                own = length if episode or own is None else round(own + ahead, 6) if ahead else own
+                ahead = state.get("lead", 0.0)
+                own = sequence_retime.own_length(store.master, base, ahead) if carried else length
                 if removing and length and 0 < (soon := sequence_retime.held_end(base, info, own, ahead)) < length:
                     sequence_retime.end_sooner(state, store, montage, soon, length - soon)
                     length = soon
                 placed = sequence_retime.placed_end(state, store, montage)
                 if length is not None:
-                    # Without words to keep, a move may also shorten the episode, but never leave out a mark or a zone.
+                    # A move may also shorten the episode, but never leave out a mark or a zone. Once there are words to
+                    # keep, only what a voice still to be transcribed had made longer.
                     if operation != "move" or carried or not end:
-                        end = max(end, length)
+                        end = max(end, own if operation == "move" else length)
                     if placed > round(end, 3):
                         end = math.ceil(round(placed * 1000, 3)) / 1000
                     if end != doc["program"]:
                         info = seq.compose(path, dict(doc, program=end), cached=info)
-                    info["sequence"]["base_program"] = min(own, end)
+                    if carried:
+                        info["sequence"]["base_program"] = min(own, end)
                 elif base and base.get("sequence") and placed > round(info["duracion"], 3) + 0.001:
                     # Before the episode is prepared, only its tracks say where it ends.
                     clock = editorial_layers.clock

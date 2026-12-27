@@ -390,6 +390,22 @@ class Reprojection(unittest.TestCase):
             self.assertEqual(times(read_json(views / "chunks.json")["chunks"]), [(0, 9.5), (9.5, 18)])
             self.assertEqual(times(read_json(views / "trims.json")["cuts"]), [(17, 18)])
 
+    def test_the_end_goes_back_only_for_the_voice_that_ended_later(self):
+        def episode(*ends, **times):
+            rows = [{"kind": "audio", "path": name, "source_path": name, "delta": 0, "duracion": end}
+                    for name, end in zip("abc", ends) if end]
+            return {"pistas": rows, "sequence": dict(tracks=rows, **times), "duracion": times.get("program", 0)}
+
+        one, two = ({"tracks": {n: {"stream_index": n} for n in range(count)}} for count in (1, 2))
+        long = episode(22, 30, program=40, base_program=25)  # Something placed after the voices holds it at 40.
+        # Once every voice is transcribed, how long it was before the last one arrived no longer counts.
+        self.assertEqual([sequence_retime.own_length(master, long, lead) for master, lead in ((one, 0), (one, 5), (two, 0))],
+                         [25, 30, 40])
+        self.assertEqual(sequence_retime.own_length(one, episode(22, 30, program=40)), 40)
+        self.assertEqual([sequence_retime.held_end(long, episode(*left), 25) for left in ((22, 30), (22, 0), (22, 0, 27))],
+                         [0, 25, 27])
+        self.assertEqual(sequence_retime.held_end(episode(22, 30, 10), long, 25), 0)
+
     def test_a_first_block_that_is_now_too_long_stays_behind(self):
         with tempfile.TemporaryDirectory() as tmp:
             for i, track in enumerate(self.old["pistas"]):

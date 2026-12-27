@@ -133,9 +133,16 @@ def bring_forward(state, store, montage, seconds):
     shift(state, -seconds)
 
 
+def own_length(master, info, lead=0.0):
+    """How long the episode was before the microphones still to be transcribed made it longer."""
+    doc = info["sequence"]
+    waiting = seq.microphones(doc["tracks"]) - transcribed(master, info)
+    return round((waiting and doc.get("base_program") or doc.get("program") or info["duracion"]) + lead, 6)
+
+
 def held_end(old, new, own, lead=0.0):
-    """Without the microphones that are gone, where the episode ends: at its `own` end, before any voice made it longer,
-    or with the last microphone left. Zero if none of the others ended later."""
+    """Without the microphones that are gone, where the episode ends: at its `own` end or with the last microphone left.
+    Zero if none of the others ended later."""
     def ends(info):
         mics = seq.microphones(info["sequence"]["tracks"])
         return {p["source_path"]: p["delta"] + p["duracion"] for p in info["pistas"] if p["source_path"] in mics}
