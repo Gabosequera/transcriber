@@ -374,6 +374,7 @@ def session(root, paths, phase):
                 w.inspector.select("Salida")
                 ready()
                 assert w.montage_export_button.winfo_ismapped()
+                w._format_changed("H.264 (compatible)")
                 w.montage_export_button.invoke()
                 ready(lambda: w._export_child is not None)
                 assert w.run_button.cget("text") == "Procesar pistas"
