@@ -14,6 +14,7 @@ import editorial_chunks
 import editorial_io
 import editorial_montaje
 import editorial_trims
+import media_sequence
 import medios
 import podcast_export
 
@@ -459,6 +460,41 @@ class TrimExportTests(unittest.TestCase):
                     self.assertLess(peak, 1.0)
                     if spread:
                         self.assertAlmostEqual(sides[0], loud, delta=spread, msg=hertz)
+
+    def test_without_microphones_only_the_cameras_with_a_voice_are_heard(self):
+        """La voz sale de una cámara, aunque esté partida en dos archivos. La otra la repetiría desde lejos."""
+        hertz = (440, 700, 1100)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            rows = []
+            for name, tone, offset in (("lejos", 440, 0), ("cerca 1", 700, 0), ("cerca 2", 1100, 1)):
+                subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=red:size=64x48:rate=25:d=1", "-f",
+                                "lavfi", "-i", f"sine=frequency={tone}:sample_rate=48000:duration=1", "-c:v", "mpeg4",
+                                "-c:a", "pcm_s16le", str(root / f"{name}.mov")], check=True, **medios.flags_subprocess())
+                rows += [{"kind": kind, "path": str(root / f"{name}.mov"), "stream": 0, "label": name, "offset": offset,
+                          "scale": 1.0, **({"group": "cam"} if kind == "video" and "cerca" in name else {})}
+                         for kind in ("video", "audio")]
+            source = editorial_io.atomic_write_json(root / "S.tseq", {
+                "schema": media_sequence.SCHEMA, "tracks": rows, "camera": 0})
+            info = medios.inspeccionar(source)
+            trims = editorial_trims.new_document(info["sequence_fp"], info["duracion"])
+            editorial_trims.add_cut(trims, 0.9, 1.1)
+            for voices, expected in (((1, 2), [False, True, True]), ((1,), [False, True, True]), ((0,), [True, False, False]),
+                                     ((0, 1), [True, True, True])):
+                master = editorial_io.atomic_write_json(root / "master.json", {
+                    "schema": "editorial-master/1", "project": {"name": "demo"},
+                    "media": {"duration": info["duracion"], "fingerprint": info["sequence_fp"]},
+                    "conversation": {"utterances": [], "clean_utterance_ids": []},
+                    "tracks": {f"V{i}": {"stream_index": i, "words": [], "utterances": []} for i in voices}})
+                output = podcast_export.export_plan(master, None, source, root / f"out {voices}", trims=trims, fmt="share")
+                raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(output / "001.mp4"), "-map", "0:a", "-ac", "1",
+                                      "-ar", "8000", "-f", "f32le", "-"], capture_output=True, check=True,
+                                     **medios.flags_subprocess()).stdout
+                sound = np.frombuffer(raw, "<f4")
+                at = np.arange(len(sound)) / 8000
+                self.assertEqual([bool(abs((sound * np.exp(-2j * np.pi * h * at)).mean()) > 0.01) for h in hertz],
+                                 expected, voices)
 
     def test_cut_across_block_boundary_and_plain_export_stays_untouched(self):
         with tempfile.TemporaryDirectory() as tmp:

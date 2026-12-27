@@ -1082,6 +1082,9 @@ La copia exacta solo está disponible para bloques sin ajustes de sincronía.
 Salvo en **H.264 (para compartir)**, cada micro sale en su propia pista. El reproductor del sistema, como casi todos,
 solo hace sonar la primera, así que fuera de la app se oiría a una sola persona.
 
+Sin micros sueltos, **H.264 (para compartir)** lleva solo el sonido de la cámara de la que sale la voz, para que no se
+repita con eco. Si en otra cámara habla alguien más, marca **VOZ** en su pista y vuelve a procesar.
+
 La copia exacta conserva el códec, el contenedor y la calidad byte a byte, pero solo puede
 empezar en un fotograma clave: cada límite entre bloques se mueve al clave anterior y lo
 comparten los dos bloques (ni hueco ni solape); el log dice cuánto se movió y los proyectos
