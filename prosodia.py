@@ -69,11 +69,14 @@ def _load_model():
         import hardware
         from transformers import Wav2Vec2Processor
 
-        processor = Wav2Vec2Processor.from_pretrained(AUDEERING)
         model_class = _model_class()
-        model, _ = hardware.load_model_safe(
-            lambda device: model_class.from_pretrained(AUDEERING).eval().to(device)
-        )
+
+        def read(kind):
+            with hardware.reading_model("de emoción", AUDEERING):
+                return kind.from_pretrained(AUDEERING)
+
+        processor = read(Wav2Vec2Processor)
+        model, _ = hardware.load_model_safe(lambda device: read(model_class).eval().to(device))
         _MODEL = processor, model
     return _MODEL
 

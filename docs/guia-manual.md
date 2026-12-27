@@ -53,7 +53,7 @@ Notas:
   es mucho más rápido y cabe en 4 GB con int8. Si la GPU se queda sin memoria, la app avisa
   y se puede bajar de modelo (Ajustes) o pasar a CPU.
 - **GPU del Mac:** Whisper, MMS, emoción y risa van por Metal con el mismo modelo que en la CPU.
-  Si la GPU falla, el paso se repite entero en la CPU y el registro lo dice.
+  Si un paso falla en la GPU, se repite entero en la CPU y el registro lo dice.
 - **CPU:** usa int8. Los modelos grandes serán lentos.
 - El primer uso de cada modelo lo descarga una sola vez. En Windows administrado los cachés
   viven en `shared\cache`; en desarrollo se respetan los cachés del perfil.

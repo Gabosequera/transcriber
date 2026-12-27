@@ -1,4 +1,5 @@
 """Whisper en la GPU del Mac: motor, respaldo, huella y pesos. Sin modelo, sin GPU y con un proceso de mentira."""
+import errno
 import importlib.util
 import json
 import os
@@ -128,6 +129,28 @@ class WorkerProcessTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "^Falta el modelo.$"):
             self.transcribe("explain")
         self.assertEqual(len(self.processes), 1)
+
+    def test_unreadable_files_are_explained_and_not_blamed_on_the_gpu(self):
+        def explained(reading, error):
+            with self.assertRaises(hardware.UserError) as caught, reading:
+                raise error
+            self.assertNotIn("secreto", str(caught.exception))
+            return str(caught.exception)
+
+        def model(source=self.folder):
+            return hardware.reading_model("de risa", source)
+
+        self.assertIn("«voz.wav»", explained(hardware.reading_audio("/x/voz.wav"), ValueError("secreto")))
+        self.assertIn("dañado", explained(model(), ValueError("secreto")))
+        offline = OSError("secreto")
+        offline.__cause__ = ConnectionError("secreto")
+        for reading, error in ((model(), offline), (model(None), ValueError("secreto")),
+                               (model(self.folder / "no"), ValueError("secreto"))):
+            self.assertIn("No se pudo descargar", explained(reading, error))
+        self.assertIn("espacio", explained(model(), OSError(errno.ENOSPC, "secreto")))
+        # Lo que sí es de la GPU sigue su camino y se repite en la CPU.
+        with self.assertRaisesRegex(RuntimeError, "^MPS backend out of memory$"), model():
+            raise RuntimeError("MPS backend out of memory")
 
     def test_cancelling_midway_ends_the_process(self):
         cancel = threading.Event()
@@ -286,8 +309,8 @@ class WeightTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             folder = Path(temporary)
             tiny_model(folder / "model.bin")
-            (folder / "config.json").write_text(json.dumps({"alignment_heads": [[0, 1]]}), encoding="utf-8")
-            model = MetalWhisper(folder, None, device="cpu")
+            model = MetalWhisper(whisper_weights.read(folder / "model.bin"), {"alignment_heads": [[0, 1]]},
+                                 None, device="cpu")
         encoded = model.encode(np.zeros((1, 4, 3000), np.float32))
         prompt = [model.sot, 50262, 50359]
         found = [*model.generate(encoded, [prompt], suppress_tokens=[7], max_length=40)[0].sequences_ids,

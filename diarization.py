@@ -142,13 +142,13 @@ def _community(audio, *, num_speakers=None, cancel=None, log_cb=None, progress_c
         try:
             _PIPELINE = Pipeline.from_pretrained(MODEL, token=token)
         except Exception:
-            raise RuntimeError(
+            raise hardware.UserError(
                 "No se pudo cargar Community-1. Acepta sus condiciones en "
                 "https://huggingface.co/pyannote/speaker-diarization-community-1 y configura "
                 "un token de lectura de Hugging Face en Ajustes → Diarización local. "
                 "Si ya lo hiciste, revisa la conexión y el acceso del token.") from None
         if _PIPELINE is None:
-            raise RuntimeError("Community-1 no está disponible; revisa el acceso de Hugging Face")
+            raise hardware.UserError("Community-1 no está disponible; revisa el acceso de Hugging Face")
         _PIPELINE.to(torch.device(hardware.torch_device()))
         if hardware.torch_device() == "cuda":
             _PIPELINE.segmentation_batch_size = 1

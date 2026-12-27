@@ -196,13 +196,6 @@ def _is_gpu_oom(err) -> bool:
     return any(k in m for k in ("out of memory", "cuda", "cudnn", "cublas", "cufft", "oom"))
 
 
-def _is_download_error(err) -> bool:
-    m = str(err).lower()
-    return any(k in m for k in ("connection", "timed out", "timeout", "network", "max retries",
-                                "temporarily", "name or service", "getaddrinfo", "ssl",
-                                "failed to download", "couldn't connect", "connectionerror"))
-
-
 def run_whisper(audio, *, model_name, lang, device=None, log_cb=None, progress_cb=None,
                 cancel=None) -> dict | None:
     """Carga el modelo y transcribe la pista entera con un solo motor. Devuelve las frases con sus
@@ -217,22 +210,19 @@ def run_whisper(audio, *, model_name, lang, device=None, log_cb=None, progress_c
     log(f"Cargando modelo «{model_name}» en {hardware.device_name(device)} ({compute}{extra})…")
     if device == "cuda":
         log("(primer uso de un modelo nuevo: se descarga ~una vez)")
-    try:
-        if device == "mps":
-            from faster_whisper.utils import download_model
-            folder = download_model(model_name)
-        else:
-            from faster_whisper import WhisperModel
-            model = WhisperModel(model_name, device=device, compute_type=compute, cpu_threads=threads)
-    except Exception as e:
-        if _is_download_error(e):
-            raise hardware.UserError(
-                f"No se pudo descargar el modelo «{model_name}» (la 1ª vez se baja de internet). "
-                f"Revisá tu conexión y reintentá. Detalle: {e}") from e
-        raise
     if device == "mps":
         from whisper_metal import MetalModel
-        model = MetalModel(folder)
+        model = MetalModel(model_name)
+    else:
+        from faster_whisper import WhisperModel
+        try:
+            model = WhisperModel(model_name, device=device, compute_type=compute, cpu_threads=threads)
+        except Exception as e:
+            if hardware.download_failed(e):
+                raise hardware.UserError(
+                    f"No se pudo descargar el modelo «{model_name}» (la 1ª vez se baja de internet). "
+                    f"Revisá tu conexión y reintentá. Detalle: {e}") from e
+            raise
 
     log(f"Transcribiendo {audio.name}…")
     from speech_windows import transcribe_long
@@ -314,7 +304,7 @@ def transcribe(
                 out = run_whisper(audio, device=dev, **params, **callbacks)
             except Exception as e:
                 # si la GPU se queda sin memoria, cae a CPU solo
-                if dev != "cuda" or not _is_gpu_oom(e):
+                if dev != "cuda" or isinstance(e, hardware.UserError) or not _is_gpu_oom(e):
                     raise
                 log("⚠ La GPU se quedó sin memoria — reintentando en CPU (más lento pero seguro)…")
                 if progress_cb:

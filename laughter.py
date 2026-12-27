@@ -69,15 +69,16 @@ def _load():
         # azar; era un hack de su entorno de training, peligroso en inferencia)
         Model.kill_subprocess_randomly = lambda self: None
         import hardware
-        mp = hf_hub_download(repo_id=HF_MODEL, filename="model.safetensors")
-        state = safetensors.torch.load_file(mp, "cpu")
+        with hardware.reading_model("de risa", HF_MODEL):
+            mp = hf_hub_download(repo_id=HF_MODEL, filename="model.safetensors")
+            state = safetensors.torch.load_file(mp, "cpu")
 
         def _build(d):
-            dev = torch.device(d)
-            m = Model(BASE, dev, 16000).to(dev)
+            with hardware.reading_model("de risa", BASE):
+                m = Model(BASE, torch.device("cpu"), 16000)
             m.load_state_dict(state)
-            m.eval()
-            return m
+            m.device = torch.device(d)               # adonde el modelo lleva sus entradas
+            return m.to(m.device).eval()
 
         model, _dev = hardware.load_model_safe(_build)
         _MODEL = model

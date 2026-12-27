@@ -65,7 +65,7 @@ Con audio, el visor muestra la conversación al mover el cursor o reproducir.
 **Manual → Transcribir** exporta los JSON, subtítulos y notas sin crear un proyecto.
 
 Whisper, la alineación MMS, la emoción y la risa usan la GPU del Mac (Metal), cada paso
-en un proceso aparte. Si la GPU falla, el paso se repite entero en la CPU y el registro
+en un proceso aparte. Si un paso falla en la GPU, se repite entero en la CPU y el registro
 lo dice. Puedes desactivarla en **Ajustes**. El motor de voces predeterminado
 es [Sherpa ONNX](https://github.com/k2-fsa/sherpa-onnx/blob/master/python-api-examples/offline-speaker-diarization.py)
 con segmentación pyannote 3.0 y vectores 3D-Speaker. Sus dos modelos se instalan

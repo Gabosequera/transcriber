@@ -749,7 +749,7 @@ class App(ctk.CTk):
             self.gpu_prefer.configure(text="Usar la GPU del Mac en Whisper, alineación, emoción y risa",
                                       state="normal" if data.get("mps") else "disabled")
             self._setcb(self.gpu_prefer, data.get("mps") and hardware.gpu_prefer())
-            self.gpu_note.configure(text="Sin marcar, todo se hace en la CPU. Si la GPU falla, el paso se "
+            self.gpu_note.configure(text="Sin marcar, todo se hace en la CPU. Si un paso falla en la GPU, se "
                                          "repite entero en la CPU y el registro lo dice. Separar hablantes "
                                          "usa siempre la CPU. El cambio vale desde el próximo proceso.")
         elif not has_cuda:

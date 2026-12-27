@@ -77,7 +77,7 @@ def _check(cancel):
 
 
 def run(operation, params, *, log_cb=None, progress_cb=None, cancel=None):
-    """Hace el trabajo en la GPU y, si la GPU falla, lo repite entero en la CPU en otro proceso."""
+    """Hace el trabajo en la GPU y, si falla, lo repite entero en la CPU en otro proceso."""
     import hardware
     if operation not in OPERATIONS and operation != "probe":
         raise ValueError("Operación Torch no permitida")
@@ -107,7 +107,7 @@ def run(operation, params, *, log_cb=None, progress_cb=None, cancel=None):
             # En el Mac cualquier fallo se repite en la CPU: Metal no distingue los suyos con un tipo de error.
             if device == "mps" or device == "cuda" and (output.get("cuda_error") or not output):
                 base = reached
-                log(f"⚠ {label}: la GPU falló ({output.get('error_type', 'proceso terminado')}). "
+                log(f"⚠ {label}: falló en la GPU ({output.get('error_type', 'proceso terminado')}). "
                     "Se repite entero en la CPU, en un proceso nuevo.")
                 continue
             # No exception text: model libraries may include credentials in download errors.

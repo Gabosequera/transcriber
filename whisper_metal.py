@@ -17,11 +17,13 @@ from types import SimpleNamespace
 import numpy as np
 import torch
 import torch.nn.functional as F
+from faster_whisper.audio import decode_audio
 from faster_whisper.feature_extractor import FeatureExtractor
 from faster_whisper.transcribe import WhisperModel
-from faster_whisper.utils import get_logger
+from faster_whisper.utils import download_model, get_logger
 from tokenizers import Tokenizer
 
+import hardware
 import whisper_weights
 
 INF = float("-inf")
@@ -33,11 +35,16 @@ BLOCK = 64
 class MetalModel(WhisperModel):
     """El WhisperModel de faster-whisper 1.2.1 con Metal en el sitio de CTranslate2."""
 
-    def __init__(self, folder):
-        folder = Path(folder)
+    def __init__(self, name):
+        label = f"«{name}» de Whisper"
+        with hardware.reading_model(label):
+            folder = Path(download_model(name))
+        with hardware.reading_model(label, folder.parents[1]):     # la descarga entera, no solo esta versión
+            self.hf_tokenizer = Tokenizer.from_file(str(folder / "tokenizer.json"))
+            raw = whisper_weights.read(folder / "model.bin")
+            config = json.loads((folder / "config.json").read_text(encoding="utf-8"))
         self.logger = get_logger()
-        self.hf_tokenizer = Tokenizer.from_file(str(folder / "tokenizer.json"))
-        self.model = MetalWhisper(folder, self.hf_tokenizer)
+        self.model = MetalWhisper(raw, config, self.hf_tokenizer)
         self.feat_kwargs = self._get_feature_kwargs(str(folder))
         self.feature_extractor = FeatureExtractor(**self.feat_kwargs)
         self.input_stride = 2
@@ -47,14 +54,19 @@ class MetalModel(WhisperModel):
         self.time_precision = 0.02
         self.max_length = CONTEXT
 
+    def _read(self, audio):
+        with hardware.reading_audio(audio):
+            return decode_audio(audio)
+
+    def transcribe(self, audio, **options):
+        return super().transcribe(audio if isinstance(audio, np.ndarray) else self._read(audio), **options)
+
     def encode(self, features):
         return self.model.encode(features if features.ndim == 3 else features[None])
 
 
 class MetalWhisper:
-    def __init__(self, folder, tokenizer, *, device="mps"):
-        raw = whisper_weights.read(folder / "model.bin")
-        config = json.loads((folder / "config.json").read_text(encoding="utf-8"))
+    def __init__(self, raw, config, tokenizer, *, device="mps"):
         self.device, self.dtype, self.tokenizer = device, torch.float16, tokenizer
         self.w = {name: torch.from_numpy(np.array(value)).to(device, self.dtype)
                   for name, value in whisper_weights.named(raw).items()}

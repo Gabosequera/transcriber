@@ -20,6 +20,7 @@ API:  align_words(audio, words, log_cb=None) -> words con start/end corregidos.
 from __future__ import annotations
 
 import unicodedata
+from pathlib import Path
 
 from torch_worker import isolated
 
@@ -47,13 +48,19 @@ def available() -> bool:
 def _load():
     global _MODEL, _TOK, _ALN
     if _MODEL is None:
+        import torch
         import torchaudio
 
         import hardware
         if not hasattr(torchaudio.pipelines, "MMS_FA") or not hasattr(torchaudio.functional, "forced_align"):
             raise hardware.UserError("MMS necesita torch/torchaudio 2.8.0; repara la instalación.")
         b = torchaudio.pipelines.MMS_FA
-        model, _dev = hardware.load_model_safe(lambda d: b.get_model().to(d))
+
+        def read():
+            with hardware.reading_model("de alineación (MMS)", Path(torch.hub.get_dir()) / "checkpoints/model.pt"):
+                return b.get_model()
+
+        model, _dev = hardware.load_model_safe(lambda d: read().to(d))
         _MODEL, _TOK, _ALN = model, b.get_tokenizer(), b.get_aligner()
     return _MODEL, _TOK, _ALN
 

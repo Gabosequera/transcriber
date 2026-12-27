@@ -22,11 +22,13 @@ se re-aplican en cada operación.
 """
 from __future__ import annotations
 
+import errno
 import json
 import os
 import platform
 import subprocess
 import sys
+from contextlib import contextmanager
 from importlib.util import find_spec
 from pathlib import Path
 
@@ -518,6 +520,56 @@ def hardware_whisper_suggestion() -> str:
 class UserError(RuntimeError):
     """Error con un mensaje nuestro, escrito para el usuario. torch_worker lo devuelve tal cual
     al proceso principal y no repite el trabajo en la CPU: no es un fallo de la GPU."""
+
+
+@contextmanager
+def reading_audio(path):
+    """Convierte lo que falle al leer un audio en un mensaje para el usuario."""
+    try:
+        yield
+    except (ImportError, MemoryError, UserError):
+        raise
+    except Exception as e:
+        raise UserError(f"No se pudo leer el audio «{Path(path).name}». Comprueba que el archivo existe, que "
+                        "tiene sonido y que no está dañado.") from e
+
+
+@contextmanager
+def reading_model(name, source=None):
+    """Lo mismo al leer un modelo del disco, antes de pasarlo a la GPU. `source` es su repositorio de Hugging Face
+    o su ruta; sin él, solo se descarga. No muestra el error de la biblioteca: puede llevar credenciales."""
+    try:
+        yield
+    except (ImportError, MemoryError, UserError):
+        raise
+    except Exception as e:
+        if is_cuda_oom(e):
+            raise
+        if isinstance(source, str):
+            from huggingface_hub.constants import HF_HUB_CACHE
+            source = Path(HF_HUB_CACHE) / f"models--{source.replace('/', '--')}"
+        if getattr(e, "errno", None) == errno.ENOSPC:
+            text = f"No queda espacio en el disco para descargar el modelo {name}."
+        elif source is None or not source.exists() or download_failed(e):
+            text = (f"No se pudo descargar el modelo {name}. Revisa la conexión a internet y vuelve a "
+                    "intentarlo.")
+        else:
+            text = f"El modelo {name} está incompleto o dañado. Borra «{source}» para descargarlo de nuevo."
+        raise UserError(text) from e
+
+
+def download_failed(error) -> bool:
+    """¿Falló la conexión? Mira también las causas, porque las bibliotecas envuelven un error en otro."""
+    while error is not None:
+        kinds = {kind.__name__ for kind in type(error).__mro__}
+        text = str(error).lower()
+        if (kinds & {"RequestException", "HTTPError", "URLError", "ConnectionError", "TimeoutError"}
+                or any(k in text for k in ("connection", "timed out", "timeout", "network", "max retries",
+                                           "temporarily", "name or service", "getaddrinfo", "ssl",
+                                           "failed to download", "couldn't connect"))):
+            return True
+        error = error.__cause__ or error.__context__
+    return False
 
 
 def is_cuda_oom(err: BaseException) -> bool:
