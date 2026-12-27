@@ -238,9 +238,9 @@ class VoiceLanes:
         editor._play(reiniciar=True, desde=start)
         return True
 
-    def restore(self, edits):
+    def restore(self, edits, named=None):
         self.review.save(edits)
-        self.w.angles.follow_voices(save=True)
+        self.w.angles.follow_voices(save=True, named=named)
         self.refresh()
 
     def rename(self, speaker):
@@ -253,14 +253,14 @@ class VoiceLanes:
         )
         if name is not None and self.review is review:
             try:
-                self.commit(review.change_name(speaker, name))
+                self.commit(review.change_name(speaker, name), (speaker, review.speaker_id(voice_name(name))))
             except ValueError as error:
                 self.w.editor.status(str(error))
 
     def change(self, ids, target):
         return self.commit(self.review.changed(ids, target))
 
-    def commit(self, edits):
+    def commit(self, edits, named=None):
         w = self.w
         if not w.projects.ready():
             return False
@@ -271,7 +271,7 @@ class VoiceLanes:
             if edits == self.review.edits:
                 return True
             w.layers.transact("corregir voz", ["voices"] + ["angles"] * (w.angles.doc is not None),
-                              lambda: self.restore(edits))
+                              lambda: self.restore(edits, named))
             w.layers._after_write()
             w.editor.status(
                 "Corrección de voz guardada · El audio se conserva. Deshacer revierte el cambio."

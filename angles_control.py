@@ -78,14 +78,17 @@ class Angles:
         """After the message of what is being done, which would cover it."""
         self.w.f.after(1, self.w.editor.status, text)
 
-    def follow_voices(self, *, save=False):
-        """Another transcript, or a corrected voice, may have changed the ids of the same people."""
+    def follow_voices(self, *, save=False, named=None):
+        """Another transcript, or a corrected voice, may have changed the ids of the same people.
+
+        `named` is the voice that has just been given a name, with its old id and the new one."""
         if self.damaged and not save:
             self._tell("No se pudieron leer las cámaras guardadas. Si eliges otras, ese archivo se conserva aparte.")
         if self.doc is None or not self.voices:
             return
-        document = angles.follow(self.doc, self.w.info, self.master, self.w.layers.store.source_digest)
-        if document is self.doc:
+        document = angles.with_name(self.doc, *named) if named else self.doc
+        document = angles.follow(document, self.w.info, self.master, self.w.layers.store.source_digest)
+        if document["cameras"] == self.doc["cameras"]:
             return
         if save:
             self.save(document)

@@ -193,6 +193,12 @@ def follow(document, info, master, transcript):
     return document if cameras == document["cameras"] else dict(copy.deepcopy(document), cameras=cameras)
 
 
+def with_name(document, voice, named):
+    """A voice just named stays in its cameras. What was corrected to it by hand keeps the old id, and stays too."""
+    cameras = [[*seen, named] if voice in seen else seen for seen in document["cameras"]]
+    return dict(copy.deepcopy(document), cameras=cameras)
+
+
 def _shared(one, two):
     """[(start, end)] in both sorted lists of ranges."""
     result, i, j = [], 0, 0

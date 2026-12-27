@@ -163,6 +163,27 @@ class DocumentTests(test_review.Workspace):
             w.layers.undo(redo=redo)
             self.assertEqual(self.documents(), expected)
 
+    def test_naming_a_voice_keeps_its_camera_after_correcting_part_of_it(self):
+        """Lo corregido a mano conserva la voz de antes, y el nombre va a todo lo demás."""
+        w = self.w
+        for ids in ([], ["3", "4"], ["b1"]):  # Nada, un tramo suyo confirmado y uno de otro micro que era suyo.
+            with self.subTest(ids=ids):
+                w.voices.change(ids, "A1")
+                shots, before = list(w.angles.track.shots), self.documents()
+                with patch("voice_review_ui.simpledialog.askstring", return_value="Eva"):
+                    w.voices.rename("A1")
+                names = {row["id"]: row["label"] for row in w.angles.voices}
+                self.assertEqual([[names[voice] for voice in seen] for seen in w.angles.doc["cameras"]],
+                                 [["Ana", "Eva"] if ids else ["Eva"], ["Bruno"]])
+                self.assertEqual(list(w.angles.track.shots), shots)
+                after = self.documents()
+                w.layers.undo()
+                self.assertEqual(self.documents(), before)
+                w.layers.undo(redo=True)
+                self.assertEqual(self.documents(), after)
+                while w.layers.history.can_undo():
+                    w.layers.undo()
+
     def test_cameras_keep_their_people_when_another_transcript_swaps_the_letters(self):
         w, master = self.w, copy.deepcopy(self.w.layers.store.master)
         w.info["pistas"] = [{"source_fp": {"size": n, "hash_muestreado": f"m{n}", "duracion": 1.0,
