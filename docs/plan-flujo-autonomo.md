@@ -437,6 +437,8 @@ Qué debe quedar:
 - Si un micro añadido empezó antes, todo el episodio se desplaza con `sequence_retime.shift(state, seconds)`: marcas, zonas,
   cortes, montaje, cámaras y shorts. Con el episodio transcrito, también palabras, voces y bloques, y el borrador abierto se
   copia como otra versión con los tiempos nuevos. ⌘Z sobre un cambio de pistas puede preguntar antes si quitaría trabajo posterior.
+  Si se quita sin haberlo transcrito, `take_room` y `bring_forward` hacen el camino contrario. `state["gone"]` cuenta en
+  palabras los shorts y los planos corregidos que se quedan fuera, y el flujo lo añade a la nota de «Sincronizar».
 - Al volver a transcribir, `voice_review.follow(root, master_path, master, info)` lleva las correcciones de voz a las mismas
   palabras de la misma grabación, antes de publicar la transcripción nueva. Las que no encajan quedan en `lost`, dentro de
   `voice-review.json`, `voice_review.lost_text(lost)` las cuenta y «Por revisar» las enseña.

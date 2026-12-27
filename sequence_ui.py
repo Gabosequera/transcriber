@@ -221,11 +221,12 @@ class Sources:
                 "processed": bool(w.result),
                 "draft": w.codex.review.current if w.codex.review.pending else None,
             }
+        state["adrift"] = list(w.flow.adrift) if w.flow.doc else []
         store, plan, montage = w.layers.store, w.plan, w.montage.doc
         fast = bool(operation and rows and self.light(rows))
         if operation:
             length = ((base or {}).get("sequence") or {}).get("program")
-            state.update(operation=operation, before=existing, adrift=list(w.flow.adrift) if w.flow.doc else [],
+            state.update(operation=operation, before=existing,
                          before_program=length or (base["duracion"] if base and w.result else None),
                          scroll=w.editor.timeline_view.yview()[0])
         if state.get("processed") and base.get("sequence"):
@@ -296,6 +297,12 @@ class Sources:
                         moved = sequence_retime.make_room(result, voice, state.get("sync", ()), state["adrift"])
                         state["early"] = voice["label"]
                         length = length and round(length + moved, 6)
+                elif not operation and rows and carried:
+                    # Without a transcribed voice there will be another import, and that one goes back.
+                    spoken = sequence_retime.transcribed(store.master, base) <= {row["path"] for row in rows}
+                    if spoken and (room := sequence_retime.take_room(rows, existing, state["adrift"])):
+                        sequence_retime.bring_forward(state, store, montage, room)
+                        length = length and round(length - room, 6)
                 if moved < 0 and sequence_retime.stranded(state, store, montage, -moved):
                     raise ValueError("Al deshacer, el episodio vuelve a empezar "
                                      f"{sequence_retime.tell(-moved)} más tarde. Quita antes las marcas, las zonas y los "
@@ -406,16 +413,9 @@ class Sources:
         moves = [seq.timing(row)[0] - starts[seq.key(row)] for row in rows if seq.key(row) in starts]
         moved = moves[0] if moves else 0.0
         if moved < 0:  # Without the voice that started earlier, the others go back to the beginning.
-            if max(moves) - min(moves) > 0.05:
-                moved = 0.0  # They do not go together: nothing says which one the decisions follow.
-            else:
-                if state.get("trims"):  # What was cut there no longer exists.
-                    state["trims"]["cuts"] = [c for c in state["trims"]["cuts"]
-                                              if c["t_fin"] + moved >= sequence_retime.editorial_trims.MIN_CUT_SECONDS]
-                if sequence_retime.stranded(state, w.layers.store, w.montage.doc, -moved):
-                    raise ValueError(f"Sin la voz que empezaba antes, el episodio empieza {sequence_retime.tell(-moved)} más "
-                                     "tarde. Quita antes las marcas, las zonas y los clips que hayas puesto en ese rato.")
-        if moved:
+            if max(moves) - min(moves) <= 0.05:  # Or else nothing says which one the decisions follow.
+                sequence_retime.bring_forward(state, w.layers.store, w.montage.doc, -moved)
+        elif moved:
             sequence_retime.shift(state, moved)
         ends = []
         for row in rows:
@@ -685,6 +685,8 @@ class Sources:
         w.editor._set_playhead(state["position"])
         if state.get("angles_lost"):
             w._append_log("El archivo de cámaras elegidas está dañado y no pasa a esta versión. La anterior lo conserva.")
+        if state.get("gone"):
+            w._append_log(state["gone"])
         if errors:
             messagebox.showwarning(
                 "Ediciones en la secuencia anterior",
@@ -695,6 +697,11 @@ class Sources:
                           "Procesa las voces restantes antes de pedir nuevas propuestas. "
                           "Para volver, usa Archivo → Recuperar versión.")
         elif not state.get("operation") and state.get("reused"):
+            if state.get("lead"):
+                from sequence_retime import tell
+
+                w._append_log(f"Sin la voz que empezaba antes, el episodio empieza {tell(-state['lead'])} más tarde. "
+                              "Los recortes, las zonas y las marcas se han movido con las voces.")
             w._append_log("Se conserva la transcripción existente. Procesa las pistas para incluir voces nuevas.")
         elif not state.get("operation"):
             w._append_log("Pistas actualizadas. Procesa las voces para actualizar la transcripción.")

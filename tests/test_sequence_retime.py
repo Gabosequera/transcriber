@@ -248,6 +248,20 @@ class Reprojection(unittest.TestCase):
             self.assertEqual([(s["title"], [(p["t_ini"], p["t_fin"]) for p in s["segments"]]) for s in saved["shorts"]],
                              [("2", [(4, 7)])])
             self.assertNotIn("lost", state)
+            self.assertEqual(state["gone"], "En el rato que desaparece había 1 short y parte de otro, y 2 planos "
+                                            "corregidos. Eso solo queda en la versión anterior: Archivo → Recuperar versión.")
+            # What only the last voice had goes the same way.
+            state = {"processed": False, "order": [], "marks": [], "trims": None}
+            new.update(path=str(root / "corta/Secuencia.tseq"), duracion=11)
+            sequence_retime.publish_edits(self.old, new, state, store, None, None)
+            saved = editorial_shorts.load(root / "corta/editorial/views/shorts.json")
+            self.assertEqual([[(p["t_ini"], p["t_fin"]) for p in s["segments"]] for s in saved["shorts"]],
+                             [[(2, 5)], [(3, 5), (10, 11)]])
+            self.assertIn("había parte de 1 short, y 1 plano corregido. ", state["gone"])
+            new.update(path=str(root / "igual/Secuencia.tseq"), duracion=24)
+            state = {"processed": False, "order": [], "marks": [], "trims": None, "lead": 6.0}
+            sequence_retime.publish_edits(self.old, dict(new, duracion=30), state, store, None, None)
+            self.assertNotIn("gone", state)
 
     def test_a_transcribed_episode_goes_along_and_comes_back(self):
         lead, tracks = 11.695, [{"kind": "audio"}, {"kind": "audio"}, {"kind": "video"}]
@@ -380,6 +394,20 @@ class Reprojection(unittest.TestCase):
         report = [dict(path=f"/{name}.wav", role="mic", status="moved", offset=at) for name, at in (("C", -3.0), ("D", 2.0))]
         sequence_retime.make_room(rows, rows[1], report, {"/D.wav", "/G.wav"})
         self.assertEqual([r["offset"] for r in rows], [3, 0, 5, 0])
+
+    def test_the_next_microphone_takes_the_place_of_the_first(self):
+        row = lambda name, offset, **more: {"kind": "audio", "path": f"/{name}.wav", "stream": 0, "label": name,
+                                            "offset": offset, "voice": True, **more}
+        first, second, apart = row("A", 0.0007), row("B", 11.6967), row("D", 0.0)
+        camera = row("cam", -3.4, kind="video")
+        rows = [second, camera, apart]
+        self.assertEqual(sequence_retime.take_room(rows, [first, *rows], {"/D.wav"}), 11.696)
+        self.assertEqual([r["offset"] for r in rows], [0.0007, -15.096, 0.0])
+        for rows, existing in (([row("A", 0.0), row("B", 9.0)], [row("A", 0.0), row("B", 9.0), row("C", 12.0)]),  # Not the first.
+                               ([row("B", 9.0)], [row("A", 5.0), row("B", 9.0)]),  # The silence before was on purpose.
+                               ([row("B", 0.03)], [row("A", 0.0), row("B", 0.03)]), ([camera], [first, camera])):
+            before = copy.deepcopy(rows)
+            self.assertEqual((sequence_retime.take_room(rows, existing), rows), (0, before))
 
     def test_what_would_be_left_with_nothing_is_noticed(self):
         zones = editorial_layers.new_layer(self.master, "Zonas")

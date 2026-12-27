@@ -78,6 +78,7 @@ class Workspace:
         self.info = self.fingerprint = self.trims = None
         self.drafts, self.work = [], []
         self.lost = ()  # Los micros que la sincronía no sabe dónde van.
+        self.gone = ""  # Lo que se queda fuera al cambiar el principio.
         self.heard = {}  # {archivo: lo que además se midió de él}
         label = types.SimpleNamespace(configure=lambda **k: None, cget=lambda _k: "No se pudo empezar.")
         self.pipeline_title = label
@@ -270,7 +271,8 @@ class Workspace:
                 self.processing = False
                 self.media(program=3600.0)
                 self.sources.on_ready({"operation": "episode", "sync": self.report(self.sound), "ignored": ["notas.txt"], "cameras": [],
-                                       "voices": [], "outsiders": [{"path": "/x", "label": "otro.mov", "reason": "r"}]})
+                                       "voices": [], "outsiders": [{"path": "/x", "label": "otro.mov", "reason": "r"}],
+                                       "gone": self.gone})
             elif kind == "answer":
                 self.codex.busy = self.processing = False
                 event["done"](*event["answer"])
@@ -1179,6 +1181,16 @@ class FlowTests(unittest.TestCase):
         w.flow.go_on()
         w.run()
         self.assertEqual((w.flow.state["state"], w.calls[1]), ("done", "transcript"))
+        self.check_clean()
+
+    def test_what_the_new_start_leaves_out_is_noted(self):
+        w = self.w
+        w.gone = "En el rato que desaparece había 1 short."
+        w.flow.start(self.files)
+        w.run()
+        self.assertEqual(self.doc()["steps"]["sync"]["note"], "1 archivo apartado\n" + w.gone)
+        w.sources.on_ready({"operation": "cameras", "sync": []})  # Lo que llega después no lo repite.
+        self.assertNotIn(w.gone, w.flow._remarks())
         self.check_clean()
 
     def test_a_mix_added_to_a_transcribed_episode_is_asked_without_comparing_again(self):

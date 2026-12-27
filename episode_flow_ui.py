@@ -892,7 +892,7 @@ class Flow:
             here = {row["path"] for row in seq.tracks(self.w.info)}
             sync, outsiders = ({entry["path"]: entry for entry in (*known.get(name, ()), *found.get(name, ()))}
                                for name in ("sync", "outsiders"))
-            found = {**known, "sync": list(sync.values()),
+            found = {**known, "gone": found.get("gone", ""), "sync": list(sync.values()),
                      "outsiders": [entry for path, entry in outsiders.items() if path not in here]}
         self.doc["import"] = found
 
@@ -917,8 +917,9 @@ class Flow:
 
     def _remarks(self):
         """Lo que conviene saber de la sincronía aunque haya terminado bien."""
-        apart = len(self.outsiders)
-        return ([count(apart, "archivo apartado", "archivos apartados")] if apart else []) + [*map(drifted, self.drifting)]
+        apart, gone = len(self.outsiders), (self.doc["import"] or {}).get("gone")
+        return ([count(apart, "archivo apartado", "archivos apartados")] if apart else []) + [
+            *map(drifted, self.drifting), *([gone] if gone else [])]
 
     def _unmoved(self, event):
         """«Sincronizar» no ha movido nada. Un micro que no está entre los dudosos ya estaba en su sitio."""

@@ -111,6 +111,17 @@ def shift(state, seconds):
         state["loop"] = None  # It was all before the new start.
 
 
+def bring_forward(state, store, montage, seconds):
+    """Without the voice that started earlier, the episode begins this much later. What was cut there no longer exists."""
+    if state.get("trims"):
+        state["trims"]["cuts"] = [c for c in state["trims"]["cuts"]
+                                  if c["t_fin"] - seconds >= editorial_trims.MIN_CUT_SECONDS]
+    if stranded(state, store, montage, seconds):
+        raise ValueError(f"Sin la voz que empezaba antes, el episodio empieza {tell(seconds)} más tarde. Quita antes las "
+                         "marcas, las zonas y los clips que hayas puesto en ese rato.")
+    shift(state, -seconds)
+
+
 def early(rows, existing):
     """The microphone that has just found its place farthest before the episode. Its first words cannot stay out."""
     before, mics = {seq.key(row): seq.timing(row) for row in existing}, seq.microphones(rows)
@@ -132,6 +143,24 @@ def make_room(rows, first, report, adrift=()):
     for entry in report:
         if entry.get("role") == "mic" and entry["path"] not in waiting:
             entry["offset"] = round(entry["offset"] + seconds, 6)
+    return seconds
+
+
+def take_room(rows, existing, adrift=()):
+    """The opposite: without the microphone that held the start, the next one takes its place. Returns how many seconds.
+
+    The `adrift` ones still wait where every import starts."""
+    def start(tracks):
+        mics = seq.microphones(tracks) - set(adrift)
+        return min((seq.timing(row)[0] for row in tracks if row["kind"] == "audio" and row["path"] in mics), default=0.0)
+
+    seconds = math.floor(round(start(rows) * 1000, 3)) / 1000
+    if not start(existing) < EARLY <= seconds:
+        return 0.0
+    for row in rows:
+        if row["path"] not in adrift:
+            offset, scale = seq.timing(row)
+            seq.retime(row, offset - seconds, scale)
     return seconds
 
 
@@ -158,10 +187,11 @@ def remap_angles(montage, old, new):
 
 def remap_shorts(document, old, new, lead=0.0):
     """The shorts keep their times. Only the cameras chosen by hand may have another number."""
-    document = later(document, lead)
-    if lead < 0:  # What was said before the new start no longer exists.
-        document["shorts"] = [{**short, "segments": kept} for short in document["shorts"] if (kept := [
-            s for s in short["segments"] if s["t_fin"] - s["t_ini"] >= editorial_shorts.MIN_SEGMENT])]
+    document, end = later(document, lead), round(new["duracion"], 3)
+    # What was said before the new start, or after the new end, no longer exists.
+    document["shorts"] = [{**short, "segments": kept} for short in document["shorts"] if (kept := [
+        {**s, "t_fin": min(s["t_fin"], end)} for s in short["segments"]
+        if min(s["t_fin"], end) - s["t_ini"] >= editorial_shorts.MIN_SEGMENT - 1e-6])]
     cameras = {path: index for index, row in enumerate(new.get("videos", [])) for path in _files(row)}
     for segment in (s for short in document["shorts"] for s in short["segments"] if s.get("camera") is not None):
         before = old["videos"][segment["camera"]] if segment["camera"] < len(old.get("videos", [])) else {"path": None}
@@ -170,7 +200,7 @@ def remap_shorts(document, old, new, lead=0.0):
             del segment["camera"]  # That camera is gone, so the director chooses again.
         else:
             segment["camera"] = camera
-    document.update(media=identity(new["sequence_fp"]), duration=round(new["duracion"], 3))
+    document.update(media=identity(new["sequence_fp"]), duration=end)
     return document
 
 
@@ -233,9 +263,31 @@ def carry_voices(source, target, session):
 
 
 def carry_shorts(source, target, old, new, lead=0.0):
+    """Returns how many stay out, whole and in part."""
     document = editorial_shorts.load(source)
-    if document:
-        editorial_shorts.save(target, remap_shorts(document, old, new, lead))
+    if not document:
+        return 0, 0
+    moved = remap_shorts(document, old, new, lead)
+    editorial_shorts.save(target, moved)
+    return _shrunk(*({s["short_id"]: sum(p["t_fin"] - p["t_ini"] for p in s["segments"]) for s in doc["shorts"]}
+                     for doc in (document, moved)))
+
+
+def _shrunk(before, after):
+    """How many lose all their seconds, and how many only some of them."""
+    return sum(k not in after for k in before), sum(after.get(k, long) < long - 0.002 for k, long in before.items())
+
+
+def left_out(shorts, shots):
+    """What only the previous session keeps, in words. Of each kind, how many whole ones and how many in part."""
+    def told(whole, part, one, many):
+        if whole and part:
+            return f"{told(whole, 0, one, many)} y parte de {'otro' if part == 1 else f'otros {part}'}"
+        return f"parte de {told(part, 0, one, many)}" if part else f"{whole} {one if whole == 1 else many}" if whole else ""
+
+    said = list(filter(None, (told(*shorts, "short", "shorts"), told(*shots, "plano corregido", "planos corregidos"))))
+    return (f"En el rato que desaparece había {', y '.join(said)}. Eso solo queda en la versión anterior: Archivo → "
+            "Recuperar versión." if said else "")
 
 
 def reproject(master, old, new, digest):
@@ -357,11 +409,16 @@ def publish_edits(old, new, state, store, plan, montage):
         angles = editorial_angles.load_document(store.root / "views" / editorial_angles.FILE) if store else None
     except (ValueError, OSError):
         angles, state["angles_lost"] = None, True  # The previous session keeps the file as it is.
+    gone = {"shorts": (0, 0), "shots": (0, 0)}
     if store:
-        _carry(state, "shorts", lambda: carry_shorts(
-            store.root / "views" / editorial_shorts.FILE, root / "views" / editorial_shorts.FILE, old, new, lead))
+        _carry(state, "shorts", lambda: gone.update(shorts=carry_shorts(
+            store.root / "views" / editorial_shorts.FILE, root / "views" / editorial_shorts.FILE, old, new, lead)))
     if angles:
-        angles = editorial_angles.remap(later(angles, lead), old, new)
+        before, angles = angles["fixes"], later(angles, lead)
+        long = {n: min(f["t_fin"], length) - f["t_ini"] for n, f in enumerate(angles["fixes"])}
+        gone["shots"] = _shrunk({n: f["t_fin"] - f["t_ini"] for n, f in enumerate(before)},
+                                {n: seconds for n, seconds in long.items() if seconds >= editorial_angles.MIN_FIX})
+        angles = editorial_angles.remap(angles, old, new)
         if angles.get("transcript") == store.source_digest:
             angles["transcript"] = target.source_digest
         editorial_angles.save_document(root / "views" / editorial_angles.FILE, angles)
@@ -378,4 +435,6 @@ def publish_edits(old, new, state, store, plan, montage):
 
         # The first block may no longer fit in its maximum. That is no reason to leave a voice out.
         _carry(state, "bloques", carry_plan) if lead else carry_plan()
+    if said := left_out(**gone):
+        state["gone"] = said
     state.update(marks=[], layers=[], trims=None, reused=state["processed"])

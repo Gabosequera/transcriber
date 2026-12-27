@@ -28,7 +28,7 @@ STOPPED = ("waiting", "failed", "cancelled")  # Lo que puede parar el flujo, sie
 PACES = {"calm": "Tranquilo", "balanced": "Normal", "lively": "Ágil", "none": "Sin tocar pausas"}
 ABSENT = "No está en la versión abierta"
 SUMMARY = ("operation", "sync", "outsiders", "ignored", "program", "cameras", "voices", "skipped", "reused",
-           "speech_moved")
+           "speech_moved", "gone")
 _VOICES = ("extract_", "focus")  # Lo que prepara el pipeline antes de escribir la primera palabra.
 
 

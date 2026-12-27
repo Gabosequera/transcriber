@@ -88,10 +88,12 @@ toma larga una acaba antes que la otra. Si se nota, la franja dice «… no va a
 **Ver sincronía** cuenta cuánto. Escucha el principio y el final. Si oyes eco, ajusta la velocidad de esa
 pista en Premiere: la app la coloca, pero no cambia su velocidad.
 
-**Si quitas el micro que empezaba antes.** Al pulsar **Continuar**, el episodio pasa a empezar con el
-siguiente micro. Los cortes, las marcas, las zonas y los shorts se mueven con las voces que quedan. Lo que
-cortaste en el rato que desaparece se va con él. Si ahí hay marcas, zonas o clips de Montaje, la app se
-para y te pide que los quites antes.
+**Si quitas el micro que empezaba antes.** El episodio pasa a empezar con el siguiente micro: al pulsar
+**Continuar** o, si acababas de añadirlo a un episodio ya transcrito, al quitarlo. Los cortes, las marcas, las
+zonas y los shorts se mueven con las voces que quedan. Los cortes, los shorts y los planos corregidos que
+estaban solo en el rato que desaparece se van con él. El **Registro** dice cuántos shorts y planos se quedan
+fuera. Para recuperarlos, usa **Archivo → Recuperar versión**. Si en ese rato hay marcas, zonas o clips de
+Montaje, la app se para y te pide que los quites antes.
 
 ### Qué pregunta y cuándo
 
@@ -411,7 +413,7 @@ partes o corregir algo.
   Al cambiar un reloj, traslada los tiempos del habla de la pista correspondiente.
   Los cortes y las marcas manuales quedan en su tiempo de Fuente. Revisa las uniones.
   Si añades un micro que empezó antes, todo el episodio se desplaza con sus cortes, marcas, montaje y
-  shorts, para no perder lo que grabó.
+  shorts, para no perder lo que grabó. Si lo quitas sin haberlo transcrito, todo vuelve a su sitio.
   También se conserva la transcripción al reordenar pistas o añadir cámaras.
   Procesa de nuevo para incorporar voces nuevas o recalcular el aislamiento.
   Quitar una voz transcrita deja la transcripción en la versión anterior. Para volver a ella, usa

@@ -698,6 +698,42 @@ class ImportTests(EpisodeCase):
             self.assertEqual(sequence.timing(self.sources.snapshot()[0])[0], 0)
             self.assertEqual(saved(), ([3], [(0, 2), (11, 13)]))  # The first cut was in the part that is gone.
 
+    def test_removing_what_was_just_added_brings_a_transcribed_episode_back(self):
+        import editorial_trims
+
+        w, folder = self.w, self.folder()
+        late = self.sound("Tarde", self.host, START + 9, STOP, folder)
+        apart = self.sound("Aislado", scene(np.random.default_rng(31), 30)[0], 0, 30, folder)
+        self.sources.import_episode([late, self.wide])
+        self.drain()
+        before = {r["label"]: sequence.timing(r)[0] for r in self.sources.snapshot()}
+        self.transcribe("Tarde")
+        w.codex.carried.return_value = None
+        w.layers.store.master["tracks"]["A"]["words"] = [
+            {"word_id": "A-0", "track_id": "A", "text": "hola", "t_ini": 3.25, "t_fin": 3.75}]
+        w.layers.store.master.update(conversation={}, project={"name": "x"})
+        w.trims = editorial_trims.new_document(w.info["sequence_fp"], w.info["duracion"])
+        editorial_trims.add_cut(w.trims, 0, 1.4)
+        w.editor.reg = mock.Mock(marcas=[{"id": "m0001", "tipo": "punto", "t": 5.0, "decision": None}])
+        with mock.patch.object(self.sources, "restore"), mock.patch.object(self.sources.cameras, "show"):
+            self.sources.import_episode([self.mic_b, apart])  # Started 9 s earlier.
+            self.assertIsInstance(self.drain(), list)
+            self.reopen()
+            w.flow.adrift = {str(apart): "Aislado"}
+            w.editor.reg.marcas.append({"id": "m0002", "tipo": "punto", "t": 2.0, "decision": None})
+            rows = [r for r in self.sources.snapshot() if r["label"] != "Micro 2"]
+            self.sources.add([], rows=rows)
+            self.assertIn("Sin la voz que empezaba antes, el episodio empieza 9,0 s más tarde. Quita antes", self.drain())
+            w.editor.reg.marcas.pop()
+            editorial_trims.add_cut(w.trims, 1, 3)  # In the part that is going away.
+            self.sources.add([], rows=[r for r in self.sources.snapshot() if r["label"] != "Micro 2"])
+            self.assertIsInstance(self.drain(), list)
+            back = self.reopen()
+        self.assertEqual(back["places"], {**before, "Aislado": 0})
+        self.assertEqual({k: back[k] for k in ("words", "program", "cuts", "mark")},
+                         {"words": [3.25], "program": STOP - START - 9, "cuts": [(0, 1.4)], "mark": 5})
+        self.assertFalse(self.done[-1]["speech_moved"])
+
     def test_a_microphone_that_goes_back_alone_does_not_take_the_decisions_along(self):
         self.sources.import_episode([self.mic_a, self.mic_b])
         self.drain()
@@ -803,12 +839,14 @@ class ImportTests(EpisodeCase):
                          {"Limitada": ["Micro 1", "Micro 2"]})
 
     def test_without_a_transcribed_voice_the_way_back_is_told(self):
-        self.sources.import_episode([self.mic_a, self.mic_b])
+        late = self.sound("Tarde", self.host, START + 9, STOP, self.folder())
+        self.sources.import_episode([late, self.mic_b])
         self.drain()
-        self.transcribe("Micro 1", "Micro 2")
+        self.transcribe("Tarde", "Micro 2")
         self.sources.add([], rows=self.sources.snapshot()[:1])
         self.drain()
         self.assertIn("Archivo → Recuperar versión", self.w._append_log.call_args.args[0])
+        self.assertAlmostEqual(sequence.timing(self.sources.snapshot()[0])[0], 9, delta=0.01)  # The next import moves it.
 
     def test_the_menu_for_pictures_still_leaves_a_camera_by_hand(self):
         self.sources.import_episode([self.mic_a])
