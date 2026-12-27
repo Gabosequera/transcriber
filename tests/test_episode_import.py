@@ -19,7 +19,7 @@ import project_store
 try:
     import numpy as np
 
-    from voice_sync import RATE, align_episode
+    from voice_sync import RATE, align_added, align_episode
 except ImportError:
     np = None
 
@@ -106,8 +106,16 @@ class CollectTests(EpisodeCase):
         self.assertEqual([(r["kind"], r.get("voice")) for r in rows],
                          [("video", None), ("audio", True), ("video", None), ("audio", False)])
         both = sequence.collect([self.wide, self.mic_a, self.mic_b], guides=False)
-        self.assertEqual([r["kind"] for r in both], ["video", "audio", "audio", "audio"])
-        self.assertFalse(any("focus" in r for r in both))
+        self.assertEqual([(r["kind"], r.get("focus")) for r in both],
+                         [("video", None), ("audio", None), ("audio", True), ("audio", True)])
+
+    def test_microphones_added_as_audio_are_compared_too(self):
+        first = sequence.collect([self.mic_a], kind="audio", guides=False)
+        pair = sequence.collect([self.mic_b], first, "audio", guides=False)
+        self.assertEqual([r.get("focus") for r in pair], [True, True])
+        # The sound of a camera that was asked for is not one more microphone.
+        self.assertEqual([(r["voice"], r.get("focus")) for r in sequence.collect([self.wide], first, "audio", guides=False)],
+                         [(True, None), (False, None)])
 
     def test_later_microphones_leave_earlier_tracks_alone(self):
         rows = sequence.collect([self.mic_a, self.mic_b], sequence.collect([self.wide]))
@@ -122,6 +130,12 @@ class CollectTests(EpisodeCase):
         third = self.sound("Micro 3", self.room, START, STOP, self.folder())
         self.assertEqual([r["focus"] for r in sequence.collect([third], pair)], [False, True, True])
 
+    def test_the_sound_of_a_placed_camera_starts_with_its_picture(self):
+        rows = sequence.collect([self.wide], kind="video")
+        sequence.retime(rows[0], -3.25, 1.0001)
+        added = sequence.collect([self.wide], rows, "audio", guides=False)[1]
+        self.assertEqual((added["kind"], sequence.timing(added)), ("audio", (-3.25, 1.0001)))
+
     def test_the_cover_of_an_audio_file_is_not_a_camera(self):
         path = self.folder() / "Micro.flac"
         cover = path.with_name("cover.png")
@@ -131,6 +145,7 @@ class CollectTests(EpisodeCase):
             subprocess.run(["ffmpeg", "-v", "error", *command], check=True, **medios.flags_subprocess())
         self.assertIsNotNone(medios.inspeccionar(path)["video"])
         self.assertEqual([r["kind"] for r in sequence.collect([path, self.wide])], ["audio", "video"])
+        self.assertTrue(sequence.collect([path], sequence.collect([self.mic_b]), "audio", guides=False)[1]["voice"])
 
     def test_a_folder_brings_notes_and_unreadable_files(self):
         root = self.folder()
@@ -200,6 +215,72 @@ class AlignTests(EpisodeCase):
         self.assertEqual(outsiders, {})
         self.assertAlmostEqual(sequence.timing(rows["Plano"])[0], -1.5, delta=0.006)
 
+    def test_the_microphone_that_starts_first_is_at_zero(self):
+        late = self.sound("Tarde", self.host, START + 9, STOP, self.folder())
+        rows, _, report = self.align(late, self.mic_b, self.wide)
+        clocks = {label: sequence.timing(row)[0] for label, row in rows.items()}
+        self.assertEqual(clocks["Micro 2"], 0)
+        self.assertAlmostEqual(clocks["Tarde"], 9, delta=0.01)
+        self.assertAlmostEqual(clocks["Plano"], -1.5, delta=0.01)
+        self.assertEqual({k: r["offset"] for k, r in report.items()}, clocks)
+
+    def test_a_camera_places_the_parts_of_a_split_recording(self):
+        root = self.folder()
+        for size in (21, 20):  # Equal parts look like two microphones that started together.
+            parts = [self.sound(f"{size} {name}{n}", data, START + n * size, START + (n + 1) * size, root)
+                     for name, data in (("A", self.host), ("B", self.guest)) for n in (0, 1)]
+            rows, _, report = self.align(*parts, self.wide)
+            with self.subTest(size=size):
+                clocks = [sequence.timing(row) for row in rows.values()][:4]
+                self.assertEqual([scale for _, scale in clocks], [1] * 4)
+                self.assertEqual(clocks[0][0], clocks[2][0])
+                self.assertEqual(clocks[1][0], clocks[3][0])
+                self.assertAlmostEqual(clocks[1][0], size, delta=0.01)
+                self.assertEqual({r["status"] for r in report.values()}, {"reference", "same", "moved", "ok"})
+                self.assertAlmostEqual(sequence.timing(rows["Plano"])[0], -1.5, delta=0.01)
+        rows, _, report = self.align(*parts)
+        self.assertEqual({k: r["status"] for k, r in report.items()},
+                         {"20 A0": "reference", "20 A1": "unplaced", "20 B0": "same", "20 B1": "unplaced"})
+
+    def test_a_camera_follows_the_microphones_placed_by_hand(self):
+        root = self.folder()
+        parts = [self.sound(f"{name}{n}", data, START + n * 21, START + (n + 1) * 21, root)
+                 for name, data in (("A", self.host), ("B", self.guest)) for n in (0, 1)]
+        rows = sequence.collect([*parts, *self.parts])  # The second file of the camera only hears the second parts.
+        for row in rows:
+            if row["label"] in ("A1", "B1"):
+                sequence.retime(row, 21.0, 1.0)
+        report = []
+        clocks = {r["label"]: sequence.timing(r)[0] for r in align_episode(rows, report=report)[0]}
+        self.assertEqual((clocks["A1"], clocks["B1"]), (21, 21))
+        self.assertEqual({r["status"] for r in report if r["label"] in ("A1", "B1")}, {"kept"})
+        self.assertAlmostEqual(clocks["Toma 2"], 21.02, delta=0.01)
+
+    def test_the_mix_of_the_recorder_is_not_another_voice(self):
+        root = self.folder()
+        mix = self.sound("Mezcla", 0.6 * self.host + 0.45 * self.guest, START, STOP, root)
+        rows, outsiders, report = self.align(mix, self.mic_a, self.mic_b, self.wide)
+        self.assertEqual(outsiders, {"Mezcla": "Es la mezcla de Micro 1 y Micro 2, que ya están por separado."})
+        self.assertEqual(report["Mezcla"]["status"], "mix")
+        self.assertEqual(set(rows), {"Micro 1", "Micro 2", "Plano"})
+        # Chosen by hand, or with something that no other track has, it stays.
+        self.assertIn("Mezcla", self.align(mix, self.mic_a, self.mic_b, keep={str(mix)})[0])
+        # It also stays when it is the only one marked as a voice.
+        rows = sequence.collect([self.mic_a, self.mic_b, mix])
+        for row in rows[:2]:
+            row["voice"] = False
+        self.assertEqual(len(align_episode(rows)[0]), 3)
+        # A compressor changes the volume all the time and a codec leaves some noise.
+        both = 0.6 * self.host + 0.45 * self.guest
+        both *= 1 + 0.4 * np.sin(np.arange(len(both)) / RATE * 5)
+        squeezed = self.sound("Comprimida", both + self.rng.standard_normal(len(both)) * 0.02 * both.std(),
+                              START, STOP, root)
+        self.assertEqual(list(self.align(self.mic_a, self.mic_b, squeezed)[1]), ["Comprimida"])
+        third = scene(np.random.default_rng(3), 52)[0]
+        more = self.sound("Con otra voz", 0.6 * self.host + 0.45 * self.guest + 0.3 * third, START, STOP, root)
+        rows, outsiders, _ = self.align(more, self.mic_a, self.mic_b)
+        self.assertEqual((set(rows), outsiders), ({"Con otra voz", "Micro 1", "Micro 2"}, {}))
+
     def test_no_camera_fits(self):
         rows, outsiders, _ = self.align(self.stranger, self.mic_a)
         self.assertEqual((list(rows), list(outsiders)), (["Micro 1"], ["Ajeno"]))
@@ -215,6 +296,14 @@ class AlignTests(EpisodeCase):
         self.assertAlmostEqual(sequence.timing(rows["Toma 2"])[0], 22.52, delta=0.006)
         placed = sequence.lead_voice(list(sequence.collect([self.wide, self.parts[0]])), str(self.parts[0]), 0)
         self.assertEqual([r["voice"] for r in placed if r["kind"] == "audio"], [False, True])
+
+    def test_an_added_microphone_that_shares_no_sound_starts_with_its_twin(self):
+        twin = self.sound("Gemelo", scene(self.rng, 42)[0], 0, STOP - START, self.folder())
+        rows = sequence.collect([self.mic_a, twin])
+        sequence.retime(rows[0], 9.0, 1.0)
+        report = []
+        rows, lost = align_added(rows, {str(twin)}, {str(self.mic_a)}, report=report)
+        self.assertEqual((sequence.timing(rows[1]), report[-1]["status"], lost), ((9, 1), "same", [str(twin)]))
 
     def test_cancelling_stops_the_comparison(self):
         cancel = threading.Event()
@@ -356,6 +445,29 @@ class ImportTests(EpisodeCase):
         self.assertAlmostEqual(clocks["Plano"][0], -1.5, delta=0.006)
         self.assertEqual(self.w.info["duracion"], STOP - START)
 
+    def test_marks_and_zones_go_along_when_an_earlier_microphone_arrives(self):
+        late = self.sound("Tarde", self.host, START + 9, STOP, self.folder())
+        self.sources.import_episode([late, self.wide])
+        self.drain()
+        w = self.w
+        mark = {"id": "m0001", "tipo": "punto", "t": 11.0, "decision": None}
+        zone = editorial_layers.new_layer(w.layers.store.master, "Proteger")
+        zone["items"] = [editorial_layers.new_item(11, 15)]
+        w.layers.store.save(zone)
+        w.editor.reg, w.editor.t_play, w.editor.loop = mock.Mock(marcas=[mark]), 12.0, (11.0, 13.0)
+        self.assertTrue(self.sources.import_episode([self.mic_b]))
+        self.drain()
+        path = Path(w.info["path"])
+        lead = next(p["offset"] for p in w.info["pistas"] if p["titulo"] == "Tarde")
+        self.assertAlmostEqual(lead, 9, delta=0.01)
+        saved = json.loads((path.parent / "Secuencia.marcas.json").read_text())["marcas"]
+        self.assertAlmostEqual(saved[0]["t"], 11 + lead, delta=0.001)
+        part = next(iter(w.layers.store.layers.values()))["items"][0]["ranges"][0]
+        self.assertAlmostEqual(part["t_ini"], 11 + lead, delta=0.001)
+        self.assertAlmostEqual(w.editor._set_playhead.call_args.args[0], 12 + lead, delta=0.001)
+        self.assertAlmostEqual(w.editor._set_loop.call_args.args[1], 13 + lead, delta=0.001)
+        self.assertEqual((mark["t"], zone["items"][0]["ranges"][0]["t_ini"]), (11, 11))
+
     def test_only_cameras_keep_the_sound_of_one(self):
         self.sources.import_episode([*self.parts, self.wide])
         self.drain()
@@ -363,6 +475,17 @@ class ImportTests(EpisodeCase):
         self.assertEqual({r["label"] for r in rows if r.get("voice")}, {"Plano"})
         self.assertAlmostEqual(self.w.info["duracion"], 45.5, delta=0.05)
         self.assertEqual(len(self.w.info["videos"]), 2)
+
+    def test_next_to_a_transcribed_camera_another_one_is_only_a_picture(self):
+        self.sources.import_episode([self.wide])
+        self.drain()
+        self.transcribe("Plano")
+        with mock.patch("sequence_retime.publish_edits"), mock.patch.object(self.sources, "restore"), \
+                mock.patch.object(self.sources.cameras, "show"):
+            self.sources.add([str(self.parts[0])])
+            self.drain()
+        self.assertEqual([p["titulo"] for p in self.w.info["pistas"]], ["Plano"])
+        self.assertEqual([v["label"] for v in self.w.info["videos"]], ["Plano", "Toma 1"])
 
     def test_cancel_and_failure_leave_the_session_as_it_was(self):
         self.new()
@@ -396,7 +519,262 @@ class ImportTests(EpisodeCase):
         self.assertFalse(self.sources.import_episode([self.mic_a]))
         with mock.patch.object(self.sources, "add") as add:
             self.sources.import_episode([self.mic_a, self.wide])
-        add.assert_called_once_with([self.wide], "video", operation="cameras")
+        add.assert_called_once_with([self.wide], operation="cameras")
+
+    def transcribe(self, *stems):
+        """A transcription of these microphones, as short as the import needs."""
+        info = self.w.info
+        indices = [i for i, p in enumerate(info["pistas"]) if p["titulo"] in stems]
+        store = self.w.layers.store
+        for i in indices:
+            tid = chr(65 + i)
+            store.master["tracks"][tid] = {"track_id": tid, "stream_index": i, "label": info["pistas"][i]["titulo"],
+                                           "words": [], "utterances": [], "laughter": [], "arousal": []}
+        self.w.result = {"master": "x"}
+
+    def test_a_transcribed_episode_looks_for_the_place_of_everything_new(self):
+        root = self.folder()
+        late = self.sound("Tarde", self.guest, START + 2.4, STOP, root)
+        other = self.sound("Tarde 2", self.host, START + 2.4, STOP, root)
+        self.sources.import_episode([self.mic_a])
+        self.drain()
+        self.transcribe("Micro 1")
+        with mock.patch("sequence_retime.publish_edits"), mock.patch.object(self.sources, "restore"), \
+                mock.patch.object(self.sources.cameras, "show"):
+            self.sources.add([str(late), str(other), str(self.wide), str(self.stranger)])
+            self.drain()
+            clocks = {r["label"]: sequence.timing(r) for r in self.w.info["sequence"]["tracks"]}
+            self.assertEqual(set(clocks), {"Micro 1", "Tarde", "Tarde 2", "Plano"})
+            self.assertEqual((clocks["Micro 1"], clocks["Tarde"][1]), ((0, 1), 1))
+            self.assertEqual(clocks["Tarde"], clocks["Tarde 2"])  # One recorder starts both at once.
+            self.assertAlmostEqual(clocks["Tarde"][0], 2.4, delta=0.01)
+            self.assertAlmostEqual(clocks["Plano"][0], -1.5, delta=0.006)
+            status = {e["label"]: e["status"] for e in self.done[-1]["sync"]}
+            self.assertEqual(status, {"Tarde": "moved", "Tarde 2": "moved", "Plano": "ok", "Ajeno": "failed"})
+            # A voice that shares no sound is still wanted, and whoever imports it must know.
+            apart = self.sound("Aislado", scene(self.rng, 30)[0], 0, 30, self.folder())
+            self.transcribe("Micro 1")
+            self.sources.add([str(apart)], "audio")
+            self.drain()
+        lost = [(e["label"], e["role"], e["offset"]) for e in self.done[-1]["sync"] if e["status"] == "unplaced"]
+        self.assertEqual(lost, [("Aislado", "mic", 0.0)])
+        self.assertIn("Aislado", [p["titulo"] for p in self.w.info["pistas"]])
+
+    def reopen(self):
+        """What the window reads from the session that has just been published."""
+        w, folder = self.w, Path(self.w.info["path"]).parent / "editorial"
+        master = json.loads((folder / "Secuencia.editorial.master.json").read_text())
+        w.layers.store, w.result = editorial_layers.LayerStore(folder, master), {"master": "x"}
+        trims = folder / "views/trims.json"
+        w.trims = json.loads(trims.read_text()) if trims.is_file() else None
+        w.editor.reg = mock.Mock(marcas=json.loads((folder.parent / "Secuencia.marcas.json").read_text())["marcas"])
+        return {"words": [x["t_ini"] for x in master["tracks"]["A"]["words"]], "program": w.info["sequence"]["program"],
+                "cuts": [(c["t_ini"], c["t_fin"]) for c in w.trims["cuts"]], "mark": w.editor.reg.marcas[0]["t"],
+                "places": {r["label"]: sequence.timing(r)[0] for r in w.info["sequence"]["tracks"]}}
+
+    def test_a_microphone_that_started_before_a_transcribed_episode_gets_room(self):
+        import editorial_trims
+
+        w, folder = self.w, self.folder()
+        late = self.sound("Tarde", self.host, START + 9, STOP, folder)
+        first = self.sound("Antes", self.guest, START, STOP - 10, folder)  # También acaba antes que los demás.
+        self.sources.import_episode([late, self.wide])
+        self.drain()
+        self.transcribe("Tarde")
+        w.codex.carried.return_value = None
+        w.layers.store.master["tracks"]["A"]["words"] = [
+            {"word_id": "A-0", "track_id": "A", "text": "hola", "t_ini": 3.25, "t_fin": 3.75}]
+        w.layers.store.master.update(conversation={}, project={"name": "x"})
+        w.trims = editorial_trims.new_document(w.info["sequence_fp"], w.info["duracion"])
+        editorial_trims.add_cut(w.trims, 0, 1.4)
+        w.editor.reg = mock.Mock(marcas=[{"id": "m0001", "tipo": "punto", "t": 5.0, "decision": None}])
+        plano = next(sequence.timing(r)[0] for r in self.sources.snapshot() if r["label"] == "Plano")
+        with mock.patch.object(self.sources, "restore"), mock.patch.object(self.sources.cameras, "show"):
+            self.sources.import_episode([first])
+            self.assertIsInstance(self.drain(), list)
+            state, there = self.done[-1], self.reopen()
+            lead = state["lead"]
+            self.assertAlmostEqual(lead, 9, delta=0.01)
+            self.assertEqual((state["early"], state["speech_moved"], state["reused"]), ("Antes", False, True))
+            self.assertTrue(0 <= there["places"]["Antes"] < 0.001)
+            self.assertAlmostEqual(there["places"]["Plano"], plano + lead, places=5)
+            self.assertEqual(there["places"]["Tarde"], lead)
+            self.assertAlmostEqual(there["program"], STOP - START - 9 + lead, places=5)
+            self.assertEqual((there["words"], there["cuts"], there["mark"]),
+                             ([3.25 + lead], [(lead, round(1.4 + lead, 3))], 5 + lead))
+            self.assertAlmostEqual(next(e["offset"] for e in state["sync"] if e["label"] == "Antes"), 0, delta=0.001)
+
+            # Una marca en lo que acaba de aparecer no cabe al deshacer, y no se pierde sin decirlo.
+            way = dict(operation="undo", program=state["before_program"], lead=-lead)
+            w.editor.reg.marcas.append({"id": "m0002", "tipo": "punto", "t": 2.0, "decision": None})
+            self.sources.add([], rows=state["before"], **way)
+            self.assertIn("9,0 s más tarde", self.drain())
+            w.editor.reg.marcas.pop()
+            self.sources.add([], rows=state["before"], **way)
+            self.assertIsInstance(self.drain(), list)
+            back = self.reopen()
+            self.assertEqual({k: back[k] for k in ("words", "program", "cuts", "mark")},
+                             {"words": [3.25], "program": STOP - START - 9, "cuts": [(0, 1.4)], "mark": 5})
+            self.assertEqual(back["places"], {"Tarde": 0, "Plano": plano})
+
+    def test_a_transcribed_voice_that_moves_back_does_not_shorten_the_episode(self):
+        self.sources.import_episode([self.mic_a, self.mic_b])
+        self.drain()
+        start = self.sources.snapshot()
+        rows = self.sources.snapshot()
+        sequence.retime(rows[1], 30.0, 1.0)
+        self.sources.add([], rows=rows, operation="move")
+        self.drain()
+        self.transcribe("Micro 1", "Micro 2")
+        with mock.patch("sequence_retime.publish_edits"), mock.patch.object(self.sources, "restore"):
+            self.sources.add([], rows=start, operation="move")
+            self.assertIsInstance(self.drain(), list)
+        self.assertEqual(self.w.info["duracion"], STOP - START + 30)
+
+    def test_the_older_draft_stays_and_the_moved_one_is_another_version(self):
+        w = self.w
+        self.sources.receive({"state": {"later_draft": {"status": "pending"}}, "info": {"path": "x"}})
+        w.codex.archive().create.assert_called_once_with({"status": "pending"})
+        self.assertEqual(self.sources.pending, {})
+        w.codex.archive().create.side_effect = OSError(28, "lleno")
+        self.sources.receive({"state": {"later_draft": {"status": "pending"}}, "info": {"path": "x"}})
+        self.assertIn("Se queda en la versión anterior", w._append_log.call_args.args[0])
+        self.assertEqual(w.editor.cargar.call_count, 2)
+
+    def test_syncing_a_transcribed_episode_only_moves_the_voices_without_a_place(self):
+        late = self.sound("Tarde", self.guest, START + 2.4, STOP, self.folder())
+        self.sources.import_episode([self.mic_a, self.wide])
+        self.drain()
+        with mock.patch("sequence_retime.publish_edits"), mock.patch.object(self.sources, "restore"):
+            self.transcribe("Micro 1")
+            rows = sequence.collect([late], self.sources.snapshot())
+            sequence.retime(next(r for r in rows if r["kind"] == "video"), -3.0, 1.0)
+            self.sources.add([], rows=rows, operation="move")
+            self.drain()
+            self.transcribe("Micro 1")
+            self.assertTrue(self.sources.import_episode())
+            self.drain()
+            clocks = {r["label"]: sequence.timing(r)[0] for r in self.w.info["sequence"]["tracks"]}
+            self.assertAlmostEqual(clocks["Tarde"], 2.4, delta=0.01)
+            self.assertEqual(clocks["Plano"], -3)  # Somebody chose that place.
+            self.assertEqual([e["label"] for e in self.done[-1]["sync"]], ["Tarde"])
+            self.transcribe("Micro 1")
+            self.assertFalse(self.sources.import_episode())
+        self.assertIn("ya está", self.w.editor.status.call_args.args[0])
+
+    def test_a_mix_only_enters_a_transcribed_episode_on_purpose(self):
+        mix = self.sound("Mezcla", 0.6 * self.host + 0.45 * self.guest, START, STOP, self.folder())
+        self.sources.import_episode([self.mic_a, self.mic_b])
+        self.drain()
+        self.transcribe("Micro 1", "Micro 2")
+        self.sources.import_episode([mix])
+        self.assertIn("Es la mezcla de Micro 1 y Micro 2", self.drain())
+        with mock.patch("sequence_retime.publish_edits"), mock.patch.object(self.sources, "restore"), \
+                mock.patch.object(self.sources.cameras, "show"):
+            self.sources.add([str(mix)], "audio")
+            self.drain()
+        self.assertEqual([p["titulo"] for p in self.w.info["pistas"]], ["Micro 1", "Micro 2", "Mezcla"])
+
+    def test_the_menu_for_pictures_still_leaves_a_camera_by_hand(self):
+        self.sources.import_episode([self.mic_a])
+        self.drain()
+        self.transcribe("Micro 1")
+        with mock.patch("sequence_retime.publish_edits"), mock.patch.object(self.sources, "restore"):
+            self.sources.add([str(self.stranger)], "video")
+            self.drain()
+        self.assertEqual([v["label"] for v in self.w.info["videos"]], ["Ajeno"])
+
+    def test_copies_are_set_aside(self):
+        copy = Path(shutil.copy(self.mic_a, self.folder() / "Otra.wav"))
+        self.sources.import_episode([self.mic_a, copy])
+        self.drain()
+        state = self.done[0]
+        self.assertEqual([(o["path"], o["reason"]) for o in state["outsiders"]], [
+            (str(copy), f"Es una copia de Micro 1.wav, de la carpeta {self.media.name}.")])
+        self.assertEqual([v["label"] for v in state["voices"]], ["Micro 1"])
+
+    def test_the_only_microphone_left_is_not_compared(self):
+        quiet = self.sound("Otra", 0.5 * self.host, START, STOP, self.folder())
+        self.sources.import_episode([self.mic_a, quiet])
+        self.drain()
+        self.assertEqual([v["label"] for v in self.done[0]["voices"]], ["Micro 1"])
+        self.assertEqual(self.w.mics.enabled, set())
+        self.sources.import_episode([self.mic_b])
+        self.drain()
+        self.assertEqual(self.w.mics.enabled, {0, 1})
+        self.w.track_widgets[0]["selected"].get.return_value = False
+        self.sources.import_episode()
+        self.drain()
+        self.assertNotIn(1, self.w.mics.enabled)
+
+    def test_of_two_equal_files_the_one_marked_as_a_voice_stays(self):
+        self.new()
+        self.sources.add([str(self.mic_a), str(shutil.copy(self.mic_a, self.folder() / "Otra.wav"))])
+        self.drain()
+        self.w.track_widgets[0]["selected"].get.return_value = False
+        self.sources.import_episode()
+        self.drain()
+        self.assertEqual([v["label"] for v in self.done[-1]["voices"]], ["Otra"])
+
+    def test_moving_a_microphone_changes_the_length_and_undoing_restores_it(self):
+        self.sources.import_episode([self.mic_a, self.mic_b])
+        self.drain()
+        rows = self.sources.snapshot()
+        sequence.retime(rows[1], 30.0, 1.0)
+        self.sources.add([], rows=rows, operation="move")
+        self.drain()
+        self.assertEqual(self.w.info["sequence"]["program"], STOP - START + 30)
+        state = self.w.timing.loaded.call_args.args[0]
+        self.assertEqual(state["before_program"], STOP - START)
+        self.sources.add([], rows=state["before"], operation="undo", program=state["before_program"])
+        self.drain()
+        self.assertEqual(self.w.info["duracion"], STOP - START)
+
+    def test_a_shorter_episode_still_reaches_the_last_mark(self):
+        self.sources.import_episode([self.mic_a, self.mic_b])
+        self.drain()
+        w, start, later = self.w, self.sources.snapshot(), self.sources.snapshot()
+        sequence.retime(later[1], 30.0, 1.0)
+        for way in (dict(operation="move"), dict(operation="undo", program=STOP - START)):
+            self.sources.add([], rows=later, operation="move")
+            self.drain()
+            if not w.editor.reg:
+                w.editor.reg = mock.Mock(marcas=[{"id": "m0001", "tipo": "punto", "t": 60.0, "decision": None}])
+                zone = editorial_layers.new_layer(w.layers.store.master, "Proteger")
+                w.layers.store.save(dict(zone, items=[editorial_layers.new_item(61, 62.5)]))
+            self.sources.add([], rows=start, **way)
+            self.assertIsInstance(self.drain(), list)
+            self.assertEqual((w.info["duracion"], w.info["pistas"][1]["offset"]), (62.5, 0))
+
+    def test_before_preparing_a_mark_that_stays_out_is_explained(self):
+        self.new()
+        self.sources.add([str(self.mic_a), str(self.mic_b)])
+        self.drain()
+        w, start, rows = self.w, self.sources.snapshot(), self.sources.snapshot()
+        w._master_path.return_value = None
+        sequence.retime(rows[1], 30.0, 1.0)
+        self.assertTrue(self.sources.light(rows))  # Todavía no hay nada que llevar a otra sesión.
+        with mock.patch.object(w.projects, "current", None):
+            self.assertFalse(self.sources.light(rows))
+        self.sources.add([], rows=rows, operation="move")
+        self.assertEqual(w.events.get()["tipo"], "timing_ready")
+        self.sources.loading = False
+        self.sources.add([], rows=rows)
+        self.drain()
+        w.editor.reg = mock.Mock(marcas=[{"id": "m0001", "tipo": "punto", "t": 60.0, "decision": None}])
+        self.assertFalse(self.sources.light(start))
+        path = w.info["path"]
+        self.sources.add([], rows=start, operation="move")
+        self.assertIn("acabaría en 0:42.0 y hay marcas, zonas o cortes hasta 1:00.0", self.drain())
+        self.assertEqual(w.info["path"], path)
+
+    def test_the_summary_fits_in_the_header(self):
+        for info, text in ((dict(duracion=85.92, videos=[1, 2], pistas=[1, 2]), "1:25.9  ·  2 cámaras"),
+                           (dict(duracion=5133.44, videos=[1], pistas=[1]), "1:25:33  ·  1 cámara"),
+                           (dict(duracion=85.92, pistas=[1, 2]), "1:25.9  ·  2 audios")):
+            self.w.info = info
+            self.sources.update_bar()
+            self.assertEqual(self.w.project_status.configure.call_args.kwargs["text"], text)
 
 
 class SummaryTests(unittest.TestCase):
@@ -409,11 +787,28 @@ class SummaryTests(unittest.TestCase):
             dict(mic, path="c", label="c", status="moved", offset=2.4),
             dict(mic, path="d", label="d", status="unplaced", reason="Sin coincidencias."),
             dict(mic, path="e", label="e", status="silent", reason="Sin sonido."),
-            dict(mic, path="f", label="f", status="same", drift=0.12)]}
+            dict(mic, path="f", label="f", status="same", drift=0.12),
+            dict(mic, path="g", label="g", status="moved", offset=-3.0, camera=True),
+            dict(mic, path="h", label="h", status="mix", reason="Es la mezcla."),
+            dict(path="i", label="i", status="copy", reason="Es una copia.")],
+            "outsiders": [dict(path="h", label="h", reason="Es la mezcla."),
+                          dict(path="i", label="i", reason="Es una copia.")]}
         entries = describe({"videos": [], "duracion": 100}, state)
         self.assertEqual([(e["title"], e["warning"]) for e in entries],
-                         [("c", False), ("d", True), ("e", True), ("f", True)])
+                         [("c", False), ("d", True), ("e", True), ("f", True), ("g", False), ("h", False), ("i", False)])
         self.assertIn("+2.400", entries[0]["lines"][0])
+        self.assertIn("otra grabación", entries[4]["lines"][0])
+        self.assertIn("primeros 3.0 s", entries[4]["lines"][1])
+        self.assertIn("pistas de audio", entries[5]["lines"][1])
+        self.assertEqual(len(entries[6]["lines"]), 1)
+
+    def test_an_episode_that_starts_earlier_is_explained(self):
+        from cameras_ui import _explain
+
+        state = {"operation": "cameras", "reused": True, "early": "Micro C", "lead": 11.7}
+        self.assertIn("empieza ahora 11,7 s antes, con Micro C. La transcripción, los recortes, las zonas y las marcas se han "
+                      "movido con las voces.", _explain(state))
+        self.assertIn("siguen en su sitio", _explain({"operation": "cameras", "reused": True}))
 
 
 if __name__ == "__main__":

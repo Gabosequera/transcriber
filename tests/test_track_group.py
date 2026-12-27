@@ -75,6 +75,7 @@ class EpisodeCameras(unittest.TestCase):
         voices.start()
         self.addCleanup(voices.stop)
         self.sync.w.layers.history.can_undo.return_value = False
+        self.sync.w.layers.history.can_redo.return_value = False
 
     def moved(self):
         rows = self.sync.w.sources.add.call_args.kwargs["rows"]
@@ -93,6 +94,16 @@ class EpisodeCameras(unittest.TestCase):
         self.drag("audio", 0, 100, 50)
         self.sync.w.sources.add.assert_not_called()
 
+    def test_dragging_before_the_start_pushes_the_others_with_their_edits(self):
+        self.sync.w.info["sequence"].pop("program")
+        self.sync.w.info["videos"], self.rows[1:] = [], [dict(self.rows[0], path="b.wav", offset=2.0)]
+        self.sync.w.info["pistas"] *= 2
+        self.drag("audio", 1, 100, 95.0004)
+        self.assertEqual(self.moved(), [3.0, 0.0004])
+        self.assertEqual(self.sync.w.sources.add.call_args.kwargs["lead"], 3.0)
+        self.drag("audio", 1, 100, 110)
+        self.assertEqual(self.sync.w.sources.add.call_args.kwargs["lead"], 0)
+
     def test_exact_position_accepts_a_start_before_the_episode(self):
         with patch("timeline_sync.simpledialog.askfloat", return_value=-24.1) as ask:
             self.sync.precise(3)
@@ -109,10 +120,64 @@ class EpisodeCameras(unittest.TestCase):
         call = self.sync.w.sources.add.call_args.kwargs
         self.assertEqual((call["operation"], [r["path"] for r in call["rows"]]), ("undo", ["mic.wav"]))
         self.sync.loaded({"operation": "undo", "before": copy.deepcopy(self.rows), "scroll": 0})
-        self.sync.w.layers.history.can_redo.return_value = False
         self.sync.w.sources.snapshot.side_effect = lambda: before
         self.assertTrue(self.sync.action("edit.redo"))
         self.assertEqual(self.sync.w.sources.add.call_args.kwargs["rows"], self.rows)
+
+    def test_undoing_tracks_asks_before_losing_something(self):
+        before, w = copy.deepcopy(self.rows[:1]), self.sync.w
+        w.f, w.info["sequence"]["tracks"] = Mock(), before
+        self.sync.loaded({"operation": "cameras", "before": before, "before_program": 4347.8, "scroll": 0})
+        history = w.layers.history
+        history.can_redo.return_value, w.sources.light.return_value = True, False
+        with patch("timeline_sync.messagebox.askokcancel", return_value=False) as ask:
+            self.assertTrue(self.sync.action("edit.undo"))
+            w.sources.add.assert_not_called()
+            self.assertIn("rehacer", ask.call_args.args[1])
+            history.can_redo.return_value = False
+            before.append(dict(self.rows[0], path="b.wav", label="Micro B"))
+            self.rows.append(dict(before[-1], path="c.wav", label="Micro C"))
+            with patch("sequence_retime.transcribed", return_value={"mic.wav", "c.wav"}):
+                self.sync.action("edit.undo")
+            self.assertIn("Micro C", ask.call_args.args[1])
+            self.assertIn("transcripción", ask.call_args.args[1])
+            self.assertEqual(ask.call_count, 2)
+            self.sync.action("edit.undo")
+        self.assertEqual(ask.call_count, 2)
+        self.assertEqual(w.sources.add.call_args.kwargs["program"], 4347.8)
+        self.sync.loaded({"operation": "undo", "before": copy.deepcopy(self.rows), "scroll": 0})
+        self.assertIn("se quita", w.editor._info_line)
+
+    def test_undoing_a_move_asks_only_if_it_opens_another_session(self):
+        w, before = self.sync.w, copy.deepcopy(self.rows)
+        w.f, w.layers.history.can_redo.return_value = Mock(), True
+        before[0]["offset"] = 3
+        self.sync.loaded({"operation": "move", "before": before, "before_program": 4347.8, "scroll": 0})
+        with patch("timeline_sync.messagebox.askokcancel", return_value=False) as ask:
+            w.sources.light.return_value = True
+            self.sync.action("edit.undo")
+            ask.assert_not_called()
+            w.sources.add.assert_called_once()
+            w.sources.light.return_value = False
+            self.sync.action("edit.undo")
+            w.sources.add.assert_called_once()
+            self.assertIn("su posición anterior. Lo que acabas de deshacer", ask.call_args.args[1])
+            w.layers.history.can_redo.return_value = False
+            self.sync.action("edit.undo")
+        ask.assert_called_once()
+        self.assertEqual(w.sources.add.call_count, 2)
+
+    def test_undoing_an_earlier_start_brings_everything_back(self):
+        self.sync.loaded({"operation": "cameras", "before": self.rows[:1], "scroll": 0, "reused": True,
+                          "early": "Micro C", "lead": 11.7})
+        editor, add = self.sync.w.editor, self.sync.w.sources.add
+        self.assertIn("El episodio empieza ahora 11,7 s antes, con Micro C", editor._info_line)
+        self.assertIn("se han movido con las voces", self.sync.w._append_log.call_args.args[0])
+        self.sync.action("edit.undo")
+        self.assertEqual(add.call_args.kwargs["lead"], -11.7)
+        self.sync.loaded({"operation": "undo", "before": self.rows, "scroll": 0, "lead": -11.7})
+        self.sync.action("edit.redo")
+        self.assertEqual(add.call_args.kwargs["lead"], 11.7)
 
 
 class CameraSummary(unittest.TestCase):

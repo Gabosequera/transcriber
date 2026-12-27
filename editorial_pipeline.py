@@ -23,8 +23,9 @@ import editorial_chunks
 import editorial_master
 import medios
 import prosodia
+import voice_review
 from editorial_io import (atomic_write_json, atomic_write_text, digest_json, hash_file,
-                          read_json, slug, track_id)
+                          make_folder, read_json, slug, track_id)
 
 
 PIPELINE_VERSION = "editorial-pipeline/1"
@@ -178,7 +179,7 @@ class _RunLock(AbstractContextManager):
                 return False
 
     def __enter__(self):
-        self.path.parent.mkdir(parents=True, exist_ok=True)
+        make_folder(self.path.parent)
         try:
             descriptor = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
         except FileExistsError:
@@ -214,8 +215,8 @@ class _StepStore:
         self.rebuild = rebuild
         self.cancel = cancel
         self.event_cb = event_cb
-        self.manifests.mkdir(parents=True, exist_ok=True)
-        self.staging.mkdir(parents=True, exist_ok=True)
+        make_folder(self.manifests)
+        make_folder(self.staging)
 
     def _manifest_path(self, step_id: str) -> Path:
         return self.manifests / f"{step_id}.json"
@@ -325,7 +326,7 @@ class _StepStore:
             for relative in outputs:
                 staged = temporary / relative
                 destination = self.root / relative
-                destination.parent.mkdir(parents=True, exist_ok=True)
+                make_folder(destination.parent)
                 os.replace(staged, destination)
                 output_data[relative] = {"size": destination.stat().st_size,
                                          "sha256": hash_file(destination)}
@@ -445,7 +446,7 @@ def _run(spec: dict, *, event_cb=None, cancel: threading.Event | None = None) ->
     _preflight({**steps_enabled, "diarization": bool(diarized)}, resolved["diarization"]["model"])
     fingerprint = medios.fingerprint(resolved["source"], info)
     root = resolved["project_dir"] / "editorial"
-    root.mkdir(parents=True, exist_ok=True)
+    make_folder(root)
 
     with _RunLock(root / ".work"):
         store = _StepStore(root, fingerprint, rebuild=resolved["rebuild"],
@@ -559,7 +560,7 @@ def _run(spec: dict, *, event_cb=None, cancel: threading.Event | None = None) ->
                     lang=resolved["transcription"]["language"],
                     device=resolved["transcription"]["device"], want_segments=True,
                     want_srt=False, want_cues=False, want_align=False,
-                    output_stem="", cancel=cancel,
+                    output_stem="", allow_silence=True, cancel=cancel,
                     log_cb=lambda message: _emit(event_cb, "log", message=message),
                     progress_cb=lambda fraction, eta=None: progress(fraction),
                 )
@@ -612,6 +613,16 @@ def _run(spec: dict, *, event_cb=None, cancel: threading.Event | None = None) ->
 
         import align
         align.unload()
+
+        # Un micro que nadie usó no detiene a los demás.
+        silent = {track["track_id"]: track["label"] for track in resolved["tracks"]
+                  if not read_json(_track_paths(root, track["track_id"])["aligned_words"])}
+        if len(silent) == len(resolved["tracks"]):
+            raise RuntimeError("No se detectó voz en ningún micro. Comprueba que son las grabaciones correctas.")
+        for label in silent.values():
+            _emit(event_cb, "log", message=f"{label} · No se detectó voz. Sigue en el episodio sin palabras.")
+        total_steps -= len(diarized & silent.keys())
+        diarized -= silent.keys()
 
         if focus:
 
@@ -819,6 +830,8 @@ def _run(spec: dict, *, event_cb=None, cancel: threading.Event | None = None) ->
                         plan = editorial_chunks.validate_plan(candidate, base_master)
                 except (ValueError, OSError):
                     pass
+            for message in voice_review.follow(root, master_path, base_master, info):
+                _emit(event_cb, "log", message=message)
             atomic_write_json(master_path, base_master)
             if plan:
                 editorial_chunks.apply_plan(root, master_path, plan)

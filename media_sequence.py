@@ -9,7 +9,7 @@ import uuid
 from fractions import Fraction
 from pathlib import Path
 
-from editorial_io import atomic_write_json, digest_json
+from editorial_io import atomic_write_json, digest_json, make_folder
 
 EXT = ".tseq"
 SCHEMA = "transcriptor-sequence/1"
@@ -263,6 +263,37 @@ def sift(paths, cancel=None):
     return media, ignored
 
 
+def copies(paths, cancel=None):
+    """{copy: original} among files with the same content, such as the backup of a card."""
+    block, sizes, result = 1 << 22, {}, {}
+
+    def same(one, two, size):
+        # Two microphones that are silent at times may match in a few samples. A long video is
+        # compared at a thousand points, up to 4 GB.
+        with open(one, "rb") as a, open(two, "rb") as b:
+            for at in range(0, size, max(block, size >> 10)):
+                if cancel and cancel.is_set():
+                    raise InterruptedError("Importación cancelada.")
+                a.seek(at)
+                b.seek(at)
+                if a.read(block) != b.read(block):
+                    return False
+        return True
+
+    for path in paths:
+        try:
+            size = Path(path).stat().st_size
+            alike = sizes.setdefault(size, [])
+            original = next((other for other in alike if same(other, path, size)), None)
+        except OSError:
+            continue  # Whoever reads it explains the problem.
+        if original is None:
+            alike.append(path)
+        else:
+            result[path] = original
+    return result
+
+
 def collect(paths, existing=(), kind=None, cancel=None, *, guides=True, rejected=None):
     """Append unseen streams in selection order. Validate the entire batch before publishing.
 
@@ -288,8 +319,9 @@ def collect(paths, existing=(), kind=None, cancel=None, *, guides=True, rejected
             rejected.append({"path": str(path), "label": path.stem, "reason": reason})
             continue
         batch.append(source)
-    loose = guides and kind != "video" and (
+    recorded = kind != "video" and (
         any(map(_loose, batch)) or any(_loose(medios.inspeccionar(p)) for p in microphones(result)))
+    loose = guides and recorded
     seen = {key(row) for row in result}
     added = []
     for source in batch:
@@ -304,17 +336,20 @@ def collect(paths, existing=(), kind=None, cancel=None, *, guides=True, rejected
             if identifier in seen:
                 continue
             seen.add(identifier)
+            sibling = next((r for r in result if r["path"] == row["path"] and "offset" in r), None)
+            if sibling:  # The picture and the sound of a file start together.
+                retime(row, *timing(sibling))
             if row["kind"] == "audio":
-                row["voice"] = loose or not source["video"] or not any(r["kind"] == "audio" for r in result)
+                row["voice"] = loose or _loose(source) or not any(r["kind"] == "audio" for r in result)
             result.append(row)
             added.append(row)
     if not added and rejected is None:
         raise ValueError("Esas pistas ya están en la secuencia.")
-    if loose:
+    if recorded:
         # One microphone per person: each one is compared with the rest. The choice made for two or more stays.
         paths = microphones(result)
-        mics = [r for r in result if r["kind"] == "audio" and r["path"] in paths]
-        fresh = [r for r in added if r["kind"] == "audio"]
+        mics = [r for r in result if r["kind"] == "audio" and r["path"] in paths and r.get("voice", True)]
+        fresh = [r for r in mics if r in added]
         if len(mics) > 1:
             for row in fresh if len(mics) - len(fresh) > 1 else mics:
                 row["focus"] = True
@@ -323,8 +358,7 @@ def collect(paths, existing=(), kind=None, cancel=None, *, guides=True, rejected
 
 def publish(rows, folder, name, camera=0, *, embeddings=True, empty=None):
     """Keep each structural edit as a recoverable sequence with its own project."""
-    folder = Path(folder)
-    folder.mkdir(parents=True, exist_ok=True)
+    folder = make_folder(folder)
     for index in range(1, 10000):
         path = folder / (f"{name} {index:02d}" + EXT)
         if path.with_suffix("").exists() or path.with_suffix(".marcas.json").exists():
@@ -570,9 +604,9 @@ def _picture_filters(info, window, streams, tag, start, duration, reframe, hold=
     width, height = target["display_width"], target["display_height"]
     split = len(window) > 1
 
-    def grid(t):  # Joins fall on whole frames, so they add no time to the program.
+    def grid(t):  # Joins fall on whole frames, so they add no time to the program. A half goes up, as in the filters.
         fps = Fraction(str(rate))
-        return float(round(Fraction(t) * fps) / fps)
+        return float(math.floor(Fraction(str(round(t, 6))) * fps + Fraction(1, 2)) / fps)
 
     joins = [0.0, *(grid(begin - start) for _, begin, _ in window[1:]), duration]
     result = []
@@ -582,9 +616,11 @@ def _picture_filters(info, window, streams, tag, start, duration, reframe, hold=
         if at >= end or delay >= length:
             filters = f"color=black:s={width}x{height}:r={rate}:d={length:.8f}"
         else:
-            filters = f"[{stream}]settb=AVTB,setpts=(PTS-STARTPTS)*{part['scale']:.10f}"
+            # Al entrar a mitad de un archivo, el primer fotograma llega un poco después. Llevarlo a 0 adelantaría la imagen.
+            clock = "PTS" if start > part["offset"] else "(PTS-STARTPTS)"
+            filters = f"[{stream}]settb=AVTB,setpts={clock}*{part['scale']:.10f}"
             if part["scale"] != 1 or part["offset"] or reframe:
-                filters += f",fps={rate}"
+                filters += f",fps={rate}:start_time=0"
             if reframe:
                 filters += (f",scale={width}:{height}:force_original_aspect_ratio=decrease,"
                             f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1")

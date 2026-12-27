@@ -208,6 +208,7 @@ def transcribe(
     num_speakers: int | None = None,
     diarization_model: str | None = None,
     output_stem: str | None = None,
+    allow_silence: bool = False,   # una pista sin voz deja las salidas vacías en vez de ser un error
     progress_cb=None,   # progress_cb(fraccion: float 0..1, eta_seg: float|None)
     log_cb=None,        # log_cb(texto: str)
     cancel=None,        # threading.Event: si .is_set() → aborta limpio
@@ -316,7 +317,7 @@ def transcribe(
         return None
     words, segments, info, total, dev = out
 
-    if not segments:
+    if not segments and not allow_silence:
         raise RuntimeError("No se detectó voz en el audio.")
 
     # Salidas: se definen UNA vez y se escriben DOS veces — antes de alinear (transcripción cruda,

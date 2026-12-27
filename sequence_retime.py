@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import copy
+import math
 from pathlib import Path
 
+import codex_drafts
 import codex_podcast
 import draft_edits
 import editorial_angles
@@ -16,8 +18,17 @@ import editorial_shorts
 import editorial_trims
 import marcas
 import media_sequence as seq
-from editorial_io import atomic_write_json
+from editorial_io import atomic_write_json, read_json
 from editorial_trims import identity, same_identity
+
+EDGES = ("t", "t_ini", "t_fin", "source_ini", "source_fin")  # How marks, zones, cuts, clips and shots name a time.
+EARLY = 0.04  # s. Less than this before the episode holds no word, and is not worth moving everything.
+DRAFTED = ("document", "intervals", "regions", "unread", "edits", "pauses", "changes", "pause_changes", "issues",
+           "problems", "goals", "applied")  # What a draft says with times. Its answers point at words.
+
+
+def tell(seconds):
+    return f"{seconds:.1f} s".replace(".", ",")
 
 
 def _audio_key(track):
@@ -37,10 +48,90 @@ def transcribed(master, info):
     return {info["pistas"][t["stream_index"]].get("source_path") for t in master["tracks"].values()} - {None}
 
 
-def speech_moved(master, old, new):
+def speech_moved(master, old, new, lead=0.0):
+    """Whether a voice changed its place, apart from the whole episode starting `lead` seconds later."""
     clocks = {_audio_key(track): seq.timing(track) for track in new["pistas"]}
     rows = [old["pistas"][t["stream_index"]] for t in master["tracks"].values()]
-    return any(clocks[_audio_key(row)] != seq.timing(row) for row in rows)
+    pairs = [(seq.timing(row), clocks[_audio_key(row)]) for row in rows]
+    return any(scale != rate or abs(start + lead - offset) > 1e-6 for (start, scale), (offset, rate) in pairs)
+
+
+def later(value, seconds, edges=EDGES):
+    """A copy of some decisions, these seconds later on the timeline. In them, a list of numbers is a stretch.
+
+    With fewer seconds, what began before the new start begins there."""
+    if not seconds:
+        return copy.deepcopy(value)
+
+    def moved(t):
+        return max(0.0, round(t + seconds, 6))
+
+    if isinstance(value, dict):
+        return {k: v if k == "numbers" else moved(v) if k in edges and v is not None else later(v, seconds, edges)
+                for k, v in value.items()}  # `numbers` are the cuts that a draft talks about.
+    if isinstance(value, (list, tuple)):
+        times = all(type(v) in (int, float) for v in value)
+        return [moved(v) if times else later(v, seconds, edges) for v in value]
+    return value
+
+
+def stretches(value):
+    """The first and last second of each mark, zone, cut or clip of some decisions."""
+    if isinstance(value, dict):
+        own = [value[k] for k in EDGES if value.get(k) is not None]
+        yield from [(min(own), max(own))] if own else []
+        value = list(value.values())
+    for v in value if isinstance(value, (list, tuple)) else ():
+        yield from stretches(v)
+
+
+def last(value):
+    """The last second that some decisions name on the timeline, or zero."""
+    return max((b for _, b in stretches(value)), default=0.0)
+
+
+def placed_end(state, store, montage):
+    """Where the last thing that somebody placed on the timeline ends. `shift` has already moved `state`."""
+    rest = last([list(store.layers.values()) if store else [], montage])
+    return max(last([state.get("marks"), state.get("trims")]), rest and rest + state.get("lead", 0.0))
+
+
+def stranded(state, store, montage, start):
+    """Whether something placed on the timeline would be left with nothing if it began at this second."""
+    placed = [state["marks"], (state["trims"] or {}).get("cuts"), list(store.layers.values()) if store else [], montage]
+    return any(b < start or a < b < start + editorial_trims.MIN_CUT_SECONDS for a, b in stretches(placed))
+
+
+def shift(state, seconds):
+    """Every track starts later. What somebody placed on the timeline goes along, here and in `publish_edits`."""
+    state.update({name: later(state[name], seconds) for name in ("marks", "layers", "trims", "loop")}, lead=seconds,
+                 position=max(0.0, state["position"] + seconds),
+                 view=[max(0.0, state["view"][0] + seconds), state["view"][1]])
+    if state["loop"] and state["loop"][0] == state["loop"][1]:
+        state["loop"] = None  # It was all before the new start.
+
+
+def early(rows, existing):
+    """The microphone that has just found its place farthest before the episode. Its first words cannot stay out."""
+    before, mics = {seq.key(row): seq.timing(row) for row in existing}, seq.microphones(rows)
+    found = [row for row in rows if row["kind"] == "audio" and row.get("voice", True) and row["path"] in mics
+             and seq.timing(row)[0] <= -EARLY and before.get(seq.key(row)) != seq.timing(row)]
+    return min(found, key=lambda row: seq.timing(row)[0], default=None)
+
+
+def make_room(rows, first, report):
+    """Every track starts later, so that the `first` one fits. Returns how many seconds."""
+    # Whole milliseconds, so that the words and the cuts that met still meet.
+    seconds = math.ceil(round(-seq.timing(first)[0] * 1000, 3)) / 1000
+    waiting = {entry["path"] for entry in report if entry["status"] == "unplaced"}  # Where every import starts.
+    for row in rows:
+        if row["path"] not in waiting:
+            offset, scale = seq.timing(row)
+            seq.retime(row, offset + seconds, scale)
+    for entry in report:
+        if entry.get("role") == "mic" and entry["path"] not in waiting:
+            entry["offset"] = round(entry["offset"] + seconds, 6)
+    return seconds
 
 
 def _files(camera):
@@ -64,9 +155,9 @@ def remap_angles(montage, old, new):
     return document
 
 
-def remap_shorts(document, old, new):
+def remap_shorts(document, old, new, lead=0.0):
     """The shorts keep their times. Only the cameras chosen by hand may have another number."""
-    document = copy.deepcopy(document)
+    document = later(document, lead)
     cameras = {path: index for index, row in enumerate(new.get("videos", [])) for path in _files(row)}
     for segment in (s for short in document["shorts"] for s in short["segments"] if s.get("camera") is not None):
         before = old["videos"][segment["camera"]] if segment["camera"] < len(old.get("videos", [])) else {"path": None}
@@ -87,18 +178,52 @@ def _carry(state, name, copy_file):
         state.setdefault("lost", []).append(name)
 
 
-def carry_draft_edits(source, target, speech, spoken):
+def carry_draft_edits(source, target, speech, spoken, lead=0.0):
     """The settings point at words, so they are worth the same while the words do not change."""
-    if source.is_file() and speech == spoken:
-        document = draft_edits.load(source, speech)
-        if document["edits"]:
-            draft_edits.save(target, document)
+    if source.is_file() and (lead or speech == spoken):
+        document = later(draft_edits.load(source, speech), lead)
+        if document["edits"] or document.get("others"):
+            draft_edits.save(target, {**document, "speech": spoken})
 
 
-def carry_shorts(source, target, old, new):
+def later_draft(draft, seconds, master, said):
+    """The open draft at its new times. It becomes another version, because what an agent answered is never rewritten."""
+    draft = {k: v for k, v in draft.items() if k not in codex_drafts._RESERVED}
+    moved = {k: later(draft[k], seconds, (*EDGES, "start", "end")) for k in DRAFTED if k in draft}
+    if moved.get("document"):
+        moved["document"].update(media=identity(master["media"]["fingerprint"]), duration=master["media"]["duration"])
+    options = draft["turn"]["options"]
+    if options.get("region"):
+        moved["turn"] = {**draft["turn"], "options": {**options, "region": later(options["region"], seconds)}}
+    return {**draft, **moved, "said": said}
+
+
+def lost_later(lost, old, new):
+    """The corrections still to be repeated go along with the nearest word of their track."""
+    result = []
+    for row in lost:
+        words = [pair for tid, track in old["tracks"].items() if track["label"] == row["track"]
+                 for pair in zip(track["words"], new["tracks"][tid]["words"])]
+        if words:
+            a, b = min(words, key=lambda pair: abs(pair[0]["t_ini"] - row["t"]))
+            shift = b["t_ini"] - a["t_ini"]
+            result.append({**row, **{k: round(row[k] + shift, 3) for k in ("t", "t_fin") if k in row}})
+    return result
+
+
+def carry_voices(source, target, session):
+    """Without a transcription, the corrections stay in their session until the next one is ready."""
+    if source.is_file():
+        document = read_json(source)
+        session = session or document.get("from")
+        if session:
+            atomic_write_json(target, {"schema": document["schema"], "sources": {}, "from": session})
+
+
+def carry_shorts(source, target, old, new, lead=0.0):
     document = editorial_shorts.load(source)
     if document:
-        editorial_shorts.save(target, remap_shorts(document, old, new))
+        editorial_shorts.save(target, remap_shorts(document, old, new, lead))
 
 
 def reproject(master, old, new, digest):
@@ -167,30 +292,41 @@ def publish_edits(old, new, state, store, plan, montage):
     root = path.parent / "editorial"
     fp = new["sequence_fp"]
     length = round(new["duracion"], 3)
+    lead = state.get("lead", 0.0)
     master = editorial_layers.media_context(new, fp)
     if state["processed"]:
         master = reproject(store.master, old, new, store.source_digest)
-        state["speech_moved"] = speech_moved(store.master, old, new)
+        state["speech_moved"] = speech_moved(store.master, old, new, lead)
         editorial_master.write_package(root, master)
         if state.get("drafts") and not state["speech_moved"]:
             codex_podcast.carry(store.root, root, *state["drafts"])
+            spoken = codex_podcast.speech(master)
             _carry(state, "ajustes del borrador", lambda: carry_draft_edits(
                 store.root / "views" / draft_edits.FILE, root / "views" / draft_edits.FILE,
-                codex_podcast.speech(store.master), codex_podcast.speech(master)))
+                codex_podcast.speech(store.master), spoken, lead))
+            if lead and state.get("draft"):  # `Sources.receive` stores it once this session is the open one.
+                said = spoken + "/" + state["said"].rpartition("/")[2]
+                _carry(state, "borrador", lambda: state.update(later_draft=later_draft(state["draft"], lead, master, said)))
         if (store.root / "views/voice-review.json").is_file():
             from voice_review import Review
             previous = Review(store.root, store.master)
             if previous.error:
                 raise ValueError(previous.error)
-            if previous.edits:
-                Review(root, master).save(previous.edits)
+            if previous.edits or previous.lost:
+                review = Review(root, master)
+                review.lost = lost_later(previous.lost, store.master, master)
+                review.save(previous.edits)
+    elif store:
+        _carry(state, "correcciones de voz", lambda: carry_voices(
+            store.root / "views/voice-review.json", root / "views/voice-review.json",
+            store.root.parent.name if state.get("removed_voice") else None))
     if state["marks"]:
         marcas.Registro(path, fp, length, local=True).reemplazar(state["marks"])
     target = editorial_layers.LayerStore(root, master)
     for layer in store.layers.values() if store else []:
         target.save(
             {
-                **layer,
+                **later(layer, lead),
                 "media_fingerprint": identity(fp),
                 "source_master_digest": target.source_digest,
             }
@@ -201,7 +337,7 @@ def publish_edits(old, new, state, store, plan, montage):
         trims = dict(state["trims"], media=identity(fp), duration=length)
         editorial_trims.save_document(root / "views/trims.json", trims)
     if montage:
-        doc = remap_angles(montage, old, new)
+        doc = remap_angles(later(montage, lead), old, new)
         doc.update(media=identity(fp), duration_source=length)
         editorial_montaje.save_document(root / "views/montaje.json", doc)
     try:
@@ -210,17 +346,23 @@ def publish_edits(old, new, state, store, plan, montage):
         angles, state["angles_lost"] = None, True  # The previous session keeps the file as it is.
     if store:
         _carry(state, "shorts", lambda: carry_shorts(
-            store.root / "views" / editorial_shorts.FILE, root / "views" / editorial_shorts.FILE, old, new))
+            store.root / "views" / editorial_shorts.FILE, root / "views" / editorial_shorts.FILE, old, new, lead))
     if angles:
-        angles = editorial_angles.remap(angles, old, new)
+        angles = editorial_angles.remap(later(angles, lead), old, new)
         if angles.get("transcript") == store.source_digest:
             angles["transcript"] = target.source_digest
         editorial_angles.save_document(root / "views" / editorial_angles.FILE, angles)
     if plan:
         updated = copy.deepcopy(plan)
-        updated["source_master_digest"] = target.source_digest
+        updated.update(source_master_digest=target.source_digest, chunks=later(plan["chunks"], lead))
+        updated["chunks"][0]["t_ini"] = 0.0
         updated["chunks"][-1]["t_fin"] = length
-        normalized = editorial_chunks.validate_plan(updated, master)
-        atomic_write_json(root / "views/chunks.json", normalized)
-        editorial_chunks.materialize(root, master, normalized)
+
+        def carry_plan():
+            normalized = editorial_chunks.validate_plan(updated, master)
+            atomic_write_json(root / "views/chunks.json", normalized)
+            editorial_chunks.materialize(root, master, normalized)
+
+        # The first block may no longer fit in its maximum. That is no reason to leave a voice out.
+        _carry(state, "bloques", carry_plan) if lead else carry_plan()
     state.update(marks=[], layers=[], trims=None, reused=state["processed"])
