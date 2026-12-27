@@ -292,6 +292,81 @@ class ShortsTests(unittest.TestCase):
         self.assertEqual(self.notices(), [("Límite de uso", "Cerrar")])
         self.s.dismiss()
         self.assertEqual((self.notices(), self.s.snapshot()["error"]), ([], "Límite de uso"))
+        with patch.object(self, "agent", side_effect=OSError(28, "No space left on device", "/x/prompt.txt")):
+            self.search(again=True)
+        self.assertEqual(self.s.error, "No queda espacio en el disco.")
+
+    def test_a_search_that_stops_keeps_the_reviewed_shorts(self):
+        def broken(_):
+            raise ValueError("Límite de uso")
+
+        self.agent.answers = {"critic": broken}
+        self.search()
+        self.assertEqual((self.s.last["result"], self.s.last["text"]), ("failed", "Búsqueda detenida · 5 sin revisar."))
+        self.assertTrue(all(shorts.unread(s) for s in self.s.document["shorts"]))
+        self.assertEqual(self.notices(), [("La búsqueda se detuv", "Continuar")])
+        self.agent.answers = {}
+        self.s.resume()
+        self.w.pump()
+        self.assertEqual((self.s.last["result"], self.s.resumable), ("done", False))
+        self.assertFalse(any(shorts.unread(s) for s in self.s.document["shorts"]))
+        reviewed = copy.deepcopy(self.s.document)
+        for stage in ("critic", "select"):
+            self.agent.ideas = [idea((201 + i * 100, 270 + i * 100)) for i in range(5)]
+            self.agent.answers = {stage: broken}
+            self.search(again=True)
+            self.assertEqual(self.s.document, reviewed)
+            self.assertEqual(self.s.last["result"], "failed")
+            self.assertIn("se conservan los shorts que ya tenías", self.s.error)
+            self.assertNotIn("Se ordenan por", self.s.error)
+            self.assertEqual([action for _, action in self.notices()], ["Cerrar", "Continuar"])
+        self.s.reset()
+        self.s.load()
+        self.agent.answers = {}
+        self.s.resume()
+        self.w.pump()
+        self.assertEqual((self.s.last["result"], self.s.resumable), ("done", False))
+        self.assertEqual({s["segments"][0]["t_ini"] for s in self.s.document["shorts"]}, {99.95 + 50 * i for i in range(5)})
+
+    def test_shorts_nobody_read_give_way_to_the_ones_that_were_read(self):
+        def broken(_):
+            raise ValueError("Límite de uso")
+
+        self.agent.answers = {"critic": broken}
+        self.search()
+        self.assertTrue(all(shorts.unread(s) for s in self.s.document["shorts"]))
+        self.agent.answers = {"select": broken}
+        self.search(again=True)
+        self.assertEqual((self.s.last["result"], self.s.resumable), ("failed", True))
+        self.assertFalse(any(shorts.unread(s) for s in self.s.document["shorts"]))
+
+    def test_the_search_listens_to_the_microphones(self):
+        import numpy as np
+        import soundfile as sf
+
+        self.search()
+        end = self.s.document["shorts"][0]["segments"][0]["t_fin"]
+        self.assertTrue(any("No se pudieron escuchar los micros" in line for line in self.w.log))
+        master = self.w.voices.master
+        for track in master["tracks"].values():
+            track["words"] = [w for w in track["words"] if not 30 <= w["t_ini"] < 32]
+        rate, noise = 8000, np.random.default_rng(1)
+        for tid, track in master["tracks"].items():
+            audio = noise.normal(0, 1e-4, 600 * rate).astype("float32")
+            for w in track["words"]:
+                audio[int(w["t_ini"] * rate):int(w["t_fin"] * rate)] += 0.2 * np.sin(np.arange(round(0.4 * rate)) * 0.3)[
+                    :int(w["t_fin"] * rate) - int(w["t_ini"] * rate)]
+            if tid == "B":  # Lo que sigue a voz59 sin que Whisper lo escribiera.
+                audio[int(29.9 * rate):int(30.8 * rate)] += 0.2 * np.sin(np.arange(int(30.8 * rate) - int(29.9 * rate)) * 0.3)
+            folder = self.w.layers.store.root / "tracks" / tid
+            folder.mkdir(parents=True)
+            sf.write(folder / "audio.flac", audio, rate)
+        self.w.log.clear()
+        self.search(again=True)
+        first = next(s for s in self.s.document["shorts"] if s["segments"][0]["t_ini"] == 0)
+        self.assertEqual(end, 29.95)
+        self.assertAlmostEqual(first["segments"][0]["t_fin"], 30.8 + 0.25, delta=0.06)
+        self.assertFalse(any("No se pudieron" in line for line in self.w.log))
 
     def test_the_format_on_screen_is_the_one_that_is_exported(self):
         explore, gate = self.agent.explore, threading.Event()
@@ -564,7 +639,8 @@ class ShortsTests(unittest.TestCase):
         self.assertEqual(len(done["warnings"]), 1)
         self.assertIn("«Repetido»", done["warnings"][0])
         text, action = shorts_ui.notices(self.s)[0]
-        self.assertTrue(text.startswith("Exportado en") and "«Repetido»" in text and action[0] == "Cerrar")
+        self.assertTrue(text.startswith("3 shorts exportados en Exports/Shorts, 3 por decidir."))
+        self.assertTrue("«Repetido»" in text and action[0] == "Cerrar")
         panel = json.loads((folder / "Shorts.podcast-shorts.json").read_text())
         self.assertEqual((panel["schema"], [c["id"] for c in panel["clips"]]), ("podcast-shorts/1", ["short-001", "short-002"]))
         root = ET.parse(folder / "Shorts.xml").getroot()

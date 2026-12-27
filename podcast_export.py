@@ -17,7 +17,7 @@ import medios
 import media_sequence
 import timeline_exchange
 import voice_review
-from editorial_io import atomic_write_json, digest_json, read_json
+from editorial_io import atomic_write_json, digest_json, make_folder, read_json
 
 
 VIDEO_PAD = "pad=ceil(iw/2)*2:ceil(ih/2)*2"
@@ -122,27 +122,25 @@ def _picture(info, kept, shots, clock, *, origin=0.0, positions=None, cameras=No
     Only the picture is divided, and each segment keeps the frames it had, so the sound and the
     length of the program do not change. `kept` counts from `origin`, in seconds of Fuente.
     `cameras` has the camera of each clip of Montaje, or None where it follows the shots."""
-    fps = timeline_exchange.rate(clock)
-    origin = Fraction(str(origin))
-    # Half a frame goes up, as in the padding that places each file in the graph.
-    recorded = [[tuple(math.floor((Fraction(str(t)) - origin) * fps + Fraction(1, 2)) for t in span)
-                 for _, *span in media_sequence.spans(video["parts"])] for video in info["videos"]]
+    fps, origin = timeline_exchange.rate(clock), Fraction(str(origin))
+    camera, count = info["sequence"]["camera"], len(info["videos"])
+    lanes = [lane for lane in timeline_exchange._lanes(info, fps, origin) if lane["kind"] == "video"]
+
+    def frame(t):
+        return timeline_exchange.frames(t, fps)
     result = []
     for k, (a, start, end, _) in enumerate(_placed(kept, positions)):
-        first, last = round(start * fps), round(end * fps)
+        b = a + end - start
         own = cameras[k] if cameras else None
-        pieces = [(None, None, own)] if own is not None else editorial_angles.split(
-            shots, float(origin + a), float(origin + a + end - start),
-            shortest=editorial_angles.EDGE if cameras else 0.0)
-        if any(not 0 <= n < len(recorded) for *_, n in pieces):
+        pieces = [(origin + a, origin + b, own)] if own is not None else editorial_angles.split(
+            shots, float(origin + a), float(origin + b), shortest=editorial_angles.EDGE if cameras else 0.0)
+        angles = [(*(frame(start + Fraction(str(t)) - origin - a) for t in span), camera if n is None else n)
+                  for *span, n in pieces]
+        if any(not 0 <= n < count for *_, n in angles):
             raise ValueError("El montaje usa una cámara ausente.")
-        edges = [first, *(round((start + Fraction(str(t)) - origin - a) * fps) for t, *_ in pieces[1:]), last]
-        shift = first - round(a * fps)  # From frames of the source to frames of the program.
-        pictures = [[(max(first, x + shift), min(last, y + shift)) for x, y in spans if y + shift > first
-                     and x + shift < last] for spans in recorded]
-        angles = [(x, y, n) for x, y, (*_, n) in zip(edges, edges[1:], pieces)]
-        result += [(x - shift, x, y, n) for x, y, n in
-                   timeline_exchange.visible(angles, pictures, info["sequence"]["camera"])]
+        shift = frame(start) - frame(a)  # From frames of the source to frames of the program.
+        result += [(x - shift, x, y, n) for x, y, n in timeline_exchange._on_air(
+            angles, timeline_exchange._placed(lanes, start, a, b, frame), count, fps, camera)]
     return result
 
 
@@ -352,8 +350,7 @@ def export_plan(master_path, document, source, output_dir, *, trims=None, fmt=DE
         angle = used.pop()
         if not 0 <= angle < len(info["videos"]):
             raise ValueError("El montaje usa una cámara ausente.")
-    output = Path(output_dir).resolve()
-    output.mkdir(parents=True, exist_ok=True)
+    output = make_folder(Path(output_dir).resolve())
     key = {"plan": plan, "trims": intervals} if intervals else plan
     if fmt != DEFAULT_FORMAT:              # el mismo plan en otro formato es otra carpeta
         key = {"plan": plan, "trims": intervals, "format": fmt}
@@ -392,8 +389,10 @@ def export_plan(master_path, document, source, output_dir, *, trims=None, fmt=DE
             if block[1] - block[0] < frame:
                 raise ValueError(f"El bloque {chunk['chunk_id']} queda vacío al mover su inicio "
                                  "al fotograma clave; junta bloques o elige un formato que recodifique.")
-            kept = (editorial_trims.kept_segments(intervals, *block) if intervals
-                    else [block])
+            kept = editorial_trims.kept_segments(intervals, *block) if intervals else [block]
+            if kept and intervals and linked:
+                # The same stretches as its XML and its view with the cuts made, however short.
+                kept = [s for s in editorial_trims.kept_segments(intervals, *block, min_keep=0) if s[1] > s[0]]
             if not kept:
                 if log_cb:
                     log_cb(f"Bloque {chunk['chunk_id']} omitido: queda vacío tras los recortes.")
@@ -425,7 +424,7 @@ def export_plan(master_path, document, source, output_dir, *, trims=None, fmt=DE
                 # longitud de la línea de comandos de Windows con cientos de segmentos.
                 if linked:
                     command = command[:-2] + media_sequence.export_inputs(
-                        info, block[0], block_duration, script, hold=bool(picture),
+                        info, block[0], block_duration, script, hold=True,
                         cameras=[run[3] for run in picture] if picture else None)
                 else:
                     command += ["-t", f"{block_duration:.6f}", "-i", str(source)]
@@ -548,8 +547,7 @@ def export_montage(master_path, montage, source, output_dir, *, fmt=DEFAULT_FORM
     pieces = editorial_montaje.program(document)
     if not pieces:
         raise ValueError("El montaje no tiene clips activos.")
-    output = Path(output_dir).resolve()
-    output.mkdir(parents=True, exist_ok=True)
+    output = make_folder(Path(output_dir).resolve())
     segments = [(p["source_ini"], p["source_fin"]) for p in pieces]
     positions = [p["seq_ini"] for p in pieces]
     content = sum(end - start for start, end in segments)
@@ -602,7 +600,7 @@ def export_montage(master_path, montage, source, output_dir, *, fmt=DEFAULT_FORM
         script.write_text(filter_script(segments, n_audio, has_video, cameras=cameras, clock=clock,
                                         positions=positions, picture=picture), encoding="utf-8")
         command = ["ffmpeg", "-hide_banner", "-nostdin", "-n"]
-        command += media_sequence.export_inputs(info, 0.0, duration, script, hold=bool(picture),
+        command += media_sequence.export_inputs(info, 0.0, duration, script, hold=True,
                                                 cameras=[run[3] for run in picture] if picture else cameras)
         command += [filter_script_option(), str(script)]
         if has_video:

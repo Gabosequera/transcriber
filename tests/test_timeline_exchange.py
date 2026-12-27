@@ -1,3 +1,4 @@
+import random
 import tempfile
 import threading
 import unittest
@@ -237,6 +238,22 @@ class Exchange(unittest.TestCase):
                     self.assertAlmostEqual(source(track, frame), voice, delta=float(1 / fps))
         ET.fromstring(xml.fcpxml(plan, "Episodio"))
         self.assertNotIn("timeMap", xml.fcpxml(plan, "Episodio"))
+
+    def test_each_clip_starts_where_the_previous_one_ends(self):
+        # Many cuts add up floats, and half a frame used to fall on a different side at each edge.
+        rnd = random.Random(5)
+        for fps in ("24000/1001", "24", "25", "30000/1001", "30", "50", "60"):
+            info = dict(fixture(fps), duracion=1800.0)
+            for case in range(6):
+                cuts, t = [(5.224, 7.99), (12.226, 14.77), (21.96, 22.51)] if not case else [], 30.0
+                while t < 1760:
+                    a = round(t + rnd.uniform(4, 30), 3)
+                    t = round(a + rnd.uniform(.2, 8), 3)
+                    cuts.append((a, t))
+                data = xml.plan(info, None, {"cuts": [{"enabled": True, "t_ini": a, "t_fin": b} for a, b in cuts]})
+                for lane in data["tracks"]:
+                    edges = [(p["start"], p["end"]) for p in lane["pieces"]]
+                    self.assertEqual([b for _, b in edges], [*(a for a, _ in edges[1:]), data["duration"]], (fps, case))
 
     def test_a_drift_under_one_frame_keeps_the_speed(self):
         # Premiere starts a retimed clip one frame late: worse than the 17 ms it would correct here.

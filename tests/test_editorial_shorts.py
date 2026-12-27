@@ -80,6 +80,15 @@ class DocumentTests(unittest.TestCase):
         self.assertEqual(shorts.resolve(back["shorts"][2], back["program"]), [(70, 80, "C")])
         self.assertIn("recupera 10,0 s", back["shorts"][2]["notice"])
 
+    def test_an_updated_episode_forgets_what_the_old_cut_did_not_allow(self):
+        doc = document(short((0, 10, "A")), short((40, 50, "B")), cuts=[(10, 12)])
+        montage = shorts.montage(doc["shorts"][0], doc, FP)
+        montage["clips"][0]["source_fin"] = 13
+        doc = shorts.with_short(doc, shorts.from_montage(doc["shorts"][0], montage, doc["program"]))
+        doc["shorts"][1]["notice"] = "Escucha el final."
+        self.assertIn("El episodio cortó", doc["shorts"][0]["notice"])
+        self.assertEqual([s["notice"] for s in shorts.refresh(doc, [])["shorts"]], ["", "Escucha el final."])
+
     def test_deciding_clears_the_notice_only_while_the_short_exists(self):
         doc = shorts.refresh(document(short((0, 30, "A")), short((70, 80, "C"))), [(5, 6), (65, 90)])
         self.assertEqual(shorts.with_state(doc, "short-001", "accepted")["shorts"][0]["notice"], "")
@@ -227,6 +236,75 @@ class CaptionTests(unittest.TestCase):
         words[6]["text"] = "<voz6>"
         result = self.captions((0, 8, "A"), cuts=[(2.45, 2.5)])
         self.assertEqual([t for t, _ in self.said(result)], [f"voz{i}" for i in range(16)])
+
+    def talk(self, *rows):
+        """[(micro, texto, inicio, fin)] en el orden en que lo dijo cada voz."""
+        for track in self.master["tracks"].values():
+            track["words"] = []
+        for i, (tid, text, a, b) in enumerate(rows):
+            self.master["tracks"][tid]["words"].append(
+                {"word_id": f"{tid}-{i:03d}", "track_id": tid, "speaker_id": f"{tid}-1", "text": text, "t_ini": a, "t_fin": b})
+        doc = document(short((10, 20, "A")))
+        result = cep.short_captions(self.master, doc["shorts"][0], doc["program"])
+        for block, after in zip(result["blocks"], [*result["blocks"][1:], None]):
+            words, end = block["words"], after["start"] if after else result["duration_seconds"]
+            self.assertEqual(len({w["speaker_id"] for w in words}), 1, block["text"])
+            self.assertGreaterEqual(round(end - block["start"], 3), cep.READ, block["text"])
+            self.assertAlmostEqual(block["start"], words[0]["short_start"])
+            self.assertLessEqual(block["speech_end"], end + 0.001)
+            self.assertEqual([w["start"] for w in words], sorted(w["start"] for w in words))
+        self.blocks = result["blocks"]
+        return [(b["words"][0]["track_id"], b["text"]) for b in self.blocks]
+
+    def test_voices_that_overlap_are_read_one_after_the_other(self):
+        one = [("B", text, 11 + i / 4, 11.2 + i / 4) for i, text in enumerate("Es una esponja con forma de pan.".split())]
+        two = [("A", text, 11.8 + i / 4, 12 + i / 4) for i, text in enumerate("Eso es muy fuerte, hay gente.".split())]
+        self.assertEqual(self.talk(*one, *two), [
+            ("B", "Es una esponja con forma de pan."), ("A", "Eso es muy fuerte,"), ("A", "hay gente.")])
+        # Un «sí» encima de la última palabra también se puede leer, sin salir del short.
+        self.assertEqual(self.talk(("B", "Se", 19, 19.2), ("B", "acabó.", 19.2, 19.9), ("A", "Sí.", 19.8, 19.95)),
+                         [("B", "Se acabó."), ("A", "Sí.")])
+
+    def test_words_the_aligner_misplaced_or_stretched_are_read_in_order(self):
+        self.assertEqual(self.talk(
+            ("B", "Adiós.", 10.2, 10.5), ("B", "es", 10.6, 14.2), ("B", "la", 14.3, 14.4), ("B", "que", 14.4, 14.5),
+            ("B", "aguanta?", 14, 19), ("A", "Un", 15.5, 15.6), ("A", "cactus.", 15.6, 16)),
+            [("B", "Adiós."), ("B", "es la que aguanta?"), ("A", "Un cactus.")])
+        self.assertEqual(self.talk(("B", "amasar", 11, 11.4), ("B", "y", 12.1, 12.12), ("B", "ahí", 11.5, 11.9), ("B", "ya", 11.9, 12)),
+                         [("B", "amasar y ahí ya")])
+        self.assertEqual([w["word_id"] for w in cep.words(self.master)], ["B-000", "B-002", "B-003", "B-001"],
+                         "El orden que numera la IA no cambia.")
+
+    def test_quick_answers_are_read_in_the_order_they_were_said(self):
+        said = [("A", "¿Cuánto?"), ("B", "Diez."), ("A", "No."), ("B", "Ocho."), ("A", "Tampoco.")]
+        for length in (0.3, 0.37):  # Con un hueco entre réplicas y pisándose un poco.
+            with self.subTest(length=length):
+                rows = [(tid, text, 11 + i * 0.35, 11 + i * 0.35 + length) for i, (tid, text) in enumerate(said)]
+                self.assertEqual(self.talk(*rows), said)
+
+    def test_a_voice_that_goes_on_after_an_answer_is_read_after_it(self):
+        self.assertEqual(self.talk(("A", "vale", 11, 11.3), ("B", "Sí.", 11.35, 11.6), ("A", "pues", 11.65, 11.95)),
+                         [("A", "vale"), ("B", "Sí."), ("A", "pues")])
+        # Con otra voz encima, la frase no se parte por el número de palabras: su final se leería tarde.
+        said = [("A", text, 11 + i / 5, 11.2 + i / 5) for i, text in enumerate("y es que ya no sé si me va a dar.".split())]
+        self.assertEqual(self.talk(*said, ("B", "Claro.", 11.6, 12)), [("A", "y es que ya no sé si me va a dar."), ("B", "Claro.")])
+
+    def test_words_that_step_on_the_next_one_do_not_fill_the_line(self):
+        words = "Estas palabras larguísimas terminan encima de las siguientes siempre".split()
+        self.talk(*(("A", text, 11 + i / 4, 11.6 + i / 4) for i, text in enumerate(words)))
+        self.assertLessEqual(max(len(b["text"]) for b in self.blocks), cep.LINE + 1)
+
+    def test_a_late_block_keeps_the_rhythm_of_its_words(self):
+        result = self.talk(("B", "ni", 11, 11.3), ("B", "una", 11.3, 11.6), ("B", "gota.", 11.6, 12.2),
+                           ("A", "No", 11.4, 11.6), ("A", "me", 11.6, 11.7), ("A", "digas.", 11.7, 12))
+        self.assertEqual(result, [("B", "ni una gota."), ("A", "No me digas.")])
+        late = self.blocks[1]["words"]
+        self.assertGreater(late[0]["start"], 11.45)
+        self.assertEqual([round(w["start"] - late[0]["start"], 3) for w in late], [0, 0.2, 0.3])
+
+    def test_a_flash_joins_its_neighbour(self):
+        self.assertEqual(self.talk(("A", "No,", 11, 11.2), ("A", "no,", 11.2, 11.4), ("A", "para", 11.4, 11.6), ("A", "nada.", 11.6, 12)),
+                         [("A", "No, no, para nada.")])
 
     def test_a_short_with_only_laughter_has_no_captions(self):
         self.assertEqual(self.captions((90.41, 90.49, "Risa"))["blocks"], [])

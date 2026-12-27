@@ -26,6 +26,7 @@ import ai_agents
 import editorial_angles
 import editorial_montaje
 import editorial_shorts as shorts
+import pause_analysis
 import premiere_json as cep
 import shorts_director as director
 import timeline_exchange as exchange
@@ -34,7 +35,7 @@ from angles_window import ACCENT, BACK, BUTTON, CARD, FAINT, PANEL, PLAIN, RAISE
 from cameras_ui import MUTED, WARNING
 from codex_review_ui import destroy_view
 from codex_ui import chat_origin
-from editorial_io import atomic_write_json, digest_json, finite_time, read_json
+from editorial_io import atomic_write_json, digest_json, explain, finite_time, keep_aside, make_folder, read_json
 from editorial_layers import clock
 from editorial_trims import same_identity
 from inspector.theme import SUCCESS
@@ -104,13 +105,21 @@ def completed(choice, catalog):
     return dict(choice, effort=choice["effort"] or (levels[0] if levels else ""))
 
 
+def listen(master, audio, cancel=None):
+    """{pista: [(inicio, fin)]} con los ratos en que suena cada micro. `audio` es {pista: ruta}."""
+    spoken = {}
+    for w in cep.words(master):
+        spoken.setdefault(w["track_id"], []).append((w["t_ini"], w["t_fin"]))
+    return {tid: pause_analysis.listen(path, spoken.get(tid, ()), cancel=cancel).runs for tid, path in audio.items()}
+
+
 def write_export(folder, document, master, info, cameras=None, *, cancel=None):
-    """Escribe el XML, los subtítulos y el archivo del panel. Devuelve (archivos, avisos).
+    """Escribe el XML, los subtítulos y el archivo del panel. Devuelve (archivos, avisos, shorts del XML).
 
     `cameras` es (decisiones, actividad, voces) del director. Lo que un short no admite se explica y el
     resto sale igual. Los archivos aparecen todos a la vez, cuando ya están completos."""
     fingerprint = master["media"]["fingerprint"]
-    index = cep.WordIndex(cep.words(master))
+    index = cep.spoken(master)
     sequences, captions, fine, warnings = [], {}, [], []
     for short in document["shorts"]:
         if short["state"] == "disabled":
@@ -138,8 +147,7 @@ def write_export(folder, document, master, info, cameras=None, *, cancel=None):
     if not sequences:
         raise ValueError("Ningún short se puede exportar. " + " ".join(warnings))
     panel, problems = _panel(master, document, fine)
-    folder = Path(folder)
-    folder.mkdir(parents=True, exist_ok=True)
+    folder = make_folder(folder)
     with tempfile.TemporaryDirectory(dir=folder, prefix=".exportando-") as staging:
         exchange.write_many(Path(staging, XML), info, sequences, vertical=document["vertical"], cancel=cancel)
         for name, value in {**captions, **({PANEL_FILE: panel} if panel else {})}.items():
@@ -149,7 +157,7 @@ def write_export(folder, document, master, info, cameras=None, *, cancel=None):
         files = [XML, *([PANEL_FILE] if panel else []), *captions]
         for name in files:
             os.replace(Path(staging, name), folder / name)
-    return [folder / name for name in files], warnings + problems
+    return [folder / name for name in files], warnings + problems, fine
 
 
 def _panel(master, document, rows):
@@ -318,11 +326,11 @@ class Shorts:
 
     # ---- documento ----
     def _save(self, document):
-        if self.damaged and self.path.is_file():
-            self.path.replace(self.path.with_name(f"shorts-dañado-{time.strftime('%Y%m%d-%H%M%S')}.json"))
-        self.damaged = ""
+        kept = keep_aside(self.path) if self.damaged else ""
         shorts.save(self.path, document)
-        self.document = document
+        self.document, self.damaged = document, ""
+        if kept:
+            self.w._append_log(f"Shorts · El archivo que no se pudo abrir se conserva aparte · {kept}")
 
     def _commit(self, label, document):
         """Todo cambio pasa por aquí: se guarda, se puede deshacer y se ve en el momento."""
@@ -590,9 +598,11 @@ class Shorts:
         saved = {"schema": RUN, "media": store.master["media"]["fingerprint"], "program": program["digest"],
                  "choice": choice, "limits": limits, "instruction": instruction, "vertical": vertical,
                  "previous": previous, "checkpoint": checkpoint}
-        request = director.Request(self._master(), program, copy.deepcopy(zones), limits, instruction,
+        master = self._master()
+        derived = w._master_path() if master.get("derivation") or master.get("retimed_from") else None
+        request = director.Request(master, program, copy.deepcopy(zones), limits, instruction,
                                    resume=checkpoint, previous=previous)
-        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        make_folder(path.parent, 0o700)
         self._adopt(choice)
         self.limits, self.instruction = dict(limits), instruction
         if vertical != self.vertical:
@@ -608,7 +618,7 @@ class Shorts:
                 atomic_write_json(path, saved)
             except OSError as error:
                 # Lo que ya está pagado vale más que poder continuar después.
-                progress(Update("retry", f"No se pudo guardar el avance · {error}"))
+                progress(Update("retry", f"No se pudo guardar el avance · {explain(error)}"))
 
         def work():
             cancel = w.cancel
@@ -626,7 +636,9 @@ class Shorts:
                 return ai_agents.ask(agent, path.parent, prompt, schema, exact["model"], exact["effort"], cancel,
                                      progress=progress)
 
-            return {"document": request.run(ask, cancel, progress, checkpoint=keep)}
+            request.runs = self._sounds(master, derived, cancel, progress)
+            document = request.run(ask, cancel, progress, checkpoint=keep)
+            return {"document": document, "halted": request.halted}
 
         self._run(job, work, "Shorts · Preparando el episodio…")
         return self.snapshot()
@@ -638,6 +650,23 @@ class Shorts:
         self.w.activity.request_cancel()
         self.refresh()
         return True
+
+    def _sounds(self, master, derived, cancel, progress):
+        """Los ratos en que suena cada micro. Sin su audio la búsqueda sigue, con los bordes que dé el texto."""
+        root = self.w.layers.store.root
+        try:
+            if derived:
+                from editorial_projects import ensure_track_audio
+
+                audio = ensure_track_audio(derived, master["media"]["path"], cancel=cancel)
+            else:
+                audio = {tid: root / "tracks" / tid / "audio.flac" for tid in master["tracks"]}
+            return listen(master, audio, cancel)
+        except InterruptedError:
+            raise
+        except (OSError, ValueError, RuntimeError) as error:
+            progress(Update("retry", f"No se pudieron escuchar los micros · {explain(error)}"))
+            return {}
 
     # ---- trabajos ----
     def _begin(self, label, **data):
@@ -651,7 +680,7 @@ class Shorts:
             try:
                 result = work()
             except Exception as error:
-                result = {"error": str(error) or type(error).__name__, "cancelled": isinstance(error, InterruptedError),
+                result = {"error": explain(error) or type(error).__name__, "cancelled": isinstance(error, InterruptedError),
                           "signed_out": isinstance(error, LoginRequired)}
             self.w.events.put({"tipo": "shorts:end", "job": job, **result})
 
@@ -699,14 +728,23 @@ class Shorts:
         self.job = self.progress = None
         result = "done"
         try:
-            if "document" in event:
+            before = ((job.get("saved") or {}).get("previous") or {}).get("shorts", ())
+            if event.get("halted") and any(not shorts.decided(s) and not shorts.unread(s) for s in before):
+                # Lo que ya estaba revisado no se cambia por ideas a medias. Al continuar se reemplaza.
+                # El aviso habla del orden de la lista nueva, que no se enseña.
+                why = event["document"]["notice"].replace(" Se ordenan por la nota de la lectura a ciegas.", "")
+                result, text = self._stopped(job, {
+                    "error": why + " Mientras tanto se conservan los shorts que ya tenías."})
+            elif "document" in event:
                 text = self._found(job, event["document"])
+                if event.get("halted"):
+                    result, text = "failed", self._halted(event["document"])
             elif "files" in event:
                 text = self._written(event)
             else:
                 result, text = self._stopped(job, event)
         except (OSError, ValueError) as error:  # No se pudo guardar. La búsqueda se puede continuar sin repetirla.
-            result, text = self._stopped(job, {"error": f"No se pudo guardar el resultado. {error}"})
+            result, text = self._stopped(job, {"error": f"No se pudo guardar el resultado. {explain(error)}"})
         self.last = {"job": "search" if job["label"] == SEARCH else "export", "result": result, "text": text}
         w.pipeline_title.configure(text="Shorts · " + text, text_color=SUCCESS if result == "done" else WARNING)
         w.editor.status("Shorts · " + text)
@@ -725,6 +763,14 @@ class Shorts:
         found = sum(s["state"] == "proposed" for s in document["shorts"])
         return (f"{_many(found, 'propuesta lista', 'propuestas listas')}. Ábrelas en la ventana de shorts."
                 if found else "No se encontró ningún short nuevo.")
+
+    @staticmethod
+    def _halted(document):
+        """La IA dejó de responder y se entrega lo que había. La ventana dice por qué y deja continuar."""
+        raw = sum(shorts.unread(s) for s in document["shorts"])
+        found = sum(s["state"] == "proposed" for s in document["shorts"])
+        return "Búsqueda detenida · " + (f"{raw} sin revisar." if raw else
+                                         f"{_many(found, 'propuesta', 'propuestas')} hasta ahora.")
 
     def _stopped(self, job, event):
         """Un trabajo que no llegó al final. Devuelve cómo acabó y qué se dice."""
@@ -782,10 +828,10 @@ class Shorts:
         job = self._begin(EXPORT)
 
         def work():
-            files, warnings = write_export(folder, document, master, info, cameras, cancel=w.cancel)
+            files, warnings, done = write_export(folder, document, master, info, cameras, cancel=w.cancel)
             record[name] = {"digest": digest, "files": _stamps(folder, [f.name for f in files])}
             atomic_write_json(record_path, record)
-            return {"files": files, "warnings": warnings}
+            return {"files": files, "warnings": warnings, "shorts": done}
 
         self._run(job, work, "Exportando shorts…")
         return [folder / n for n in names]
@@ -794,7 +840,10 @@ class Shorts:
         files = event["files"]
         folder, warnings = files[0].parent, event["warnings"]
         where = "Shorts" if folder.name == "Shorts" else f"Shorts/{folder.name}"
-        text = f"Exportado en Exports/{where}."
+        rows = event["shorts"]
+        waiting = sum(s["state"] == "proposed" for s in rows)
+        text = (f"{_many(len(rows), 'short exportado', 'shorts exportados')} en Exports/{where}"
+                + (f", {waiting} por decidir." if waiting else "."))
         self.exported = {"folder": str(folder), "files": [str(f) for f in files], "text": text, "warnings": warnings}
         for warning in warnings:
             self.w._append_log("Shorts · " + warning)
@@ -944,7 +993,8 @@ class Row(ctk.CTkFrame):
         mark, color = MARKS[row["state"]]
         tone, tint = TONES[row["tone"]]
         for cell, (text, shade) in zip(self.cells, (
-                ("▶" if opened else mark, ACCENT if opened else color), (str(row["score"]), PLAIN),
+                ("▶" if opened else mark, ACCENT if opened else color),
+                ("—" if shorts.unread(row) else str(row["score"]), PLAIN),
                 (row["title"], TEXT), (tone, tint), (lasting(row["seconds"]), PLAIN),
                 ("!" if row["notice"] else "", WARNING))):
             cell.configure(text=text, text_color=FAINT if off else shade)
@@ -1009,9 +1059,9 @@ class ShortsWindow(ctk.CTkToplevel):
         self._build_form(full)
         self._build_list(full)
         foot = ctk.CTkFrame(full, fg_color="transparent")
-        foot.grid(row=4, column=0, sticky="ew", padx=16, pady=(8, 12))
+        foot.grid(row=5, column=0, sticky="ew", padx=16, pady=(8, 12))
         self._button(foot, "Listo", self.s.close, 76).pack(side="right")
-        self.export_button = self._button(foot, "Exportar a Premiere", self._export, 160, primary=True, tip=(
+        self.export_button = self._button(foot, "Exportar a Premiere", self._export, 190, primary=True, tip=(
             "Guarda en Exports/Shorts una secuencia y sus subtítulos por cada short que no hayas descartado."))
         self.export_button.pack(side="right", padx=8)
         self.shape = ctk.CTkSegmentedButton(foot, values=[WHOLE, VERTICAL], height=28,
@@ -1021,8 +1071,7 @@ class ShortsWindow(ctk.CTkToplevel):
         Tooltip(self.shape, "Vertical amplía cada cámara hasta llenar la pantalla del móvil. En Premiere puedes recolocarla.")
         self.again = self._button(foot, "Buscar otra vez…", self._toggle_form, 140)
         self.again.pack(side="left")
-        self.message = ctk.CTkLabel(foot, text="", text_color=MUTED, anchor="w", width=1)
-        self.message.pack(side="left", fill="x", expand=True, padx=10)
+        self.message = ctk.CTkLabel(full, text="", text_color=MUTED, anchor="w", justify="left", wraplength=780, height=20)
         self._build_bar()
 
     def _build_progress(self, parent):
@@ -1148,6 +1197,8 @@ class ShortsWindow(ctk.CTkToplevel):
         self.bar_discard.pack(side="right")
         self.bar_accept = self._button(row, "Aceptar", lambda: self._decide("accepted"), 90, primary=True)
         self.bar_accept.pack(side="right", padx=6)
+        self.bar_update = self._button(row, "Actualizar", lambda: self._act(self.s.update), 90,
+                                       tip="Pasa los shorts a los cortes de ahora.")
         self.bar_title = ctk.CTkLabel(row, text="", anchor="w", width=1, font=ctk.CTkFont(size=13, weight="bold"))
         self.bar_title.pack(side="left", fill="x", expand=True, padx=10)
         self.bar.bind("<Configure>", lambda _e: self._fit_bar())
@@ -1203,6 +1254,8 @@ class ShortsWindow(ctk.CTkToplevel):
     def say(self, text, warning=False):
         label = self.bar_text if self._compact else self.message
         label.configure(text=text, text_color=WARNING if warning else MUTED)
+        if not self._compact:
+            self._place(self.message, bool(text), row=4, column=0, sticky="ew", padx=16, pady=(8, 0))
 
     def _act(self, action, *args, **kwargs):
         """Un botón llama a su método y enseña por qué no se pudo."""
@@ -1211,7 +1264,7 @@ class ShortsWindow(ctk.CTkToplevel):
             return action(*args, **kwargs) or True
         except (OSError, ValueError) as error:
             self.refresh()
-            self.say(str(error), warning=True)
+            self.say(explain(error), warning=True)
             return False
 
     def _pick_agent(self, agent):
@@ -1378,7 +1431,10 @@ class ShortsWindow(ctk.CTkToplevel):
         self.shape.set(VERTICAL if s.vertical else WHOLE)
         self.again.configure(text="Volver a la lista" if self.form_open else "Buscar otra vez…",
                              state="normal" if rows and not s.job else "disabled")
-        self.export_button.configure(state="normal" if len(rows) > count["disabled"] and not s.job else "disabled")
+        going = len(rows) - count["disabled"]
+        self.export_button.configure(
+            text=f"Exportar {_many(going, 'short', 'shorts')} a Premiere" if going else "Exportar a Premiere",
+            state="normal" if going and not s.job else "disabled")
 
     @staticmethod
     def _place(widget, visible, **options):
@@ -1408,17 +1464,24 @@ class ShortsWindow(ctk.CTkToplevel):
         row = rows[at]
         self.place.configure(text=f"{at + 1} de {len(rows)}")
         self._bar_parts = f"{MARKS[row['state']][0]}  ", row["title"], f"  ·  {lasting(row['seconds'])}"
+        stale = self.s.stale and not self.s.job
+        if bool(self.bar_update.winfo_manager()) != stale:
+            self.bar_update.pack(side="right", before=self.bar_title) if stale else self.bar_update.pack_forget()
         self._fit_bar()
         self.bar_accept.configure(text="Aceptado ✓" if row["state"] == "accepted" else "Aceptar")
         self.bar_discard.configure(text="Recuperar" if row["state"] == "disabled" else "Descartar")
         text = "Ajústalo como cualquier montaje. Se guarda solo en este short"
         text += ". Podrás deshacerlo cuando termine la operación en curso." if self.s.job else " y ⌘Z lo deshace."
-        self.say(row["notice"] or text, bool(row["notice"]))
+        if stale:
+            self.say("El episodio cambió. Pulsa Actualizar para usar sus cortes de ahora.", warning=True)
+        else:
+            self.say(row["notice"] or text, bool(row["notice"]))
 
     def _fit_bar(self):
         head, title, tail = self._bar_parts
         font = self.bar_title.cget("font")
         room = self._reverse_window_scaling(self.bar.winfo_width()) - 546 - font.measure(head + tail)  # Los botones.
+        room -= 96 if self.bar_update.winfo_manager() else 0
         text = head + shorten(title, font, room) + tail
         if text != self.bar_title.cget("text"):
             self.bar_title.configure(text=text)
@@ -1467,7 +1530,7 @@ class ShortsWindow(ctk.CTkToplevel):
                 f"Conectando con {ai_agents.ACCOUNTS[agent]}…" if agent in s.connecting else
                 problem or ("" if catalog else "Sin conexión con la cuenta."))
         self.account_text.configure(text=text, text_color=WARNING if problem and not out else MUTED)
-        action = ("Cancelar" if s.sign_in else f"Iniciar sesión en {name}" if out else
+        action = ("Cancelar" if s.sign_in else f"Iniciar sesión en {ai_agents.ACCOUNTS[agent]}" if out else
                   "" if catalog or agent in s.connecting else "Reconectar")
         self.access.configure(text=action)
         if bool(self.access.winfo_manager()) != bool(action):
@@ -1494,7 +1557,7 @@ class ShortsWindow(ctk.CTkToplevel):
         pieces = shorts.resolve(row, self.s.document["program"])
         self.heading.configure(text=row["title"])
         self.facts.configure(text="  ·  ".join(filter(None, (
-            TONES[row["tone"]][0], lasting(row["seconds"]), f"nota {row['score']}",
+            TONES[row["tone"]][0], lasting(row["seconds"]), "sin leer" if shorts.unread(row) else f"nota {row['score']}",
             _many(len(pieces), "tramo", "tramos"), "ajustado por ti" if row["edited"] else ""))))
         parts = [("Aviso", row["notice"], "warning"), ("Por qué", row["reason"], "text"),
                  ("Gancho", f"«{row['hook']}»" if row["hook"] else "", "text"), ("Crítica", row["critique"], "text"),
