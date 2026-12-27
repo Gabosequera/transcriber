@@ -596,17 +596,28 @@ def _glue(cut, walls, material, a, b, still):
     return a if left is None else left, b if right is None else right, left is not None and right is not None
 
 
-def _settle_pauses(report, measured, answers, edits, material, *, cut, hand, barriers, region, limit, room, budget):
+def _settle_pauses(report, measured, answers, edits, material, *, cut, hand, barriers, spared, region, limit, room, budget):
     """Decide cada pausa sobre lo que el contenido deja en pie. Devuelve los cortes y las que el usuario conserva.
 
-    El contenido ya está resuelto en `cut` y tiene prioridad. room y budget son los recortes y los segundos
-    que quedan. Si no caben todas, entran primero las que ha decidido el usuario y luego las que más ganan.
+    El contenido ya está resuelto en `cut` y tiene prioridad. En `spared` va el que el usuario conserva, o None si
+    un borde movido a mano puede pisarlo. room y budget son los recortes y los segundos que quedan. Si no caben todas,
+    entran primero las que ha decidido el usuario y luego las que más ganan.
     """
     import pause_analysis
 
     decided = pause_analysis.decide(measured, answers if isinstance(answers, list) else [],
                                     log=lambda note: report.adjust("pauses", note))
     walls = trims.merge_intervals((x["t_ini"], x["t_fin"]) for _, _, x in barriers)
+    safe = [] if spared is None else [*spared, *(
+        (p["t_ini"], p["t_fin"]) for p in measured["pauses"]
+        if (edits.get(pause_analysis.key(p)) or {}).get("keep") and _standing(p, material.source, limit))]
+    fence = trims.merge_intervals([*walls, *safe])
+
+    def around(a, b):
+        """Dónde se para un borde de la pausa [a, b]. El contenido conservado que la contiene no la frena."""
+        apart = [r for r in safe if not intersects([r], a, b)]
+        return fence if len(apart) == len(safe) else trims.merge_intervals([*walls, *apart])
+
     lost, candidates, held = 0, [], []
     for p in measured["pauses"]:
         if not contains(region, p):
@@ -653,7 +664,7 @@ def _settle_pauses(report, measured, answers, edits, material, *, cut, hand, bar
                 span = (x, y) if alone else None
             if not span:
                 continue
-        x, y, moved = _adjusted(touch, span[0], min(span[1], limit), walls, limit)
+        x, y, moved = _adjusted(touch, span[0], min(span[1], limit), around(a, b), limit)
         if moved is None:
             report.adjust("edits", f"Tu ajuste de {p['id']} no cabe junto a lo protegido. Se usa la propuesta.", at=(a, b))
             moved = False, False
@@ -687,8 +698,8 @@ def _settle_pauses(report, measured, answers, edits, material, *, cut, hand, bar
         else:
             room, budget = room - len(parts), budget - gain
             chosen.append((row, _pause_title(p), parts))
-            report.pieces.append(_piece(row["key"], "pause", x, y, _limits(walls, x, y, limit), pause=p["id"],
-                                        title=_pause_title(p), reason=row["reason"], action=row["action"],
+            report.pieces.append(_piece(row["key"], "pause", x, y, _limits(around(p["t_ini"], p["t_fin"]), x, y, limit),
+                                        pause=p["id"], title=_pause_title(p), reason=row["reason"], action=row["action"],
                                         kind=p["kind"], by=row["by"], edited=row["by"] == "user"))
     for count, one, many, note in (
         (lost, "ya no está en la transcripción y se ignora", "ya no están en la transcripción y se ignoran",
@@ -710,11 +721,12 @@ def _pause_title(pause):
 
 
 def podcast_plan(master, cuts, options, source, zones, items, *, pauses=None, answers=None, edits=None, material=None,
-                 blocks=False, apart=frozenset(), reach=None):
+                 blocks=False, shelter=True, apart=frozenset(), reach=None):
     """La vista previa, la corrección y la aplicación comparten estas mismas reglas.
 
     pauses es la medición, answers lo que la IA decidió sobre ella y edits los ajustes del usuario.
     Con blocks se calcula como los borradores anteriores: un recorte se lleva entero el bloque de voces de sus extremos.
+    Sin shelter, también: otro corte o una pausa estirada a mano pueden llevarse parte de lo que el usuario conserva.
     apart son los recortes que no se van a aplicar. Lo que señalan se sigue oyendo y los demás no pueden pisarlo.
     """
     report = PodcastPlan({}, [], [], [])
@@ -840,6 +852,10 @@ def podcast_plan(master, cuts, options, source, zones, items, *, pauses=None, an
                                  edited=bool(free or touch.get("keep")))
         if touch.get("keep"):
             pieces[key].update(enabled=False, kept=True)
+            if shelter and not gaps:
+                # El corte habría cedido ante la otra voz. Lo que se conserva son sus palabras enteras.
+                own = source[first - 1:last]
+                start, end = min(start, own[0]["t_ini"]), max(end, *map(_voiced, own))
             saved.append((start, end))
             continue
         if conflicts:
@@ -854,7 +870,7 @@ def podcast_plan(master, cuts, options, source, zones, items, *, pauses=None, an
             report.adjust("voices", f"Se sigue oyendo {_quote(left)}, porque suena a la vez que {_quote(over)}, "
                           "que se queda.", [n])
 
-    saved = trims.merge_intervals(saved)
+    spared, saved = saved, trims.merge_intervals(saved)
     for n in ready.copy() if saved else ():
         # Conservar un corte propuesto protege ese contenido también de los que se superponen con él.
         whole = trims.kept_segments(_near(saved, *report.ranges[n]), *report.ranges[n], min_keep=trims.MIN_CUT_SECONDS)
@@ -869,7 +885,7 @@ def podcast_plan(master, cuts, options, source, zones, items, *, pauses=None, an
     if exact and aside != apart:
         # Lo que no se aplica se sigue oyendo. Los recortes de al lado contaban con que no.
         return podcast_plan(master, cuts, options, source, zones, items, pauses=pauses, answers=answers, edits=edits,
-                            material=material, apart=aside, reach=reach)
+                            material=material, shelter=shelter, apart=aside, reach=reach)
     target = options.get("target_seconds")
     timed = type(target) in (int, float)
     if exact:
@@ -914,7 +930,7 @@ def podcast_plan(master, cuts, options, source, zones, items, *, pauses=None, an
             hand=trims.merge_intervals((c["t_ini"], c["t_fin"]) for c in kept
                                        if c["enabled"] and not index.inside(c["t_ini"], c["t_fin"])),
             # Conservar una conversación no obliga a conservar sus huecos.
-            barriers=[row for row in barriers if row[2].get("kept") != "content"],
+            barriers=[row for row in barriers if row[2].get("kept") != "content"], spared=spared if shelter else None,
             room=max(0, _MAX_CUTS - sum(c["enabled"] for c in doc["cuts"])),
             budget=total - math.fsum(b - a for a, b in taken) - target if timed else math.inf,
         )

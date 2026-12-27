@@ -18,7 +18,8 @@ from timeline_ai import laughter
 
 ARCHIVED = {"accepted", "dismissed", "stale"}
 CARRIED = "draft-bases.json"
-RESOLVER = 3  # Reglas que convierten palabras en tiempos. Cada borrador sigue siempre con las suyas.
+RESOLVER = 4  # Reglas que convierten palabras en tiempos. Cada borrador sigue siempre con las suyas.
+EXPOSED = 3  # Hasta aquí, otro corte o una pausa estirada a mano podían llevarse parte de lo conservado.
 BLOCKS = 2  # Hasta aquí, un recorte se llevaba entero el bloque de voces de sus extremos.
 
 
@@ -46,7 +47,8 @@ def saved_result(draft):
 def diagnose(master, cuts, options, source, zones, result, *, pauses=None, edits=None, material=None,
              resolver=RESOLVER, reach=None):
     return edit.podcast_plan(master, cuts, options, source, zones, result.get("items"), pauses=pauses,
-                             answers=result.get("pauses"), edits=edits, material=material, blocks=resolver <= BLOCKS, reach=reach)
+                             answers=result.get("pauses"), edits=edits, material=material, blocks=resolver <= BLOCKS,
+                             shelter=resolver > EXPOSED, reach=reach)
 
 
 def reach(draft):
@@ -97,7 +99,7 @@ def open_issues(report, draft):
 
 def verify_document(draft, report):
     # Un montaje anterior a las reglas que aún se conservan se vuelve a resolver desde sus decisiones.
-    if not draft.get("document") or draft.get("resolver") not in (BLOCKS, RESOLVER):
+    if not draft.get("document") or draft.get("resolver") not in (BLOCKS, EXPOSED, RESOLVER):
         return
     if not matches(draft, report):
         raise ValueError("El montaje guardado no coincide con sus decisiones. Abre una versión compatible.")

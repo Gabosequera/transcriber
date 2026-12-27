@@ -462,6 +462,9 @@ Qué debe quedar:
 - **Un corte de contenido quita solo lo que señaló la IA.** Nunca se lleva voz de una frase que se queda, sea de la pista que sea. Donde
   las voces se pisan, el borde cede. Si así quedara menos de la mitad de lo pedido, no se corta y se avisa. `codex_podcast.RESOLVER` pasa a 3, y los
   borradores hechos con 1 y 2 se calculan como antes.
+- **Las palabras y las pausas que la persona conserva quedan enteras** ante otro corte superpuesto y ante una pausa estirada a mano por encima.
+  Una pausa dentro de un contenido conservado se sigue ajustando, y una dentro de un corte de contenido se va con él. `RESOLVER` pasa a 4 en la
+  segunda ronda, y los borradores hechos con 3 se calculan como antes.
 - **Dos cortes de contenido seguidos se unen** si entre ellos solo queda un silencio más corto que el que mide el ritmo.
 - **El borrador ya no se esconde cuando la persona corta, protege una zona o deja una nota.** Se vuelve a calcular sobre lo que hay ahora, y lo suyo
   manda. Solo deja de valer si cambia lo que se dice.

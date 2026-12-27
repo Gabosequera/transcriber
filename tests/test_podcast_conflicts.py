@@ -254,6 +254,12 @@ class TwoVoicesTests(unittest.TestCase):
         kept = self.plan(self.TALK, (2, 2), (3, 4), edits={"w2-2": {"keep": True}})
         self.assertEqual(kept.intervals, [[2, 2.8]])
 
+    def test_what_the_user_kept_loses_no_word_to_an_overlapping_cut(self):
+        rows = (("A", 1, 1.4), ("A", 1.5, 2.2), ("B", 1.6, 2), ("B", 2.3, 2.7), ("B", 2.8, 3.2))
+        keep = {"w1-2": {"keep": True}}
+        self.assertEqual(self.plan(rows, (1, 2), (2, 5), edits=keep).intervals, [[2.2, 3.2]])
+        self.assertEqual(self.plan(rows, (1, 2), (2, 5), edits=keep, shelter=False).intervals, [[1.6, 3.2]])
+
     def test_only_a_breath_between_neighbours_goes_with_them(self):
         rows = (("A", 1, 1.4), ("A", 1.5, 2), ("A", 2.6, 3), ("A", 3.1, 3.5), ("A", 4.6, 5), ("A", 5.1, 5.5))
 

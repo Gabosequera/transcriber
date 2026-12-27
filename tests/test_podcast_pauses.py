@@ -306,6 +306,18 @@ class AdjustmentTests(Episode):
         report = self.plan([item(8, 10)], edits={"p10-11": {"t_ini": 6.0}})
         self.assertEqual(report.intervals[:2], [[3.5, 4.9], [6.0, 7.75]])
 
+    def test_a_stretched_pause_stops_at_what_the_user_kept(self):
+        far = {"p10-11": {"t_fin": self.end(24)}}
+        for key, items, stop in (("w14-16", [item(14, 16)], self.start(14)), ("p20-21", [], round(self.end(20) + 0.2, 3))):
+            with self.subTest(key=key):
+                self.assertEqual(trims.enabled_intervals(self.plan(items, edits=far).document)[0], (5.3, self.end(24)))
+                report = self.plan(items, edits={**far, key: {"keep": True}})
+                self.assertEqual(report.intervals[0], [5.3, stop])
+                self.assertEqual(self.piece(report, "p10-11")["limits"][1], stop)
+        # Lo que se conserva es la conversación. La pausa que tiene dentro se sigue ajustando.
+        inside = {"w8-13": {"keep": True}, "p10-11": {"t_fin": self.end(11)}}
+        self.assertEqual(self.plan([item(8, 13)], edits=inside).intervals[0], [5.3, self.end(11)])
+
     def test_edits_of_other_versions_are_harmless(self):
         report = self.plan([item(3, 8)], edits={"w1-60": {"keep": True}, "p1-2": {"keep": False}})
         self.assertEqual(podcast.choices(report.document), podcast.choices(self.plan([item(3, 8)]).document))
@@ -587,6 +599,14 @@ class ConversationTests(RequestTests):
         self.assertEqual(child["document"], parent["document"])
         self.assertEqual(self.inspect(child).intervals, parent["intervals"])
         self.assertFalse(self.piece(self.inspect(child, {"w50-52": {"keep": True}}), "w50-52")["enabled"])
+
+    def test_an_adjusted_draft_from_before_keeps_its_rules_and_its_montage(self):
+        edits = {"p10-11": {"t_fin": self.end(24)}, "w14-16": {"keep": True}}
+        parent = self.archive.update(self.propose([item(14, 16)]), resolver=podcast.EXPOSED)
+        child = self.send(APPROVED, parent=parent, recheck=True, edits=edits)
+        self.assertEqual((child["resolver"], child["intervals"][0][1]), (podcast.EXPOSED, self.end(24)))
+        self.assertEqual(self.inspect(child).intervals, child["intervals"])
+        self.assertRaisesRegex(ValueError, "no coincide", self.inspect, {**child, "resolver": podcast.RESOLVER})
 
     def test_reviewing_an_adjusted_draft_reads_the_adjusted_montage(self):
         parent = self.propose([item(14, 16), item(50, 52)])
