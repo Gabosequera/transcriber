@@ -161,6 +161,7 @@ def recover(w, root, ready, ask):
     import editorial_io
     import editorial_trims
     import project_store
+    import voice_review
 
     studio, ed = w.codex, w.editor
     review = studio.review
@@ -184,14 +185,31 @@ def recover(w, root, ready, ask):
         assert not active()
         return ask.call_count - calls
 
-    # 0. Una edición distinta oculta el borrador y lo dice. Deshacerla y reabrir lo devuelve al timeline.
-    assert review.lane.lanes()
-    cuts = copy.deepcopy(w.trims)
+    # 0. Lo que la persona corta va encima del borrador, que sigue ahí también al reabrir. Solo lo esconde que cambie
+    # lo que se dice.
+    plain, proposed, words = copy.deepcopy(w.trims), len(review.report.intervals), list(w.voices.review.words)
+    cuts = copy.deepcopy(plain)
     editorial_trims.add_cut(cuts, 20, 22)
+
+    def stays():
+        assert review.pending and review.lane.lanes(), ed.lbl_status.cget("text")
+        assert any(a <= 20 and 22 <= b for a, b in editorial_trims.enabled_intervals(review.report.document))
+        assert [(c["t_ini"], c["t_fin"]) for c in active()] == [(20, 22)]
+
+    assert review.lane.lanes()
     studio._commit_cuts(cuts, "Corte de prueba")
-    review.restore()
-    assert not review.lane.lanes() and "han cambiado los recortes" in ed.lbl_status.cget("text")
+    stays()
+    assert w.projects.save()
+    w.projects.open(root / "Ensayo" / project_store.NAME)
+    ready(lambda: studio.ready() and review.lane.lanes())
+    stays()
+    w.voices.change(words[:3], voice_review.REJECT)
+    ready(lambda: "ha cambiado lo que se dice" in ed.lbl_status.cget("text"))
+    assert not review.pending and not review.lane.lanes()
     w.layers.undo()
+    stays()
+    studio._commit_cuts(plain, "Quitar la prueba")
+    assert review.pending and len(review.report.intervals) == proposed
     assert w.projects.save()
     w.projects.open(root / "Ensayo" / project_store.NAME)
     ready(lambda: studio.ready() and review.lane.lanes())
@@ -288,10 +306,14 @@ def recover(w, root, ready, ask):
     assert (plan["cuts"][4]["start"], plan["cuts"][4]["end"]) == (503.954, 504.129)
     w.layers.undo()
     assert not active()
-    # Deshacer devuelve las demás versiones. Con otro corte quedan en solo lectura.
+    # Deshacer devuelve las demás versiones. Otro corte no las cierra y quitar palabras las deja en solo lectura.
     review.show(version=parent["id"])
     assert review.pending and review.lane.lanes() and review.repair_btn
     studio._commit_cuts(cuts, "Corte de prueba")
+    review.show(version=parent["id"])
+    assert review.pending and review.lane.lanes() and review.repair_btn and review.accept_btn
+    w.layers.undo()
+    w.voices.change(words[:3], voice_review.REJECT)
     review.show(version=parent["id"])
     assert not review.pending and review.accept_btn is review.repair_btn is None
     assert "han cambiado" in review.hint.cget("text")
