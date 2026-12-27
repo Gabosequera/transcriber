@@ -27,7 +27,7 @@ después los contratos. Los contratos mandan. Quien necesite cambiar uno lo anot
 | 4 | Ronda 4, sobre lo cambiado desde la 3 | Hecha: 15 fallos, 3 graves. Todos corregidos. Con todo unido: 1086 pruebas, seis ensayos y el episodio con 1435 comprobaciones |
 | 4 | Importación en Premiere 2027, con medios inventados: cortes, cámaras, tamaños y shorts en 9:16, exactos al fotograma. Salió que se perdía el canal derecho de un micro estéreo y la segunda voz de un video de OBS | Hecha y corregida |
 | 4 | Ronda 5, sobre lo cambiado desde la 4 y lo que ninguna miró | En curso |
-| 5 | Episodio real en copia aislada: preparado sin errores. Falta el resto de medidas. Guía y README | En curso |
+| 5 | Episodio real en copia aislada, con la IA simulada: de importar a los shorts sin errores, cerrando a mitad sin repetir nada, y la vista, el XML y el video coinciden. Guía y README | Hecho |
 | 6 | Primera versión: commit, push y release | Pendiente |
 | 7 | MCP, avisos y agente orquestador | Escrito entero en la rama `mcp-agente`, con IA simulada. Otro agente rompe y cierra herramientas e interfaz. Se une tras la primera versión |
 | 8 | Whisper en la GPU del Mac y optimización, en un clon aparte | Hecho en la rama del clon. Se une tras la primera versión |
