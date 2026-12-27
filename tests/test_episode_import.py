@@ -301,6 +301,21 @@ class AlignTests(EpisodeCase):
         self.assertEqual({k: e["parts"] for k, e in report.items() if "parts" in e},
                          {"Copia": [{"path": str(self.mic_a), "label": "Micro 1"}]})
 
+    def test_the_mix_is_pointed_out_and_not_a_microphone_that_dominates_it(self):
+        a, b = scene(np.random.default_rng(3), 52)
+        for quiet, leak in ((0.5, 0.06), (0.3, 0.2)):
+            root, a_ = self.folder(), a * quiet
+            mics = [x + leak * delayed(y, 5) + self.rng.standard_normal(len(a)) * 8 for x, y in ((a_, b), (b, a_))]
+            # A limiter looks ahead, so the mix is late and the loud microphone is almost the same.
+            mix = self.sound("LR", delayed(np.tanh(sum(mics) / 6000) * 6000, 5), START, STOP, root)
+            paths = [self.sound(f"Tr{n}", data, START, STOP, root) for n, data in enumerate(mics, 1)]
+            for order in ([mix, *paths], [*paths, mix]):
+                with self.subTest(quiet=quiet, first=order[0].stem):
+                    rows, outsiders, report = self.align(*order)
+                    self.assertEqual((len(rows), outsiders), (3, {}))
+                    self.assertEqual({k: [p["label"] for p in e["parts"]] for k, e in report.items() if "parts" in e},
+                                     {"LR": ["Tr1", "Tr2"]})
+
     def test_a_microphone_explained_by_changing_gains_is_not_a_mix(self):
         # Without air between them, each one is the other at another level. Only a mix has always the same.
         a, b = scene(np.random.default_rng(21), 52)

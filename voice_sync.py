@@ -19,6 +19,7 @@ CLOSED = 0.01  # s. One recorder closes all its files at once.
 LEFTOVER = -20.0  # dB. What a mix keeps, at its worst moment, once its tracks are taken away. Close microphones, -12.
 PROCESSED = -10.0  # dB. The same, nine of every ten times, if the recorder equalized or compressed it. Microphones, -7.
 STEADY = 0.75  # Part of a mix that its tracks explain with the same gain all along. Even if compressed, 0.88.
+CLOSE = 0.01  # The same part, between two recordings that are explained equally well.
 
 
 @dataclass(frozen=True)
@@ -635,11 +636,11 @@ def recorder_mixes(files, candidates, *, cancel=None, log=lambda text: None):
         # A mix usually has two channels. Between two equal recordings, the first one stays.
         order = sorted(rows[::-1], key=lambda r: -sizes[id(r)]["canales"])
         while True:
-            alike.clear()  # They may have been compared with one that is not here any more.
+            best = None
             for row in order:
                 rest = [r for r in rows if r is not row and r.get("voice", True) and r["path"] not in taken
                         and r["path"] not in alike and together(r, row)]
-                if (row["path"] not in candidates or row["path"] in taken or not rest
+                if (row["path"] not in candidates or row["path"] in taken or row["path"] in alike or not rest
                         or len(files[row["path"]]) > 1 or not row.get("voice", True)):
                     continue
                 try:
@@ -647,23 +648,27 @@ def recorder_mixes(files, candidates, *, cancel=None, log=lambda text: None):
                 except ValueError as error:
                     log(f"No se pudo mirar si {row['label']} es una mezcla · {error}")
                     return taken, {}
-                if not found:
-                    continue
-                gains, whole = found
-                parts = [{k: r[k] for k in ("path", "label")} for r, gain in zip(rest, gains) if gain > 0.05 * max(gains)]
-                if not whole:
-                    alike[row["path"]] = parts
-                    continue
-                *names, last = [part["label"] for part in parts]
-                taken[row["path"]] = (f"Es la mezcla de {', '.join(names)} y {last}, que ya están por separado."
-                                      if names else f"Suena igual que {last}, que ya está.")
-                break
-            else:
+                # Next to a mix, a microphone may also look like one: the mix minus the others. The mix is explained better.
+                if found and (best is None or found[2] > best[1][2] + CLOSE):
+                    best = row, found, rest
+                if found and found[2] > 1 - CLOSE:
+                    break
+            if best is None:
                 return taken, alike
+            row, (gains, whole, _), rest = best
+            parts = [{k: r[k] for k in ("path", "label")} for r, gain in zip(rest, gains) if gain > 0.05 * max(gains)]
+            if not whole:
+                alike[row["path"]] = parts
+                continue
+            *names, last = [part["label"] for part in parts]
+            taken[row["path"]] = (f"Es la mezcla de {', '.join(names)} y {last}, que ya están por separado."
+                                  if names else f"Suena igual que {last}, que ya está.")
+            alike.clear()  # They may have been compared with this one, which is not here any more.
 
 
 def _parts_of(mix, tracks, rate):
-    """(gain of each track in the mix, whether they explain all of it). None if they do not even explain most of it."""
+    """(gain of each track in the mix, whether they explain all of it, the part they explain with those gains).
+    None if they do not even explain most of it."""
     size, edge = min(map(len, (mix, *tracks))), rate // 10  # A codec may delay the whole file a little.
     block, window = rate // 2, rate // 20
     count = (size - 2 * rate) // block
@@ -711,11 +716,12 @@ def _parts_of(mix, tracks, rate):
             return None
     steady = np.linalg.lstsq(normal, target, rcond=1e-9)[0]
     # In a dry room a microphone also explains another one, but loud for its voice and faint for the rest.
-    if target @ steady < STEADY * power:
+    share = target @ steady / max(power, 1e-12)
+    if share < STEADY:
         return None
     gains = steady.reshape(len(tracks), 3).sum(1)
     # Any microphone is also the mix minus the others. Only the mix adds.
-    return (gains, whole) if gains.max() > 0 and gains.min() > -0.05 * gains.max() else None
+    return (gains, whole, share) if gains.max() > 0 and gains.min() > -0.05 * gains.max() else None
 
 
 def align_episode(rows, *, keep=(), report=None, cancel=None, log=lambda text: None):
