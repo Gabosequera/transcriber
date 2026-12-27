@@ -1,24 +1,295 @@
 # Guía del modo Automático (podcasts)
 
-Automático sincroniza cámaras y micrófonos, transcribe por pista y reúne las voces
-en una conversación. Puedes editarla a mano, pedir propuestas a Codex o Claude, revisar
-el resultado y exportar una secuencia editable o un video. Los originales quedan vinculados.
+Automático convierte la grabación en bruto en un episodio cortado y en shorts, listos para
+seguir en Premiere. La app hace el trabajo repetitivo y tú decides qué se corta. Los archivos
+originales nunca se modifican.
+
+## El recorrido en dos minutos
+
+1. **Prepara.** Pulsa **Preparar episodio**, en la barra de arriba. Elige de una vez todos los
+   micros y todas las cámaras, y después una carpeta vacía para el proyecto.
+2. **Espera.** Una franja bajo la barra enseña los pasos y el que está en marcha. La app importa,
+   sincroniza, transcribe, mide las pausas, pide los cortes a la IA y asigna las cámaras.
+3. **Contesta si pregunta.** Solo lo hace cuando no puede saberlo por su cuenta: dónde va un
+   micro, quién sale en una cámara o el acceso a tu cuenta de IA.
+4. **Revisa.** Cuando diga «Listo para revisar», pulsa **Revisar**. Cada fila te lleva a su punto
+   del episodio. Conserva lo que no quieras perder y marca lo demás como visto.
+5. **Mira cómo queda.** Sobre el timeline, cambia **Original** por **Con cortes** y reproduce.
+6. **Aplica.** Con todo visto, la franja enseña **Aplicar cortes**. Hasta ese momento no se corta
+   nada, y **⌘Z** lo deshace.
+7. **Exporta.** En el panel derecho, abre **Salida** y pulsa **Premiere / Resolve · XML…**.
+   Importa ese archivo desde el menú Archivo de Premiere.
+8. **Saca los shorts.** En el panel derecho, abre **IA**, pulsa **Shorts** y después **Buscar
+   shorts**. Acepta o descarta cada uno y expórtalos juntos.
+
+**Qué sale de tu Mac.** Solo texto. La transcripción se envía a la cuenta de Codex o de Claude que
+elijas, para pedir los cortes y los shorts. El audio, el video y las imágenes no salen. Si pulsas
+**Seguir sin IA**, la preparación no envía nada.
+
+### Dónde está lo demás
+
+| Quiero… | Sección |
+|---|---|
+| Saber qué hace cada paso, qué se aparta y qué hacer si falla | [Preparar el episodio](#preparar-el-episodio) |
+| Cambiar un corte, una pausa o el ritmo | [Revisar los cortes](#revisar-los-cortes) |
+| Buscar, ajustar y exportar shorts, con sus subtítulos | [Shorts](#shorts) |
+| Guardar, abrir, mover o recuperar un proyecto | [Crear, guardar y recuperar un proyecto](#crear-guardar-y-recuperar-un-proyecto) |
+| Añadir cámaras a un episodio ya cortado | [Añadir cámaras](#añadir-cámaras-a-un-episodio-ya-recortado) |
+| Elegir quién sale en cada cámara o corregir un plano | [Cambiar de cámara según quién habla](#cambiar-de-cámara-según-quién-habla) |
+| Corregir quién habla | [Revisar voces](#revisar-voces-en-el-timeline) |
+| Conectar Codex o Claude | [Conectar tu cuenta](#conectar-tu-cuenta) |
+| Pedir cambios a la IA sobre su propuesta | [Revisar un borrador de Podcast](#revisar-un-borrador-de-podcast) |
+| Llevar el resultado a Premiere, Resolve o Final Cut | [Exportar timeline](#exportar-timeline) |
+| Sacar un video ya cortado | [Exportar con recortes](#5-exportar-con-recortes) |
+| Reordenar tramos a mano | [Montaje](#7-montaje-clips-reordenables-y-pistas-de-video) |
+| Consultar teclas y gestos | [Atajos del timeline](#atajos-del-timeline) |
+
+## Preparar el episodio
+
+El botón **Preparar episodio** sirve siempre. Con un proyecto vacío pide los archivos. Si ya
+importaste o transcribiste, sigue desde lo que falte y solo repite lo que haya cambiado. También
+está en **Archivo → Preparar episodio…**.
+
+### Qué hace cada paso
+
+| Paso | Qué hace | Qué conviene saber |
+|---|---|---|
+| **Importar** | Lee los archivos y aparta los que sobran | Los originales se quedan donde están |
+| **Sincronizar** | Coloca micros y cámaras por su sonido | El micro que empezó antes marca el segundo 0 |
+| **Voces** | Prepara cada micro y descarta la voz que se cuela de los demás | Un micro en el que nadie habla no detiene nada |
+| **Transcribir** | Pasa las voces a texto en tu Mac | Suele ser el paso más largo |
+| **Pausas** | Mide los silencios de todos los micros a la vez | Solo mide. No quita nada |
+| **Cortes** | Envía el texto a la IA, que propone qué quitar y relee las uniones | Queda como borrador, sin aplicar |
+| **Cámaras** | Deduce quién sale en cada una y elige los planos | Si no lo ve claro, te lo pregunta al final |
+| **Revisar** | Reúne lo que conviene mirar | Aquí termina la app y empiezas tú |
+
+Pasa el ratón por el nombre de un paso para ver cómo ha ido. Los cortes se piden con el agente y el
+modelo elegidos en **IA → Podcast**, y gastan uso de esa cuenta. Si allí no pusiste una duración
+mínima, la app usa el 60 % del episodio. Es un límite para no quitar de más, no una meta.
+
+### Qué entra y qué se aparta
+
+| Archivo | Qué hace la app |
+|---|---|
+| **Micros sueltos** | Entran todos y son las voces del episodio |
+| **Cámaras** | Entra su imagen. Con micros sueltos, su sonido solo sirve para sincronizar. Sin ellos, la voz sale de la cámara que mejor se oye |
+| **Cámara partida en varios archivos** | Se une en una sola pista |
+| **Micro partido en varios archivos** | Cada parte se coloca con una cámara que grabara a la vez. Sigue siendo una pista aparte |
+| **Copia exacta de otro archivo** | Se aparta |
+| **Mezcla de la grabadora**, con todos los micros juntos | Se aparta para no oír dos veces cada voz. Si la quieres, usa **Secuencia → Añadir pistas de audio** |
+| **Cámara sin sonido en común con los micros** | Se aparta. Para colocarla a mano, usa **Secuencia → Añadir pistas de video** |
+| **Archivo que no se puede leer** | Se aparta. Comprueba que se abre en otro programa |
+
+Si se ha apartado algo, la franja enseña **Ver apartados**, que nombra cada archivo y dice el motivo.
+
+### Qué pregunta y cuándo
+
+| Cuándo | Qué pregunta | Qué haces |
+|---|---|---|
+| Al empezar, si no hay nada importado | Los archivos y, si aún no hay proyecto, la carpeta | Elige todos los archivos a la vez. La carpeta debe estar vacía |
+| Al sincronizar, si no sabe dónde va un micro | «No se sabe dónde va…» | Arrastra esa pista a su sitio o añade una cámara que grabara a la vez. Después pulsa **Continuar** |
+| Al pedir los cortes, si falta la sesión | «… no tiene la sesión iniciada» | Pulsa **Conectar y reintentar** y aprueba el acceso en el navegador, o **Seguir sin IA** |
+| Al final, si no está claro | «¿Quién sale en cada cámara?» | Marca quién aparece en cada imagen y pulsa **Usar estas cámaras** |
+
+La pregunta de las cámaras no bloquea la revisión. Con **Ahora no** queda pendiente en el botón
+**Elegir cámaras** de la franja. **Otro momento** cambia la imagen si no se ve bien a nadie.
+
+### Cancelar, cerrar y seguir
+
+- **Cancelar** detiene el paso en marcha. Lo terminado se conserva.
+- Puedes cerrar la app o abrir otro proyecto. Si hay algo en marcha, al cambiar de proyecto te
+  avisa y lo detiene.
+- Al volver a abrir el proyecto, nada arranca solo. Pulsa **Continuar** y sigue donde quedó.
+- **Seguir sin IA** termina la preparación sin propuesta de cortes. Más tarde puedes pulsar
+  **Pedir a la IA**.
+- **✕** quita la franja y no borra nada. **Preparar episodio** la vuelve a mostrar.
+
+### Si algo falla
+
+La franja dice qué ha pasado. Lo anterior se conserva siempre.
+
+| Qué ves | Qué hacer |
+|---|---|
+| «… no ha terminado» | Lee el motivo y pulsa **Reintentar**. Solo se repite ese paso |
+| «Detenido en…» | Pulsa **Continuar** |
+| «No se encuentra…» un archivo | Conecta su disco o elige los archivos otra vez |
+| «No se pudo abrir la transcripción» | Pulsa **Procesar pistas** en la pestaña **Audio**. Lo hecho no se repite |
+| «La última propuesta ya no encaja con el episodio» | Ha cambiado lo que se dice. Pulsa **Pedir otra propuesta** |
+| «No se pudo guardar el proyecto» o «No se encuentra la carpeta del proyecto» | Mira [Si no se puede guardar](#si-no-se-puede-guardar) |
+| Nada de lo anterior | Pulsa **Registro**, arriba. Ahí está el detalle de cada error |
+
+## Revisar los cortes
+
+Los cortes que propone la IA quedan en un **borrador**. Se ven en el timeline y los puedes cambiar
+uno por uno. El episodio no se corta hasta que lo aplicas.
+
+### La lista «Por revisar»
+
+Está en la pestaña **Revisar** del panel derecho y en **Vista → Por revisar…**. Reúne cuatro cosas:
+
+- **Voces.** Dos personas a la vez, o un tramo en el que no está claro quién habla.
+- **Cortes.** Lo que la IA quiere quitar, con su motivo.
+- **Pausas.** Las que se acortan y las que se dejan a propósito.
+- **Cámaras.** Planos muy cortos, sin imagen, o en los que nadie enfoca a quien habla.
+
+Pulsa una fila para ir a ese punto. Los botones de abajo cambian según lo que sea:
+
+| Botón | Qué hace |
+|---|---|
+| **Conservar** | Ese tramo no se corta |
+| **Quitar** | Ese tramo se corta al aplicar |
+| **Restaurar** | Vuelve a lo que propuso la IA |
+| **Corregir voz…** | Cambia quién habla |
+| **Usar otra cámara…** | Elige otra cámara para ese plano |
+| **Visto** | Lo da por bueno y pasa a lo siguiente |
+| **Anterior** / **Siguiente** | Recorren la lista |
+
+El menú de arriba enseña solo un tipo. No hace falta verlo todo para aplicar los cortes.
+
+### Ajustar un corte o una pausa
+
+En **Original**, el borrador ocupa una fila sobre las voces:
+
+| Aspecto | Significado |
+|---|---|
+| Violeta | Un corte de contenido |
+| Azul | Una pausa que se acorta o se quita |
+| Contorno verde con ✓ | Lo conservas tú |
+| Contorno ámbar discontinuo | Apartado. Choca con algo que protegiste y no se corta hasta que decidas |
+| Línea azul fina abajo | Una pausa que se queda |
+
+Pulsa un corte para ver su motivo bajo el timeline. Después puedes usar el ratón, el clic derecho o el
+teclado:
+
+| Para… | Con el ratón | Con el teclado |
+|---|---|---|
+| Quitar más o menos | Arrastra un borde. **Esc** cancela | `[` y `]` llevan el inicio y el fin al cabezal |
+| Conservarlo | Clic derecho → **Conservar (no se corta)** | `X` |
+| Quitarlo | Clic derecho → **Quitar al aplicar** | `P` o `E` |
+| Volver a la propuesta | Clic derecho → **Restaurar la propuesta** | `Supr` |
+| Ir al siguiente o al anterior | | `Tab` / `⇧Tab` |
+
+**⌘Z** deshace cualquiera de estos ajustes. Si la app no deja mover un borde más allá de un punto, es
+porque ahí empieza algo protegido. Las pausas que cumplen una función, como las que siguen a una
+pregunta o preparan una risa, se pueden acortar pero no quitar del todo.
+
+También puedes cortar, proteger una zona o dejar una nota con las herramientas de siempre. El
+borrador se calcula otra vez y lo tuyo manda.
+
+### El ritmo de las pausas
+
+Elige el ritmo en la franja o en **Secuencia → Ritmo de las pausas**. La app lo recuerda para el
+próximo episodio.
+
+| Ritmo | Pausas que no toca | Lo que suele dejar al acortar |
+|---|---|---|
+| **Tranquilo** | Hasta 1,5 s | De 0,7 a 1,3 s |
+| **Normal** | Hasta 1,1 s | De 0,5 a 0,9 s |
+| **Ágil** | Hasta 0,8 s | De 0,35 a 0,6 s |
+| **Sin tocar pausas** | Todas | |
+
+Son medidas aproximadas, porque también cuenta cómo se habla alrededor. El ritmo se elige antes de
+pedir los cortes. Si lo cambias después, pulsa **Pedir otra propuesta**. Lo que ajustaste a mano
+vale también en la nueva, si propone ese mismo corte.
+
+### Original y Con cortes
+
+El conmutador **Original | Con cortes** está en la barra sobre el timeline. También puedes pulsar **⇧⌘M**.
+
+- **Original** enseña el episodio entero. Aquí se edita.
+- **Con cortes** enseña el programa como quedará, con sus cámaras y sin los tramos que se quitan.
+  Sirve para ver y escuchar.
+
+Al cambiar de vista sigues en el mismo punto. En **Con cortes**, pulsa una unión para seleccionarla y
+**⇧ + Espacio** para escucharla. Con doble clic la ves en **Original**, donde puedes ajustarla.
+
+### Aplicar y deshacer
+
+**Aplicar cortes** aparece en la franja cuando ya lo has visto todo. Para aplicar antes, usa **IA →
+Revisar borrador de Podcast → Aplicar al timeline**. Si quedan avisos, la app te lo pregunta.
+
+Al aplicar, los cortes pasan a los carriles de recortes del timeline. Lo que conservaste queda anotado
+y una propuesta futura no lo quitará. **⌘Z** devuelve el borrador con todos tus ajustes.
+
+Si prefieres que la IA cambie su propuesta, [háblale sobre el montaje](#hablar-sobre-el-montaje).
+
+## Shorts
+
+La ventana **Shorts** busca en el episodio **ya cortado** los momentos que se entienden solos. Ábrela
+desde **IA → Shorts**, en el panel derecho o en el menú.
+
+### Buscar shorts
+
+1. En **Buscar con**, elige **Claude** o **Codex**, el modelo y el razonamiento. De inicio usa Claude
+   con Opus 5.6.
+2. Indica cuántos quieres y cuánto deben durar. De inicio pide entre 10 y 15, de 20 a 75 segundos.
+   En **Qué buscas (opcional)** puedes contar qué te interesa.
+3. Pulsa **Buscar shorts**. Si hay cortes sin aplicar, la app pregunta si los aplicas antes.
+
+La IA busca candidatos, los lee a ciegas como si no conociera el episodio, corrige los flojos y elige
+los mejores. Puede entregar menos de los que pediste si no hay suficientes buenos, y lo explica.
+Puedes cerrar la ventana mientras trabaja. Si la detienes o falla, **Continuar** sigue sin repetir lo
+ya respondido.
+
+### Revisar y ajustar un short
+
+La lista enseña la nota, el título, el tono y la duración. Al lado verás por qué funciona, su gancho y
+su punto débil.
+
+- **Ver en el timeline**, o doble clic, abre el short. Ajústalo como cualquier
+  [montaje](#7-montaje-clips-reordenables-y-pistas-de-video): mueve bordes, corta o reordena. Los
+  cambios se guardan solo en ese short.
+- **Aceptar** y **Descartar** deciden. En la lista también valen `E` y `X`, y las flechas ↑ ↓ pasan
+  de uno a otro.
+- **‹** y **›** cambian de short sin salir del timeline. **Lista** los enseña todos y **Volver** deja
+  el timeline como estaba.
+- **⌘Z** deshace una decisión o un ajuste.
+
+**Buscar otra vez…** conserva los aceptados, los ajustados y los descartados. Solo sustituye los que
+estaban por decidir. Si cambias los cortes del episodio después de buscar, la ventana lo avisa. Pulsa
+**Actualizar** para pasar los shorts a los cortes de ahora.
+
+### Exportar los shorts
+
+1. En **Formato**, elige **Del episodio** o **Vertical 9:16**. El vertical amplía cada cámara hasta
+   llenar la pantalla del móvil. En Premiere puedes recolocar la imagen.
+2. Pulsa **Exportar … shorts a Premiere**. Salen todos menos los descartados, también los que siguen
+   por decidir.
+
+Los archivos quedan en `Exports/Shorts/`, dentro del proyecto. Si ya había otra exportación distinta,
+la nueva va a una carpeta `Versión 2` y la anterior no se toca.
+
+| Archivo | Para qué |
+|---|---|
+| `Shorts.xml` | Impórtalo en Premiere. Trae una secuencia por short |
+| `Shorts.podcast-shorts.json` | Todos los shorts con sus subtítulos, para el panel **Shorts** de Premiere |
+| `01 Título.json`, `02 Título.json`… | Los subtítulos de cada short por separado |
+
+### Los subtítulos
+
+- El XML no lleva los subtítulos dentro. Van en los archivos `.json`, palabra por palabra y con los
+  tiempos del short ya montado.
+- Cada bloque es de una sola voz. Si dos personas hablan a la vez, uno de los bloques puede salir algo
+  más tarde para no mezclar las frases.
+- Se hacen al exportar. Si cambias un short, exporta otra vez.
+- El texto es el de la transcripción. Si una palabra está mal escrita, corrígela en Premiere.
 
 ## Crear, guardar y recuperar un proyecto
 
-1. En Mac, usa **Archivo → Nuevo proyecto** (⌘N) o el menú ▾ junto al nombre del proyecto. Elige una carpeta vacía o créala
-   en el selector. Si empiezas con **Importar** (⌘I), el editor te pedirá la carpeta
-   antes de preparar la primera secuencia.
-2. Añade los videos y audios. Conviene sincronizar antes de procesar las voces.
-   Revisa una frase o palmada al principio, hacia la mitad y cerca del final.
+1. **Preparar episodio** e **Importar** (⌘I) piden la carpeta la primera vez. También puedes crear el
+   proyecto antes con **Archivo → Nuevo proyecto** (⌘N) o con el menú ▾ junto a su nombre. Elige una
+   carpeta vacía o créala en el selector.
+2. Añade los videos y audios. Tras sincronizar, revisa una frase o palmada al principio, hacia la
+   mitad y cerca del final.
 3. **⌘S** guarda el proyecto. El guardado automático revisa los cambios cada 15 s
    cuando el editor está libre. También se guarda al cerrar. Usa **⌘O** y selecciona
    `Proyecto.transcriptor` o elige **Archivo → Abrir recientes**.
 4. **Guardar como** (⇧⌘S) copia la secuencia activa, sus datos editoriales y la
    carpeta AI a otra carpeta vacía. Las cachés, el historial anterior y las exportaciones
    se quedan en el proyecto de origen. Ambos proyectos comparten los archivos de medios.
-5. Si falta un archivo, selecciona el original cuando el editor lo solicite.
-   Se comprueba su huella. Un archivo distinto con el mismo nombre puede rechazarse.
+5. Si al abrir falta un original o ya no es el mismo archivo, la app dice cuál y te lo pide. No abre
+   el proyecto con otro distinto, aunque se llame igual. Un proyecto antiguo puede nombrar varios,
+   porque no guardaba los datos de cada uno.
    Para mover el proyecto, conserva la carpeta completa y lleva por separado los originales.
 
 En macOS, abre cada proyecto en una sola instancia de Transcriptor. Para cambiar
@@ -26,17 +297,36 @@ de ventana, cierra primero el proyecto en la otra. El bloqueo de la carpeta se
 libera también si la aplicación termina de forma inesperada. Este mecanismo es
 local y no coordina la edición simultánea de copias en la nube.
 
+### Si no se puede guardar
+
+La app no cierra ni cambia de proyecto sin avisar. Dice el motivo y te deja elegir:
+
+| Qué ha pasado | Qué puedes hacer |
+|---|---|
+| La carpeta del proyecto ya no está en su sitio | **Usar esa carpeta**, si la app sabe adónde se movió, o **Buscar la carpeta…** |
+| El disco está desconectado | Conéctalo y pulsa **Volver a intentar** |
+| No queda espacio o no hay permiso | Resuélvelo y pulsa **Volver a intentar**, o cancela y usa **Guardar como** en otro disco |
+| Quieres salir de todos modos | **Cerrar sin guardar**. Se pierde lo que cambió desde el último guardado |
+
+Si falla al deshacer, todo sigue como estaba y puedes repetir **⌘Z** cuando se pueda guardar.
+
+Si no se pueden leer las cámaras, el montaje, los shorts o tus ajustes guardados, la app lo avisa. Antes de
+guardar otros, deja a su lado una copia con «dañado» en el nombre.
+
+### Recuperar una versión anterior
+
 **Archivo → Recuperar versión** ofrece hasta doce estados anteriores en `Autosave/`.
 La reproducción, la navegación y el zoom se guardan sin gastar versiones automáticas.
 La copia adicional `Autosave/Actual.transcriptor` guarda también el texto de las
-marcas, capas, recortes y montaje. Al abrir el proyecto, si falta un archivo de
+marcas, capas, recortes, montaje, shorts y ajustes del borrador. Al abrir el proyecto, si falta un archivo de
 edición de esa copia o el JSON está dañado, el editor ofrece recuperarlo.
 También puedes elegir directamente esa copia con ⌘O y confirmar la restauración.
 Las copias anteriores a esta mejora solo contienen el manifiesto. Conserva la
 carpeta completa para mantener las transcripciones y los chats.
 Al elegir una versión histórica, se abre otra secuencia y se conserva la sesión anterior.
-Incluye marcas, capas, recortes y montaje. Conserva el chat y la transcripción
-disponibles en esa sesión. El historial de deshacer es local a la sesión abierta.
+Incluye marcas, capas, recortes, montaje, shorts y ajustes del borrador. Conserva el chat y la
+transcripción disponibles en esa sesión. Un borrador que aplicaste después de guardar esa versión
+vuelve a estar pendiente. El historial de deshacer es local a la sesión abierta.
 Para guardar una versión duradera antes de un cambio importante, usa **Guardar como**.
 
 **Proyectos anteriores.** Abre el medio o `.tseq` desde **Archivo → Abrir medio antiguo**.
@@ -72,11 +362,17 @@ se mantienen en el proyecto anterior.
 
 ## Importar y organizar pistas en Mac
 
+**Preparar episodio** ya importa, aparta lo que sobra y sincroniza. Esta sección es para hacerlo por
+partes o corregir algo.
+
 - Pulsa **⌘I** para añadir archivos. En el selector usa **⌘** para elegir varios o **Mayús**
   para seleccionar un grupo. Si ya tienes A en el timeline, importar B conserva A.
 - **+ Audio** carga el sonido, incluso desde un video. **+ Video** carga solo la imagen.
   **Importar** incluye ambos, salvo que haya micros sueltos: entonces el sonido de cámara solo sirve
-  para sincronizar. Volver a elegir el mismo archivo omite las pistas ya presentes.
+  para sincronizar. Volver a elegir el mismo archivo omite las pistas ya presentes. Una copia con otro
+  nombre también se aparta.
+- En un episodio ya transcrito, lo que añades busca su sitio por el sonido. Las voces transcritas no se
+  mueven. Un micro nuevo entra sin palabras hasta que pulses **Reanudar** en **Audio**.
 - Desde **Pistas** o el menú **Secuencia** puedes crear pistas vacías. Haz clic en una
   para elegir el archivo, o en la × para quitarla. En **Pistas** también puedes reordenar
   y quitar pistas sin modificar los originales. Los controles **M** y **S** afectan la escucha.
@@ -94,16 +390,19 @@ se mantienen en el proyecto anterior.
 - **Sincronizar** compara el sonido de las grabaciones con la cámara en monitor, incluso
   si la añadiste con **+ Video**. Si falta sonido prueba con otra cámara disponible.
   Cuando ya hay transcripción, la referencia son las voces transcritas y solo se mueven
-  las cámaras. Mira [Añadir cámaras a un episodio ya recortado](#añadir-cámaras-a-un-episodio-ya-recortado).
+  las cámaras y los micros nuevos. Mira [Añadir cámaras a un episodio ya recortado](#añadir-cámaras-a-un-episodio-ya-recortado).
   En proyectos de solo audio usa la primera pista con señal. La app conserva el audio
   previo al inicio de cámara y señala las pistas sin coincidencia fiable para revisarlas.
 - Antes de transcribir, un ajuste sencillo de tiempo reutiliza las formas de onda.
   Si ya hay edición o transcripción, la app prepara otra sesión dentro del proyecto.
   Al cambiar un reloj, traslada los tiempos del habla de la pista correspondiente.
   Los cortes y las marcas manuales quedan en su tiempo de Fuente. Revisa las uniones.
+  Si añades un micro que empezó antes, todo el episodio se desplaza con sus cortes, marcas, montaje y
+  shorts, para no perder lo que grabó.
   También se conserva la transcripción al reordenar pistas o añadir cámaras.
   Procesa de nuevo para incorporar voces nuevas o recalcular el aislamiento.
   Quitar una voz transcrita deja la transcripción en la versión anterior.
+  Si **⌘Z** sobre un cambio de pistas fuera a quitar trabajo hecho después, antes te pregunta.
 - Desliza dos dedos sobre el inspector derecho para recorrerlo. En el timeline, desliza
   verticalmente para ver más pistas y horizontalmente para moverte por el tiempo al ampliar.
 
@@ -168,12 +467,13 @@ con los identificadores de las intervenciones.
    rondas, **Enviar zonas** puede enviar directamente con los ajustes guardados.
 5. Mira el carril **Respuestas**, que lleva el nombre del agente. Cambia el comentario de origen y vuelve a
    pedir otra ronda. Para recibir cortes que afecten a la exportación usa **Podcast**
-   o **Shorts**. Las respuestas de zonas que aceptes se incluyen como indicaciones.
+   o la ventana de [shorts](#shorts). Las respuestas de zonas que aceptes se incluyen como indicaciones.
 
 ## Codex, Claude y Premiere
 
-Tras procesar la voz, entra en **IA → Abrir conversación** y elige arriba **Codex** o
-**Claude**. Los dos trabajan igual en Zonas, Podcast y Shorts. Después elige el modelo y
+**Preparar episodio** pide la propuesta por ti. Esta ventana sirve para pedirla a tu manera, hablar con
+el agente y comparar versiones. Entra en **IA → Abrir conversación** y elige arriba **Codex** o
+**Claude**. Los dos trabajan igual. Después elige el modelo y
 el razonamiento. La lista viene de tu cuenta y **Reconectar** la renueva. La transcripción
 local y la exportación de JSON no requieren enviar una petición al modelo.
 
@@ -185,13 +485,13 @@ entonces y sabe qué respondió el otro. El historial indica quién contestó ca
 
 | Agente | Qué necesita | Cómo se inicia sesión |
 |---|---|---|
-| **Codex** | Codex CLI o la app de ChatGPT | Ejecuta `codex login` en Terminal |
+| **Codex** | Codex CLI o la app de ChatGPT | Pulsa **Iniciar sesión en ChatGPT** en la ventana |
 | **Claude** | La app de Claude o Claude Code | Pulsa **Iniciar sesión en Claude** en la ventana |
 
-Al iniciar sesión en Claude se abre el navegador. Aprueba el acceso y vuelve a la ventana,
-que carga tus modelos. La sesión la guarda Claude Code y Transcriptor no ve tu contraseña.
-Estar dentro de la app de Claude no basta, porque Claude Code usa una sesión propia. Si el
-navegador no confirma el acceso, ejecuta `claude auth login` en Terminal.
+Se abre el navegador. Aprueba el acceso y vuelve a la ventana, que carga tus modelos. La sesión la
+guarda el programa de cada agente y Transcriptor no ve tu contraseña. Estar dentro de la app de Claude
+no basta, porque Claude Code usa una sesión propia. Si el navegador no confirma el acceso, ejecuta
+`codex login` o `claude auth login` en Terminal.
 
 ### Qué lee el agente
 
@@ -200,8 +500,8 @@ pistas del rango que analiza. No hace falta buscar los JSON ni adjuntarlos.
 
 ### Usar tus guías de recorte
 
-Al elegir **Podcast** se activa **Usar recortes-podcast**. En **Shorts** se activa
-**Usar recortes-shorts**. Pulsa **Ver guía** para leer el texto antes de enviarlo.
+Al elegir **Podcast** se activa **Usar recortes-podcast**. En el modo **Shorts** de la conversación se
+activa **Usar recortes-shorts**. Pulsa **Ver guía** para leer el texto antes de enviarlo.
 Puedes desmarcar la casilla en cualquier momento antes del envío. Transcriptor
 recuerda cada elección por separado en el proyecto. **Zonas** sigue funcionando
 sin guía.
@@ -226,7 +526,8 @@ No requiere instalar nada, ejecutar scripts ni volver a procesar las voces.
   45 minutos. El cálculo considera la unión de todos los recortes activos. Una zona
   de autor con **Incluir** protege ese tramo. Escucha el resultado con **Saltar recortes
   al reproducir**. Elige **General**, **Silencios**, **Muletillas**, **Ritmo**,
-  **Desvíos**, **Duración**, **Continuidad** o **Empalmes**.
+  **Desvíos**, **Duración**, **Continuidad** o **Empalmes**. Si las pausas ya están medidas, en
+  **Pausas medidas** eliges su [ritmo](#el-ritmo-de-las-pausas) o **Sin tocar pausas**.
   El agente recibe los intervalos de risa detectados. Un recorte de Podcast que parta
   una risa queda apartado hasta que decidas. En **Silencios** se comprueban todas las
   pistas transcritas y se dejan 250 ms de margen alrededor de cada risa detectada.
@@ -238,8 +539,9 @@ No requiere instalar nada, ejecutar scripts ni volver a procesar las voces.
   dentro de la selección. Quedan protegidas las demás pasadas y las decisiones
   manuales, aceptadas o desactivadas. Para recuperar una pregunta ya aceptada,
   desactiva primero el recorte correspondiente.
-- **Shorts** busca piezas independientes, inicialmente de 40 a 120 segundos.
-  Puedes ajustar cantidad y límites. Cada elemento del carril azul es un short
+- **Shorts**, dentro de la conversación, es la búsqueda anterior y no se mezcla con la ventana de
+  [shorts](#shorts), que es la recomendada. Busca piezas independientes, inicialmente de 40 a 120
+  segundos. Puedes ajustar cantidad y límites. Cada elemento del carril azul es un short
   con uno o varios fragmentos. El número del fragmento indica el orden de montaje.
   Haz doble clic para cambiar los rangos en orden de reproducción. La posición
   horizontal siempre representa tiempo de fuente. Una zona **Excluir** impide
@@ -258,14 +560,15 @@ Transcriptor guarda la propuesta en cuanto la recibe. Para retomar una pasada, a
 **IA → Podcast → Borradores** y elige su versión, por ejemplo **V1**. También puedes
 usar **IA → Revisar borrador de Podcast**. Abrirla reconstruye los diagnósticos
 localmente y conserva el archivo original, incluso si antes decía «No aplicable».
-La reproducción y la exportación siguen usando los recortes activos.
+Si ya aplicaste una versión, abrir otra solo la enseña mientras la ventana está abierta. Si la
+ajustas, se queda como borrador.
 
 #### Qué resuelve la app y qué necesita una decisión
 
 Transcriptor resuelve por su cuenta lo que tiene una sola respuesta y lo cuenta en
-**Ajustes automáticos de Transcriptor**. Por ejemplo, une dos recortes que se
-superponen, descuenta lo que ya quita una decisión anterior y descarta las pausas que
-no dejan margen de voz.
+**Ajustes automáticos de Transcriptor**. Un recorte quita solo lo que señaló el agente. Si dos voces
+se pisan, el borde cede para no cortar la que se queda. Dos recortes seguidos se unen cuando entre
+ellos solo queda un silencio muy corto. También descuenta lo que ya quita una decisión anterior.
 
 Un recorte queda **apartado** si choca con algo que solo tú o el agente podéis decidir,
 como una zona protegida, un recorte que desactivaste o una risa partida. El resto del
@@ -273,9 +576,9 @@ montaje sigue siendo válido y se puede revisar y aplicar. Solo unos pocos probl
 afectan al conjunto e impiden calcularlo. El más habitual es quedarse por debajo de la
 duración mínima.
 
-En **Fuente**, los recortes propuestos aparecen en violeta y los problemas en ámbar.
-Pulsa una marca, elige una entrada de la lista o usa las flechas. **Ir a Fuente** acerca
-la vista al tramo.
+En **Fuente**, los problemas aparecen en ámbar. Pulsa una marca, elige una entrada de la lista o usa
+las flechas. **Ir a Fuente** acerca la vista al tramo. Para cambiar tú un corte, mira
+[Ajustar un corte o una pausa](#ajustar-un-corte-o-una-pausa).
 
 #### Hablar sobre el montaje
 
@@ -286,8 +589,8 @@ Escribe con tus palabras en cualquier versión y pulsa **Enviar** o **⌘ + Intr
 - «Eso era importante para entender la respuesta posterior, recupéralo».
 
 El agente puede recuperar un recorte, mover sus límites, unirlo, dividirlo, sustituirlo o
-añadir otro. El menú **puede cambiar** marca hasta dónde llega. Lo que queda fuera se
-conserva idéntico. Para pedir otra opinión, cambia de agente arriba y escribe sobre la
+añadir otro. Lo que tú ajustaste no lo toca. El menú **puede cambiar** marca hasta dónde llega. Lo que
+queda fuera se conserva idéntico. Para pedir otra opinión, cambia de agente arriba y escribe sobre la
 misma versión.
 
 | Alcance | Recortes que puede cambiar |
@@ -313,18 +616,18 @@ versión, también cuando no cambia nada. Usa **Ver V1** o el selector para comp
 **Revisar la continuidad** lee el texto que quedaría y señala preguntas
 perdidas o respuestas sin premisa. No propone otros recortes. Cada aviso se puede
 corregir desde el mismo cuadro de texto. Después solo se vuelven a revisar los empalmes
-que han cambiado y se conservan los demás avisos.
+que han cambiado, también por tus ajustes, y se conservan los demás avisos.
 
 **Aplicar al timeline** pasa la versión al editor. **Aplicar con avisos** y **Aplicar sin
 revisión** piden confirmación. Si se interrumpe la revisión, **Reintentar solo la
 revisión** comprueba los mismos cortes. **⌘Z** deshace la aplicación. **Volver al chat**
 conserva la propuesta y **Descartar versión** la archiva.
 
-El borrador se ve en violeta sobre las voces, en modo **Fuente**, hasta que lo aplicas o
-lo descartas. Si después cambias los recortes, las voces o las zonas, deja de mostrarse y
-queda en **Solo lectura**. Deshaz ese cambio con **⌘Z** o elige otra versión compatible.
-Guardar, reabrir, deshacer un corte o crear otras capas no le afecta. Si el agente no llegó a devolver una propuesta, no hay
-un borrador nuevo que recuperar.
+El borrador se ve sobre las voces, en modo **Fuente**, hasta que lo aplicas o lo descartas. Si después
+cortas, proteges una zona o dejas una nota, se calcula otra vez y lo tuyo manda. Solo se oculta y queda
+en **Solo lectura** si cambia lo que se dice, por ejemplo al descartar palabras. Deshaz ese cambio con
+**⌘Z** o elige otra versión compatible. Lo que ajustas en un corte vale para todas las versiones que lo
+tengan. Si el agente no llegó a devolver una propuesta, no hay un borrador nuevo que recuperar.
 
 Los borradores se guardan en `AI/drafts/<huella>/podcast/` dentro del proyecto.
 En proyectos antiguos se guardan en `.transcriptor/codex/drafts/<huella>/podcast/`
@@ -472,8 +775,9 @@ en el timeline mantiene la pestaña actual.
 |---|---|---|
 | **Audio** | Preparar pistas y revisar análisis | Marca VOZ en el timeline. Revisa Whisper y las casillas de **Opciones de análisis**. Pulsa **Procesar pistas** o **Reanudar** al pie del panel. |
 | **Edición** | Revisar y corregir el contenido | Selecciona un recorte, una intervención o un clip para ver sus tiempos y editarlo. Aquí también puedes buscar en la transcripción, revisar bloques, organizar carriles y ajustar silencios y huecos. |
-| **IA** | Trabajar con Codex, con Claude o por archivos | **Abrir conversación** retoma el chat. **Zonas**, **Podcast** y **Shorts** abren el modo elegido. **Enviar zonas** puede iniciar una solicitud de inmediato con la configuración guardada. |
-| **Salida** | Crear una secuencia editable o renderizar | Arriba, comprueba si exportarás Fuente o Montaje y elige XML o FCPXML. Abajo, elige el formato y la acción de render. |
+| **IA** | Trabajar con Codex, con Claude o por archivos | **Abrir conversación** retoma el chat. **Zonas** y **Podcast** abren ese modo y **Shorts** abre [su ventana](#shorts). **Enviar zonas** puede iniciar una solicitud de inmediato con la configuración guardada. |
+| **Salida** | Crear una secuencia editable o renderizar | Arriba, comprueba si exportarás Fuente, Montaje o un short y elige XML o FCPXML. Abajo, elige el formato y la acción de render. |
+| **Revisar** | Recorrer lo que conviene mirar | Pulsa una fila para ir a ese punto. Mira [La lista «Por revisar»](#la-lista-por-revisar). |
 
 **Actividad.** La cabecera muestra la tarea actual y el porcentaje cuando está
 disponible. **Cancelar** aparece durante los trabajos que lo admiten, también
@@ -504,6 +808,8 @@ activos y la política de huecos, incluso antes de transcribir.
 
 ## 1. Importar y procesar las pistas de voz
 
+**Preparar episodio** hace estos pasos por ti. Síguelos si quieres elegir el modelo o los análisis.
+
 1. Crea o abre el proyecto y pulsa **Importar**. Aparece una forma de onda por pista de audio.
 2. Marca **VOZ** en cada pista que quieras transcribir y ponle nombre. Si tienes archivos
    separados de cada micrófono, desmarca las pistas que repiten el sonido de las cámaras.
@@ -517,6 +823,7 @@ Cada etapa publica sus archivos al terminar y guarda un manifest: si se cancela 
 la corriente, **Reanudar** retoma desde lo ya hecho. Whisper y MMS son pasos separados, así
 que un fallo de MMS no repite la transcripción. Si la carpeta ya tiene trabajo previo, la
 app pregunta **Retomar con lo ya hecho** o **Empezar de cero (reescribir)**.
+Un micro en el que nadie habla no detiene el proceso: sigue en el episodio, sin palabras.
 
 Cuando se completa la alineación, `words.aligned.json` y `utterances.json` quedan como
 referencia. Si desactivaste MMS, contienen los tiempos de Whisper. Los dos archivos
@@ -546,7 +853,9 @@ Las correcciones quedan en `editorial/views/voice-review.json` desde la primera 
 Se aplican a la transcripción en pantalla, a los nuevos envíos al agente, al archivo
 `Timeline-IA.md` que exportes y a nuevos proyectos derivados. Exporta otra vez si cambias
 una voz. El máster y `views/conversation.md` conservan la detección original.
-La app verifica que las palabras y sus tiempos coincidan antes de recuperar correcciones.
+Si vuelves a transcribir, las correcciones pasan a las mismas palabras de la transcripción nueva. Las
+que ya no encajan no se aplican. La app te avisa y las deja en [Por revisar](#la-lista-por-revisar) como
+«Corregir otra vez».
 Para recuperar voz que se descartó antes de transcribir, consulta
 [la opción Conservar](microfonos-y-vmix.md).
 
@@ -606,6 +915,8 @@ por defecto de la app es `external` (la AI que tú elijas).
 
 ## 3. Recortes: silencios propuestos, revisados en el timeline
 
+Es la herramienta manual. **Preparar episodio** ya mide las pausas y propone qué hacer con cada una.
+
 Sección **Edición → Recortes** y carril «recortes» del timeline (debajo del carril
 de bloques). Está disponible con o sin bloques.
 
@@ -620,8 +931,9 @@ alrededor de cada palabra (0,10 s antes, 0,20 s después) y de cada risa (0,25 s
   el piso —golpes, ruido, una risa que el detector no vio— se propone **desactivado**
   (contorno punteado) para que decidas.
 
-Nada se corta. Los recortes aparecen en el carril y en el resumen del panel («9 de 12 en uso ·
-03:12.000 a quitar»). Volver a analizar con otros parámetros conserva lo que
+Los recortes activos salen del programa en cuanto termina el análisis, sin pasar por un borrador. **⌘Z**
+los deshace. No tocan las zonas que protegiste ni las pausas que conservaste. Aparecen en el carril y
+en el resumen del panel («9 de 12 en uso · 03:12.000 a quitar»). Volver a analizar con otros parámetros conserva lo que
 editaste, lo que creaste y los que desactivaste.
 
 ### Trabajar en el carril
@@ -679,7 +991,7 @@ sobre el bloque ya acortado:
    (contrato y lista de bloques) y, por bloque, `chunks/<id>/trim-review.md` (o
    `views/trim-review.md` si no hay bloques): la conversación con los recortes activos
    marcados como `⟂ RECORTE`, más el tema, resumen, temas y subtemas del bloque. Si editas
-   recortes después, la línea de estado avisa «el pedido quedó viejo»; vuelve a prepararlo.
+   recortes después, el panel **Edición** avisa de que el pedido es anterior; vuelve a prepararlo.
    (La opción *Revisión completa* hace esto mismo después de pedir
    los temas; ver «Carriles de recortes, temas y capas de la AI».)
 2. Pídele a la AI la **Tarea 2** de la skill. Su criterio: quitar lo que no aporta a la
@@ -711,7 +1023,8 @@ de todos los carriles.
 ## 5. Exportar con recortes
 
 **Exportar con recortes** publica el resultado en `Exports/Render/podcast-<id>/`.
-En proyectos antiguos puedes elegir la carpeta de salida.
+En proyectos antiguos puedes elegir la carpeta de salida. Si hay cortes propuestos sin aplicar,
+[pregunta antes](#si-hay-cortes-sin-aplicar).
 
 - `001.mp4`, `002.mp4`… un archivo por bloque (o uno solo si no hay bloques), con la
   unión de los recortes activos quitada, todas las pistas de audio con sus offsets, video
@@ -851,24 +1164,27 @@ después sin repetir nada:
 2. Elige todos los archivos a la vez, también los trozos en que la cámara partió la grabación.
 3. La app los sincroniza por sonido con las voces transcritas y abre un resumen: cuándo empieza
    cada cámara, qué parte del episodio cubre y el error medido.
-4. Pulsa **Exportar a Premiere** en ese resumen, o hazlo más tarde desde **Salida**.
+4. Pulsa **Elegir quién sale en cada una…** para conectar cada cámara con sus personas.
+5. Pulsa **Exportar a Premiere (.xml)…** en ese resumen, o hazlo más tarde desde **Salida**.
 
 Las palabras, los recortes, las zonas, las marcas y los borradores de Podcast no se mueven,
-y el episodio conserva su duración. Una cámara que empezó a grabar antes aparece con un
+y el episodio conserva su duración. Si lo que añades es un micro que empezó antes, el episodio
+empieza con él y todo lo demás se desplaza a la vez. Una cámara que empezó a grabar antes aparece con un
 inicio negativo, y lo que grabó antes o después de los micrófonos no se exporta. El audio de
-cámara solo sirve para sincronizar. **⌘Z** quita las cámaras y la sesión anterior queda intacta.
+cámara solo sirve para sincronizar. **⌘Z** quita lo añadido y la sesión anterior queda intacta.
 
 - **Cámara partida en varios archivos.** Si un archivo empieza donde acaba el anterior y tiene
   el mismo formato, se tratan como una sola cámara, con una pista en la app y en el XML. En
   **Pistas** puedes **Separar** los archivos o volver a **Unir** los que son consecutivos.
 - **Archivos sin sonido en común.** No se añaden, para que no lleguen descolocados a Premiere.
   Si los necesitas, usa **Secuencia → Añadir pistas de video** y colócalos a mano.
-- **Borrador sin aplicar.** Puedes aplicarlo antes o después de añadir las cámaras. El XML
-  solo lleva los recortes activos, y la app te avisa si exportas con un borrador pendiente.
+- **Borrador sin aplicar.** Puedes aplicarlo antes o después de añadir las cámaras. Al exportar,
+  la app [pregunta qué hacer con él](#si-hay-cortes-sin-aplicar).
 
 ## Cambiar de cámara según quién habla
 
-Con dos cámaras o más y las voces procesadas, la app elige el plano de cada momento. Abre
+Con dos cámaras o más y las voces procesadas, la app elige el plano de cada momento. **Preparar
+episodio** ya conecta a cada persona con sus cámaras, o te lo pregunta. Para cambiarlo, abre
 **Cámaras** en la barra superior o **Secuencia → Cámaras y voces**.
 
 1. Une cada persona con las cámaras en las que sale. Arrastra de la persona a la cámara, o
@@ -900,7 +1216,7 @@ sus cámaras.
 
 Los planos duran al menos unos 4 s en **Tranquilo**, 2,5 s en **Normal** y 1,6 s en **Ágil**. El
 ritmo se mide sobre el episodio ya recortado. Si cambias un recorte o corriges una voz, los
-planos se calculan de nuevo. Todo ocurre en tu equipo, sin consultar a Codex ni a Claude.
+planos se calculan de nuevo. En **Con cortes** se ven los mismos planos que salen en el XML. Todo ocurre en tu equipo, sin consultar a Codex ni a Claude.
 
 **Corregir un plano.** El carril **PLANOS** muestra cada cambio en el timeline. Arrastra el borde
 entre dos planos para mover el cambio, que queda fijo donde lo sueltes, o usa el clic derecho
@@ -928,11 +1244,22 @@ Para dirigir cámaras en directo usa [vMix](microfonos-y-vmix.md), que tiene su 
 Abre **Salida** y elige **Premiere / Resolve · XML** o **Final Cut Pro · FCPXML** en **Secuencia editable**.
 También puedes usar **Archivo → Exportar timeline** antes o después de transcribir. Desde **Fuente**
 se aplican los recortes activos. En **Montaje** se toma el tramo superior visible
-en cada intervalo. Las cámaras y los canales físicos se exportan por separado,
+en cada intervalo. Con un short abierto sale solo ese short, con su título como nombre. Las cámaras y los canales físicos se exportan por separado,
 con las rutas a los originales, sus entradas y salidas, los cambios de ángulo y
 las marcas de autor que caen dentro del material conservado. Los ángulos alternativos
 quedan desactivados. Mute y solo son ajustes de escucha. Las capas editoriales,
 el historial y los diálogos con la IA se conservan en Transcriptor.
+
+### Si hay cortes sin aplicar
+
+Cuando exportas con un borrador pendiente, la app pregunta. Vale para el timeline y para **Exportar con
+recortes**.
+
+- **Aplicar y exportar** aplica el borrador y exporta lo que ves en **Con cortes**. **⌘Z** lo deshace.
+- **Exportar solo lo aplicado** deja el borrador como está. En **Exportar con recortes** no aparece si
+  todavía no has aplicado ninguno.
+
+### Formatos
 
 - **Premiere / Resolve (.xml)** genera Final Cut Pro 7 XML (`xmeml`). Para Premiere,
   importa el archivo desde el menú Archivo. En Resolve usa la opción para importar
@@ -993,7 +1320,19 @@ con tus correcciones, pulsa otra vez Solo temas. Las respuestas antiguas se rech
 
 En un proyecto nuevo, `Proyecto.transcriptor` conserva la secuencia activa, las
 referencias y el estado de edición. `Cache/waveforms/` contiene ondas regenerables.
-Los destinos predeterminados son `Exports/XML/`, `Exports/Premiere/` y `Exports/Render/`.
+Los destinos predeterminados son `Exports/XML/`, `Exports/Premiere/`, `Exports/Render/` y
+`Exports/Shorts/`. Lo que la app necesita para retomar el trabajo está en `AI/`:
+
+```text
+<proyecto>/AI/
+  flujo.json                       # hasta dónde llegó «Preparar episodio»
+  chats/                           # conversaciones con cada agente
+  drafts/<huella>/podcast/         # versiones del borrador
+  drafts/<huella>/revisado.json    # lo que ya marcaste como visto
+  shorts/<huella>.json             # búsqueda de shorts a medias
+  shorts/exportaciones.json        # qué se exportó y dónde
+```
+
 Las preferencias generales y los modelos siguen siendo comunes a la instalación.
 
 El procesamiento de voz genera la siguiente estructura en la sesión. Al ajustar
@@ -1032,6 +1371,9 @@ inferencia no se duplican y pueden faltar en esa nueva sesión.
     cuts.proposed.json             # salida de la AI (bloques)
     chunks.json / chunks.md        # plan de bloques validado
     trims.json                     # recortes revisables (silencio / AI / tuyos)
+    pauses.json                    # pausas medidas
+    draft-edits.json               # tus ajustes sobre el borrador
+    shorts.json                    # shorts encontrados y tus decisiones
     trim-agent-request.md          # contrato de la Tarea 2 (recortes de contenido)
     trims.proposed.json            # salida de la AI (recortes)
     trim-review.md                 # revisión cuando no hay bloques
@@ -1181,8 +1523,9 @@ Todo lo que hace una tecla también se hace con el mouse. La barra sobre el time
 a la izquierda, las herramientas (Selección / Corte / Mano, deshacer, rehacer, dividir, recortar
 inicio y fin, aceptar, activar/desactivar, borrar, añadir capa); en el centro, el
 transporte (inicio, −0,5 s, −1 fotograma, play, +1 fotograma, +0,5 s, fin y la velocidad:
-click sube, click derecho baja); a la derecha, el reloj y el botón ⋮ con todas las
-acciones. Al dejar el mouse sobre un botón aparece su descripción con el atajo actual.
+click sube, click derecho baja); a la derecha, **Original | Con cortes**, **Fuente | Montaje**, el
+reloj y el botón ⋮ con todas las acciones. En una ventana estrecha los botones de medio segundo se
+esconden y siguen en ⋮. Al dejar el mouse sobre un botón aparece su descripción con el atajo actual.
 Click derecho en el timeline o en el preview abre el mismo menú: sobre un item lo
 selecciona y muestra primero sus acciones (editar, aceptar, activar, dividir, recortar,
 borrar, ir al inicio, reproducir desde aquí); sobre un carril vacío, «Añadir capa
@@ -1226,6 +1569,7 @@ Pulsa K para consultar el fotograma preciso o L para avanzar de nuevo.
 | `Shift` + `C` | Centrar el cabezal |
 | `F` | Seguir al playhead durante la reproducción (sí/no) |
 | ⌘4 | Mostrar u ocultar el inspector |
+| ⇧⌘M | Cambiar entre Original y Con cortes |
 | `Shift` + `T` | Saltar recortes al reproducir en Fuente |
 | Botón derecho en la regla (arriba) | Rango a repetir: arrastrar lo define; click = entrada; `Ctrl` + click = salida (sobrescriben la que había); `Shift` + click o `Shift` + arrastre lo quita. Los dos puntos se arrastran con el mouse; al llegar a la salida la reproducción vuelve a la entrada (reinicia la sesión, ≈1 s en un VOD HEVC). También en el menú ⋮: «Repetir: entrada / salida / quitar», sin tecla asignada por defecto |
 | Rueda, arrastre con botón central | Desplazarse |
@@ -1248,7 +1592,7 @@ Edición sobre el item seleccionado (todo se guarda al momento y se puede deshac
 | `X` | Desactivar: no se corta (vacío y punteado). Pulsarlo otra vez no lo reactiva |
 | `P` | Activar: vuelve a propuesto (relleno rayado; se corta). Sobre un aceptado le quita la marca |
 | `Supr` / `D`, `Enter`/`F2`, `Esc` | Borrar, editar, deseleccionar |
-| `Ctrl` + `Z` / `Ctrl` + `R` (o `Ctrl` + `Shift` + `Z`, `Ctrl` + `Y`) | Deshacer / rehacer cualquier cambio del timeline: items, pedidos, marcas, capas, análisis de silencios e importaciones de la AI. Si un archivo cambió por fuera (la AI escribió mientras tanto) esa entrada se descarta con aviso en vez de pisar. Dentro de un campo de texto, `Ctrl+Z` deshace solo el texto |
+| `Ctrl` + `Z` / `Ctrl` + `R` (o `Ctrl` + `Shift` + `Z`, `Ctrl` + `Y`) | Deshacer / rehacer cualquier cambio del timeline: items, pedidos, marcas, capas, análisis de silencios, ajustes del borrador, shorts e importaciones de la AI. Si un archivo cambió por fuera (la AI escribió mientras tanto) esa entrada se descarta con aviso en vez de pisar. Si no se puede guardar, todo sigue como estaba y la puedes repetir. Dentro de un campo de texto, `Ctrl+Z` deshace solo el texto |
 
 **Velocidad.** Hasta ×4 se oye lo que dicen, solo más rápido y con el tono conservado
 (el mismo estiramiento que hace DaVinci), para juzgar un recorte sin bajar la

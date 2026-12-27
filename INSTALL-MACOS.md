@@ -37,10 +37,11 @@ las dependencias. La captura en directo requiere permiso de micrófono en macOS.
 ## Edición con Codex o Claude
 
 Es opcional. Transcribir y revisar el timeline sigue funcionando sin ellos.
-Para usar Codex necesitas conexión a internet y una sesión de ChatGPT en
-Codex CLI. La app busca el ejecutable en el PATH y en los paquetes de ChatGPT
-y Codex en Aplicaciones. Si se requiere iniciar sesión, usa `codex login` en
-Terminal con una instalación del CLI. Verifica la sesión con `codex login status`.
+Para usar Codex necesitas conexión a internet, la app de ChatGPT o Codex CLI, y una cuenta de
+ChatGPT. La app busca el ejecutable en el PATH y en los paquetes de ChatGPT
+y Codex en Aplicaciones. En **IA → Abrir conversación → Codex**, pulsa **Iniciar sesión en
+ChatGPT** y aprueba el acceso en el navegador. Si no funciona, usa `codex login` en Terminal y
+comprueba la sesión con `codex login status`.
 
 Para usar Claude necesitas la app de Claude o Claude Code y una suscripción. La app
 busca `claude` en el PATH, en las rutas habituales de instalación y dentro de la app
@@ -57,10 +58,12 @@ de Codex y Claude no forman parte del ZIP de la aplicación.
 
 ## Uso
 
-En **Automático**, pulsa ⌘N y elige una carpeta vacía. Añade los originales
-con ⌘I, sincroniza y elige las pistas **VOZ**. Guarda con ⌘S y abre
+En **Automático**, pulsa **Preparar episodio** y elige juntos todos los micrófonos y cámaras, y una
+carpeta vacía para el proyecto. Sigue el
+[recorrido en dos minutos](docs/guia-automatico.md#el-recorrido-en-dos-minutos). También puedes ir por
+partes: ⌘N, ⌘I, sincronizar y procesar las pistas **VOZ**. Guarda con ⌘S y abre
 `Proyecto.transcriptor` con ⌘O. Las revisiones se guardan en `Autosave/`.
-Para editar con Codex, comenta las regiones de interés. Sigue la [guía de Zonas IA](docs/guia-automatico.md#zonas-ia).
+Para señalar a la IA partes concretas, comenta las regiones de interés. Sigue la [guía de Zonas IA](docs/guia-automatico.md#zonas-ia).
 Con audio, el visor muestra la conversación al mover el cursor o reproducir.
 **Manual → Transcribir** exporta los JSON, subtítulos y notas sin crear un proyecto.
 
@@ -96,9 +99,14 @@ opcionales en una prueba rápida, añade `--no-prosody --no-laughter`.
 .venv/bin/python -m unittest discover -s tests
 .venv/bin/python tools/smoke_editorial_ui.py
 .venv/bin/python tools/smoke_project_ui.py
+.venv/bin/python tools/smoke_podcast_ui.py
+.venv/bin/python tools/smoke_episode_ui.py
 ```
 
-Ambas pruebas usan medios temporales sin consumir cuota de Codex. La segunda abre tres veces la app y comprueba sincronía, edición, reapertura, recuperación de archivos dañados y exportación XML con dos cámaras y cuatro micrófonos.
+Todos usan medios temporales y no gastan uso de Codex ni de Claude. El de proyectos abre tres veces
+la app y comprueba sincronía, edición, reapertura, recuperación de archivos dañados y exportación XML
+con dos cámaras y cuatro micrófonos. El de podcast cierra y reabre un borrador. El de episodio recorre
+«Preparar episodio» de principio a fin con los modelos ya instalados y una IA simulada, y es el más largo.
 
 - Si pyannote avisa de incompatibilidad entre TorchCodec y FFmpeg, la app entrega
   el audio ya decodificado en memoria. El decodificador integrado de TorchCodec no
