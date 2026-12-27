@@ -16,6 +16,8 @@ MAX_WORD_SECONDS = 1.5
 VOICED = 0.8  # s. Lo que dura como mucho la voz de una palabra. El resto suele ser pausa.
 MIN_WORD = 0.04  # s. El alineador deja palabras sin duración y un subtítulo ocupa al menos un fotograma.
 
+LAP = 0.05  # s. Más que un fotograma a 23,976 por segundo, el más largo de los habituales.
+
 LINE = 36  # Letras de un bloque de subtítulos.
 READ, PACE = 0.5, 30  # Un bloque se ve al menos medio segundo y no obliga a leer más de 30 letras por segundo.
 STOPS = (".", "?", "!", "…")
@@ -199,7 +201,18 @@ def podcast(master, document, target, *, allow_empty=False):
                 confidence=c.get("confidence"),
             )
         )
+    _lap(cuts)
     return _finish(dict(plan, target_seconds=target, cuts=cuts))
+
+
+def _lap(cuts):
+    """Dos cortes pegados se pisan un poco. El panel los ajusta a fotogramas hacia dentro y entre ellos dejaría uno suelto."""
+    last = None
+    for cut in sorted(cuts, key=lambda c: (c["start"], c["end"])):
+        if last and cut["start"] <= last["end"]:
+            last["end"] = max(last["end"], min(cut["end"], round(cut["start"] + LAP, 3)))
+        if last is None or cut["end"] > last["end"]:
+            last = cut
 
 
 def captions(groups):

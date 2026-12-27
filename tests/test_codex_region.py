@@ -1,4 +1,5 @@
 import unittest
+from math import ceil, floor
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event
@@ -139,6 +140,23 @@ class RegionTests(unittest.TestCase):
             self.assertTrue(
                 cut["junction_note"].startswith("palabra1 → palabra5 palabra6")
             )
+
+    def test_cuts_that_touch_leave_no_frame_between_them_in_premiere(self):
+        """El panel lleva el inicio de cada corte al fotograma siguiente y el final al anterior."""
+        borders = (1, 2.231, 2.96, 4.013), (5, 6.004, 6.11)
+        for row in borders:
+            for a, b in zip(row, row[1:]):
+                trims.add_cut(self.doc, a, b)
+        trims.add_cut(self.doc, 2.958, 3.5)  # Se pisa con el anterior menos de un fotograma.
+        plan = edit.cep.podcast(self.store.master, self.doc, 5)
+        self.assertEqual(len(plan["cuts"]), 6)  # Cada uno conserva su marca y su motivo.
+        for rate in (24000 / 1001, 25, 30000 / 1001, 50, 60):
+            frames = {n for c in plan["cuts"]
+                      for n in range(ceil(c["start"] * rate - 1e-8), floor(c["end"] * rate + 1e-8))}
+            whole = {n for a, *_, b in borders for n in range(ceil(a * rate - 1e-8), floor(b * rate + 1e-8))}
+            self.assertEqual(frames, whole, rate)
+        self.assertEqual(trims.merge_intervals((c["start"], c["end"]) for c in plan["cuts"]),
+                         trims.enabled_intervals(self.doc))
 
     def test_silence_respects_laughter_and_unlisted_interjections_on_other_mics(self):
         self.opts["editorial_pass"] = "Silencios"
