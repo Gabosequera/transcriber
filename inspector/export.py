@@ -178,4 +178,6 @@ class ExportView:
                 )
         elif not w.info.get("video"):
             help_text = "Solo audio · AAC en M4A con cualquier formato de recodificación."
+        if not state.copy and len(w.info["pistas"]) > 1:
+            help_text += " Cada micro va en su pista. Fuera de la app suele sonar solo la primera: mézclalas antes de compartirlo."
         _set_text(w.format_help, help_text)

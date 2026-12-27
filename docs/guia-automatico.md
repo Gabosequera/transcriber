@@ -1063,10 +1063,13 @@ La copia exacta solo está disponible para bloques sin ajustes de sincronía.
 
 | Salida | Qué hace | Cuándo usarla |
 |---|---|---|
-| H.264 (compatible) | Recodifica (x264 CRF 20, AAC 192 kb/s), corte exacto | Por defecto: subir, compartir |
+| H.264 (compatible) | Recodifica (x264 CRF 20, AAC 192 kb/s), corte exacto | Por defecto: subir, compartir. Con varios micros, mezcla antes las pistas |
 | HEVC (más pequeño) | Recodifica (x265 CRF 22), corte exacto | Mitad de tamaño; varias veces más lento en CPU |
 | ProRes 422 HQ (edición) | Recodifica a 10 bits en `.mov`, audio PCM 24 bits | Seguir editando en Premiere/Resolve; archivos muy grandes |
 | Copia exacta (sin recodificar) | Copia los streams tal cual, muy rápido | Footage raw/intra o cuando la calidad debe ser la del original |
+
+Cada micro sale en su propia pista. El reproductor del sistema, como casi todos, solo hace sonar la primera, así que
+fuera de la app se oiría a una sola persona. Antes de compartir el archivo, mezcla sus pistas en una.
 
 La copia exacta conserva el códec, el contenedor y la calidad byte a byte, pero solo puede
 empezar en un fotograma clave: cada límite entre bloques se mueve al clave anterior y lo

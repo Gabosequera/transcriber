@@ -76,6 +76,21 @@ class InspectorTests(unittest.TestCase):
         said = [label.configure.call_args.kwargs["text"] for label in (view.sequence, view.cuts, view.clips)]
         return *said, w.trim_export_button.configure.call_args.kwargs["state"]
 
+    def test_a_file_with_several_microphones_says_that_only_one_may_be_heard(self):
+        """Cada micro sale en su pista. El reproductor del sistema solo toca la primera."""
+        view = ExportView.__new__(ExportView)
+        w = view.w = MagicMock()
+        view.destination = MagicMock()
+        for fmt in ("h264", "hevc", "prores"):
+            for video in ({}, None):
+                w._export_format.return_value = fmt
+                for count, expected in ((1, False), (3, True)):
+                    w.info = {"path": "Episodio.tseq", "video": video and {"codec": "h264"}, "pistas": [{}] * count}
+                    w.format_help.cget.return_value = ""
+                    view._render_format(self.ready)
+                    said = w.format_help.configure.call_args.kwargs["text"]
+                    self.assertEqual("suele sonar solo la primera" in said, expected, (fmt, video, count))
+
     def test_export_tells_a_pending_draft_and_an_open_short(self):
         sequence, cuts, _, button = self.export(replace(self.ready, active_cuts=False), pending=True)
         self.assertIn("Hay cortes propuestos sin aplicar", sequence)

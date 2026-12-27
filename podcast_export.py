@@ -31,7 +31,7 @@ FORMATS = {
     "h264": dict(label="H.264 (compatible)", container="mp4",
                  video=["-c:v", "libx264", "-preset", "fast", "-crf", "20", "-pix_fmt", "yuv420p"],
                  audio=_AAC,
-                 help="Recodifica en H.264 CRF 20 + AAC: se reproduce en cualquier lado y "
+                 help="Recodifica en H.264 CRF 20 + AAC: se abre en cualquier lado y "
                       "corta en el tiempo exacto."),
     "hevc": dict(label="HEVC (más pequeño)", container="mp4",
                  video=["-c:v", "libx265", "-preset", "fast", "-crf", "22", "-pix_fmt", "yuv420p",
