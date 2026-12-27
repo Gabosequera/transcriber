@@ -23,7 +23,8 @@ después los contratos. Los contratos mandan. Quien necesite cambiar uno lo anot
 | 4 | Revisores independientes, ronda 1: tiempos, shorts, datos y uso real | Hecha: más de 40 fallos |
 | 4 | Correcciones de la ronda 1, en ocho áreas con dueño único por archivo y otro agente que repite cada fallo. Cierre sobre 5ca994d: 951 pruebas, seis ensayos y el episodio entero con 1231 comprobaciones | Hecho |
 | 4 | Ronda 2 sobre el resultado, y las que hagan falta hasta que una salga limpia | Hecha: 29 fallos, 5 graves, todos corregidos, y 17 más que salieron al comprobarlos |
-| 4 | Ronda 3, sobre el resultado | En curso |
+| 4 | Ronda 3, sobre el resultado | Hecha: 16 fallos, 2 graves. 15 corregidos en 4fbc329 con 1047 pruebas y los seis ensayos; el que faltaba (restos de palabra en los cortes) y lo que salió al comprobar, en tres áreas con dueño |
+| 4 | Ronda 4, sobre lo cambiado desde la 3 | Al unir las tres áreas |
 | 5 | Episodio real en copia aislada, guía y README | Pendiente |
 | 6 | Primera versión: commit, push y release | Pendiente |
 | 7 | MCP, avisos y agente orquestador | Contrato cerrado. Servidor, encargo y puertas en curso, en un clon aparte. Interfaz y herramientas, tras la primera versión |
@@ -341,7 +342,7 @@ Qué debe quedar:
   borrador y error.
 - `codex.review`: `proposal`, `report`, `current`, `pending`, `find`, `touched`, `set_range`, `set_keep`, `restore_piece`,
   `accept(ask=True)`, `discard(ask=True)`. `accept(ask=False)` aplica aunque haya avisos: antes se mira `current["status"]`.
-- `review_list`: `items`, `count`, `open`, `go`, `next`, `previous`, `mark`, `show`, `refresh`, `decide(id, "keep"|"remove"|"restore")`.
+- `review_list`: `items`, `count`, `open`, `go`, `next`, `previous`, `mark`, `mark_shown` (da por vistas las que se enseñan), `show`, `refresh`, `decide(id, "keep"|"remove"|"restore")`.
 - Quien cambie cortes, voces o cámaras termina en `w.angles.edited()`.
 - El borrador guarda `said`, la huella de lo que se dice y de las palabras descartadas. Solo se esconde si cambia. Corregir una voz,
   cortar o proteger una zona no lo invalida. En los borradores sin `said`, la equivalencia se anota en `draft-bases.json`.
