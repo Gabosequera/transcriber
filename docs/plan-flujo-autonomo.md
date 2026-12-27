@@ -23,14 +23,25 @@ después los contratos. Los contratos mandan. Quien necesite cambiar uno lo anot
 | 4 | Revisores independientes, ronda 1: tiempos, shorts, datos y uso real | Hecha: más de 40 fallos |
 | 4 | Correcciones de la ronda 1, en ocho áreas con dueño único por archivo y otro agente que repite cada fallo. Cierre sobre 5ca994d: 951 pruebas, seis ensayos y el episodio entero con 1231 comprobaciones | Hecho |
 | 4 | Ronda 2 sobre el resultado, y las que hagan falta hasta que una salga limpia | Hecha: 29 fallos, 5 graves, todos corregidos, y 17 más que salieron al comprobarlos |
-| 4 | Ronda 3, sobre el resultado | Hecha: 16 fallos, 2 graves. 15 corregidos en 4fbc329 con 1047 pruebas y los seis ensayos; el que faltaba (restos de palabra en los cortes) y lo que salió al comprobar, en tres áreas con dueño |
-| 4 | Ronda 4, sobre lo cambiado desde la 3 | Al unir las tres áreas |
+| 4 | Ronda 3, sobre el resultado | Hecha: 16 fallos, 2 graves. Todos corregidos, y 10 más que salieron al comprobarlos. Cierre sobre 6e030a5 con 1069 pruebas |
+| 4 | Ronda 4, sobre lo cambiado desde la 3 | En curso |
 | 5 | Episodio real en copia aislada, guía y README | Pendiente |
 | 6 | Primera versión: commit, push y release | Pendiente |
-| 7 | MCP, avisos y agente orquestador | Contrato cerrado. Servidor, encargo y puertas en curso, en un clon aparte. Interfaz y herramientas, tras la primera versión |
+| 7 | MCP, avisos y agente orquestador | Escrito entero en la rama `mcp-agente`, con IA simulada. Otro agente rompe y cierra herramientas e interfaz. Se une tras la primera versión |
 | 8 | Whisper en la GPU del Mac y optimización, en un clon aparte | Hecho en la rama del clon. Se une tras la primera versión |
 | 9 | Interfaz ordenada y auditoría de toda la app | Pendiente |
 | 10 | Versión final: commit, push y release | Pendiente |
+
+## Límites conocidos de la primera versión
+
+- La primera palabra tras una pausa larga puede quedar antes de ella, donde la puso Whisper.
+- Donde dos voces se pisan, el corte cede y puede quedar un resto de la palabra quitada.
+- Un micro cuyo reloj se separa se avisa y no se corrige. Una mezcla de la grabadora con niveles muy cambiantes, o retrasada
+  una fracción de muestra, no se detecta.
+- La app no sabe a cuántos fotogramas va la secuencia de Premiere: fuera del JSON quedan los recortes de menos de dos a la
+  velocidad más lenta que admite el panel, unos 83 ms.
+- Silenciar una pista (M/S) no afecta a las exportaciones.
+- Whisper va en la CPU: la GPU llega en la versión siguiente.
 
 ## Reglas para todos
 
