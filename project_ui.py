@@ -320,6 +320,10 @@ class Projects:
     def save_as(self):
         if self.leaving(self.save_as) or not self.ready():
             return
+        try:
+            self.w.editor._marca_prompt()  # El selector de carpetas de macOS no quita el foco a la nota.
+        except (OSError, ValueError) as error:
+            self.w._append_log(f"No se ha guardado la nota · {explain(error)}")
         # Copiar es la salida cuando aquí ya no se puede guardar. Solo hace falta tener de dónde.
         if not self.flush(automatic=True) and self.current.gone and not self.flush():
             return

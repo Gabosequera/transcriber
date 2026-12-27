@@ -78,6 +78,17 @@ class Rescue(unittest.TestCase):
         self.assertTrue(self.p.flush())
         note.assert_called_once_with()
 
+    def test_a_copy_includes_the_note_or_says_that_it_could_not_be_saved(self):
+        note, self.p.open_data = self.p.w.editor._marca_prompt, Mock()
+        note.side_effect = lambda: self.said.append("nota")
+        project_ui.filedialog.askdirectory.side_effect = lambda **_: self.said.append("carpeta") or "Copia"
+        self.p.save_as()
+        self.assertEqual(self.said, ["nota", "carpeta"])
+        note.side_effect = OSError("Disco de solo lectura")
+        self.p.save_as()
+        self.assertIn("No se ha guardado la nota", self.said[2])
+        self.assertEqual(self.p.open_data.call_count, 2)
+
     def test_the_copy_that_was_not_opened_stays_as_a_version(self):
         self.p.flush()
         self.p.open_data, last = Mock(), {"copia": "lo que solo estaba aquí"}
