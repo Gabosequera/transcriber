@@ -228,6 +228,8 @@ class Projects:
             return False
         while True:
             try:
+                if not automatic:  # El guardado automático partiría en varios cambios la nota que se está escribiendo.
+                    self.w.editor._marca_prompt()
                 self._store(self.current, automatic=automatic)
                 return True
             except (OSError, ValueError) as error:

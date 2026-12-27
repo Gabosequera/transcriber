@@ -139,6 +139,7 @@ class EditorMedios:
         self.view = [0.0, 0.0]                 # [t0, span] visible del timeline
         self.reg: marcas_mod.Registro | None = None   # marcas del autor del video actual
         self.sel_marca: dict | None = None
+        self._nota: str | None = None          # la que se cargó en el campo
         self._pend_in: float | None = None     # in pendiente (tecla i)
         self._drag_marca = None                # gesto activo sobre el carril de marcas
         self._tiles: OrderedDict = OrderedDict()      # (pista,nivel,idx) → env (LRU)
@@ -474,6 +475,8 @@ class EditorMedios:
         if self.reg is not None and self.sel_marca is not None \
                 and self.sel_marca not in self.reg.marcas:
             self._seleccionar(None)
+        elif self.sel_marca is not None and self._nota_escrita() == self._nota:
+            self._cargar_nota()                # deshacer la cambia; lo que se está escribiendo se respeta
         if self.info:
             self._dibujar_timeline()
 
@@ -2359,6 +2362,7 @@ class EditorMedios:
     def _seleccionar(self, m, foco_prompt=False):
         """Selección NO MODAL: el panel aparece/desaparece; el foco queda en el timeline
         salvo pedido explícito (doble click / Enter) — consenso r2 h.8."""
+        self._marca_prompt()                   # el clic que cambia de marca llega antes que el FocusOut
         self.sel_marca = m
         if m is None:
             self.f_marca.grid_forget()
@@ -2367,12 +2371,19 @@ class EditorMedios:
                  else f"[{m['t_ini']:.1f}–{m['t_fin']:.1f}s]")
         self.lbl_marca.configure(text=f"{m['id'].upper()} {rango}")
         self.seg_marca.set(m.get("decision") or "nota")
-        self.e_prompt.delete(0, "end")
-        if m.get("prompt"):
-            self.e_prompt.insert(0, m["prompt"])
+        self._cargar_nota()
         self.f_marca.grid(row=3, column=0, sticky="ew", padx=4, pady=(0, 2))
         if foco_prompt:
             self.e_prompt.focus_set()
+
+    def _nota_escrita(self):
+        return self.e_prompt.get().strip() or None
+
+    def _cargar_nota(self):
+        self.e_prompt.delete(0, "end")
+        if self.sel_marca.get("prompt"):
+            self.e_prompt.insert(0, self.sel_marca["prompt"])
+        self._nota = self._nota_escrita()
 
     def _tx(self, label, fn):
         """Escritura de marcas desde el editor: pasa por el historial del dueño si lo
@@ -2443,12 +2454,14 @@ class EditorMedios:
             self._aplicar_decision(self.sel_marca, None if valor == "nota" else valor)
 
     def _marca_prompt(self):
-        if self.sel_marca is None or self.reg is None:
+        """Guarda la nota del panel si la persona la ha cambiado."""
+        if self.reg is None or self.sel_marca not in self.reg.marcas:
             return
-        txt = self.e_prompt.get().strip() or None
-        if txt != self.sel_marca.get("prompt"):
+        txt = self._nota_escrita()
+        if txt != self._nota:
             m = self.sel_marca
             self._tx("prompt de la marca", lambda: self.reg.editar(m, prompt=txt))
+            self._nota = txt
             self._dibujar_timeline()
 
     def _marca_borrar(self):

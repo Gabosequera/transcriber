@@ -70,6 +70,13 @@ class Rescue(unittest.TestCase):
         self.assertEqual(self.asked[-1][2], ["find", "retry"])
         self.assertEqual(read_json(self.project.file)["editor"], {"position": 7})
 
+    def test_saving_includes_the_note_being_written(self):
+        note = self.p.w.editor._marca_prompt
+        self.assertTrue(self.p.flush(automatic=True))  # Este no parte en varios cambios lo que se escribe.
+        note.assert_not_called()
+        self.assertTrue(self.p.flush())
+        note.assert_called_once_with()
+
     def test_an_open_project_is_watched_from_the_start(self):
         self.project.root.rename(self.moved)
         with self.assertRaisesRegex(OSError, "carpeta del proyecto «Episodio»"):

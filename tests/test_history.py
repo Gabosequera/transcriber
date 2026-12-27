@@ -10,12 +10,13 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import test_review
 from test_editorial_shorts import short
 from test_trims import FINGERPRINT, master_fixture, plan_fixture
 
+import editor_medios
 import editorial_edits as edits
 import editorial_history as history
 import editorial_layers as layers
@@ -571,6 +572,60 @@ class RegistroReemplazarTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "inválida"):
                 reg.reemplazar([dict(id="m0001", tipo="region", t_ini=5, t_fin=1)])
             self.assertEqual(reg.marcas, snapshot)                     # la transacción restauró
+
+
+class NoteTests(unittest.TestCase):
+    """La nota de una zona, que se escribe en el panel del editor."""
+
+    def setUp(self):
+        video = Path(self.enterContext(tempfile.TemporaryDirectory())) / "clip.mp4"
+        ed = self.ed = object.__new__(editor_medios.EditorMedios)
+        ed.reg = marcas.Registro(video, dict(size=1, hash_muestreado="a", inventario_sha256="b"), 60.0, local=True)
+        ed.reg.suscribir(ed._on_reg_cambio)
+        ed.info = ed.sel_marca = ed._nota = None
+        ed.transaccion, ed._dibujar_timeline, self.text = Mock(side_effect=lambda label, docs, fn: fn()), Mock(), ""
+        ed.f_marca, ed.lbl_marca, ed.seg_marca = Mock(), Mock(), Mock()
+        ed.e_prompt = Mock(get=lambda: self.text, insert=lambda _, text: self.write(text), delete=lambda *_: self.write(""))
+        self.zones = [ed.reg.agregar_region(1, 3), ed.reg.agregar_region(5, 7)]
+
+    def write(self, text):
+        self.text = text
+
+    def test_choosing_something_else_keeps_what_was_written(self):
+        ed, (one, two) = self.ed, self.zones
+        for target, text in ((two, "quita esto"), (None, "otra cosa")):
+            ed._seleccionar(one)
+            self.write(text)
+            ed._seleccionar(target)
+            self.assertEqual((one["prompt"], two.get("prompt")), (text, None))
+        ed._seleccionar(two)
+        self.write("nota de una zona que se borra")
+        ed.reg.borrar(two)
+        self.assertEqual((ed.sel_marca, ed.reg.marcas), (None, [one]))
+
+    def test_a_note_that_could_not_be_saved_is_tried_again(self):
+        ed, (one, _) = self.ed, self.zones
+        ed._seleccionar(one)
+        self.write("quita esto")
+        with patch("marcas.os.replace", side_effect=OSError(errno.ENOSPC, "x")), self.assertRaises(OSError):
+            ed._seleccionar(None)
+        self.assertEqual((ed.sel_marca, self.text, one.get("prompt")), (one, "quita esto", None))
+        ed._marca_prompt()
+        self.assertEqual(one["prompt"], "quita esto")
+
+    def test_an_undone_note_leaves_the_field_and_does_not_come_back(self):
+        ed, (one, _) = self.ed, self.zones
+        before = copy.deepcopy(ed.reg.marcas)
+        ed._seleccionar(one)
+        self.write("quita esto")
+        ed._marca_prompt()
+        ed.reg.reemplazar(before)
+        self.assertEqual(self.text, "")
+        ed._marca_prompt()  # Entrar y salir del campo.
+        self.assertEqual((one.get("prompt"), ed.transaccion.call_count), (None, 1))
+        self.write("a medio escribir")
+        ed.reg.agregar_punto(9)
+        self.assertEqual(self.text, "a medio escribir")
 
 
 if __name__ == "__main__":
