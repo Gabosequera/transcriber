@@ -393,6 +393,8 @@ class LayersController:
             return True
         stack.settle(entry, {doc: self._doc_revision(doc) for doc in entry.docs})
         self._after_write()
+        if None in snapshots.values():         # un archivo que ya no existe no falta: que lo sepa la última copia
+            self.w.projects.flush(automatic=True)
         editor.status(("Rehecho: " if redo else "Deshecho: ") + entry.label)
         return True
 

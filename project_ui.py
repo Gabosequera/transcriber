@@ -366,12 +366,16 @@ class Projects:
                 data = project.load(path)
             else:
                 data, warning = project.open_state(path)
-                if warning and not messagebox.askyesno(
-                    "Recuperar proyecto",
-                    f"{warning} ¿Abrir la última copia legible?",
-                ):
-                    project.release()
-                    return
+                # Con un proyecto que se lee, «No» lo abre. Si se eligió la copia, no la cambia por él.
+                readable = project.last is not None and Path(path).name != storage.RECOVERY
+                answers = ("Sí: abrir esa copia, sin lo que cambiaste después.\n"
+                           "No: abrir el proyecto como está, sin esos archivos." if readable else
+                           "Sí: abrir la última copia legible.\nNo: no abrir nada.")
+                if warning and not messagebox.askyesno("Recuperar proyecto", f"{warning}\n\n{answers}"):
+                    if not readable:
+                        project.release()
+                        return
+                    data = project.load()
             self.open_data(project, data)
         except (ValueError, OSError) as error:
             messagebox.showerror("Abrir proyecto", explain(error))

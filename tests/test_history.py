@@ -338,6 +338,18 @@ class DocumentTests(test_review.Workspace):
         self.assertEqual((kept.read_text(encoding="utf-8"), len(w.angles.doc["fixes"])), (newer, 1))
         self.assertIn(f"se conserva aparte · {kept.name}", self.later())
 
+    def test_the_last_copy_knows_that_an_undone_file_no_longer_exists(self):
+        w = self.w
+        w.angles.restore(None)
+        w.projects.flush = Mock()
+        w.angles.fix([(2.0, 6.0, 1)], "plano")
+        w.layers.undo()
+        self.assertFalse((self.root / "views/angles.json").exists())
+        w.projects.flush.assert_called_once_with(automatic=True)
+        w.layers.undo(redo=True)
+        self.assertTrue((self.root / "views/angles.json").exists())
+        w.projects.flush.assert_called_once()
+
     def test_a_dialog_closed_without_changes_is_not_an_edit(self):
         class Field:
             """Un control de la ventana que recuerda lo que lleva escrito."""
