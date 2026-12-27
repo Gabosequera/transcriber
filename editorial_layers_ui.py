@@ -753,6 +753,11 @@ class LayersController:
         canvas.delete("layer-drag")
         y = d["y"]
         if d["kind"] in ("box", "zone"):
+            if abs(e.x - d["x0"]) < self.CLICK_PX:  # Todavía es un clic, o vuelve a serlo.
+                if d.pop("told", False):
+                    editor._refrescar_status()
+                return True
+            d["told"] = True
             a, b = sorted((d["t0"], t))
             canvas.create_rectangle(editor._t2x(a, g), y + 10, editor._t2x(b, g), y + 33,
                                     outline="#ff6b6b" if d["subtract"] else "white",

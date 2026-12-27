@@ -415,7 +415,7 @@ class MontageController:
     # ---- hit test / hover ----
     def hit(self, track, x, g):
         editor = self.w.editor
-        hits = []
+        hits, inside = [], None
         for clip in self._clips_of(track):
             a, b = editor._t2x(clip["seq_ini"], g), editor._t2x(montaje.seq_fin(clip), g)
             b = max(a + 3, b)
@@ -424,11 +424,13 @@ class MontageController:
                 zone = EDGE_PX if width >= NARROW_PX else max(1.0, width / 3)
                 mode = "start" if abs(x - a) <= zone else "end" if abs(x - b) <= zone else "move"
                 hits.append((clip, mode))
+                if a <= x < b:  # Entre dos clips pegados, cada lado de la unión es el borde del suyo.
+                    inside = hits[-1]
         if self.selected:
             active = next((h for h in hits if h[0]["clip_id"] == self.selected), None)
             if active:
                 return active
-        return hits[-1] if hits else None
+        return inside or (hits[-1] if hits else None)
 
     def _track_at(self, y):
         for track, ly in self._lane_y.items():

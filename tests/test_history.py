@@ -276,11 +276,11 @@ class DocumentTests(test_review.Workspace):
             self.w.layers.undo(redo=redo)
             self.assertEqual(self.w.pipeline_title.configure.call_args.kwargs["text"], title)
 
-    def drag(self, tool, lane, a, b, state=0):
+    def drag(self, tool, lane, a, *to, state=0):
         """Un arrastre sobre el hueco de un carril."""
         layers, g = self.w.layers, (4, 1000)
         layers.tool, self.w.editor.f_marca = tool, Mock()
-        for phase, t in (("press", a), ("motion", (a + b) / 2), ("motion", b), ("release", b)):
+        for phase, t in (("press", a), *(("motion", t) for t in to), ("release", to[-1])):
             layers.gesture(lane, phase, SimpleNamespace(x=self.w.editor._t2x(t, g), y=20, state=state), g, 10)
 
     def test_a_drag_says_how_it_ended(self):
@@ -291,6 +291,15 @@ class DocumentTests(test_review.Workspace):
         self.drag("cut", "trims:main", 2, 6)
         self.assertEqual(len(self.w.trims["cuts"]), 1)
         self.assertEqual(self.said, "00:00:02.000 → 00:00:06.000 · Añadido a «Recortes»")
+
+    def test_a_click_that_trembles_does_not_ask_to_let_go(self):
+        self.w.editor._refrescar_status = back = Mock()
+        self.drag("cut", "trims:main", 2, 2.05)  # Menos de lo que cuenta como un arrastre.
+        self.assertEqual((self.w.editor.said, back.call_count), ([], 0))
+        self.drag("cut", "trims:main", 2, 6, 2)  # Va y vuelve.
+        self.assertIn("suelta para crear", self.said)
+        back.assert_called_once_with()
+        self.assertEqual(self.w.trims["cuts"], [])
 
     def test_an_edit_that_cannot_be_saved_leaves_no_trace(self):
         self.propose()

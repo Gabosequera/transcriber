@@ -546,6 +546,15 @@ class LoanTests(unittest.TestCase):
             gesture(phase, t)
         self.assertEqual((self.ranges(), spans(self.m.doc)), ([(58, 71), (75, 80)], [(0, 13), (13, 18)]))
 
+    def test_each_side_of_a_union_is_the_edge_of_its_clip(self):
+        self.open()
+        self.ed._t2x = lambda t, g: t * 10
+        for chosen, sides in ((None, "12"), ("clip-000001", "11"), ("clip-000002", "22")):  # Elegido, vale desde ambos lados.
+            self.m.selected = chosen
+            hits = [self.m.hit("V1", x, None) for x in (96, 104)]
+            self.assertEqual([(clip["clip_id"], mode) for clip, mode in hits],
+                             [("clip-00000" + n, {"1": "end", "2": "start"}[n]) for n in sides])
+
     def test_the_start_at_the_playhead_leaves_the_playhead_there(self):
         self.open()
         self.ed._mover_playhead.side_effect = lambda t: setattr(self.ed, "t_play", t)
