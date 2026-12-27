@@ -258,7 +258,6 @@ class TwoVoicesTests(unittest.TestCase):
         rows = (("A", 1, 1.4), ("A", 1.5, 2.2), ("B", 1.6, 2), ("B", 2.3, 2.7), ("B", 2.8, 3.2))
         keep = {"w1-2": {"keep": True}}
         self.assertEqual(self.plan(rows, (1, 2), (2, 5), edits=keep).intervals, [[2.2, 3.2]])
-        self.assertEqual(self.plan(rows, (1, 2), (2, 5), edits=keep, shelter=False).intervals, [[1.6, 3.2]])
 
     def test_a_long_word_that_may_lose_its_end_is_announced(self):
         for end, notes in ((2.3, ["Puede cortar el final de «1». Escucha este empalme."]), (1.75, [])):

@@ -621,9 +621,9 @@ class ConversationTests(RequestTests):
 
     def test_an_adjusted_draft_from_before_keeps_its_rules_and_its_montage(self):
         edits = {"p10-11": {"t_fin": self.end(24)}, "w14-16": {"keep": True}}
-        parent = self.archive.update(self.propose([item(14, 16)]), resolver=podcast.EXPOSED)
+        parent = self.archive.update(self.propose([item(14, 16)]), resolver=podcast.BLOCKS)
         child = self.send(APPROVED, parent=parent, recheck=True, edits=edits)
-        self.assertEqual((child["resolver"], child["intervals"][0][1]), (podcast.EXPOSED, self.end(24)))
+        self.assertEqual((child["resolver"], child["intervals"][0][1]), (podcast.BLOCKS, self.end(24)))
         self.assertEqual(self.inspect(child).intervals, child["intervals"])
         self.assertRaisesRegex(ValueError, "no coincide", self.inspect, {**child, "resolver": podcast.RESOLVER})
 

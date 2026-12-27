@@ -134,7 +134,8 @@ Archivos: `codex_editor.py`, `codex_podcast.py`, `codex_revision.py`, `codex_con
   ella. Con `None` se comprueba siempre.
 - `draft_edits.py`: ajustes del usuario sobre la propuesta, en `editorial/views/draft-edits.json`.
   `{"schema": "editorial-draft-edits/1", "speech": huella, "revision", "scope"?, "edits": {key: {"t_ini"?, "t_fin"?, "keep"?}},
-  "others"?: {scope: edits}}`.
+  "others"?: {scope: edits}, "away"?: {huella: {"scope"?, "edits"?, "others"?}}}`. `away` guarda los de otras posiciones
+  de los micros, cada uno en su propio reloj y 12 como máximo, y `load` los devuelve cuando vuelve esa huella.
   Funciones: `new(speech)`, `load(path, speech)`, `save(path, doc)`, `with_range(doc, key, a, b)`,
   `with_keep(doc, key, keep)`, `without(doc, key)`. Valen para toda propuesta con esa misma clave. `scope` dice qué
   señalan las claves: cambia al descartar palabras y en la pasada «Silencios» (acaba en `-gaps`). Los ajustes de otro
@@ -464,8 +465,7 @@ Qué debe quedar:
   borradores hechos con 1 y 2 se calculan como antes.
 - **Las palabras y las pausas que la persona conserva quedan enteras** ante otro corte superpuesto y ante una pausa estirada a mano por encima.
   Lo conservado en una propuesta ya aplicada también frena esa pausa, en los bordes que quedaron anotados.
-  Una pausa dentro de un contenido conservado se sigue ajustando, y una dentro de un corte de contenido se va con él. `RESOLVER` pasa a 4 en la
-  segunda ronda, y los borradores hechos con 3 se calculan como antes.
+  Una pausa dentro de un contenido conservado se sigue ajustando, y una dentro de un corte de contenido se va con él.
 - **Dos cortes de contenido seguidos se unen** si entre ellos solo queda un silencio más corto que el que mide el ritmo.
 - **El borrador ya no se esconde cuando la persona corta, protege una zona o deja una nota.** Se vuelve a calcular sobre lo que hay ahora, y lo suyo
   manda. Solo deja de valer si cambia lo que se dice.

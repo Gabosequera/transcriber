@@ -725,12 +725,12 @@ def _pause_title(pause):
 
 
 def podcast_plan(master, cuts, options, source, zones, items, *, pauses=None, answers=None, edits=None, material=None,
-                 blocks=False, shelter=True, apart=frozenset(), reach=None):
+                 blocks=False, apart=frozenset(), reach=None):
     """La vista previa, la corrección y la aplicación comparten estas mismas reglas.
 
     pauses es la medición, answers lo que la IA decidió sobre ella y edits los ajustes del usuario.
-    Con blocks se calcula como los borradores anteriores: un recorte se lleva entero el bloque de voces de sus extremos.
-    Sin shelter, también: otro corte o una pausa estirada a mano pueden llevarse parte de lo que el usuario conserva.
+    Con blocks se calcula como los borradores anteriores: un recorte se lleva entero el bloque de voces de sus extremos,
+    y otro corte o una pausa estirada a mano pueden llevarse parte de lo que el usuario conserva.
     apart son los recortes que no se van a aplicar. Lo que señalan se sigue oyendo y los demás no pueden pisarlo.
     """
     report = PodcastPlan({}, [], [], [])
@@ -856,7 +856,7 @@ def podcast_plan(master, cuts, options, source, zones, items, *, pauses=None, an
                                  edited=bool(free or touch.get("keep")))
         if touch.get("keep"):
             pieces[key].update(enabled=False, kept=True)
-            if shelter and not gaps:
+            if not (blocks or gaps):
                 # El corte habría cedido ante la otra voz. Lo que se conserva son sus palabras enteras.
                 own = source[first - 1:last]
                 start, end = min(start, own[0]["t_ini"]), max(end, *map(_voiced, own))
@@ -889,7 +889,7 @@ def podcast_plan(master, cuts, options, source, zones, items, *, pauses=None, an
     if exact and aside != apart:
         # Lo que no se aplica se sigue oyendo. Los recortes de al lado contaban con que no.
         return podcast_plan(master, cuts, options, source, zones, items, pauses=pauses, answers=answers, edits=edits,
-                            material=material, shelter=shelter, apart=aside, reach=reach)
+                            material=material, apart=aside, reach=reach)
     target = options.get("target_seconds")
     timed = type(target) in (int, float)
     if exact:
@@ -949,7 +949,7 @@ def podcast_plan(master, cuts, options, source, zones, items, *, pauses=None, an
             # Conservar una conversación no obliga a conservar sus huecos.
             barriers=[row for row in barriers if row[2].get("kept") != "content"],
             spared=[*spared, *((r["t_ini"], r["t_fin"]) for *_, r in barriers if r.get("kept") == "content")]
-            if shelter else None,
+            if not blocks else None,
             room=max(0, _MAX_CUTS - sum(c["enabled"] for c in doc["cuts"])),
             budget=total - math.fsum(b - a for a, b in taken) - target if timed else math.inf,
         )
