@@ -55,6 +55,7 @@ class Activity:
             height=24,
             font=ctk.CTkFont(size=BODY),
         )
+        w.pipeline_title._label.configure(anchor="w")  # Si no cabe, se pierde el final y no el principio.
         w.pipeline_title.grid(row=0, column=0, sticky="ew", padx=8)
         Tooltip(w.pipeline_title, lambda: w.pipeline_title.cget("text"))
         w.progress = ctk.CTkProgressBar(parent, progress_color=ACCENT, width=96, height=6)

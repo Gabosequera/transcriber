@@ -328,17 +328,21 @@ class ReviewList:
         if item["type"] == "voice":
             tid, row = self._voice(item)
             w.voices.select(tid, row)
+            w.editor.ver_carril(f"voice:{tid}", f"program:voice:{tid}")
         elif item["type"] == "camera":
             w.angles.lane.select(middle)
+            w.editor.ver_carril("angles", "program:shots")
         elif item["type"] == "agent":
             return  # Puede ser cualquier cosa, también algo que ya no está. Basta con llevar ahí.
         elif w.program.on:
             joints = w.program.map.joints
             index = bisect_right(joints, middle, key=lambda joint: joint[1]) - 1
             w.program.select(index if index >= 0 and middle < joints[index][2] else None)
+            w.editor.ver_carril("program:cuts")
             return
         else:
             w.codex.review.lane.select(item["id"].partition(":")[2])
+            w.editor.ver_carril("codex:draft")
         w.editor._dibujar_timeline()
 
     def _voice(self, item):

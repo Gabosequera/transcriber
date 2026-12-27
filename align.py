@@ -74,6 +74,7 @@ def _load():
 
 RATE = 16000
 WINDOW = 32                                         # segundos de audio que puede abarcar un lote
+METAL = 8                                           # en la GPU del Mac, los lotes se completan a múltiplos de estos segundos
 REPEAT = 5                                          # últimas palabras de un lote, que decide el siguiente
 LETTERS = "-aienoutsrmkldghybpwcvjzf'qx*"           # lo que distingue el MMS. «-» es silencio y «*», lo que sea
 # En logaritmos, como las probabilidades del modelo:
@@ -161,6 +162,21 @@ def _place(words, texts, emission, sound, cuts, floor):
     return {k: (float(starts[at[0]]), float(ends[at[-1]])) for k in texts if len(at := np.flatnonzero(of == k))}
 
 
+def _metal(model, sound):
+    """Lo mismo que el modelo entero, con el audio completado con silencio y su largo aparte, para que no cuente. Metal
+    guarda un programa y su memoria por cada largo distinto: con uno por lote, un episodio de una hora pasaba de 20 GB."""
+    import torch
+
+    seg = torch.from_numpy(sound)
+    seg = torch.nn.functional.layer_norm(seg, seg.shape)
+    seg = torch.nn.functional.pad(seg, (0, -len(seg) % (METAL * RATE)))
+    found, frames = model.model(seg.unsqueeze(0).to("mps"), torch.tensor([len(sound)], device="mps"))
+    found = torch.log_softmax(found[0, :int(frames[0])], -1)
+    found = torch.nn.functional.pad(found, (0, 1)).cpu().numpy()    # «*», lo que sea
+    torch.mps.empty_cache()
+    return found
+
+
 def _emission(model, sound, log_cb=None):
     """Probabilidades del modelo para un lote de audio: [fotogramas, letras], en logaritmos."""
     import torch
@@ -169,7 +185,7 @@ def _emission(model, sound, log_cb=None):
     dev = next(model.parameters()).device
     with torch.inference_mode():
         try:
-            return model(seg.to(dev))[0][0].cpu().numpy()
+            return _metal(model, sound) if dev.type == "mps" else model(seg.to(dev))[0][0].cpu().numpy()
         except RuntimeError:
             if dev.type != "mps":
                 raise

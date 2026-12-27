@@ -75,12 +75,26 @@ class ManyTests(unittest.TestCase):
             alone = xml.xmeml(xml.plan(self.info, row["document"], marks=row["marks"], shots=row["shots"]), row["name"])
             self.assertEqual(shape(sequence), shape(ET.fromstring(alone).find("sequence")))
 
-    def test_vertical_fills_the_height_of_each_camera(self):
-        sizes = {"A": (1920, 1080), "B1": (3840, 2160), "B2": (3840, 2160), "C1": (1080, 1920), "C2": (1440, 1080)}
+    def resize(self, **sizes):
         for path, (source, _) in self.info["_sources"].items():
             if source["video"]:
                 width, height = sizes[Path(path).name]
                 source["video"] = dict(source["video"], display_width=width, display_height=height)
+        return sizes
+
+    def test_a_camera_of_another_size_fits_the_frame_as_in_the_render(self):
+        self.resize(A=(1920, 1080), B1=(3840, 2160), B2=(1280, 720), C1=(1080, 1920), C2=(1440, 1080))
+        alone = ET.fromstring(xml.xmeml(xml.plan(self.info, shots=changes((0, 0), (20, 1), (50, 2), end=90)), "Episodio"))
+        seen = {}
+        for clip in [c for root in (self.write(), alone) for c in root.iter("clipitem")]:
+            scales = [float(p.findtext("value")) for e in clip.iter("effect") if e.findtext("effectid") == "basic"
+                      for p in e.findall("parameter") if p.findtext("parameterid") == "scale"]
+            self.assertEqual(seen.setdefault(clip.findtext("name"), scales), scales)
+        # Without a scale, Premiere shows every clip at its own size.
+        self.assertEqual(seen, {"A": [], "B1": [50], "B2": [150], "C1": [56.25], "C2": [], "Mic 1": [], "Mic 2": []})
+
+    def test_vertical_fills_the_height_of_each_camera(self):
+        sizes = self.resize(A=(1920, 1080), B1=(3840, 2160), B2=(3840, 2160), C1=(1080, 1920), C2=(1440, 1080))
         plain, root = self.write(), self.write(vertical=True)
         seen = {}
         for sequence, before in zip(*(r.findall("project/children/sequence") for r in (root, plain))):
@@ -102,7 +116,6 @@ class ManyTests(unittest.TestCase):
             self.assertGreaterEqual(round(width * scale / 100, 2), 1080)
             self.assertGreaterEqual(round(height * scale / 100, 2), 1920)
         self.assertAlmostEqual(seen["A"], 177.7778, places=3)
-        self.assertFalse([e for e in plain.iter("effectid") if e.text == "basic"])
 
     def test_errors_and_cancel_keep_the_previous_delivery(self):
         self.target.write_text("Anterior")

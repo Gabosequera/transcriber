@@ -578,6 +578,23 @@ class LoanTests(unittest.TestCase):
         self.m._trim_to_playhead("start")
         self.assertEqual((self.ranges(), self.ed.t_play), ([(64, 70), (75, 80)], 0.0))
 
+    def test_a_clip_does_not_take_a_camera_that_was_not_recording(self):
+        self.w.info["videos"] = [{"parts": [{"offset": a, "duration": 100 - a}]} for a in (0, 72)]
+        self.open()
+
+        def choose(index, *clips):
+            self.m.select(["clip-00000" + n for n in clips])
+            self.m._menu_action(self.m.assign_camera, index)
+            return self.ed.status.call_args.args[0], [c.get("camera") for c in self.m.doc["clips"]]
+
+        self.assertEqual(choose(1, "1"), ("V2 no tiene imagen en ese tramo.", [None, None]))
+        self.assertEqual(choose(1, "1", "2"), ("V2 no tiene imagen en 1 de los 2 clips elegidos.", [None, None]))
+        self.assertEqual(self.saved, [])
+        done = "Cámara cambiada · Deshacer lo recupera"
+        self.assertEqual(choose(1, "2"), (done, [None, 1]))
+        self.assertEqual(choose(0, "1", "2"), (done, [0, 0]))
+        self.assertEqual(choose(None, "1"), (done, [None, 0]))
+
     def test_the_lanes_have_a_name_to_read(self):
         self.ed.video_height = 60
         self.assertEqual([row["title"] for row in self.m.lanes()], ["V2", "V1", "Temas"])

@@ -1090,8 +1090,10 @@ La copia exacta solo está disponible para bloques sin ajustes de sincronía.
 Salvo en **H.264 (para compartir)**, cada micro sale en su propia pista. El reproductor del sistema, como casi todos,
 solo hace sonar la primera, así que fuera de la app se oiría a una sola persona.
 
-Sin micros sueltos, **H.264 (para compartir)** lleva solo el sonido de la cámara de la que sale la voz, para que no se
-repita con eco. Si en otra cámara habla alguien más, marca **VOZ** en su pista y vuelve a procesar.
+En **H.264 (para compartir)**, el sonido de una cámara solo entra si de él sale una voz transcrita, para que no se repita
+con eco la de los micros o la de otra cámara. Si en una cámara habla alguien más, marca **VOZ** en su pista y vuelve a
+procesar. Un audio suelto entra aunque no tenga **VOZ**, como una música. Si un archivo trae varias pistas con **VOZ**, las
+demás, como la mezcla de todas, quedan fuera. Sin transcribir suenan todas las pistas.
 
 La copia exacta conserva el códec, el contenedor y la calidad byte a byte, pero solo puede
 empezar en un fotograma clave: cada límite entre bloques se mueve al clave anterior y lo
@@ -1099,7 +1101,8 @@ comparten los dos bloques (ni hueco ni solape); el log dice cuánto se movió y 
 hijos heredan el tiempo real. Con originales intra (ProRes, DNxHR, raw, MJPEG) todo fotograma
 es clave y el corte es exacto; con OBS (clave cada 2 s por defecto) se mueve como mucho 2 s.
 No puede aplicar recortes: unir segmentos exige recodificar. Sin video, todos los formatos
-producen `.m4a` AAC salvo la copia, que conserva el original.
+producen `.m4a` AAC salvo la copia, que conserva el original. La copia de un episodio con varios
+archivos, o de un FLAC, sale en Matroska (`.mkv` o `.mka`).
 
 ## 6. Volver a un proyecto
 
@@ -1309,6 +1312,9 @@ recortes**.
   importa el archivo desde el menú Archivo. En Resolve usa la opción para importar
   una línea de tiempo. La guía de Adobe explica la diferencia entre
   [XML clásico y FCPXML](https://helpx.adobe.com/premiere/desktop/organize-media/import-files/migrate-from-final-cut-pro-x.html).
+  Si una cámara tiene otra resolución, sus clips llevan en **Movimiento → Escala** el ajuste al cuadro,
+  igual que en el monitor. Si en Resolve salen pequeños, elige **Center crop with no resizing** en
+  los ajustes del proyecto, dentro de **Image Scaling**, y vuelve a importar.
 - **Final Cut (.fcpxml)** genera FCPXML 1.9 con tiempos racionales. Es una vía
   experimental para Final Cut. Consulta la [referencia de Apple](https://developer.apple.com/documentation/professional-video-applications/creating-fcpxml-documents).
 - **CMX3600** se entrega junto al video de montaje. Es una lista básica de cortes

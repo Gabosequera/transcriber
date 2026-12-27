@@ -246,6 +246,8 @@ class DraftReview:
         report = self._inspect(draft, doc)
         self._refuse(key, doc["edits"].get(key, {}), report)
         self._transact(label, [EDITS], lambda: self._save(doc))
+        if self.visits:  # Se ha elegido en la ventana, que quizá siga abierta al salir de la app.
+            self._settle(draft)
         self._show(draft, report, self.selected)
         self._seen = self._state(draft)
         self._publish()
@@ -301,15 +303,30 @@ class DraftReview:
     def leave(self):
         """Se cierra la ventana. Con una versión ya aplicada, mirar otra no la deja puesta si no se ha ajustado nada."""
         visits, self.visits = self.visits, {}
-        if not self.pending or visits.get(self.current["id"]) != self.edits["edits"]:
+        if not self.pending:
             return
-        try:
-            applied, draft, passed = self._standing()
-        except FAILURES as error:
-            self.w._append_log(f"Borrador de Podcast · {error}")
-            return
-        if applied and (passed or not draft or draft["id"] != self.current["id"]):
-            self.restore()
+        if visits.get(self.current["id"]) == self.edits["edits"]:
+            try:
+                applied, draft, passed = self._standing()
+            except FAILURES as error:
+                self.w._append_log(f"Borrador de Podcast · {error}")
+                return
+            if applied and (passed or not draft or draft["id"] != self.current["id"]):
+                self.restore()
+                return
+        self._settle(self.current)
+
+    def _settle(self, chosen):
+        """Quien elige una versión deja atrás la que deshizo antes. Esa ya no vuelve en su lugar al abrir el proyecto."""
+        archive = self.studio.archive()
+        for row in archive.list_recent():
+            if row["status"] not in ARCHIVED and row["id"] != chosen["id"]:
+                try:
+                    draft = archive.load(row["id"])
+                    if draft.get("ahead"):
+                        archive.update(draft, ahead=None)
+                except (OSError, ValueError) as error:
+                    self.w._append_log(f"Borrador de Podcast · {explain(error)}")
 
     def renamed(self):
         """El borrador sigue abierto al cambiar de agente. Cualquiera de los dos puede continuarlo."""
@@ -437,12 +454,25 @@ class DraftReview:
         """(la última versión aplicada, el borrador más reciente si sigue abierto, si ese ya se dejó pasar).
 
         Quien aplicó una versión teniendo otra más reciente ya eligió. Esa no vuelve sola. Quien deshizo una con otra
-        más reciente abierta se quedó con la que deshizo, y es la que se le enseña mientras no pida otra."""
+        más reciente abierta se quedó con la que deshizo, y es la que se le enseña mientras no pida ni elija otra."""
         applied, archive = self.recover(), self.studio.archive()
         draft, rows = archive.active(), archive.list_recent()
         if rows and (undone := self._undone(rows[0]["id"])):  # Descartar después la más reciente no la esconde.
             return applied, undone, False
+        draft = self._unmoved(draft)
         return applied, draft, bool(draft and applied and applied["applied"]["over"] == draft["id"])
+
+    def _unmoved(self, newest):
+        """Al volver a una versión de antes de que otro micro retrasara el episodio, la que vale es la de esos tiempos."""
+        draft = newest
+        while draft and "moved_from" in draft and not self.studio.compatible(draft):
+            try:
+                draft = self.studio.archive().load(draft["moved_from"])
+            except (OSError, ValueError):
+                return newest
+        if draft is newest or not self.studio.compatible(draft):
+            return newest
+        return None if draft["status"] in ARCHIVED else draft
 
     def _undone(self, newest):
         archive = self.studio.archive()
@@ -958,6 +988,7 @@ class DraftReview:
         self.hide(resume=False)
         self.clear()
         self.w.layers._after_write()
+        self._settle(draft)
         try:
             if self.w.layers.history.origin == "persona":  # El agente no escribe en el chat de la persona.
                 s.record_podcast(draft, doc)

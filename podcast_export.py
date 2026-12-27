@@ -58,7 +58,8 @@ FORMATS = {
 DEFAULT_FORMAT = "h264"
 # La configuración se guarda entera con cualquier ajuste, y «h264» es su valor inicial. Si alguien lo elige, se anota así.
 CHOSEN_DEFAULT = "h264-elegido"
-COPY_CONTAINERS = {"mp4", "mov", "mkv", "webm", "m4a", "mp3", "flac", "wav", "ogg", "opus", "aac"}
+# Sin FLAC: su cabecera copiada sigue diciendo la duración del original.
+COPY_CONTAINERS = {"mp4", "mov", "mkv", "webm", "m4a", "mp3", "wav", "ogg", "opus", "aac"}
 
 
 def chosen_format(saved):
@@ -73,11 +74,12 @@ def mixes(fmt, info) -> bool:
     return bool(FORMATS[fmt].get("mix")) and len(info["pistas"]) > 1
 
 
-def output_container(spec, source, has_video) -> str:
+def output_container(spec, info, has_video) -> str:
     """Extensión de salida: la del formato; sin video siempre .m4a (AAC); al copiar, la
     del original si es conocida y si no Matroska, que admite cualquier códec."""
     if spec["container"] is None:
-        extension = Path(source).suffix.lower().lstrip(".")
+        files = {row["path"] for row in info.get("sequence", {}).get("tracks", ())}  # Un episodio puede ser un solo archivo.
+        extension = Path(files.pop() if len(files) == 1 else info["path"]).suffix.lower().lstrip(".")
         return extension if extension in COPY_CONTAINERS else ("mkv" if has_video else "mka")
     return spec["container"] if has_video else "m4a"
 
@@ -294,14 +296,28 @@ def filter_script(kept, n_audio: int, has_video: bool, *, cameras=None, clock=No
 
 
 def _heard(info, master):
-    """Las pistas que se juntan. Sin micros sueltos la voz sale de una cámara, y el sonido de las demás la repetiría."""
+    """Las pistas que se juntan. El sonido de una cámara repetiría desde lejos la voz de los micros o de otra cámara, así
+    que solo entra si se transcribió. Si se transcribieron varias pistas de un archivo, las demás suelen ser su mezcla."""
     rows, tracks = media_sequence.tracks(info), info["pistas"]
-    if not master or media_sequence.microphones(rows):
+    if not master:
         return range(len(tracks))
-    spoken = {tracks[t["stream_index"]].get("source_path") for t in master["tracks"].values()}
-    cameras = [{rows[i]["path"] for i in camera} for camera in media_sequence.cameras(rows)]
-    files = set().union(*(camera for camera in cameras if camera & spoken))
-    return [i for i, track in enumerate(tracks) if track.get("source_path") in files] or range(len(tracks))
+    takes = {rows[i]["path"]: n for n, camera in enumerate(media_sequence.cameras(rows)) for i in camera}
+    mics, spoken = media_sequence.microphones(rows), {}  # {toma: sus pistas transcritas}
+
+    def source(track):
+        path = track.get("source_path")
+        return path, takes.get(path, path), track.get("source_index")
+
+    for voice in master["tracks"].values():
+        _, take, stream = source(tracks[voice["stream_index"]])
+        spoken.setdefault(take, set()).add(stream)
+
+    def heard(track):
+        path, take, stream = source(track)
+        voices = spoken.get(take, ())
+        return stream in voices if len(voices) > 1 else bool(voices) or path in mics
+
+    return [i for i, track in enumerate(tracks) if heard(track)] or range(len(tracks))
 
 
 def _mixed(graph, info, master) -> str:
@@ -428,7 +444,7 @@ def export_plan(master_path, document, source, output_dir, *, trims=None, fmt=DE
     mixed = mixes(fmt, info)
     sounds = ["[mix]"] if mixed else [f"[ac{i}]" for i in range(n_audio)]
     frame = 1.0 / ((info.get("video") or {}).get("fps") or 25) if has_video else 0.03
-    extension = output_container(spec, source, has_video)
+    extension = output_container(spec, info, has_video)
     blocks = [(float(chunk["t_ini"]), float(chunk["t_fin"])) for chunk in plan["chunks"]]
     if copy_mode and has_video:
         shown = info["videos"][angle]["path"] if angle is not None else info.get("video_path") or source
@@ -648,7 +664,7 @@ def export_montage(master_path, montage, source, output_dir, *, fmt=DEFAULT_FORM
     mixed = mixes(fmt, info)
     sounds = ["[mix]"] if mixed else [f"[ac{i}]" for i in range(n_audio)]
     frame = 1.0 / ((info.get("video") or {}).get("fps") or 25) if has_video else 0.03
-    extension = output_container(spec, source, has_video)
+    extension = output_container(spec, info, has_video)
     if log_cb:
         log_cb(f"Formato de salida: {spec['label']} · montaje de {len(pieces)} tramos, "
                f"{expected / 60:.1f} min")

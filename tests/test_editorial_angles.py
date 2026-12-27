@@ -220,6 +220,7 @@ class Shots(unittest.TestCase):
         self.assertEqual([(s.t_ini, s.t_fin, s.camera) for s in angles.shots(doc, info, {})],
                          [(0, 25, 0), (25, 30, 1), (30, 100, 0)])
         self.assertEqual([angles.recorded(late, a, a + 5) for a in (10, 20.1, 23, 60)], [False, False, True, True])
+        self.assertEqual([angles.recorded(late, a, a + 0.1) for a in (24.9, 24.95, 25)], [False, False, True])
 
     def test_with_only_corrections_the_rest_is_the_camera_of_the_sequence(self):
         info = {"videos": [self.camera()] * 3, "duracion": 100, "sequence": {"camera": 2}}

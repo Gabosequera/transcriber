@@ -480,6 +480,16 @@ class RenderTests(unittest.TestCase):
         self.assertEqual(len(self.colors(folder / "montaje.mov")), 150)
         self.assertIn("00:00:00:12 00:00:06:12 00:00:00:00 00:00:06:00", (folder / "montaje.edl").read_text())
 
+    def blocks(self, info, *edges):
+        from test_podcast import plan_for
+
+        master = self.root / "master.json"
+        master.write_text(json.dumps({
+            "schema": "editorial-master/1", "project": {"name": "demo"}, "tracks": {},
+            "media": {"duration": info["duracion"], "fingerprint": medios.fingerprint(info["path"], info)},
+            "conversation": {"utterances": [], "clean_utterance_ids": []}}))
+        return master, plan_for(json.loads(master.read_text()), edges)
+
     def test_exact_copy_accepts_a_single_camera(self):
         red, blue = self.root / "red.mov", self.root / "blue.mov"
         for file in (red, blue):
@@ -487,19 +497,28 @@ class RenderTests(unittest.TestCase):
                             "-f", "lavfi", "-i", "sine=duration=2", "-c:v", "mpeg4", "-c:a", "aac", str(file)],
                            check=True, **medios.flags_subprocess())
         path, info = sequence.publish(sequence.collect([red, blue]), self.root, "Copia")
-        master = self.root / "master.json"
-        master.write_text(json.dumps({
-            "schema": "editorial-master/1", "project": {"name": "demo"}, "tracks": {},
-            "media": {"duration": info["duracion"], "fingerprint": info["sequence_fp"]},
-            "conversation": {"utterances": [], "clean_utterance_ids": []}}))
-        from test_podcast import plan_for
-
-        plan, end = plan_for(json.loads(master.read_text()), [0, info["duracion"]]), info["duracion"]
+        master, plan = self.blocks(info, 0, info["duracion"])
+        end = info["duracion"]
         with self.assertRaisesRegex(ValueError, "no puede cambiar de cámara"):
             export.export_plan(master, plan, path, self.root / "out", fmt="copy",
                                shots=changes((0, 0), (1, 1), end=end))
         folder = export.export_plan(master, plan, path, self.root / "out", fmt="copy", shots=changes((0, 1), end=end))
         self.assertEqual(set(self.colors(next(folder.glob("001.*")))), {"blue"})
+
+    def test_exact_copy_of_an_episode_with_one_file_keeps_its_container(self):
+        sound = ["-f", "lavfi", "-i", "sine=duration=6"]
+        for name, container, codec in (
+                ("Coche.mp4", "mp4", ["-f", "lavfi", "-i", "testsrc2=size=64x48:rate=25:d=6", "-c:v", "mpeg4", "-bf", "2",
+                                      "-g", "25", "-c:a", "aac"]),
+                ("Solo.wav", "wav", []), ("Mezcla.flac", "mka", [])):  # The header of a copied FLAC keeps the old length.
+            file = self.root / name
+            subprocess.run(["ffmpeg", "-v", "error", *sound, *codec, str(file)], check=True, **medios.flags_subprocess())
+            path, info = sequence.publish(sequence.collect([file]), self.root, file.stem)
+            for source, data in ((file, medios.inspeccionar(file)), (path, info)):
+                with self.subTest(source=Path(source).name):
+                    master, plan = self.blocks(data, 0, 3.2, data["duracion"])
+                    folder = export.export_plan(master, plan, source, self.root / f"out {Path(source).name}", fmt="copy")
+                    self.assertEqual([f.name for f in sorted(folder.glob("00*"))], [f"001.{container}", f"002.{container}"])
 
 
 class GraphTests(unittest.TestCase):

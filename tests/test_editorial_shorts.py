@@ -72,7 +72,7 @@ class DocumentTests(unittest.TestCase):
         one, two, three = fresh["shorts"]
         self.assertEqual(one["notice"], "")
         self.assertIn("le quita 5,0 s", two["notice"])
-        self.assertIn("ya no contiene", three["notice"])
+        self.assertIn("ya no contiene este short. Descártalo o", three["notice"])
         self.assertEqual(shorts.resolve(two, fresh["program"]), [(40, 45, "B"), (50, 60, "B")])
         self.assertEqual(shorts.validate(fresh), fresh)
         # Deshacer el corte devuelve los tramos, con su aviso.

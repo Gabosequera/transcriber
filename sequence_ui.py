@@ -222,6 +222,7 @@ class Sources:
                 "draft": w.codex.review.current if w.codex.review.pending else None,
             }
         state["adrift"] = list(w.flow.adrift) if w.flow.doc else []
+        state["arrived"] = list(w.flow.arrived) if w.flow.doc else []
         store, plan, montage = w.layers.store, w.plan, w.montage.doc
         fast = bool(operation and rows and self.light(rows))
         if operation:
@@ -293,14 +294,14 @@ class Sources:
                         return
                 moved = lead  # Only to undo one of these or to do it again.
                 # Without a transcribed voice there will be another import, and that one goes back.
-                removing = (not operation and rows and carried
-                            and sequence_retime.transcribed(store.master, base) <= {row["path"] for row in rows})
+                spoken = sequence_retime.transcribed(store.master, base) if carried else set()
+                removing = not operation and rows and carried and spoken <= {row["path"] for row in rows}
                 if operation in ("sync", "cameras", "move"):
                     if voice := sequence_retime.early(result, existing):
                         moved = sequence_retime.make_room(result, voice, state.get("sync", ()), state["adrift"])
                         state["early"] = voice["label"]
                         length = length and round(length + moved, 6)
-                elif removing and (room := sequence_retime.take_room(rows, existing, state["adrift"])):
+                elif removing and (room := sequence_retime.take_room(rows, existing, state["adrift"], spoken)):
                     sequence_retime.bring_forward(state, store, montage, room)
                     length = length and round(length - room, 6)
                 if moved < 0 and sequence_retime.stranded(state, store, montage, -moved):
@@ -424,8 +425,10 @@ class Sources:
         if lead:
             seq.lead_voice(rows, lead["path"], lead["stream"])
         # A voice that started earlier pushes the others, and what somebody placed on the timeline goes along.
-        starts = {seq.key(row): seq.timing(row)[0] for row in existing
-                  if row["kind"] == "audio" and row["path"] not in state["adrift"]}
+        # One that waited at the beginning for its place, wherever it is in the list, does not tell how far.
+        settled = [row for row in existing if row["kind"] == "audio" and row["path"] not in state["adrift"]]
+        starts = {seq.key(row): seq.timing(row)[0] for row in
+                  [row for row in settled if row["path"] not in state["arrived"]] or settled}
         moves = [seq.timing(row)[0] - starts[seq.key(row)] for row in rows if seq.key(row) in starts]
         moved = moves[0] if moves else 0.0
         if moved < 0:  # Without the voice that started earlier, the others go back to the beginning.

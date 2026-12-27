@@ -24,6 +24,7 @@ import marcas
 import pause_analysis
 import premiere_json as cep
 import review_list
+import sequence_retime
 from agent_process import LoginRequired
 from angles_control import Angles
 from codex_ui import Studio, settings
@@ -83,6 +84,8 @@ class Workspace(Episode):
         editor = Editor(info)
         editor.reg, editor.timeline_view, editor._refresh_view = None, Mock(), Mock()
         editor.tl.winfo_width.return_value, editor.tl.bbox.return_value = 1008, (10, 10, 60, 30)
+        editor.tl.winfo_y.return_value, view = 6, editor.timeline_view
+        view.canvasy.return_value, view.winfo_height.return_value = 0, 400
         editor._redibujar = Mock()
         w = self.w = SimpleNamespace(
             editor=editor, info=info, plan=None, trims=copy.deepcopy(self.cuts), trims_path=self.root / "views/trims.json",
@@ -533,6 +536,35 @@ class AdjustTests(Workspace):
         self.open_version(second)
         self.assertTrue(self.review.accept(ask=False))
 
+    def test_going_back_to_before_a_microphone_that_starts_earlier_shows_the_draft_of_those_times(self):
+        """El borrador movido con el episodio es el más reciente, pero en la versión de antes no significa nada."""
+        first, _ = self.propose()
+        proposal, master = podcast.choices(self.review.proposal), self.w.layers.store.master
+        moved = first
+        for said in ("otra/", "tercera/"):  # Dos micros, cada uno con su sesión.
+            moved = self.w.codex.archive().create(sequence_retime.later_draft(moved, 9.0, master, said))
+        self.assertFalse(self.w.codex.compatible(moved))
+        self.w.editor.said.clear()
+        self.reopen()
+        self.assertEqual((self.review.pending, self.review.current["id"]), (True, first["id"]))
+        self.assertEqual(podcast.choices(self.review.proposal), proposal)
+        self.assertTrue(self.review.accept(ask=False))
+        self.reopen()
+        self.assertEqual((self.review.pending, self.review.current), (False, None))
+        self.assertNotIn("no se muestra", "".join(self.w.editor.said))
+        atomic_write_json(self.w.trims_path, self.cuts)
+        self.reopen()  # Una versión de antes de aplicarlo.
+        self.assertEqual((self.review.pending, self.review.current["id"]), (True, first["id"]))
+        here = self.w.codex.archive().create(sequence_retime.later_draft(first, 0.0, master, self.w.codex.said))
+        self.reopen()
+        self.assertEqual((self.review.pending, self.review.current["id"]), (True, here["id"]))
+        path, = Path(self.w.codex.archive().directory).glob(first["id"] + "*")
+        path.unlink()
+        self.w.codex.archive().create(sequence_retime.later_draft(first, 9.0, master, "otra/"))
+        self.reopen()
+        self.assertFalse(self.review.pending)
+        self.assertIn("ha cambiado lo que se dice", self.w.editor.said[-1])
+
     def test_a_version_undone_is_not_taken_as_applied_because_another_shares_its_cuts(self):
         first, _ = self.propose()
         second, _ = self.propose()
@@ -710,6 +742,36 @@ class AdjustTests(Workspace):
         self.reopen()
         self.assertEqual(self.review.current["id"], third["id"], "Una propuesta posterior manda.")
         self.assertEqual([self.w.codex.archive().load(d["id"])["status"] for d in (first, second)], ["approved"] * 2)
+
+    def test_another_version_chosen_after_undoing_one_is_the_one_seen_on_reopening(self):
+        for case in ("elegida", "ajustada", "sin cerrar la ventana", "aplicada", "aplicada y deshecha"):
+            with self.subTest(case):
+                self.setUp()
+                first, second, last = (self.propose()[0]["id"] for _ in range(3))
+                seen = lambda: self.reopen() or self.review.pending and self.review.current["id"]
+                self.open_version({"id": first})
+                self.review.accept(ask=False)
+                self.w.layers.undo()
+                self.window({"id": second}, {"id": first})
+                self.assertEqual(seen(), first, "Mirar otra y volver no cambia nada.")
+                if case.startswith("aplicada"):
+                    self.open_version({"id": second})
+                    self.review.accept(ask=False)
+                    if case == "aplicada":
+                        self.assertFalse(seen(), "La que se deshizo antes no se ofrece sobre otra ya aplicada.")
+                    else:
+                        self.w.layers.undo()
+                        self.assertEqual(seen(), second)
+                    continue
+
+                def then():
+                    if case != "elegida":
+                        self.review.set_keep("w24-26", True)
+                    if case == "sin cerrar la ventana":
+                        self.assertEqual(seen(), last)
+
+                self.window({"id": last}, then=then)
+                self.assertEqual(seen(), last)
 
     def test_applied_cuts_are_not_reported_as_a_failure_when_the_chat_cannot_be_saved(self):
         self.propose()
@@ -1299,6 +1361,26 @@ class ReviewListTests(Workspace):
             self.assertEqual(rows.mark("cut:w3-5", seen)["seen"], seen)
             self.assertEqual(ReviewList(self.w).find("cut:w3-5")["seen"], seen)
         self.assertTrue(rows.find("pause:p20-21")["seen"])
+
+    def test_the_lane_of_the_chosen_row_comes_into_sight(self):
+        self.propose()
+        ed, rows, view = self.w.editor, self.w.review_list, self.w.editor.timeline_view
+        ed.carriles_extra = lambda: [{"nombre": name, "alto": high} for name, high in (
+            ("codex:draft", 60), ("voice:A", 30), ("voice:B", 30), ("autor", 34), ("angles", 32), ("camera-0", 46))]
+        total, view.winfo_height.return_value = ed._alto_total() + 12, 170
+
+        def moved(kind, top):
+            """A dónde baja el timeline, en píxeles, si lo que se ve empieza en `top`."""
+            view.canvasy.return_value = top
+            view.yview_moveto.reset_mock()
+            rows.go(next(item["id"] for item in found if item["type"] == kind))
+            return [round(call.args[0] * total) for call in view.yview_moveto.call_args_list]
+
+        found = [*rows.items(), review_list._item("camera", "10000-0", 10, 20, "V1", "Motivo", "doubt")]
+        with patch.object(rows, "items", return_value=found):
+            self.assertEqual([moved("camera", top) for top in (0, 42, 200)], [[42], [], [42]])
+            self.assertEqual([moved("voice", top) for top in (0, 130)], [[], [0]])
+            self.assertEqual([moved("cut", top) for top in (0, 42)], [[], [0]])
 
     def test_doubtful_shots(self):
         shot = editorial_angles.Shot

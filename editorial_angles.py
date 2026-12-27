@@ -193,6 +193,12 @@ def follow(document, info, master, transcript):
     return document if cameras == document["cameras"] else dict(copy.deepcopy(document), cameras=cameras)
 
 
+def with_name(document, voice, named):
+    """A voice just named stays in its cameras. What was corrected to it by hand keeps the old id, and stays too."""
+    cameras = [[*seen, named] if voice in seen else seen for seen in document["cameras"]]
+    return dict(copy.deepcopy(document), cameras=cameras)
+
+
 def _shared(one, two):
     """[(start, end)] in both sorted lists of ranges."""
     result, i, j = [], 0, 0
@@ -219,8 +225,8 @@ def _recording(camera):
 
 
 def recorded(camera, start, end):
-    """Whether a camera has enough picture there to be chosen by hand."""
-    return _overlap([(start, end)], _recording(camera)) >= MIN_FIX
+    """Whether a camera has enough picture there to be chosen by hand. A shorter stretch needs all of it."""
+    return _overlap([(start, end)], _recording(camera)) >= min(MIN_FIX, end - start) - 1e-6
 
 
 # ---- decisions ----

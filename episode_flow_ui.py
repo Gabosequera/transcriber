@@ -520,16 +520,21 @@ class Flow:
 
     @property
     def late(self):
-        """Los que llegaron después de la última sincronía y siguen al principio, donde caen todos: nadie los ha colocado.
+        return list(self.arrived.values())
+
+    @property
+    def arrived(self):
+        """{archivo: nombre} de los que llegaron después de la última sincronía y siguen al principio, donde caen todos:
+        nadie los ha colocado.
 
         En un episodio ya transcrito no hay ninguno: allí lo que se añade se sincroniza solo."""
         w, known, here = self.w, self.doc and self.doc["synced"], {}
         if known is None or "sequence" not in (w.info or {}) or w.sources.cameras.available:
-            return []
+            return {}
         for row in seq.tracks(w.info):
             here.setdefault(row["path"], []).append(row)
-        return [rows[0].get("label") or Path(path).stem for path, rows in here.items() if len(here) > 1
-                and self._mark(path) not in known and all(seq.timing(row) == (0, 1) for row in rows)]
+        return {path: rows[0].get("label") or Path(path).stem for path, rows in here.items() if len(here) > 1
+                and self._mark(path) not in known and all(seq.timing(row) == (0, 1) for row in rows)}
 
     @property
     def mixed(self):
@@ -730,8 +735,9 @@ class Flow:
         why = [f"{named(lost)} no {'tiene' if len(lost) == 1 else 'tienen'} su sitio"] if lost else []
         if mixed := self.mixed:
             why.append(blended(mixed).rstrip("."))
-        return flow.Fact(self._media_key(), valid=valid, found=placed and not self.late, gone=not (valid or placed),
-                         why=". ".join(why))  # Lo que llegó después no lo colocó nadie, aunque lo de antes tenga su sitio.
+        if late := self.late:  # No los colocó nadie, aunque lo de antes tenga su sitio y sean los mismos archivos.
+            why.append(f"{named(late)} {'llegó' if len(late) == 1 else 'llegaron'} después de la última sincronía")
+        return flow.Fact(self._media_key(), valid=valid, found=placed, gone=not (valid or placed), why=". ".join(why))
 
     def _fact_voices(self):
         fact = self._spoken(self._voices_key())
@@ -861,11 +867,17 @@ class Flow:
         return [self._mark(part["path"]) for part in camera["parts"]]
 
     def _synced(self):
-        """Si la sincronía hecha es de los archivos que hay, los anota. Un archivo solo no tiene con qué compararse."""
+        """Si la sincronía hecha es de los archivos que hay, los anota. Un archivo solo no tiene con qué compararse.
+
+        Uno que se quita se olvida: si vuelve, cae al principio y hay que sincronizarlo otra vez."""
         if not self.w.info:
             return
-        sync, alone = self.doc["steps"]["sync"], len({row["path"] for row in seq.tracks(self.w.info)}) == 1
-        if sync["state"] == "skipped" and alone or sync["state"] == "done" and sync["key"] == self._media_key():
+        here = {row["path"] for row in seq.tracks(self.w.info)}
+        if self.doc["synced"]:
+            self.doc["synced"] = sorted(set(self.doc["synced"]).intersection(map(self._mark, here)))
+        sync, alone = self.doc["steps"]["sync"], len(here) == 1
+        if sync["state"] == "skipped" and alone or (
+                sync["state"] == "done" and sync["key"] == self._media_key() and not self.late):
             self._compared()
 
     def _compared(self, paths=None, skipped=()):

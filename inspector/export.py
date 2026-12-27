@@ -168,7 +168,7 @@ class ExportView:
         spec = podcast_export.FORMATS[fmt]
         if w.format_menu.get() != spec["label"]:
             w.format_menu.set(spec["label"])
-        extension = podcast_export.output_container(spec, w.info["path"], bool(w.info.get("video")))
+        extension = podcast_export.output_container(spec, w.info, bool(w.info.get("video")))
         folder = "Exports/Render del proyecto" if w.projects.current else "Elige la carpeta al exportar."
         _set_text(self.destination, f"{extension.upper()} · {folder}")
         help_text = spec["help"]

@@ -7,6 +7,7 @@ import json
 import os
 import random
 import tempfile
+import tkinter as tk
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -162,6 +163,27 @@ class DocumentTests(test_review.Workspace):
         for redo, expected in ((False, states[1]), (False, states[0]), (True, states[1]), (True, states[2])):
             w.layers.undo(redo=redo)
             self.assertEqual(self.documents(), expected)
+
+    def test_naming_a_voice_keeps_its_camera_after_correcting_part_of_it(self):
+        """Lo corregido a mano conserva la voz de antes, y el nombre va a todo lo demás."""
+        w = self.w
+        for ids in ([], ["3", "4"], ["b1"]):  # Nada, un tramo suyo confirmado y uno de otro micro que era suyo.
+            with self.subTest(ids=ids):
+                w.voices.change(ids, "A1")
+                shots, before = list(w.angles.track.shots), self.documents()
+                with patch("voice_review_ui.simpledialog.askstring", return_value="Eva"):
+                    w.voices.rename("A1")
+                names = {row["id"]: row["label"] for row in w.angles.voices}
+                self.assertEqual([[names[voice] for voice in seen] for seen in w.angles.doc["cameras"]],
+                                 [["Ana", "Eva"] if ids else ["Eva"], ["Bruno"]])
+                self.assertEqual(list(w.angles.track.shots), shots)
+                after = self.documents()
+                w.layers.undo()
+                self.assertEqual(self.documents(), before)
+                w.layers.undo(redo=True)
+                self.assertEqual(self.documents(), after)
+                while w.layers.history.can_undo():
+                    w.layers.undo()
 
     def test_cameras_keep_their_people_when_another_transcript_swaps_the_letters(self):
         w, master = self.w, copy.deepcopy(self.w.layers.store.master)
@@ -748,6 +770,36 @@ class NoteTests(unittest.TestCase):
         self.assertEqual((ed.sel_marca, self.text, one.get("prompt")), (one, "quita esto", None))
         ed._marca_prompt()
         self.assertEqual(one["prompt"], "quita esto")
+
+    def test_the_hint_of_a_field_that_was_locked_is_not_taken_for_a_note(self):
+        """El foco vuelve al campo mientras cambian las pistas, por ejemplo al cerrar el selector de archivos."""
+        import customtkinter as ctk
+
+        try:
+            app = ctk.CTk()
+        except tk.TclError as error:
+            self.skipTest(f"No hay pantalla: {error}")
+        app.withdraw()
+        self.addCleanup(app.destroy)
+        ed, (one, _) = self.ed, self.zones
+        field = ed.e_prompt = ctk.CTkEntry(app, placeholder_text="Prompt para la AI")
+        ed._seleccionar(one)
+        for back in (True, False):  # Con el foco otra vez dentro, o no.
+            field._entry_focus_out()  # Lo que hace CTkEntry al salir y al volver.
+            ed.bloquear_nota(True)
+            if back:
+                field._entry_focus_in()
+            ed._marca_prompt()
+            ed.bloquear_nota(False)
+            ed._marca_prompt()
+            self.assertIsNone(one.get("prompt"))
+            field.insert("end", "quita esto")
+            ed.bloquear_nota(True)
+            ed.bloquear_nota(False)
+            ed._marca_prompt()
+            self.assertEqual(one["prompt"], "quita esto")
+            field.delete(0, "end")
+            ed._marca_prompt()
 
     def test_a_mark_that_is_not_accepted_now_is_said_and_changes_nothing(self):
         ed, (one, two) = self.ed, self.zones

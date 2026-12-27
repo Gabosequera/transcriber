@@ -321,6 +321,7 @@ class Output(unittest.TestCase):
             w = Mock(plan=None, info={"path": "x"}, events=queue.Queue())
             w._master_path = lambda: master
             w._silence_params = lambda: {"min_gap": 1.0, "keep_before": .1, "keep_after": .1}
+            w._selected_tracks = lambda: [{"stream_index": 0, "label": "Ana"}]
             w._background = lambda work, label: work()
             w.layers.all.return_value = [{"layer_id": "autor", "items": [zone("accepted", 1.0, 2.0), zone("proposed", 5.0, 6.0)]}]
             apply, request = Mock(), Mock()
@@ -329,6 +330,9 @@ class Output(unittest.TestCase):
                 automatico_ui.AutomaticWorkspace._analyze_silences(w)
             self.assertEqual(apply.call_args.args[2], [(1.0, 2.0)])
             request.assert_not_called()  # Nadie ha pedido que otro agente los revise.
+            while (event := w.events.get())["tipo"] != "trims_loaded":
+                pass
+            self.assertIn("Sin contar Ana: falta transcribir.", event["message"])
 
     def test_a_montage_from_the_ai_does_not_replace_one_that_could_not_be_read(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -431,6 +435,7 @@ class Output(unittest.TestCase):
             w._silence_params = lambda: {"min_gap": gap, "keep_before": .1, "keep_after": .1}
             w.layers.all.return_value = []
             w._background = lambda work, label: work()
+            w._selected_tracks = list
             found = {"version": 1, "analyzed_at": "", "tracks_measured": [], "stats": {}, "cuts": [
                 {"t_ini": 5.0, "t_fin": 9.0, "reason": "Silencio", "enabled": True}]}
             changed = []

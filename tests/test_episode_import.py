@@ -514,6 +514,26 @@ class ImportTests(EpisodeCase):
         self.assertAlmostEqual(w.editor._set_loop.call_args.args[1], 13 + lead, delta=0.001)
         self.assertEqual((mark["t"], zone["items"][0]["ranges"][0]["t_ini"]), (11, 11))
 
+    def test_an_earlier_microphone_put_first_before_syncing_also_takes_the_marks_along(self):
+        late = self.sound("Tarde", self.host, START + 9, STOP, self.folder())
+        self.sources.import_episode([late, self.wide])
+        self.drain()
+        w = self.w
+        self.sources.add([str(self.mic_b)], "audio")
+        self.drain()
+        rows = self.sources.snapshot()
+        rows.sort(key=lambda row: row["path"] != str(self.mic_b))
+        self.sources.add([], rows=rows, operation="order")
+        self.drain()
+        self.assertEqual([sequence.timing(r)[0] for r in rows if r["kind"] == "audio"][:2], [0, 0])
+        w.editor.reg = mock.Mock(marcas=[{"id": "m0001", "tipo": "punto", "t": 11.0, "decision": None}])
+        w.flow.arrived = {str(self.mic_b): "Micro 2"}
+        self.assertTrue(self.sources.import_episode())
+        self.drain()
+        self.assertAlmostEqual({p["titulo"]: p["offset"] for p in w.info["pistas"]}["Tarde"], 9, delta=0.01)
+        saved = json.loads((Path(w.info["path"]).parent / "Secuencia.marcas.json").read_text())["marcas"]
+        self.assertAlmostEqual(saved[0]["t"], 20, delta=0.01)
+
     def test_only_cameras_keep_the_sound_of_one(self):
         self.sources.import_episode([*self.parts, self.wide])
         self.drain()
@@ -733,6 +753,39 @@ class ImportTests(EpisodeCase):
         self.assertEqual({k: back[k] for k in ("words", "program", "cuts", "mark")},
                          {"words": [3.25], "program": STOP - START - 9, "cuts": [(0, 1.4)], "mark": 5})
         self.assertFalse(self.done[-1]["speech_moved"])
+
+    def test_the_voice_of_a_camera_holds_the_start_when_an_added_microphone_goes(self):
+        import editorial_trims
+
+        w, folder, length = self.w, self.folder(), STOP - START - 6
+        alone = self.movie("Sola", "green", self.room, START, START + length)
+        same, late, early = (self.sound(name, data, START + at, START + length, folder) for name, data, at in (
+            ("Igual", self.host, 0), ("Tarde", self.guest, 4), ("Antes", self.host, -4)))
+        with mock.patch.object(self.sources, "restore"), mock.patch.object(self.sources.cameras, "show"):
+            for files, gone, ahead in (((same, late), "Igual", None), ((early, late), "Antes", -4.0)):
+                with self.subTest(gone):
+                    w.info = w.result = w.layers.store = w.trims = None
+                    self.sources.import_episode([alone])
+                    self.assertIsInstance(self.drain(), list)
+                    self.transcribe("Sola")
+                    w.codex.carried.return_value = None
+                    w.layers.store.master.update(conversation={}, project={"name": "x"})
+                    w.layers.store.master["tracks"]["A"]["words"] = [
+                        {"word_id": f"A{t}", "text": "a", "t_ini": t, "t_fin": t + 0.4} for t in (1.0, 3.0, 9.0)]
+                    w.trims = editorial_trims.new_document(w.info["sequence_fp"], w.info["duracion"])
+                    editorial_trims.add_cut(w.trims, 6, 7.5)
+                    w.editor.reg = mock.Mock(marcas=[{"id": "m0001", "tipo": "punto", "t": 9.0, "decision": None}])
+                    for file in files:
+                        self.sources.import_episode([file])
+                        self.assertIsInstance(self.drain(), list)
+                        self.reopen()
+                    self.sources.add([], rows=[r for r in self.sources.snapshot() if r["label"] != gone])
+                    self.assertIsInstance(self.drain(), list)
+                    self.assertEqual(self.done[-1].get("lead"), ahead)
+                    now = self.reopen()
+                    self.assertAlmostEqual(now["places"].pop("Tarde"), 4.0, delta=0.006)
+                    self.assertEqual(now, {"words": [1.0, 3.0, 9.0], "program": length, "cuts": [(6, 7.5)], "mark": 9.0,
+                                           "places": {"Sola": 0.0}})
 
     def test_removing_the_added_voice_that_ended_later_gives_the_episode_its_length_back(self):
         import editorial_trims

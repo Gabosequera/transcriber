@@ -855,7 +855,7 @@ class AutomaticWorkspace:
             self.mics.close()
         enabled(self.output_entry, not (active or self.projects.current))
         # Mientras cambian las pistas no se guardan ediciones, y lo escrito aquí desaparecería al abrir la versión nueva.
-        enabled(self.editor.e_prompt, not (active and self.sources.loading))
+        self.editor.bloquear_nota(active and self.sources.loading)
         self.output_button.configure(text="Guardar como…" if self.projects.current else "Elegir carpeta…")
         for control in (self.prepare_button, self.import_button, self.tracks_button, *self.add_track_buttons,
                         self.mics.launcher, self.output_button, self.open_project_button,
@@ -1593,6 +1593,7 @@ class AutomaticWorkspace:
         path = master.parent / "views" / "trims.json"
         protected = [(r["t_ini"], r["t_fin"]) for zone in codex_podcast.author_zones(self.layers.all())
                      if zone["state"] == "accepted" for r in zone["ranges"]]
+        chosen = self._selected_tracks()
         self.progress.set(0)
         self._append_log(f"Analizando huecos sin voz (mín {params['min_gap']:.1f}s, "
                          f"margen {params['keep_before']:.1f}s)…")
@@ -1624,12 +1625,15 @@ class AutomaticWorkspace:
             index = editorial_trims.BoundaryIndex(data)
             cuts = [cut for cut in document["cuts"] if cut["origin"] == "silence"]
             active = sum(cut["enabled"] for cut in cuts)
+            known = {track.get("stream_index") for track in data["tracks"].values()}
+            unheard = [track["label"] for track in chosen if track["stream_index"] not in known]
             self.events.put({"tipo": "trims_loaded", "master": str(master), "path": str(path),
                              "doc": document, "index": index, "quiet": False, "review_stale": True,
                              "history": "analizar silencios", "trims_before": trims_before,
                              "message": f"Silencios: {len(cuts)} recortes, " + (
                                  f"{active} activos y ya fuera del programa."
-                                 + ("" if same else " ⌘Z los deshace.") if active else "ninguno activo.")})
+                                 + ("" if same else " ⌘Z los deshace.") if active else "ninguno activo.")
+                             + (f" Sin contar {', '.join(unheard)}: falta transcribir." if unheard else "")})
         self._background(work, label="silence")
 
     def _import_trims(self, path):

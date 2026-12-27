@@ -361,6 +361,12 @@ def fill(video, frame):
     return 100 * max(frame["display_width"] / width, frame["display_height"] / height)
 
 
+def fit(video, frame):
+    """Scale that shows the whole clip in the frame, which is how the monitor and the render place it."""
+    return 100 * min(frame.get("display_width", 1920) / video.get("display_width", 1920),
+                     frame.get("display_height", 1080) / video.get("display_height", 1080))
+
+
 def _motion(item, scale):
     """The clip centred at that scale, as an adjustable Motion instead of a rendered crop."""
     effect = node(node(item, "filter"), "effect")
@@ -389,7 +395,7 @@ def xmeml(data, name):
 
 def _sequence(parent, data, name, files, *, number=1, prefix="", frame=None):
     """One sequence under `parent`. `files` holds the media already defined in the document, and
-    `frame` is another picture size, which every clip has to fill."""
+    `frame` is another picture size, which every clip has to fill. Without it they fit the main camera."""
     fps = data["fps"]
     sequence = node(parent, "sequence", id=f"sequence-{number}")
     node(sequence, "name", name)
@@ -464,8 +470,11 @@ def _sequence(parent, data, name, files, *, number=1, prefix="", frame=None):
                 node(param, "parameterid", "speed")
                 node(param, "name", "speed")
                 node(param, "value", f"{100 / p['scale']:.9f}")
-            if frame and is_video:
-                _motion(item, fill(source.get("video") or {}, frame))
+            if is_video:
+                size = source.get("video") or {}
+                scale = fill(size, frame) if frame else fit(size, data["video"])
+                if frame or round(scale, 6) != 100:  # A camera of another size does not adjust itself in Premiere.
+                    _motion(item, scale)
         node(track, "enabled", "TRUE")
         node(track, "locked", "FALSE")
     for a, b, title in data["markers"]:

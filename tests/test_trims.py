@@ -307,6 +307,48 @@ class DecidedSilenceTests(unittest.TestCase):
 
 
 class ReviewPackageTests(unittest.TestCase):
+    def test_silence_cuts_give_way_to_a_microphone_transcribed_later(self):
+        """Un invitado en remoto habla en los huecos de los demás. Su voz salía cortada sin decirlo."""
+        master = master_fixture()
+        for index, track in enumerate(master["tracks"].values()):
+            track["stream_index"] = index
+        document = editorial_trims.new_document(FINGERPRINT, 60.0)
+        editorial_trims.apply_silence_analysis(document, editorial_trims.analyze_silences(master))
+        editorial_trims.add_cut(document, 50, 52)  # Lo que decidió la persona se queda, aunque alguien hable ahí.
+        editorial_trims.add_cut(document, 54, 56, edited=True)
+        for a, b, extra in ((3.3, 3.8, {}), (12.7, 13.1, {}), (57, 58, {"edited": True})):
+            editorial_trims.add_cut(document, a, b, origin="ai").update(pause={"action": "remove"}, **extra)
+        places = lambda doc: [(c["t_ini"], c["t_fin"], c["origin"]) for c in doc["cuts"]]
+        self.assertEqual(places(document)[:4], [(0.0, 1.6, "silence"), (3.3, 3.8, "ai"), (3.4, 9.6, "silence"),
+                                                (10.9, 11.6, "silence")])
+        late = {"track_id": "C", "label": "Invitado", "stream_index": 2, "laughter": [
+                    {"event_id": "C-laugh-00001", "t_ini": 15.0, "t_fin": 16.0}],
+                "words": [word("C", 1.0, 1.4, "Buenas"), word("C", 3.1, 3.5, "vale"), word("C", 9.7, 9.9, "bien"),
+                          word("C", 19.5, 22.5, "sí"),  # Estirada sobre el silencio que la sigue.
+                          *(word("C", t, t + .4, "eh") for t in (51, 55, 57.2))]}
+        new = {**master, "tracks": {**master["tracks"], "C": late}, "conversation": {**master["conversation"], "utterances": [
+            *master["conversation"]["utterances"],  # Lo que ese micro recoge de los demás no es una voz nueva.
+            {"utterance_id": "C-u-000001", "track_id": "C", "duplicate_secondary": True,
+             "word_ids": [late["words"][2]["word_id"]]}]}}
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            path, base = root / "views/trims.json", root / "master.json"
+            path.parent.mkdir()
+            self.assertEqual(editorial_trims.follow(root, base, new), [])
+            editorial_trims.save_document(path, document)
+            editorial_io.atomic_write_json(base, new)
+            self.assertEqual(editorial_trims.follow(root, base, new), [])  # Ya estaba transcrito al analizar.
+            editorial_io.atomic_write_json(base, master)
+            message, = editorial_trims.follow(root, base, new)
+            self.assertEqual(message, "Recortes de silencio quitados porque ahora se oye ahí una voz nueva · 5 "
+                                      "(0:00.0, 0:03.3, 0:03.4, 0:12.8, 0:41.0)")
+            after = editorial_trims.load_document(path)
+            self.assertEqual(places(after), [
+                (10.9, 11.6, "silence"), (12.7, 13.1, "ai"), (21.55, 39.6, "silence"), (50.0, 52.0, "user"),
+                (54.0, 56.0, "user"), (57.0, 58.0, "ai")])
+            path.write_text("{")
+            self.assertIn("⚠ No se pudo comprobar", editorial_trims.follow(root, base, new)[0])
+
     def test_review_marks_enabled_cuts_and_request_carries_the_rules(self):
         master = master_fixture()
         plan = plan_fixture(master, [0, 30, 60])
@@ -499,6 +541,48 @@ class TrimExportTests(unittest.TestCase):
                     at = np.arange(len(sound)) / 8000
                     self.assertEqual([bool(abs((sound * np.exp(-2j * np.pi * h * at)).mean()) > 0.01) for h in hertz],
                                      expected, (voices, file.name))
+
+    def test_next_to_microphones_a_camera_without_a_voice_is_not_heard(self):
+        """Un proyecto de una versión anterior, o con las cámaras importadas antes, conserva su sonido como pista. Una
+        música suelta sin VOZ sí suena. Y si un archivo trae los micros y su mezcla, la mezcla no los repite."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+
+            def tone(*hertz):
+                return [x for h in hertz for x in ("-f", "lavfi", "-i", f"sine=frequency={h}:sample_rate=48000:duration=1")]
+
+            picture = ["-f", "lavfi", "-i", "color=red:size=64x48:rate=25:d=1"]
+            for name, inputs, maps in (("cámara.mov", picture + tone(440), 2), ("micro.wav", tone(700), 1),
+                                       ("música.wav", tone(1100), 1), ("obs.mkv", picture + tone(440, 700, 1100), 4)):
+                subprocess.run(["ffmpeg", "-v", "error", *inputs, *(x for i in range(maps) for x in ("-map", str(i))),
+                                "-c:v", "mpeg4", "-c:a", "pcm_s16le", str(root / name)], check=True,
+                               **medios.flags_subprocess())
+            both = ["cámara.mov", "micro.wav", "música.wav"]
+            for files, voices, expected in ((both, (1,), [False, True, True]), (both, (0, 1), [True, True, True]),
+                                            (["obs.mkv"], (1, 2), [False, True, True]),
+                                            (["obs.mkv"], (1,), [True, True, True])):  # Quizá nadie ha elegido aún.
+                with self.subTest(files, voices=voices):
+                    rows = []
+                    for name in files:
+                        rows = media_sequence.collect([root / name], rows)
+                    source = editorial_io.atomic_write_json(root / "S.tseq", {
+                        "schema": media_sequence.SCHEMA, "tracks": rows, "camera": 0})
+                    info = medios.inspeccionar(source)
+                    master = editorial_io.atomic_write_json(root / "master.json", {
+                        "schema": "editorial-master/1", "project": {"name": "demo"},
+                        "media": {"duration": info["duracion"], "fingerprint": info["sequence_fp"]},
+                        "conversation": {"utterances": [], "clean_utterance_ids": []},
+                        "tracks": {f"V{i}": {"stream_index": i, "words": [], "utterances": []} for i in voices}})
+                    montage, _ = editorial_montaje.add_clip(
+                        editorial_montaje.new_document(info["sequence_fp"], info["duracion"]), 0.1, 0.9)
+                    file = podcast_export.export_montage(master, montage, source, root / "out", fmt="share") / "montaje.mp4"
+                    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(file), "-map", "0:a", "-ac", "1", "-ar",
+                                          "8000", "-f", "f32le", "-"], capture_output=True, check=True,
+                                         **medios.flags_subprocess()).stdout
+                    sound = np.frombuffer(raw, "<f4")
+                    at = np.arange(len(sound)) / 8000
+                    self.assertEqual([bool(abs((sound * np.exp(-2j * np.pi * h * at)).mean()) > 0.01)
+                                      for h in (440, 700, 1100)], expected)
 
     def test_cut_across_block_boundary_and_plain_export_stays_untouched(self):
         with tempfile.TemporaryDirectory() as tmp:
