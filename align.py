@@ -77,8 +77,8 @@ WINDOW = 32                                         # segundos de audio que pued
 REPEAT = 5                                          # últimas palabras de un lote, que decide el siguiente
 LETTERS = "-aienoutsrmkldghybpwcvjzf'qx*"           # lo que distingue el MMS. «-» es silencio y «*», lo que sea
 # En logaritmos, como las probabilidades del modelo:
-NEAR = 2.0                                          # pierde una letra por cada segundo lejos de donde la oyó Whisper
-GAP = 0.2                                           # pierde una palabra por cada fotograma callado entre sus letras
+NEAR = 2.0                                          # pierde una letra a un segundo o más de donde la oyó Whisper
+GAP = 0.2                                           # pierde una palabra por cada fotograma entre sus letras en que calla el audio
 FLOOR = -8.0                                        # lo peor que puntúa una letra, por si whisper escribió otra
 
 
@@ -108,16 +108,17 @@ def _pieces(words, i, floor, total, batch, margin):
     return pieces, j + 1
 
 
-def _path(silence, letters, inside):
+def _path(silence, letters, inside, quiet):
     """La letra que suena en cada fotograma, o -1, por el camino más probable. `letters` es [fotogramas, letras] e
-    `inside` dice qué letras siguen a otra de su palabra. None si no caben."""
+    `inside` dice qué letras siguen a otra de su palabra y `quiet`, en qué fotogramas calla el audio: en «Faaatal» el
+    modelo también calla, pero la voz sigue. None si no caben."""
     frames, count = letters.shape
     if frames < count:
         return None
     states = 2 * count + 1                          # silencio, letra, silencio, letra… silencio
     gain = np.empty((frames, states))
     gain[:, ::2], gain[:, 1::2] = silence[:, None], letters
-    gain[:, :-1:2] -= GAP * inside
+    gain[:, :-1:2] -= GAP * inside * quiet[:, None]
     score = np.where(np.arange(states) < 2, gain[0], -np.inf)
     came = np.zeros((frames, states), dtype=np.int8)
     options = np.full((3, states), -np.inf)         # sigue donde estaba, avanza uno o salta un silencio
@@ -150,9 +151,10 @@ def _place(words, texts, emission, sound, cuts, floor):
     t = np.arange(len(emission))[:, None]
     first = np.searchsorted(ends, [words[k]["start"] for k in owner])
     last = np.searchsorted(starts, [words[k]["end"] for k in owner])
-    far = np.maximum(0, np.maximum(first - t, t - last)) * (edges[-1] / RATE / (len(edges) - 1))
+    # Pasado un segundo da igual cuánto: Whisper se come silencios enteros.
+    far = np.clip(np.maximum(first - t, t - last) * (edges[-1] / RATE / (len(edges) - 1)), 0, 1)
     score = np.maximum(emission[:, letters], FLOOR) + loud[:, None] - NEAR * far
-    path = _path(emission[:, 0], score, np.append(False, owner[1:] == owner[:-1]))
+    path = _path(emission[:, 0], score, np.append(False, owner[1:] == owner[:-1]), loud < 0)
     if path is None:
         return {}
     of = np.where(path < 0, -1, owner[path])
@@ -186,6 +188,7 @@ def align_words(audio, words, *, batch=120, margin=1.0, log_cb=None,
     Los números van a la voz más cercana a sus tiempos de whisper y un signo suelto no
     dura nada. Si un lote falla, conserva los tiempos originales de ese lote.
     Ninguna palabra empieza antes de que acabe la anterior.
+    Límite conocido: la primera palabra tras una pausa larga puede quedarse antes de ella, donde la puso whisper.
     `progress_cb(frac 0..1, eta_seg|None)` se llama por lote."""
     import torch
 

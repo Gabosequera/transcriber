@@ -61,6 +61,11 @@ class AlignTests(unittest.TestCase):
         # Un «eh» que Whisper no escribió, y después la palabra.
         self.near(run(said(12, ("e", 3, 3.14), ("es", 9, 9.2)), ("es", 3, 9.2))[0], 9, 9.2)
 
+    def test_a_drawn_out_word_keeps_both_ends(self):
+        # «Faaatal»: mientras se alarga la vocal el modelo no oye ninguna letra, pero la voz sigue.
+        wav = said(6, ("fata", 1, 1.3), (None, 1.3, 3.3), ("l", 3.3, 3.4), ("si", 4, 4.3))
+        self.near(run(wav, ("Fatal.", 1, 3.4), ("Sí.", 4, 4.3))[0], 1, 3.4)
+
     def test_whisper_decides_which_of_two_equal_words_it_wrote(self):
         wav = said(9, ("no", 4.2, 4.4), ("no", 5, 5.2), ("no", 5.8, 6))
         for a in (4.2, 5, 5.8):
@@ -70,6 +75,10 @@ class AlignTests(unittest.TestCase):
         wav = said(60, ("hola", 1, 1.4), ("bueno", 50, 50.4), ("vamos", 50.5, 50.9))
         out = run(wav, ("hola", 1, 1.4), ("Bueno,", 1.6, 2), ("vamos", 50.5, 50.9))
         self.near(out[1], 50, 50.4, 0.1)
+
+    def test_a_short_word_crosses_a_silence_that_whisper_swallowed(self):
+        wav = said(12, ("hola", 1, 1.4), ("el", 9, 9.2), ("coche", 9.3, 9.9))
+        self.near(run(wav, ("hola", 1, 1.4), ("el", 1.6, 1.9), ("coche", 1.9, 9.9))[1], 9, 9.2, 0.1)
 
     def test_numbers_take_the_voice_around_the_time_of_whisper(self):
         wav = said(12, ("son", 1, 1.3), (None, 5, 7), ("euros", 7.1, 7.5), ("si", 9, 9.2))
