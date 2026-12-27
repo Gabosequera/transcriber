@@ -2,7 +2,6 @@
 
 import customtkinter as ctk
 
-import hardware
 import keymap
 import podcast_export
 
@@ -56,13 +55,9 @@ class ExportView:
         heading(self.render, "Renderizar archivos").grid(row=0, column=0, sticky="ew")
         self.destination = note(self.render, "")
         self.destination.grid(row=1, column=0, sticky="ew", pady=(4, 8))
-        formats = podcast_export.FORMATS
-        saved = hardware.load().get("export_format")
-        spec = formats.get(saved, formats[podcast_export.DEFAULT_FORMAT])
-        w.format_menu = menu(self.render, [f["label"] for f in formats.values()], w._format_changed)
-        w.format_menu.set(spec["label"])
+        w.format_menu = menu(self.render, [f["label"] for f in podcast_export.FORMATS.values()], w._format_changed)
         w.format_menu.grid(row=2, column=0, sticky="ew")
-        w.format_help = note(self.render, spec["help"])
+        w.format_help = note(self.render, "")
         w.format_help.grid(row=3, column=0, sticky="ew", pady=(4, 0))
 
         w.trim_export_button, self.cuts = _render_action(
@@ -148,8 +143,18 @@ class ExportView:
         if not state.child:
             _set_text(
                 self.blocks,
-                "Un archivo por bloque, sin recortes." if state.plan else "Se necesita un plan de bloques.",
+                self._blocks() if state.plan else "Se necesita un plan de bloques.",
             )
+
+    def _blocks(self):
+        fmt, info = self.w._export_format(blocks=True), self.w.info
+        text = "Un archivo por bloque, sin recortes."
+        if podcast_export.mixes(fmt, info):
+            return text + " Con las voces en una sola pista no se crean proyectos para seguir editándolos."
+        if fmt != self.w._export_format():
+            return (f"{text} Salen en {podcast_export.FORMATS[fmt]['label']}, con cada micro en su pista "
+                    "y un proyecto para seguir editándolos.")
+        return text
 
     def show_view(self):
         """What the timeline will hold. The camera director also calls it, because it changes the answer."""
@@ -161,6 +166,8 @@ class ExportView:
         w = self.w
         fmt = w._export_format()
         spec = podcast_export.FORMATS[fmt]
+        if w.format_menu.get() != spec["label"]:
+            w.format_menu.set(spec["label"])
         extension = podcast_export.output_container(spec, w.info["path"], bool(w.info.get("video")))
         folder = "Exports/Render del proyecto" if w.projects.current else "Elige la carpeta al exportar."
         _set_text(self.destination, f"{extension.upper()} · {folder}")
@@ -176,8 +183,11 @@ class ExportView:
                 help_text = (
                     "Solo bloques. Conserva el códec y ajusta cada inicio al fotograma clave anterior."
                 )
-        elif not w.info.get("video") and not spec.get("mix"):
-            help_text = "Solo audio · AAC en M4A con cualquier formato de recodificación."
+        elif not w.info.get("video"):
+            help_text = ("Solo audio · AAC en M4A, con todas las voces juntas en una sola pista. "
+                         "Es un archivo final: no crea un proyecto para seguir editándolo."
+                         if podcast_export.mixes(fmt, w.info) else
+                         "Solo audio · AAC en M4A con cualquier formato de recodificación.")
         if not (state.copy or spec.get("mix")) and len(w.info["pistas"]) > 1:
             help_text += (" Cada micro va en su pista y fuera de la app suele sonar solo la primera. "
                           f"Para compartirlo, elige «{podcast_export.FORMATS['share']['label']}».")

@@ -1063,13 +1063,16 @@ carpetas a medias. La velocidad depende de la resolución, la duración y la CPU
 
 **Salida → Exportar bloques** (solo en el padre) hace lo mismo sin aplicar recortes.
 
-El selector de **Salida → Renderizar archivos** se recuerda entre sesiones y se aplica a los tres renders.
+En **Salida → Renderizar archivos** se elige el formato. Con dos o más micros viene elegido **H.264 (para
+compartir)**, también al exportar un short abierto en el timeline. Si eliges otro, se recuerda entre sesiones y se
+aplica a los tres renders. **Exportar bloques** es para seguir editando: mientras no elijas un formato, sale en
+**H.264 (compatible)**, con un proyecto hijo por bloque.
 La copia exacta solo está disponible para bloques sin ajustes de sincronía.
 
 | Salida | Qué hace | Cuándo usarla |
 |---|---|---|
-| H.264 (compatible) | Recodifica (x264 CRF 20, AAC 192 kb/s), corte exacto | Por defecto. Conserva la pista de cada micro y crea un proyecto hijo |
-| H.264 (para compartir) | Lo mismo, con todas las voces juntas en una sola pista | Subir, compartir. No crea un proyecto hijo |
+| H.264 (compatible) | Recodifica (x264 CRF 20, AAC 192 kb/s), corte exacto | Seguir editando aquí. Conserva la pista de cada micro y crea un proyecto hijo. Por defecto con un solo micro |
+| H.264 (para compartir) | Lo mismo, con todas las voces juntas en una sola pista | Por defecto con dos o más micros. Subir, compartir. No crea un proyecto hijo |
 | HEVC (más pequeño) | Recodifica (x265 CRF 22), corte exacto | Mitad de tamaño; varias veces más lento en CPU |
 | ProRes 422 HQ (edición) | Recodifica a 10 bits en `.mov`, audio PCM 24 bits | Seguir editando en Premiere/Resolve; archivos muy grandes |
 | Copia exacta (sin recodificar) | Copia los streams tal cual, muy rápido | Footage raw/intra o cuando la calidad debe ser la del original |
@@ -1099,7 +1102,7 @@ transcripción y señales, en tiempos de su propio video. `derivation.segments`
 permite volver a cada tramo del padre, incluso con recortes. Analizar silencios
 extrae audio del hijo una vez para medir RMS; no ejecuta modelos de nuevo.
 
-**El hijo hereda las capas.** «Exportar con recortes» copia al proyecto hijo la capa
+**El hijo hereda las capas.** Salvo en **H.264 (para compartir)**, «Exportar con recortes» copia al proyecto hijo la capa
 «Temas y subtemas», tus capas de pedidos y las capas de la AI, con cada rango
 intersectado con lo que se conservó y trasladado al reloj del video corto: un tema que
 caía entero dentro de un recorte desaparece (y sus subtemas con él); uno que cruzaba un
@@ -1171,7 +1174,7 @@ En modo Montaje valen las mismas herramientas y teclas que en los carriles:
 La reproducción puede tardar al cambiar de clip porque abre el siguiente tramo.
 **Exportar montaje** genera un video con los segmentos en orden. Elige un formato
 con recodificación. Puedes hacerlo antes de transcribir. Si procesaste las voces,
-también obtendrás un proyecto hijo con palabras y capas remapeadas.
+también obtendrás un proyecto hijo con palabras y capas remapeadas, salvo en **H.264 (para compartir)**.
 
 En **Edición → Montaje**, **Conservar huecos** respeta la posición de los clips
 al reproducir y exportar. Los intervalos vacíos antes del primer clip activo y
@@ -1333,8 +1336,8 @@ fuera un tramo es aporte, no contenido. La censura la haces tú después en Reso
    `montaje-pass<n>.json`. La línea de estado dice «Montaje importado (pasada n)».
 3. Revisa en modo Montaje: reproduce, acepta (`E`), mueve, sube a V2, borra. Pulsa otra
    vez **Montaje por temas** para la pasada siguiente con tus correcciones protegidas,
-   y al final **Exportar montaje**: ese video (con su proyecto hijo) es el que va a
-   Resolve.
+   y al final **Exportar montaje**: ese video es el que va a Resolve. Para que lleve cada
+   micro en su pista y un proyecto hijo, elige antes **H.264 (compatible)** o **ProRes 422 HQ (edición)**.
 
 ## Archivos del proyecto
 

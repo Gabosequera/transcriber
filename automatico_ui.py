@@ -543,15 +543,17 @@ class AutomaticWorkspace:
         return self.layers.supported_actions() | actions
 
     # ---- formato de salida ----
-    def _export_format(self) -> str:
-        label = self.format_menu.get()
-        return next((key for key, spec in podcast_export.FORMATS.items() if spec["label"] == label),
-                    podcast_export.DEFAULT_FORMAT)
+    def _export_format(self, *, blocks=False) -> str:
+        """El que eligió la persona. Si no ha elegido, con varios micros se juntan las voces en una pista, para que se
+        oigan todas fuera de la app. Los bloques no, porque se exportan para seguir editándolos."""
+        chosen = podcast_export.chosen_format(hardware.load().get("export_format"))
+        several = len((self.info or {}).get("pistas", ())) > 1
+        return chosen or ("share" if several and not blocks else podcast_export.DEFAULT_FORMAT)
 
-    def _format_changed(self, _label=None):
-        fmt = self._export_format()
+    def _format_changed(self, label):
+        fmt = next(key for key, spec in podcast_export.FORMATS.items() if spec["label"] == label)
+        hardware.set_(export_format=podcast_export.CHOSEN_DEFAULT if fmt == podcast_export.DEFAULT_FORMAT else fmt)
         self.montage_changed()
-        hardware.set_(export_format=fmt)
 
     AI_OPTIONS = {
         "full": ("Revisión completa (temas + recortes)", "_prepare_editorial"),
@@ -1433,7 +1435,7 @@ class AutomaticWorkspace:
         master, plan, source = self._master_path(), self.plan, self.info["path"]
         if not self.projects.ready() or not self.projects.flush():
             return
-        fmt = self._export_format()
+        fmt = self._export_format(blocks=True)
         output = self.projects.exports('Render') or dialogs.open_dir("Carpeta para los videos cortados", remember="podcast_exports")
         if not output:
             return
@@ -1717,7 +1719,8 @@ class AutomaticWorkspace:
         self._append_log(f"Cortando {summary['enabled']} recortes "
                          f"({format_time(summary['removed_seconds'])}) "
                          + (f"en {len(plan['chunks'])} bloques…" if plan else "sobre el video completo…")
-                         + (f" · {len(layers)} capa(s) viajan al hijo" if layers else ""))
+                         + (f" · {len(layers)} capa(s) viajan al hijo"
+                            if layers and not podcast_export.mixes(fmt, self.info) else ""))
 
         def work():
             with editorial_pipeline._RunLock(master.parent / ".work"):
@@ -1742,15 +1745,17 @@ class AutomaticWorkspace:
         files = [f for f in manifest.get("files") or [] if f.get("file")]
         if len(files) != 1:
             if len(files) > 1:
-                self._append_log(f"{len(files)} videos exportados: importa el que quieras seguir "
-                                 "editando (la app encuentra su proyecto hijo sola).")
+                self._append_log(f"{len(files)} videos exportados" + (
+                    ": importa el que quieras seguir editando (la app encuentra su proyecto hijo sola)."
+                    if files[0].get("project_master") else "."))
             return
         video = Path(destination) / files[0]["file"]
         child_master = Path(destination) / files[0]["project_master"] if files[0].get("project_master") else None
         self._export_child = (video, child_master)
         self.inspector.export.show_result(True)
-        self._append_log("Pulsa «Abrir archivo exportado» en Salida para seguir sobre el video corto."
-                         + (" Se heredaron los temas y las capas." if child_master else ""))
+        self._append_log("Pulsa «Abrir archivo exportado» en Salida para "
+                         + ("seguir sobre el video corto. Se heredaron los temas y las capas." if child_master
+                            else "verlo aquí."))
 
     def _open_exported_child(self):
         pending = getattr(self, "_export_child", None)

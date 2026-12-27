@@ -56,7 +56,21 @@ FORMATS = {
                       "ProRes, DNxHR, raw) y no aplica recortes."),
 }
 DEFAULT_FORMAT = "h264"
+# La configuración se guarda entera con cualquier ajuste, y «h264» es su valor inicial. Si alguien lo elige, se anota así.
+CHOSEN_DEFAULT = "h264-elegido"
 COPY_CONTAINERS = {"mp4", "mov", "mkv", "webm", "m4a", "mp3", "flac", "wav", "ogg", "opus", "aac"}
+
+
+def chosen_format(saved):
+    """El formato que eligió la persona, o None si lo guardado es solo el valor inicial."""
+    if saved == CHOSEN_DEFAULT:
+        return DEFAULT_FORMAT
+    return saved if saved in FORMATS and saved != DEFAULT_FORMAT else None
+
+
+def mixes(fmt, info) -> bool:
+    """El archivo lleva todas las voces en una pista. Es final: no crea un proyecto para seguir editándolo."""
+    return bool(FORMATS[fmt].get("mix")) and len(info["pistas"]) > 1
 
 
 def output_container(spec, source, has_video) -> str:
@@ -397,7 +411,7 @@ def export_plan(master_path, document, source, output_dir, *, trims=None, fmt=DE
     origin = 0.0 if linked else info["t0"] - float(_container_start(source))
     has_video = bool(info.get("video"))
     n_audio = len(info["pistas"])
-    mixed = bool(spec.get("mix")) and n_audio > 1
+    mixed = mixes(fmt, info)
     sounds = ["[mix]"] if mixed else [f"[ac{i}]" for i in range(n_audio)]
     frame = 1.0 / ((info.get("video") or {}).get("fps") or 25) if has_video else 0.03
     extension = output_container(spec, source, has_video)
@@ -615,7 +629,7 @@ def export_montage(master_path, montage, source, output_dir, *, fmt=DEFAULT_FORM
     cancel = cancel or threading.Event()
     has_video = bool(info.get("video"))
     n_audio = len(info["pistas"])
-    mixed = bool(spec.get("mix")) and n_audio > 1
+    mixed = mixes(fmt, info)
     sounds = ["[mix]"] if mixed else [f"[ac{i}]" for i in range(n_audio)]
     frame = 1.0 / ((info.get("video") or {}).get("fps") or 25) if has_video else 0.03
     extension = output_container(spec, source, has_video)
