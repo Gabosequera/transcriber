@@ -186,8 +186,11 @@ class Studio:
     def compatible(self, draft):
         """Se dice lo mismo que al pedir el borrador. Los recortes y las zonas de ahora se respetan al calcularlo.
 
-        Los anteriores no lo anotaban: valen sobre aquello de lo que partieron o si ya se reconocieron."""
+        Los anteriores no lo anotaban: valen sobre aquello de lo que partieron o si ya se reconocieron. El que se movió
+        con el episodio partió de otros tiempos, y ahí no vale."""
         said = self.said
+        if "moved_from" in draft:
+            return draft["said"] == said
         return (draft.get("said") == said or (said, draft["basis"]) in self.recognized
                 or draft["basis"] in podcast.inherited(self.w.layers.store.root, said)
                 or draft["basis"] == self.basis() or draft["basis"] in self.bases())

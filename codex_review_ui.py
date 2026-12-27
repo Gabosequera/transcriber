@@ -458,7 +458,20 @@ class DraftReview:
         applied, draft = self.recover(), self.studio.archive().active()
         if draft and (undone := self._undone(draft["id"])):
             return applied, undone, False
+        draft = self._unmoved(draft)
         return applied, draft, bool(draft and applied and applied["applied"]["over"] == draft["id"])
+
+    def _unmoved(self, newest):
+        """Al volver a una versión de antes de que otro micro retrasara el episodio, la que vale es la de esos tiempos."""
+        draft = newest
+        while draft and "moved_from" in draft and not self.studio.compatible(draft):
+            try:
+                draft = self.studio.archive().load(draft["moved_from"])
+            except (OSError, ValueError):
+                return newest
+        if draft is newest or not self.studio.compatible(draft):
+            return newest
+        return None if draft["status"] in ARCHIVED else draft
 
     def _undone(self, newest):
         archive = self.studio.archive()

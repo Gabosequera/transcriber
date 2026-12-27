@@ -24,6 +24,7 @@ import marcas
 import pause_analysis
 import premiere_json as cep
 import review_list
+import sequence_retime
 from agent_process import LoginRequired
 from angles_control import Angles
 from codex_ui import Studio, settings
@@ -534,6 +535,35 @@ class AdjustTests(Workspace):
         self.assertFalse(self.review.pending)
         self.open_version(second)
         self.assertTrue(self.review.accept(ask=False))
+
+    def test_going_back_to_before_a_microphone_that_starts_earlier_shows_the_draft_of_those_times(self):
+        """El borrador movido con el episodio es el más reciente, pero en la versión de antes no significa nada."""
+        first, _ = self.propose()
+        proposal, master = podcast.choices(self.review.proposal), self.w.layers.store.master
+        moved = first
+        for said in ("otra/", "tercera/"):  # Dos micros, cada uno con su sesión.
+            moved = self.w.codex.archive().create(sequence_retime.later_draft(moved, 9.0, master, said))
+        self.assertFalse(self.w.codex.compatible(moved))
+        self.w.editor.said.clear()
+        self.reopen()
+        self.assertEqual((self.review.pending, self.review.current["id"]), (True, first["id"]))
+        self.assertEqual(podcast.choices(self.review.proposal), proposal)
+        self.assertTrue(self.review.accept(ask=False))
+        self.reopen()
+        self.assertEqual((self.review.pending, self.review.current), (False, None))
+        self.assertNotIn("no se muestra", "".join(self.w.editor.said))
+        atomic_write_json(self.w.trims_path, self.cuts)
+        self.reopen()  # Una versión de antes de aplicarlo.
+        self.assertEqual((self.review.pending, self.review.current["id"]), (True, first["id"]))
+        here = self.w.codex.archive().create(sequence_retime.later_draft(first, 0.0, master, self.w.codex.said))
+        self.reopen()
+        self.assertEqual((self.review.pending, self.review.current["id"]), (True, here["id"]))
+        path, = Path(self.w.codex.archive().directory).glob(first["id"] + "*")
+        path.unlink()
+        self.w.codex.archive().create(sequence_retime.later_draft(first, 9.0, master, "otra/"))
+        self.reopen()
+        self.assertFalse(self.review.pending)
+        self.assertIn("ha cambiado lo que se dice", self.w.editor.said[-1])
 
     def test_a_version_undone_is_not_taken_as_applied_because_another_shares_its_cuts(self):
         first, _ = self.propose()

@@ -287,8 +287,10 @@ def carry_draft_edits(source, target, before, after, lead=0.0):
 
 
 def later_draft(draft, seconds, master, said):
-    """The open draft at its new times. It becomes another version, because what an agent answered is never rewritten."""
-    draft = {k: v for k, v in draft.items() if k not in codex_drafts._RESERVED}
+    """The open draft at its new times. It becomes another version, because what an agent answered is never rewritten.
+
+    It remembers which one, for whoever goes back to the times of before, where this one means nothing."""
+    origin, draft = draft.get("id"), {k: v for k, v in draft.items() if k not in codex_drafts._RESERVED}
     moved = {k: later(draft[k], seconds, (*EDGES, "start", "end")) for k in DRAFTED if k in draft}
     if "edits" in moved:
         moved["edits"] = _reachable(moved["edits"])
@@ -299,7 +301,7 @@ def later_draft(draft, seconds, master, said):
     options = draft["turn"]["options"]
     if options.get("region"):
         moved["turn"] = {**draft["turn"], "options": {**options, "region": later(options["region"], seconds)}}
-    return {**draft, **moved, "said": said}
+    return {**draft, **moved, "said": said, "moved_from": origin}
 
 
 def lost_later(lost, old, new):
