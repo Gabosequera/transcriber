@@ -301,6 +301,18 @@ class DocumentTests(test_review.Workspace):
         back.assert_called_once_with()
         self.assertEqual(self.w.trims["cuts"], [])
 
+    def test_moving_a_cut_says_how_it_ended(self):
+        self.w.editor._refrescar_status = back = Mock()
+        self.cut(2, 6)
+        self.drag("select", "trims:main", 4, 4.05)
+        self.assertEqual((self.w.editor.said, back.call_count), ([], 0))
+        self.drag("select", "trims:main", 4, 8, 4)  # Va y vuelve.
+        self.assertIn("suelta para guardar", self.said)
+        back.assert_called_once_with()
+        self.drag("select", "trims:main", 4, 7)
+        cut, = self.w.trims["cuts"]
+        self.assertEqual((cut["t_ini"], cut["t_fin"], self.said), (5, 9, "Movido +3.00 s · Deshacer lo recupera"))
+
     def test_an_edit_that_cannot_be_saved_leaves_no_trace(self):
         self.propose()
         self.review.set_keep("w24-26", True)

@@ -761,12 +761,13 @@ class LayersController:
         d["t1"], d["x1"], d["y1"] = t, e.x, getattr(e, "y", d.get("y1", 0))
         canvas.delete("layer-drag")
         y = d["y"]
-        if d["kind"] in ("box", "zone"):
+        if d["kind"] in ("box", "zone", "move"):
             if abs(e.x - d["x0"]) < self.CLICK_PX:  # Todavía es un clic, o vuelve a serlo.
                 if d.pop("told", False):
                     editor._refrescar_status()
                 return True
             d["told"] = True
+        if d["kind"] in ("box", "zone"):
             a, b = sorted((d["t0"], t))
             canvas.create_rectangle(editor._t2x(a, g), y + 10, editor._t2x(b, g), y + 33,
                                     outline="#ff6b6b" if d["subtract"] else "white",
@@ -842,6 +843,7 @@ class LayersController:
                     items.append(item)
                 n = len(items)
                 self.persist_many(d["lid"], items, label=f"mover {n} item(s)" if n > 1 else "mover item")
+                editor.status((f"{n} movidos" if n > 1 else "Movido") + f" {delta:+.2f} s · Deshacer lo recupera")
             elif d["kind"] == "move" and not moved and self.selected and len(self.selection) > 1:
                 # click sin arrastre sobre un item del conjunto: se queda solo ese (un
                 # arrastre habría movido el conjunto entero)

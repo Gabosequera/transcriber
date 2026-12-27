@@ -628,6 +628,11 @@ class MontageController:
         if d["kind"] == "box":
             canvas.create_rectangle(d["x0"], d["y0"], e.x, e.y, outline="#a9e9ff", tags="montage-drag")
             return True
+        if not self._dragged(d):             # Todavía es un clic, o vuelve a serlo.
+            if d.pop("told", False):
+                editor._refrescar_status()
+            return True
+        d["told"] = True
         if d["kind"] == "move":
             delta = self._magnet_delta(d, g)
             target_track = self._drop_track(d)
@@ -655,6 +660,11 @@ class MontageController:
                           f"clip de {b - a:.1f} s")
         return True
 
+    def _dragged(self, d):
+        """Si el ratón ya se movió lo bastante para que no sea un clic."""
+        return (abs(d.get("x1", d["x0"]) - d["x0"]) >= CLICK_PX
+                or abs(d.get("y1", d["y0"]) - d["y0"]) >= self.lane_height / 2)
+
     def _magnet_delta(self, d, g):
         """Ajusta ambos extremos del grupo o el borde que se está recortando."""
         first = min(c["seq_ini"] for c in d["moving"])
@@ -676,6 +686,9 @@ class MontageController:
                     best, radius = delta, distance
         return best
 
+    def _places(self):
+        return [(c["clip_id"], c["track_id"], c["seq_ini"]) for c in self.doc["clips"]]
+
     def _drop_track(self, d):
         track = self._track_at(d.get("y1", d["y0"]))
         if track is None:
@@ -691,7 +704,7 @@ class MontageController:
             return True
         editor = self.w.editor
         editor.tl.delete("montage-drag")
-        moved = abs(d.get("x1", d["x0"]) - d["x0"]) >= CLICK_PX or abs(d.get("y1", d["y0"]) - d["y0"]) >= self.lane_height / 2
+        moved = self._dragged(d)
         try:
             if d["kind"] == "box":
                 left, right = sorted((d["t0"], editor._x2t(e.x, g)))
@@ -701,6 +714,7 @@ class MontageController:
                              for c in self._clips_of(track)
                              if c["seq_ini"] < right and montaje.seq_fin(c) > left])
             elif d["kind"] == "move" and moved:
+                before = self._places()
                 delta = self._magnet_delta(d, g)
                 target = self._drop_track(d)
                 if len(d["ids"]) == 1:
@@ -713,6 +727,9 @@ class MontageController:
                     track_delta = montaje.track_number(target) - montaje.track_number(d["track"])
                     new_doc, _ = montaje.shift_clips(self.doc, d["ids"], delta, track_delta)
                     self.transact(f"mover {len(d['ids'])} clips", lambda: self.save(new_doc))
+                said = f"{len(d['ids'])} clips movidos" if len(d["ids"]) > 1 else "Clip movido"
+                editor.status(said + " · Deshacer lo recupera" if self._places() != before
+                              else "Todo sigue en su sitio.")  # Un clip suelto vuelve al borde más cercano.
             elif d["kind"] == "move" and not moved and len(self.selection) > 1:
                 self.select([self.selected])
             elif d["kind"] == "edge" and moved:

@@ -417,6 +417,13 @@ class LoanTests(unittest.TestCase):
     def open(self, key="S1"):
         self.m.open_document(self.shorts[key], key=key, title="Short " + key[1:], save=self.save(key), history="shorts")
 
+    def drag(self, a, *to):
+        """Un arrastre en V1 con la herramienta Selección, a 10 px por segundo."""
+        self.w.layers.tool, self.ed.video_height = "select", 60
+        self.ed._x2t, self.ed._t2x = (lambda x, g: x / 10), (lambda t, g: t * 10)
+        for phase, t in (("press", a), *(("motion", t) for t in to), ("release", to[-1])):
+            self.m.gesture("V1", phase, SimpleNamespace(x=t * 10, y=20, state=0), (0, 1000), 10)
+
     def ranges(self, doc=None):
         return spans(self.m.doc if doc is None else doc, "source")
 
@@ -536,16 +543,23 @@ class LoanTests(unittest.TestCase):
     def test_a_short_grows_from_any_edge(self):
         """El primero está en 0, así que su inicio se arrastra hacia antes del principio."""
         self.open()
-        self.w.layers.tool, self.ed.video_height = "select", 60
-        self.ed._x2t = lambda x, g: x / 10
-        self.ed._t2x = lambda t, g: t * 10
-        gesture = lambda phase, t: self.m.gesture("V1", phase, SimpleNamespace(x=t * 10, y=20, state=0), (0, 1000), 10)
-        for phase, t in (("press", 0), ("motion", -2), ("release", -2)):
-            gesture(phase, t)
+        self.drag(0, -2)
         self.assertEqual((self.ranges(), spans(self.m.doc)), ([(58, 70), (75, 80)], [(0, 12), (12, 17)]))
-        for phase, t in (("press", 12), ("motion", 13), ("release", 13)):  # Su fin, que toca al segundo.
-            gesture(phase, t)
+        self.drag(12, 13)  # Su fin, que toca al segundo.
         self.assertEqual((self.ranges(), spans(self.m.doc)), ([(58, 71), (75, 80)], [(0, 13), (13, 18)]))
+
+    def test_a_drag_says_how_it_ended(self):
+        self.open()
+        self.ed.status.reset_mock()
+        for a, b in ((5, 5.1), (0, 0.1)):  # Un clic que tiembla, en el clip y en su borde.
+            self.drag(a, b)
+        self.ed.status.assert_not_called()
+        self.drag(5, 8, 5)  # Va y vuelve.
+        self.ed._refrescar_status.assert_called_once_with()
+        for to, said, ranges in ((6, "Todo sigue en su sitio.", [(60, 70), (75, 80)]),
+                                 (10, "Clip movido · Deshacer lo recupera", [(75, 80), (60, 70)])):
+            self.drag(5, to)
+            self.assertEqual((self.ed.status.call_args.args[0], self.ranges()), (said, ranges))
 
     def test_each_side_of_a_union_is_the_edge_of_its_clip(self):
         self.open()
