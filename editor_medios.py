@@ -1200,11 +1200,11 @@ class EditorMedios:
         return (self._reverse is not None or self._vses is not None or self._video_clock or self.repro.playing()
                 or self._warmup is not None or self._gap_until is not None)
 
-    def _stop_preview(self, audio=True):
+    def _stop_preview(self, audio=True, sigue=False):
         """Rutina ÚNICA de apagado del preview (r1.13/r2.13): invalida el tick y el
         epoch, cancela los debounce del preview, mata stream + prefetch y (opcional)
         el audio. La llaman: play/stop/replay, cambio de video, desactivar() y el
-        cierre de la app."""
+        cierre de la app. Con `sigue` se reanuda enseguida y el estado no cambia."""
         if self._reverse:
             self._reverse.close()
             self._reverse = None
@@ -1232,6 +1232,8 @@ class EditorMedios:
             self._prefetch_after = None
         if audio:
             self.repro.stop()
+        if not sigue and self.lbl_status.cget("text").startswith(("Reproduciendo", "Retroceso visual")):
+            self._refrescar_status()
 
     def _dims_preview(self, monitor=None):
         """(W,H) objetivo del preview = rect del letterbox EXACTO en pares (r2.8), con
@@ -1298,6 +1300,8 @@ class EditorMedios:
         tiempo, o el medio desde `src`."""
         try:
             if self._chain:
+                if media_sequence.is_sequence(self.info["path"]):
+                    media_sequence.read(self.info["path"])  # Los tramos se abren en otro hilo, que no puede avisar.
                 return self.repro.play_pieces(self.info["path"], pistas, self._chain, self.t_play, rate=self.rate)
             return self.repro.play(self.info["path"], pistas, src, rate=self.rate)
         except (OSError, ValueError) as error:  # Un original que ya no está.
@@ -2611,7 +2615,6 @@ class EditorMedios:
                     self._stop_preview()
                     self.btn_play.configure(text="▶")
                     self.t_play = piece["seq_fin"]
-                    self._refrescar_status()
                 return
             self.t_play = self.mapa_tiempo.from_source(clock_position, piece)
         else:
@@ -2733,7 +2736,6 @@ class EditorMedios:
                 self._stop_preview()
                 self.btn_play.configure(text="▶")
                 self._set_playhead(self.t_play, frame=True)
-                self._refrescar_status()
             return
         if not self.info:
             return
@@ -2748,7 +2750,7 @@ class EditorMedios:
                 self.status("fin del montaje: no hay más clips desde aquí")
                 return
             if self.mapa_tiempo.keep_gaps and following["seq_ini"] > t:
-                self._stop_preview()
+                self._stop_preview(sigue=True)
                 self._piece = None
                 self._gap_until = following["seq_ini"]
                 self._video_clock = True
@@ -2759,7 +2761,7 @@ class EditorMedios:
                 self.f.after(20, self._anim_tick, self._anim_tok)
                 return
             t, src, piece = following["seq_ini"], following["source_t"], following
-        self._stop_preview()                   # sesión anterior (si reiniciar) + epoch
+        self._stop_preview(sigue=True)         # sesión anterior (si reiniciar) + epoch
         tok = self._anim_tok
         self.t_play = t
         self._piece = piece
