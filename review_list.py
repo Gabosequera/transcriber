@@ -133,8 +133,10 @@ class ReviewList:
         self._place = -1, 0.0  # Dónde se quedó, aunque su fila ya no exista.
         self._cached = None, []
         self._seen = None, set()
+        self._sweeps = []  # Lo que se dio por visto de una vez. Una lista por cada vez, para poder deshacerlo.
         self._rows, self._tops = [], [0]
         self._waiting = False
+        workspace.layers.register("seen", lambda: self._sweeps, self._sweep)
 
     # ---- datos ----
     def _key(self):
@@ -223,10 +225,30 @@ class ReviewList:
         ids -= {identifier, mark}
         if seen:
             ids.add(mark)
+        self._write(ids)
+        return self.find(identifier)
+
+    def mark_shown(self):
+        """Da por vistas todas las filas que se enseñan, sin decidir nada. ⌘Z lo deshace. Devuelve cuántas eran."""
+        marks = [self._decision(item) for item in self._shown() if not item["seen"]]
+        if marks:
+            said = f"{len(marks)} cosas vistas" if len(marks) > 1 else "1 cosa vista"
+            self.w.layers.transact(said, ["seen"], lambda: self._sweep([*self._sweeps, marks]))
+            self.w.editor.status(said + " · Deshacer lo recupera")
+        return len(marks)
+
+    def _sweep(self, sweeps):
+        """Pone o quita lo que se dio por visto de una vez. Lo que se marcó fila a fila no cambia."""
+        ids, same = set(self._read()), min(len(sweeps), len(self._sweeps))
+        ids.difference_update(*self._sweeps[same:])
+        ids.update(*sweeps[same:])
+        self._write(ids)
+        self._sweeps = sweeps
+
+    def _write(self, ids):
         atomic_write_json(self._path, {"schema": SCHEMA, "seen": sorted(ids)})
         self._seen = self._path, ids
         self._update()
-        return self.find(identifier)
 
     def decide(self, identifier, action):
         """`keep` conserva, `remove` quita y `restore` vuelve a la propuesta. Queda visto y se puede deshacer."""
@@ -381,7 +403,9 @@ class ReviewList:
         self.filter = menu(top, [ALL, *KINDS.values()], self._filter, width=104)
         self.filter.grid(row=0, column=1, sticky="e")
         self.summary = note(top, "")
-        self.summary.grid(row=1, column=0, columnspan=2, sticky="ew")
+        self.summary.grid(row=1, column=0, sticky="ew")
+        self.all_seen = button(top, "", lambda: self._run(self.mark_shown),
+                            tip="Da por vistas todas las filas que enseña la lista. No cambia ningún corte.")
         self.canvas = page.canvas = tk.Canvas(page, bg=SURFACE, width=100, height=100, highlightthickness=0,
                                               borderwidth=0, yscrollincrement=1)
         self.canvas.grid(row=1, column=0, sticky="nsew", padx=(6, 0))
@@ -445,6 +469,9 @@ class ReviewList:
             f"Quedan {waiting} de {len(items)}. Pulsa una para ir a ese punto." if waiting else
             "Todo visto." if items else "No hay nada por revisar." if self.ready() else
             "Procesa las voces o abre un proyecto para ver qué conviene revisar."))
+        shown = sum(not item["seen"] for item in rows)
+        self.all_seen.configure(text=f"Dar {shown} por vistas")
+        grid_when(self.all_seen, shown > 1, row=1, column=1, sticky="ne", pady=(4, 0))
         self._show_actions()
         self.canvas.configure(scrollregion=(0, 0, 1, max(1, self._tops[-1])))
         if self._show:

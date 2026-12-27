@@ -1208,6 +1208,33 @@ class ReviewListTests(Workspace):
             self.assertEqual((said, undone[:8]), (same, "Deshecho"))
             self.assertIn("Deshacer lo recupera", said)
 
+    def test_all_the_rows_on_screen_are_seen_at_once_and_undone(self):
+        """Con el filtro en Pausas solo se marcan las pausas. Nada se decide y ⌘Z no toca lo que se vio aparte."""
+        self.propose()
+        rows, history = self.w.review_list, self.w.layers.history
+        everything = rows.count
+        rows.mark("pause:p10-11")
+        edits, steps = self.review.edits, len(history)
+        rows.show("pause")
+        with patch("review_list.atomic_write_json", side_effect=atomic_write_json) as write:
+            self.assertEqual(rows.mark_shown(), 3)
+            write.assert_called_once()
+        self.assertEqual(self.w.editor.said[-1], "3 cosas vistas · Deshacer lo recupera")
+        self.assertEqual((rows.mark_shown(), rows.count, len(history)), (0, everything - 4, steps + 1))
+        self.assertIs(self.review.edits, edits)
+        self.assertEqual({i["type"] for i in rows.items() if i["seen"]}, {"pause"})
+
+        rows.mark("pause:p20-21", False)  # Fila a fila se sigue pudiendo cambiar, antes y después de deshacer.
+        rows.mark("cut:w3-5")
+        rows.decide("cut:w24-26", "keep")
+        for _ in range(2):
+            self.w.layers.undo()
+        self.assertEqual(self.w.editor.said[-1], "Deshecho: 3 cosas vistas")
+        self.assertEqual([i["id"] for i in rows.items() if i["seen"]], ["cut:w3-5", "pause:p10-11"])
+        self.w.layers.undo(redo=True)
+        self.assertEqual([i["id"] for i in rows.items() if i["type"] == "pause" and not i["seen"]], [])
+        self.assertEqual(ReviewList(self.w).items(), rows.items(), "Al abrir el proyecto otra vez sigue igual.")
+
     def test_voice_corrections_that_were_lost_wait_in_the_list(self):
         rows, voices = self.w.review_list, self.w.voices
         first = voices.review.lanes["A"].rows[0]
@@ -1261,6 +1288,7 @@ class ReviewListTests(Workspace):
         rows = self.w.review_list
         rows.page, rows.canvas = Mock(), Mock()
         rows.filter, rows.summary, rows.scrollbar, rows.fonts = Mock(), Mock(), Mock(), (Mock(), Mock())
+        rows.all_seen = Mock()
         for font in rows.fonts:
             font.measure = lambda text: len(text) * 6
         rows._show_actions, rows._show = Mock(), False
@@ -1270,6 +1298,7 @@ class ReviewListTests(Workspace):
         with patch.object(rows, "_collect", return_value=many):
             rows._render()
             self.assertEqual(rows.canvas.create_rectangle.call_count, 2 * 11)
+            rows.all_seen.configure.assert_called_with(text="Dar 900 por vistas")
             self.assertEqual(rows._at(SimpleNamespace(y=0))["id"], "pause:p99-100")
         rows.canvas.configure.assert_called_with(scrollregion=(0, 0, 1, ANY))
 
