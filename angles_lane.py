@@ -48,9 +48,17 @@ def correction(before, after, t, shortest):
     """[(start, end, camera)] that leave the change exactly at `t`.
 
     Besides the stretch in between, a shortest shot of each camera is fixed at both sides. Otherwise
-    the director would arrange its other changes around the new one and might take it away."""
+    the director would arrange its other changes around the new one and might take it away. A shot put
+    there for variety is fixed whole, with both of its changes: no voice asks for it, so it would move
+    somewhere else. The same camera is always at both sides of it."""
     rows = [(max(before.t_ini, min(t - shortest, after.t_ini)), t, before.camera),
             (t, min(after.t_fin, max(t + shortest, after.t_ini)), after.camera)]
+    if before.reason == "variety":
+        rows[0] = before.t_ini, t, before.camera
+        rows.insert(0, (max(0.0, before.t_ini - shortest), before.t_ini, after.camera))
+    if after.reason == "variety":
+        rows[-1] = t, after.t_fin, after.camera
+        rows.append((after.t_fin, after.t_fin + shortest, before.camera))
     return [row for row in rows if row[1] - row[0] >= MIN_FIX]
 
 

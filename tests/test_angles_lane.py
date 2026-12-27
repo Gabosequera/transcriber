@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import angles_lane
+from angle_director import direct
 from angles_control import color
 from angles_lane import AnglesLane, correction, moved, shade
 from editor_medios import EditorMedios
@@ -156,6 +157,17 @@ class LaneTests(unittest.TestCase):
         self.assertEqual(correction(before, after, 22, 3), [(19, 22, 0), (22, 25, 1)])
         self.assertEqual(correction(before, after, 29, 3), [(20, 29, 0), (29, 30, 1)])
         self.assertEqual(correction(before, after, 10, 3), [(10, 20, 1)])  # The shot disappears.
+
+    def test_a_variety_shot_keeps_the_border_that_is_not_dragged(self):
+        def shots(fixes=()):
+            return direct({"A": [(t, t + 4.0) for t in range(0, 60, 5)]}, [{"A"}, {"A", "B"}], [(0, 60)], 60, fixes=fixes)
+
+        before, aside, after = shots()
+        self.assertEqual(aside, (24.8, 29.8, 1, "variety"))
+        for t in (26, 28.3, 33):
+            self.assertEqual(shots(correction(aside, after, t, 2.5))[1], (24.8, t, 1, "manual"))
+        for t in (22, 26.3, 28):
+            self.assertEqual(shots(correction(before, aside, t, 2.5))[1], (t, 29.8, 1, "manual"))
 
     def test_the_commands_of_the_editor_do_not_act_behind_a_selected_shot(self):
         self.a.active = True
