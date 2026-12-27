@@ -713,6 +713,36 @@ class AdjustTests(Workspace):
         self.assertEqual(self.review.current["id"], third["id"], "Una propuesta posterior manda.")
         self.assertEqual([self.w.codex.archive().load(d["id"])["status"] for d in (first, second)], ["approved"] * 2)
 
+    def test_another_version_chosen_after_undoing_one_is_the_one_seen_on_reopening(self):
+        for case in ("elegida", "ajustada", "sin cerrar la ventana", "aplicada", "aplicada y deshecha"):
+            with self.subTest(case):
+                self.setUp()
+                first, second, last = (self.propose()[0]["id"] for _ in range(3))
+                seen = lambda: self.reopen() or self.review.pending and self.review.current["id"]
+                self.open_version({"id": first})
+                self.review.accept(ask=False)
+                self.w.layers.undo()
+                self.window({"id": second}, {"id": first})
+                self.assertEqual(seen(), first, "Mirar otra y volver no cambia nada.")
+                if case.startswith("aplicada"):
+                    self.open_version({"id": second})
+                    self.review.accept(ask=False)
+                    if case == "aplicada":
+                        self.assertFalse(seen(), "La que se deshizo antes no se ofrece sobre otra ya aplicada.")
+                    else:
+                        self.w.layers.undo()
+                        self.assertEqual(seen(), second)
+                    continue
+
+                def then():
+                    if case != "elegida":
+                        self.review.set_keep("w24-26", True)
+                    if case == "sin cerrar la ventana":
+                        self.assertEqual(seen(), last)
+
+                self.window({"id": last}, then=then)
+                self.assertEqual(seen(), last)
+
     def test_applied_cuts_are_not_reported_as_a_failure_when_the_chat_cannot_be_saved(self):
         self.propose()
         settings(self.w.layers.store).write_text("{roto")
