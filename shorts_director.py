@@ -20,7 +20,7 @@ import claude_local
 import codex_editor as edit
 import editorial_shorts as shorts
 import premiere_json as cep
-from agent_process import Update
+from agent_process import LoginRequired, Update
 from editorial_io import digest_json
 from editorial_trims import kept_segments
 from timeline_ai import laughter, voice_key, voice_legend
@@ -373,7 +373,7 @@ class Request:
         self.answers = dict(saved.get("answers") or {})
         self.paid, self.calls, self.retries, self.notes = int(saved.get("calls") or 0), 0, 0, []
         self.summary = self.why_few = ""
-        self.halted = False
+        self.halted = self.signed_out = False
         minutes = self.script.seconds / 60
         progress(Update("context", f"Episodio cortado listo · {len(self.script.words)} palabras · {minutes:.0f} min"))
         self.pieces = self._explore(minutes)
@@ -423,6 +423,7 @@ class Request:
             except InterruptedError:
                 raise
             except (OSError, ValueError, RuntimeError) as error:
+                self.signed_out = isinstance(error, LoginRequired)
                 raise _Halt(str(error).rstrip(".")) from error
             try:
                 _shape(answer, schema)

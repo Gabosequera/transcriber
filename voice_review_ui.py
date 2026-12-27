@@ -183,6 +183,7 @@ class VoiceLanes:
             self.w.layers.clear_selection()
         self.selection = row
         self.selected_track = tid
+        self.w.layers.sync_detail()
         self.w.inspector.editing.refresh_selection()
 
     def gesture(self, tid, phase, event, g):

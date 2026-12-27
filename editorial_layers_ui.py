@@ -358,6 +358,11 @@ class LayersController:
         if entry is None:
             editor.status(f"nada que {verb}")
             return True
+        project = self.w.projects.current
+        if project and project.gone:  # Sin la carpeta no se sabe cómo está cada documento: la entrada espera.
+            editor.status(f"✗ No se pudo {verb} «{entry.label}». No se encuentra la carpeta del proyecto "
+                          f"«{project.root.name}». Todo sigue como estaba.")
+            return True
         current = {doc: self._doc_snapshot(doc) for doc in entry.docs}
         revisions = {doc: self._digest(value) for doc, value in current.items()}
         try:

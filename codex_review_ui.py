@@ -903,14 +903,23 @@ class DraftReview:
         return False
 
     def _applicable(self):
+        if self.pending and self.report and not self.report.document:
+            self._preview(self.current, self.selected, compatible=self.compatible)  # Quizá ya se lee lo que faltaba.
+            self._calculated(self.report)
         if not self.pending or not podcast.can_apply(self.current, self.report):
             raise ValueError("Esta versión todavía no se puede aplicar.")
+
+    @staticmethod
+    def _calculated(report):
+        if report and not report.document:
+            raise ValueError(report.problems[0]["note"])
 
     def _accept(self):
         s = self.studio
         self._applicable()
         draft = self._verified()
         report = self._inspect(draft, self.edits_for(draft))
+        self._calculated(report)
         doc = trims.validate_document(copy.deepcopy(report.document), fingerprint=self.w.trims["media"],
                                        duration=self.w.trims["duration"])
         label = ai_agents.name(draft["turn"]) + " · " + draft["turn"]["options"]["editorial_pass"]

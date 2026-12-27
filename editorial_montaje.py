@@ -668,39 +668,46 @@ def shift_clips(document: dict, clip_ids, delta: float, track_delta: int = 0) ->
     return validate_document(doc), moving
 
 
-def edge_limits(document: dict, clip_id: str, edge: str) -> tuple[float, float]:
+def edge_limits(document: dict, clip_id: str, edge: str, *, ripple=False) -> tuple[float, float]:
     """(delta mínimo, delta máximo) que admite `trim_edge` sin salir del medio, sin
-    cruzar el otro borde ni pisar al vecino de la pista."""
+    cruzar el otro borde ni pisar al vecino de la pista. Con `ripple`, el vecino se aparta."""
     clip = clip_by_id(document, clip_id)
     duration = float(document["duration_source"])
     length = clip_seconds(clip)
     neighbours = track_clips(document, clip["track_id"], exclude=clip_id)
     if edge == "start":
         previous = max((seq_fin(c) for c in neighbours if seq_fin(c) <= clip["seq_ini"] + EPS), default=0.0)
-        low = max(-clip["source_ini"], previous - clip["seq_ini"])
+        low = -clip["source_ini"] if ripple else max(-clip["source_ini"], previous - clip["seq_ini"])
         high = length - MIN_CLIP_SECONDS
         return _round(low), math.floor(high * 1000) / 1000
     if edge == "end":
         following = min((c["seq_ini"] for c in neighbours if c["seq_ini"] >= seq_fin(clip) - EPS),
                         default=math.inf)
-        high = min(duration - clip["source_fin"], following - seq_fin(clip))
+        high = duration - clip["source_fin"] if ripple else min(duration - clip["source_fin"], following - seq_fin(clip))
         low = -(length - MIN_CLIP_SECONDS)
         return math.ceil(low * 1000) / 1000, (_round(high) if math.isfinite(high) else high)
     raise ValueError(f"borde desconocido: {edge}")
 
 
-def trim_edge(document: dict, clip_id: str, edge: str, delta: float) -> tuple[dict, dict]:
+def trim_edge(document: dict, clip_id: str, edge: str, delta: float, *, ripple=False) -> tuple[dict, dict]:
     """Mueve el inicio (`source_ini` y `seq_ini` juntos: el fin queda quieto) o el fin
-    (`source_fin`) del clip `delta` segundos, acotado a `edge_limits`."""
-    low, high = edge_limits(document, clip_id, edge)
+    (`source_fin`) del clip `delta` segundos, acotado a `edge_limits`. Con `ripple` el clip no cambia de sitio
+    y los de después en su pista se corren lo que crece o mengua."""
+    low, high = edge_limits(document, clip_id, edge, ripple=ripple)
     delta = max(low, min(float(delta), high))
     doc = _clone(document)
     clip = clip_by_id(doc, clip_id)
     if edge == "start":
         clip["source_ini"] = _round(clip["source_ini"] + delta)
-        clip["seq_ini"] = _round(clip["seq_ini"] + delta)
+        if not ripple:
+            clip["seq_ini"] = _round(clip["seq_ini"] + delta)
     else:
         clip["source_fin"] = _round(clip["source_fin"] + delta)
+    if ripple:
+        end, grown = seq_fin(clip_by_id(document, clip_id)), delta if edge == "end" else -delta
+        for later in track_clips(doc, clip["track_id"], exclude=clip_id):
+            if later["seq_ini"] >= end - EPS:
+                later["seq_ini"] = _round(later["seq_ini"] + grown)
     clip["edited"] = True
     return validate_document(doc), clip
 

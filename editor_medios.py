@@ -1289,9 +1289,12 @@ class EditorMedios:
     def _sonar(self, pistas, src):
         """Arranca el audio de la sesión: los tramos encadenados, con el reloj de la línea de
         tiempo, o el medio desde `src`."""
-        if self._chain:
-            return self.repro.play_pieces(self.info["path"], pistas, self._chain, self.t_play, rate=self.rate)
-        return self.repro.play(self.info["path"], pistas, src, rate=self.rate)
+        try:
+            if self._chain:
+                return self.repro.play_pieces(self.info["path"], pistas, self._chain, self.t_play, rate=self.rate)
+            return self.repro.play(self.info["path"], pistas, src, rate=self.rate)
+        except (OSError, ValueError) as error:  # Un original que ya no está.
+            return explain(error)
 
     def _fcache_hit(self, t):
         """Frame prefeteado más cercano al playhead (±1 celda del grid) con las dims

@@ -24,6 +24,7 @@ import editorial_pipeline
 import episode_flow as flow
 import media_sequence as seq
 from agent_process import LoginRequired
+from codex_ui import DOUBLE_CLICK
 from editorial_io import atomic_write_json, digest_json, explain, read_json
 from editorial_trims import identity
 from inspector.components import button, enabled, grid_when, menu, note
@@ -445,6 +446,12 @@ class Flow:
                     and (doc["steps"]["proposal"]["note"] not in ("", flow.ABSENT) or self.outpaced))
 
     @property
+    def drifting(self):
+        """Micros con un reloj que se separa del de los demás. Se oyen antes o después al principio y al final."""
+        here = {row["path"] for row in seq.tracks(self.w.info)} if self.w.info else ()
+        return [e for e in ((self.doc or {}).get("import") or {}).get("sync") or () if "drift" in e and e["path"] in here]
+
+    @property
     def adrift(self):
         """{ruta: nombre} de los micros que nadie ha colocado: su sonido no dice dónde van y siguen donde cayeron."""
         w = self.w
@@ -823,7 +830,11 @@ class Flow:
             self.doc["steps"]["sync"]["key"] = key  # Con otros archivos hay que sincronizar otra vez.
             self._stop("waiting", unplaced(lost.values()))
             return
-        self._finished("sync", key, count(apart, "archivo apartado", "archivos apartados") if apart else "")
+        notes = [count(apart, "archivo apartado", "archivos apartados")] if apart else []
+        for entry in self.drifting:
+            notes.append(f"El reloj de {entry['label']} se separa {entry['drift']:.2f} s".replace(".", ","))
+            self.w._append_log(notes[-1] + " a lo largo de la toma. Revisa el principio y el final.")
+        self._finished("sync", key, "\n".join(notes))
 
     def _unmoved(self, event):
         """«Sincronizar» no ha movido nada. Un micro que no está entre los dudosos ya estaba en su sitio."""
@@ -1315,6 +1326,9 @@ class Flow:
                 parts.append("Para exportar, abre Salida")
         if self.question:
             parts.append("Falta decir quién sale en cada cámara")
+        if late := self.drifting:
+            parts.append(f"{late[0]['label']} no va a la vez toda la toma" if len(late) == 1 else
+                         f"{len(late)} micros no van a la vez toda la toma")
         if self.without_ai:
             said = self._privacy()
             parts.append("Sin propuesta de cortes de la IA" if not self.cuts else paced if self.outpaced else
@@ -1360,14 +1374,21 @@ class Strip:
             ("cancel", "Cancelar", owner.cancel, False, "Detiene el paso. Lo terminado se conserva."),
             ("hide", "✕", owner.dismiss, False, "Quitar esta franja. No borra nada."),
         )):
-            control = self.actions[name] = button(frame, title, lambda a=action: owner.press(a), tip=tip)
+            control = self.actions[name] = button(frame, title, lambda a=action: self._click(a), tip=tip)
             if primary:
                 control.configure(fg_color=ACCENT, hover_color=ACCENT_HOVER)
             control.place_at = dict(row=0, column=3 + i, padx=(6, 0), pady=4)
         ctk.CTkFrame(frame, width=6, height=1, fg_color="transparent").grid(row=0, column=15)
+        self._clicked = -1.0
         self._drawn = None  # Lo último que se pintó. Cada segundo se mira y casi nunca cambia.
         self._said = None  # (aviso, cómo estaba el flujo al darlo, hasta cuándo se ve)
         frame.bind("<Configure>", lambda _e: self._fit())
+
+    def _click(self, action):
+        """El segundo clic de un doble clic cae en el botón que ha ocupado ese sitio, y nadie lo ha pedido."""
+        if time.monotonic() - self._clicked > DOUBLE_CLICK:
+            self.flow.press(action)
+            self._clicked = time.monotonic()
 
     def _about(self, step):
         doc = self.flow.doc
@@ -1390,7 +1411,7 @@ class Strip:
         # Lo siguiente es pedir la propuesta. Con cortes de otro ritmo no hay nada que saltarse: siguen ahí.
         asking = flow.missing(doc) == "proposal" and bool(error or not owner.cuts or not owner.outpaced)
         return {
-            "outsiders": bool(owner.outsiders),
+            "outsiders": bool(owner.outsiders or owner.drifting),
             "cameras": bool(owner.question) and not owner.running and not error,
             "skip": doc["options"]["ai"] and not owner.stopping and not ended
             and doc["steps"]["proposal"]["state"] not in flow.SETTLED and (owner.running or asking),
@@ -1433,6 +1454,7 @@ class Strip:
         enabled(self.pace, not self.flow.paced)
         for name, on in visible.items():
             grid_when(self.actions[name], on, **self.actions[name].place_at)
+        self.actions["outsiders"].configure(text="Ver apartados" if self.flow.outsiders else "Ver sincronía")
         self.actions["resume"].configure(text="Pedir otra propuesta" if again else "Continuar")
         enabled(self.actions["cancel"], not stopping)
 

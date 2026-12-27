@@ -353,7 +353,7 @@ class Workspace:
         editor._dur.side_effect = lambda: editor.mapa_tiempo.extent if editor.mapa_tiempo else 100.0
         editor._set_playhead.side_effect = lambda t: setattr(editor, "t_play", t)
         self.worker, self.trims, self.inspector, self.shown = None, None, Mock(), []
-        self.projects, self.f = Mock(), Mock()
+        self.projects, self.f = Mock(current=None), Mock()
         layers = self.layers = object.__new__(LayersController)
         layers.w, layers.documents, layers.history = self, {}, editorial_history.HistoryStack()
         layers.detail = layers.selected = None

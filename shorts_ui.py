@@ -34,7 +34,7 @@ from agent_process import LoginRequired, Update
 from angles_window import ACCENT, BACK, BUTTON, CARD, FAINT, PANEL, PLAIN, RAISED, TEXT
 from cameras_ui import MUTED, WARNING
 from codex_review_ui import destroy_view
-from codex_ui import chat_origin
+from codex_ui import DOUBLE_CLICK, chat_origin
 from editorial_io import atomic_write_json, digest_json, explain, finite_time, keep_aside, make_folder, read_json
 from editorial_layers import clock
 from editorial_trims import same_identity
@@ -166,7 +166,7 @@ def _panel(master, document, rows):
         return cep.shorts_from(master, dict(document, shorts=chosen))
 
     try:
-        return plan(rows), []
+        return plan(rows), _shared(rows, document["program"])
     except ValueError:
         pass  # Uno solo los para a todos. Se buscan los que sí caben.
     chosen, result, problems = [], None, []
@@ -176,7 +176,19 @@ def _panel(master, document, rows):
             chosen.append(short)
         except ValueError as error:
             problems.append(f"El panel de Premiere no lleva «{short['title']}», que sí está en el XML. {error}")
-    return result, problems
+    return result, problems + _shared(chosen, document["program"])
+
+
+def _shared(rows, program):
+    """Los shorts con material en común. El XML los admite, pero el panel no los monta a la vez."""
+    pieces, said = [shorts.resolve(short, program) for short in rows], []
+    for i, one in enumerate(rows):
+        for j in range(i + 1, len(rows)):
+            common = math.fsum(max(0.0, min(b, y) - max(a, x)) for a, b, _ in pieces[i] for x, y, _ in pieces[j])
+            if common > 0.001:
+                said.append(f"«{one['title']}» y «{rows[j]['title']}» comparten {shorts._decimal(max(common, 0.1))} s. "
+                            "El panel de Premiere no los monta juntos: hazlo por separado o usa el XML.")
+    return said
 
 
 def _stamps(folder, names):
@@ -542,6 +554,12 @@ class Shorts:
 
         threading.Thread(target=work, daemon=True, name="shorts-modelos").start()
 
+    def sign_back(self):
+        """Entra en la cuenta de la búsqueda a medias. Después se puede continuar."""
+        self.choose(agent=self.saved["choice"]["agent"])
+        self.error = ""
+        self.connect(sign_in=True)
+
     def cancel_sign_in(self):
         if self.sign_in:
             self.sign_in.set()
@@ -638,7 +656,7 @@ class Shorts:
 
             request.runs = self._sounds(master, derived, cancel, progress)
             document = request.run(ask, cancel, progress, checkpoint=keep)
-            return {"document": document, "halted": request.halted}
+            return {"document": document, "halted": request.halted, "signed_out": request.signed_out}
 
         self._run(job, work, "Shorts · Preparando el episodio…")
         return self.snapshot()
@@ -726,6 +744,12 @@ class Shorts:
         if job is not self.job:
             return  # Era de otro proyecto. Su avance quedó guardado allí.
         self.job = self.progress = None
+        if event.get("signed_out"):
+            agent = job["saved"]["choice"]["agent"]
+            self.catalogs.pop(agent, None)
+            self.w.codex.catalogs.pop(agent, None)
+            self.signed_out.add(agent)
+            self.offline[agent] = event.get("error", "")
         result = "done"
         try:
             before = ((job.get("saved") or {}).get("previous") or {}).get("shorts", ())
@@ -775,11 +799,6 @@ class Shorts:
     def _stopped(self, job, event):
         """Un trabajo que no llegó al final. Devuelve cómo acabó y qué se dice."""
         saved = job.get("saved")
-        if event.get("signed_out"):
-            agent = saved["choice"]["agent"]
-            self.catalogs.pop(agent, None)
-            self.signed_out.add(agent)
-            self.offline[agent] = event["error"]
         kept = bool(saved and saved["checkpoint"])
         if kept:
             self.saved = saved
@@ -946,7 +965,7 @@ def notices(s):
         rows.append((s.error, ("Cerrar", s.dismiss)))
     if s.resumable:
         rows.append((document.get("notice") or "La última búsqueda se quedó a medias. Lo ya respondido no se vuelve a pedir.",
-                     ("Continuar", s.resume)))
+                     ("Iniciar sesión", s.sign_back) if s.saved["choice"]["agent"] in s.signed_out else ("Continuar", s.resume)))
     if not rows and (text := " ".join(filter(None, (document.get("notice"), document.get("shortfall"))))):
         rows.append((text, None))
     return rows
@@ -1009,6 +1028,7 @@ class ShortsWindow(ctk.CTkToplevel):
         super().__init__(w.f, fg_color=BACK)
         self.s = controller
         self.selected = None
+        self._clicked = -1.0
         self.form_open = False  # «Buscar otra vez», con shorts ya en la lista.
         self.listing = False  # La lista entera, aunque haya un short abierto.
         self.rows, self._timer, self._compact, self._opened, self._seen = [], None, False, None, None
@@ -1086,7 +1106,7 @@ class ShortsWindow(ctk.CTkToplevel):
             self.steps.append(label)
         self.doing = ctk.CTkLabel(self.running, text="", text_color=MUTED, anchor="w", height=20)
         self.doing.grid(row=1, column=0, sticky="ew", padx=11, pady=(0, 8))
-        self.stop = self._button(self.running, "Cancelar", self.s.cancel, 96)
+        self.stop = self._button(self.running, "Cancelar", lambda: self._once(self.s.cancel), 96)
         self.stop.grid(row=0, column=1, rowspan=2, padx=10)
 
     def _build_form(self, parent):
@@ -1256,6 +1276,12 @@ class ShortsWindow(ctk.CTkToplevel):
         label.configure(text=text, text_color=WARNING if warning else MUTED)
         if not self._compact:
             self._place(self.message, bool(text), row=4, column=0, sticky="ew", padx=16, pady=(8, 0))
+
+    def _once(self, action):
+        """Continuar y Cancelar ocupan el mismo sitio. El segundo clic de un doble clic no es para el otro."""
+        if time.monotonic() - self._clicked > DOUBLE_CLICK:
+            self._act(action)
+            self._clicked = time.monotonic()
 
     def _act(self, action, *args, **kwargs):
         """Un botón llama a su método y enseña por qué no se pudo."""
@@ -1497,7 +1523,7 @@ class ShortsWindow(ctk.CTkToplevel):
             self._place(button, bool(action), row=n, column=1, padx=8, pady=7)
             label.configure(text=text)
             if action:
-                button.configure(text=action[0], command=lambda run=action[1]: self._act(run))
+                button.configure(text=action[0], command=lambda run=action[1]: self._once(run))
         self._place(self.banner, bool(rows), row=1, column=0, sticky="ew", padx=14, pady=(0, 6))
 
     def _show_progress(self):

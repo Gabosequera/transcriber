@@ -596,7 +596,7 @@ class MontageController:
             self.selected = cid
         if mode in ("start", "end") and not shift:
             self.drag = dict(kind="edge", clip=cid, mode=mode, t0=t, t1=t, x0=e.x, x1=e.x, y=y, y0=e.y,
-                             limits=montaje.edge_limits(self.doc, cid, mode))
+                             limits=montaje.edge_limits(self.doc, cid, mode, ripple=bool(self.lent)))
         elif not shift:
             self.drag = dict(kind="move", ids=list(self.selection), t0=t, t1=t, x0=e.x, x1=e.x,
                              y0=e.y, y1=e.y, y=y, track=track,
@@ -620,7 +620,7 @@ class MontageController:
             return True
         editor = self.w.editor
         canvas = editor.tl
-        t = max(0.0, editor._x2t(e.x, g))
+        t = editor._x2t(e.x, g)              # antes de 0 también: el inicio de un short se alarga hacia ahí
         d["t1"], d["x1"], d["y1"] = t, e.x, getattr(e, "y", d.get("y1", 0))
         canvas.delete("montage-drag")
         if d["kind"] == "box":
@@ -714,7 +714,8 @@ class MontageController:
             elif d["kind"] == "move" and not moved and len(self.selection) > 1:
                 self.select([self.selected])
             elif d["kind"] == "edge" and moved:
-                new_doc, _ = montaje.trim_edge(self.doc, d["clip"], d["mode"], self._magnet_delta(d, g))
+                new_doc, _ = montaje.trim_edge(self.doc, d["clip"], d["mode"], self._magnet_delta(d, g),
+                                                ripple=bool(self.lent))
                 self.transact("recortar clip", lambda: self.save(new_doc))
         except Exception as error:
             editor.status(f"⚠ no se guardó: {error}")
@@ -1024,7 +1025,7 @@ class MontageController:
         clip = self._selected_clip()
         t = self.w.editor.t_play
         delta = t - (clip["seq_ini"] if edge == "start" else montaje.seq_fin(clip))
-        new_doc, _ = montaje.trim_edge(self.doc, clip["clip_id"], edge, delta)
+        new_doc, _ = montaje.trim_edge(self.doc, clip["clip_id"], edge, delta, ripple=bool(self.lent))
         self.transact("recortar " + ("inicio" if edge == "start" else "fin"), lambda: self.save(new_doc))
 
     def _nudge(self, frames):

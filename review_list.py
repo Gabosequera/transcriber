@@ -267,6 +267,16 @@ class ReviewList:
         self._update(show=True)
         return item
 
+    def point(self, key):
+        """Lo que se elige en el carril del borrador es lo elegido aquí. Sin fila, nada queda elegido."""
+        item = next((i for i in self.items() if i["type"] in ("cut", "pause") and i["id"].partition(":")[2] == key), None)
+        if (item and item["id"]) == self.selected:
+            return
+        self.selected = item and item["id"]
+        if item:
+            self._place = list(KINDS).index(item["type"]), item["t"]
+        self._update(show=True)
+
     def _frame(self, item):
         """Mueve la vista solo si lo señalado queda fuera o no se distingue."""
         ed = self.w.editor

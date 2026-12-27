@@ -348,6 +348,8 @@ class DraftLane:
         if key:
             w.angles.lane.selected = None
         self.selected = key
+        if key:
+            w.review_list.point(key)
         self.editor._dibujar_timeline()
         w.layers.sync_detail()
         w.inspector.editing.refresh_selection()
