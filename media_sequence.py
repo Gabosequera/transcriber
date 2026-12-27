@@ -554,7 +554,8 @@ def mix(path, active, t, speed):
             + "[out]"
         )
         cmd += ["-filter_complex", ";".join(prefix + [graph]), "-map", "[out]"]
-    return cmd + ["-f", "wav", "-"]
+    # Every start gives the same clock: "Con cortes" joins several of these under a single header.
+    return cmd + ["-ar", "48000", "-f", "wav", "-"]
 
 
 def export_inputs(info, start, duration, script=None, *, cameras=None, hold=False):

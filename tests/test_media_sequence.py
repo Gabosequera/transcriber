@@ -65,12 +65,21 @@ class SequenceTests(unittest.TestCase):
                 medios.comando_mezcla(path, [0], start), **medios.flags_subprocess()
             )
             with wave.open(io.BytesIO(raw), "rb") as f:
-                data = f.readframes(16000)
-            self.assertEqual(len(data), int((info["duracion"] - start) * 16000))
+                data = f.readframes(96000)
+            self.assertEqual(len(data), int((info["duracion"] - start) * 96000))
             self.assertEqual(data[-1000:], bytes(1000))
         out = self.root / "extracted.flac"
         medios.extraer_pista(path, info["pistas"][1], out, mono=True, sample_rate=8000)
         self.assertEqual(medios.inspeccionar(out)["duracion"], 2)
+
+    def test_the_mix_keeps_its_clock_before_and_after_a_late_microphone(self):
+        rows = sequence.collect([self.a, self.b])
+        sequence.retime(rows[1], 0.5, 1.0)
+        path, _ = sequence.publish(rows, self.root, "Secuencia")
+        for start in (0.0, 0.7):
+            raw = subprocess.check_output(medios.comando_mezcla(path, [0, 1], start), **medios.flags_subprocess())
+            with wave.open(io.BytesIO(raw), "rb") as f:
+                self.assertEqual(f.getframerate(), 48000, start)
 
     def test_add_picture_and_sound_from_same_file_independently(self):
         cam = self.root / "Cámara.mkv"
