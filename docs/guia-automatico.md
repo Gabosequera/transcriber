@@ -160,6 +160,9 @@ Pulsa una fila para ir a ese punto. Los botones de abajo cambian según lo que s
 | **Visto** | Lo da por bueno y pasa a lo siguiente |
 | **Anterior** / **Siguiente** | Recorren la lista |
 
+Tras **Conservar** o **Quitar**, la fila ya cuenta como vista y **Visto** pasa a la siguiente. Para volver a
+dejarla sin ver, púlsala otra vez y usa **Sin ver**.
+
 El menú de arriba enseña solo un tipo. **Dar … por vistas** marca de una vez todas las que enseña la lista,
 por ejemplo las pausas. No cambia ningún corte y **⌘Z** lo deshace. No hace falta verlo todo para aplicar
 los cortes.

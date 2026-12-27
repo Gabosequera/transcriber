@@ -129,6 +129,7 @@ class ReviewList:
         self.w = workspace
         self.page = None
         self.selected = None
+        self.settled = None  # Lo que se acaba de decidir. «Visto» sigue ahí hasta que se vuelve a esa fila.
         self.kind = None  # El tipo que se muestra, o None con todos.
         self._place = -1, 0.0  # Dónde se quedó, aunque su fila ya no exista.
         self._cached = None, []
@@ -284,6 +285,7 @@ class ReviewList:
         if self.kind not in (None, item["type"]):
             self.kind = None
         self.selected, self._place = identifier, (list(KINDS).index(item["type"]), item["t"])
+        self.settled = None
         if w.montage.mode == "montage":
             w.set_mode("source")
         self._frame(item)
@@ -296,7 +298,7 @@ class ReviewList:
         item = next((i for i in self.items() if i["type"] in ("cut", "pause") and i["id"].partition(":")[2] == key), None)
         if (item and item["id"]) == self.selected:
             return
-        self.selected = item and item["id"]
+        self.selected, self.settled = item and item["id"], None
         if item:
             self._place = list(KINDS).index(item["type"]), item["t"]
         self._update(show=True)
@@ -496,7 +498,7 @@ class ReviewList:
                 grid_when(control, kind == name or (name in usable and proposed), **layout)
                 enabled(control, usable.get(name, free))
         seen, _ = self.buttons["seen"]
-        seen.configure(text="Sin ver" if item and item["seen"] else "Visto")
+        seen.configure(text="Sin ver" if item and item["seen"] and item["id"] != self.settled else "Visto")
         enabled(seen, item)
 
     def _reveal(self):
@@ -579,15 +581,17 @@ class ReviewList:
             identifier, review = self.selected, self.w.codex.review
             before = review.edits
             self.decide(identifier, action)
+            self.settled = identifier
             review.lane.tell(identifier.partition(":")[2], before, DONE.get(action))
 
         self._run(change)
 
     def _toggle_seen(self):
         def change():
-            seen = not self._known(self.selected)["seen"]
+            seen = self.selected == self.settled or not self._known(self.selected)["seen"]
             self.mark(self.selected, seen)
             if seen:
+                self.settled = self.selected
                 self.next()
 
         self._run(change)

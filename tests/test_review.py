@@ -1235,6 +1235,31 @@ class ReviewListTests(Workspace):
         self.assertEqual([i["id"] for i in rows.items() if i["type"] == "pause" and not i["seen"]], [])
         self.assertEqual(ReviewList(self.w).items(), rows.items(), "Al abrir el proyecto otra vez sigue igual.")
 
+    def test_the_button_of_seen_does_not_turn_around_under_the_finger(self):
+        """Después de decidir o de ver lo último, otro clic en el mismo sitio no lo desmarca. Al volver a la fila, sí."""
+        self.propose()
+        rows = self.w.review_list
+        rows.detail, seen = Mock(), Mock()
+        rows.buttons = {"seen": (seen, {"row": 2})}
+
+        def button():
+            rows._show_actions()
+            return seen.configure.call_args_list[-1].kwargs.get("text") or seen.configure.call_args_list[-2].kwargs["text"]
+
+        rows.show("cut")
+        rows.go("cut:w3-5")
+        rows._decide("keep")
+        self.assertEqual((rows.find("cut:w3-5")["seen"], button()), (True, "Visto"))
+        rows._toggle_seen()
+        self.assertEqual((rows.find("cut:w3-5")["seen"], rows.selected), (True, "cut:w24-26"))
+        for _ in range(2):
+            rows._toggle_seen()
+            self.assertEqual((rows.selected, rows.find("cut:w24-26")["seen"], button()), ("cut:w24-26", True, "Visto"))
+        rows.go("cut:w24-26")
+        self.assertEqual(button(), "Sin ver")
+        rows._toggle_seen()
+        self.assertEqual((rows.find("cut:w24-26")["seen"], button()), (False, "Visto"))
+
     def test_voice_corrections_that_were_lost_wait_in_the_list(self):
         rows, voices = self.w.review_list, self.w.voices
         first = voices.review.lanes["A"].rows[0]
