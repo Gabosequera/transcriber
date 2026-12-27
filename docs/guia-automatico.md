@@ -1099,7 +1099,8 @@ comparten los dos bloques (ni hueco ni solape); el log dice cuánto se movió y 
 hijos heredan el tiempo real. Con originales intra (ProRes, DNxHR, raw, MJPEG) todo fotograma
 es clave y el corte es exacto; con OBS (clave cada 2 s por defecto) se mueve como mucho 2 s.
 No puede aplicar recortes: unir segmentos exige recodificar. Sin video, todos los formatos
-producen `.m4a` AAC salvo la copia, que conserva el original.
+producen `.m4a` AAC salvo la copia, que conserva el original. La copia de un episodio con varios
+archivos, o de un FLAC, sale en Matroska (`.mkv` o `.mka`).
 
 ## 6. Volver a un proyecto
 

@@ -58,7 +58,8 @@ FORMATS = {
 DEFAULT_FORMAT = "h264"
 # La configuración se guarda entera con cualquier ajuste, y «h264» es su valor inicial. Si alguien lo elige, se anota así.
 CHOSEN_DEFAULT = "h264-elegido"
-COPY_CONTAINERS = {"mp4", "mov", "mkv", "webm", "m4a", "mp3", "flac", "wav", "ogg", "opus", "aac"}
+# Sin FLAC: su cabecera copiada sigue diciendo la duración del original.
+COPY_CONTAINERS = {"mp4", "mov", "mkv", "webm", "m4a", "mp3", "wav", "ogg", "opus", "aac"}
 
 
 def chosen_format(saved):
@@ -73,11 +74,12 @@ def mixes(fmt, info) -> bool:
     return bool(FORMATS[fmt].get("mix")) and len(info["pistas"]) > 1
 
 
-def output_container(spec, source, has_video) -> str:
+def output_container(spec, info, has_video) -> str:
     """Extensión de salida: la del formato; sin video siempre .m4a (AAC); al copiar, la
     del original si es conocida y si no Matroska, que admite cualquier códec."""
     if spec["container"] is None:
-        extension = Path(source).suffix.lower().lstrip(".")
+        files = {row["path"] for row in info.get("sequence", {}).get("tracks", ())}  # Un episodio puede ser un solo archivo.
+        extension = Path(files.pop() if len(files) == 1 else info["path"]).suffix.lower().lstrip(".")
         return extension if extension in COPY_CONTAINERS else ("mkv" if has_video else "mka")
     return spec["container"] if has_video else "m4a"
 
@@ -428,7 +430,7 @@ def export_plan(master_path, document, source, output_dir, *, trims=None, fmt=DE
     mixed = mixes(fmt, info)
     sounds = ["[mix]"] if mixed else [f"[ac{i}]" for i in range(n_audio)]
     frame = 1.0 / ((info.get("video") or {}).get("fps") or 25) if has_video else 0.03
-    extension = output_container(spec, source, has_video)
+    extension = output_container(spec, info, has_video)
     blocks = [(float(chunk["t_ini"]), float(chunk["t_fin"])) for chunk in plan["chunks"]]
     if copy_mode and has_video:
         shown = info["videos"][angle]["path"] if angle is not None else info.get("video_path") or source
@@ -648,7 +650,7 @@ def export_montage(master_path, montage, source, output_dir, *, fmt=DEFAULT_FORM
     mixed = mixes(fmt, info)
     sounds = ["[mix]"] if mixed else [f"[ac{i}]" for i in range(n_audio)]
     frame = 1.0 / ((info.get("video") or {}).get("fps") or 25) if has_video else 0.03
-    extension = output_container(spec, source, has_video)
+    extension = output_container(spec, info, has_video)
     if log_cb:
         log_cb(f"Formato de salida: {spec['label']} · montaje de {len(pieces)} tramos, "
                f"{expected / 60:.1f} min")

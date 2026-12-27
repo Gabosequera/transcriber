@@ -95,6 +95,17 @@ class InspectorTests(unittest.TestCase):
                     self.assertEqual("suele sonar solo la primera" in said, expected, (fmt, video, count))
                     self.assertEqual("no crea un proyecto" in said, fmt == "share" and count > 1, (fmt, video, count))
 
+    def test_exact_copy_announces_the_container_of_an_episode_with_one_file(self):
+        view = ExportView.__new__(ExportView)
+        w = view.w = MagicMock()
+        view.destination = MagicMock()
+        w._export_format.return_value = "copy"
+        for files, container in ((["Coche.mp4"] * 2, "MP4"), (["Coche.mp4", "Micro.wav"], "MKV")):
+            w.info = {"path": "Episodio.tseq", "video": {"codec": "h264"}, "pistas": [{}],
+                      "sequence": {"tracks": [{"path": file} for file in files]}}
+            view._render_format(replace(self.ready, copy=True))
+            self.assertEqual(view.destination.configure.call_args.kwargs["text"].split(" · ")[0], container)
+
     def test_every_voice_goes_in_one_track_unless_somebody_chose_another_format(self):
         app, saved, w = automatico_ui.AutomaticWorkspace, {}, MagicMock()
         view = ExportView.__new__(ExportView)
