@@ -420,7 +420,7 @@ class DraftLane:
         before = self.review.edits
         try:
             self.studio.w.review_list.stay_seen(self.selected, change)
-            done = done or _loss(self.chosen()) + " al aplicar"  # Hay pausas que se acortan aunque se pida quitarlas.
+            done = done or _loss(self.chosen() or {}) + " al aplicar"  # Hay pausas que se acortan aunque se pida quitarlas.
             self.editor.status(done + " · Deshacer lo recupera" if self.review.edits is not before
                                else "Este corte ya estaba así.")
         except (OSError, ValueError) as error:

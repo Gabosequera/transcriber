@@ -648,8 +648,8 @@ def _settle_pauses(report, measured, answers, edits, material, *, cut, hand, bar
             continue
         beside, alone = p.get("context") or {}, False
         loud = beside.get("left") == "sound", beside.get("right") == "sound"
+        ranged = "t_ini" in touch or "t_fin" in touch
         if not span:
-            ranged = "t_ini" in touch or "t_fin" in touch
             wide = None if p["kind"] == "protected" else pause_analysis.resolve(p, "remove")
             if ranged or touch.get("keep") is False:
                 span = wide or pause_analysis.resolve(p, "tighten") or ((a, b) if ranged else None)
@@ -675,6 +675,10 @@ def _settle_pauses(report, measured, answers, edits, material, *, cut, hand, bar
             continue
         if any(moved):
             row["by"] = "user"
+        if ranged and row["action"] == "tighten":
+            whole = pause_analysis.resolve(p, "remove") or (a, b)
+            if x <= whole[0] + _TOLERANCE and min(whole[1], b) <= y + _TOLERANCE:
+                row["action"] = "remove"  # Los bordes se llevan al menos lo mismo que quitarla.
         if alone:
             row.update(action="remove", reason="Quedaba sola entre dos recortes.")
         else:

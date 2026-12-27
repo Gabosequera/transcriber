@@ -412,8 +412,8 @@ class Output(unittest.TestCase):
                         patch.object(automatico_ui.editorial_trims, "BoundaryIndex"):
                     automatico_ui.AutomaticWorkspace._analyze_silences(w)
                 event = w.events.get_nowait()
-                changed.append(event["trims_before"] != event["doc"])
-        self.assertEqual(changed, [True, False, True])
+                changed.append((event["trims_before"] != event["doc"], "⌘Z los deshace" in event["message"]))
+        self.assertEqual(changed, [(True, True), (False, False), (True, True)])
 
     def test_neither_the_title_nor_the_cycle_keep_an_earlier_result(self):
         w = self.drain({"tipo": "edits_load_failed", "master": "/x/m.json", "error": "No vale."})

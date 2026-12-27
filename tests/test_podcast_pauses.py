@@ -302,6 +302,14 @@ class AdjustmentTests(Episode):
         self.assertEqual((kept["enabled"], kept["pause"]["action"], kept["reason"]), (False, "keep", "Conservaste esta pausa."))
         self.assertTrue(all(c["edited"] for c in report.document["cuts"] if c["enabled"]))
 
+    def test_a_dragged_pause_goes_if_its_edges_take_as_much_as_removing_it(self):
+        a, b = self.end(20) + 0.2, self.start(21)  # La IA la conserva. Quitarla se lleva de a + 0,2 a b - 0,15.
+        for edges, action in (((a, b), "remove"), ((a + 0.2, b - 0.05), "remove"), ((a + 0.2, b - 0.15), "remove"),
+                              ((a + 0.2, b - 0.3), "tighten"), ((a + 1, b), "tighten")):
+            edits = {"p20-21": dict(zip(("t_ini", "t_fin"), (round(t, 3) for t in edges)), keep=False)}
+            report = self.plan(answers=[answer("P002", "keep")], edits=edits)
+            self.assertEqual((self.row(report, "P002")["action"], self.piece(report, "p20-21")["action"]), (action,) * 2, edges)
+
     def test_a_dragged_pause_is_not_stretched_to_the_cut_beside_it(self):
         report = self.plan([item(8, 10)], edits={"p10-11": {"t_ini": 6.0}})
         self.assertEqual(report.intervals[:2], [[3.5, 4.9], [6.0, 7.75]])

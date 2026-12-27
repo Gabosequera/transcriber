@@ -937,6 +937,18 @@ class LaneTests(Workspace):
             self.assertEqual(self.w.editor.said[-1], said + " al aplicar · Deshacer lo recupera")
             self.assertEqual(self.review.lane.chosen()["reason"], why)
 
+    def test_removing_what_a_manual_cut_already_covers_says_so(self):
+        """La pieza deja de estar en el carril."""
+        self.propose()
+        piece, lane = self.shown("w24-26"), self.review.lane
+        lane.select("w24-26")
+        lane.keep()
+        self.w.layers.apply_box("trims:main", piece["t_ini"] - 0.3, piece["t_fin"] + 0.3)
+        lane.select("w24-26")
+        lane.remove()
+        self.assertIsNone(lane.chosen())
+        self.assertEqual(self.w.editor.said[-1], "Se quita al aplicar · Deshacer lo recupera")
+
     def test_a_thousand_pieces_draw_no_more_than_the_pixels(self):
         lane = self.review.lane
         pieces = [{"key": f"p{i}-{i + 1}", "type": "pause" if i % 3 else "content", "t_ini": i * 5.0, "t_fin": i * 5.0 + 2,

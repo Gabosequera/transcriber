@@ -1604,7 +1604,8 @@ class AutomaticWorkspace:
             trims_before = copy.deepcopy(document)
             editorial_trims.apply_silence_analysis(document, analysis, protected)
             known = trims_before.get("silence")
-            if known and known["params"] == document["silence"]["params"] and document["cuts"] == trims_before["cuts"]:
+            same = known and known["params"] == document["silence"]["params"] and document["cuts"] == trims_before["cuts"]
+            if same:
                 document = trims_before  # El mismo análisis otra vez, como con un doble clic. No hay nada que deshacer.
             else:
                 editorial_trims.save_document(path, document)
@@ -1615,8 +1616,8 @@ class AutomaticWorkspace:
                              "doc": document, "index": index, "quiet": False, "review_stale": True,
                              "history": "analizar silencios", "trims_before": trims_before,
                              "message": f"Silencios: {len(cuts)} recortes, " + (
-                                 f"{active} activos y ya fuera del programa. ⌘Z los deshace." if active else
-                                 "ninguno activo.")})
+                                 f"{active} activos y ya fuera del programa."
+                                 + ("" if same else " ⌘Z los deshace.") if active else "ninguno activo.")})
         self._background(work, label="silence")
 
     def _import_trims(self, path):
