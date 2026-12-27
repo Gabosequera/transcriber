@@ -480,21 +480,25 @@ class TrimExportTests(unittest.TestCase):
             info = medios.inspeccionar(source)
             trims = editorial_trims.new_document(info["sequence_fp"], info["duracion"])
             editorial_trims.add_cut(trims, 0.9, 1.1)
-            for voices, expected in (((1, 2), [False, True, True]), ((1,), [False, True, True]), ((0,), [True, False, False]),
-                                     ((0, 1), [True, True, True])):
+            montage, _ = editorial_montaje.add_clip(
+                editorial_montaje.new_document(info["sequence_fp"], info["duracion"]), 0.2, 1.8)
+            for voices, expected in (((1,), [False, True, True]), ((0,), [True, False, False]), ((0, 1), [True, True, True])):
                 master = editorial_io.atomic_write_json(root / "master.json", {
                     "schema": "editorial-master/1", "project": {"name": "demo"},
                     "media": {"duration": info["duracion"], "fingerprint": info["sequence_fp"]},
                     "conversation": {"utterances": [], "clean_utterance_ids": []},
                     "tracks": {f"V{i}": {"stream_index": i, "words": [], "utterances": []} for i in voices}})
-                output = podcast_export.export_plan(master, None, source, root / f"out {voices}", trims=trims, fmt="share")
-                raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(output / "001.mp4"), "-map", "0:a", "-ac", "1",
-                                      "-ar", "8000", "-f", "f32le", "-"], capture_output=True, check=True,
-                                     **medios.flags_subprocess()).stdout
-                sound = np.frombuffer(raw, "<f4")
-                at = np.arange(len(sound)) / 8000
-                self.assertEqual([bool(abs((sound * np.exp(-2j * np.pi * h * at)).mean()) > 0.01) for h in hertz],
-                                 expected, voices)
+                for file in (podcast_export.export_plan(master, None, source, root / "out", trims=trims,
+                                                        fmt="share") / "001.mp4",
+                             podcast_export.export_montage(master, montage, source, root / "out",
+                                                           fmt="share") / "montaje.mp4"):
+                    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(file), "-map", "0:a", "-ac", "1", "-ar",
+                                          "8000", "-f", "f32le", "-"], capture_output=True, check=True,
+                                         **medios.flags_subprocess()).stdout
+                    sound = np.frombuffer(raw, "<f4")
+                    at = np.arange(len(sound)) / 8000
+                    self.assertEqual([bool(abs((sound * np.exp(-2j * np.pi * h * at)).mean()) > 0.01) for h in hertz],
+                                     expected, (voices, file.name))
 
     def test_cut_across_block_boundary_and_plain_export_stays_untouched(self):
         with tempfile.TemporaryDirectory() as tmp:

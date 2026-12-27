@@ -637,6 +637,8 @@ def export_montage(master_path, montage, source, output_dir, *, fmt=DEFAULT_FORM
         picture = _picture(info, segments, shots, clock, positions=positions,
                            cameras=[piece.get("camera") for piece in pieces])
         key["shots"] = _changes(shots)
+    if mixes(fmt, info):  # Con otra VOZ marcada, el mismo montaje suena distinto.
+        key["heard"] = list(_heard(info, master))
     destination = output / f"montaje-{digest_json(key)[:12]}"
     if destination.exists():
         raise FileExistsError(f"La exportación ya existe: {destination}")
