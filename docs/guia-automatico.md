@@ -1309,6 +1309,9 @@ recortes**.
   importa el archivo desde el menú Archivo. En Resolve usa la opción para importar
   una línea de tiempo. La guía de Adobe explica la diferencia entre
   [XML clásico y FCPXML](https://helpx.adobe.com/premiere/desktop/organize-media/import-files/migrate-from-final-cut-pro-x.html).
+  Si una cámara tiene otra resolución, sus clips llevan en **Movimiento → Escala** el ajuste al cuadro,
+  igual que en el monitor. Si en Resolve salen pequeños, elige **Center crop with no resizing** en
+  los ajustes del proyecto, dentro de **Image Scaling**, y vuelve a importar.
 - **Final Cut (.fcpxml)** genera FCPXML 1.9 con tiempos racionales. Es una vía
   experimental para Final Cut. Consulta la [referencia de Apple](https://developer.apple.com/documentation/professional-video-applications/creating-fcpxml-documents).
 - **CMX3600** se entrega junto al video de montaje. Es una lista básica de cortes
