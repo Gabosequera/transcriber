@@ -295,6 +295,20 @@ class DecisionTests(Studio):
                 self.assertEqual(result[p["id"]], {"action": p["suggest"] if p["kind"] == "dead" else "keep",
                                                    "reason": p["why"], "by": "app"})
 
+    def test_a_kept_pause_is_read_with_what_keeps_it(self):
+        # Sin respuesta se conserva y se lee «Se queda · motivo». Lo que pesa es lo que la salva, no lo que dura.
+        master = episode(20.0, laughs=[(3.5, 4.0)], A=talk(2, "vamos a ver primero") + talk(9.4, "esto que tengo aquí."),
+                         B=talk(16, "pues sí."))
+        analysis = self.measure(master, [("B", 14.6, 15.3, 0.01)], pace="lively")
+        doubtful = [p for p in analysis["pauses"] if p["kind"] == "doubtful" and "es mucho" in p["why"]]
+        result = pauses.decide(analysis, [])
+        for start in ("Sigue a una risa", "Hay al lado un sonido sin transcribir"):
+            said = [result[p["id"]] for p in doubtful if p["why"].startswith(start)]
+            self.assertTrue(said, [p["why"] for p in analysis["pauses"]])
+            for row in said:
+                self.assertEqual(row["action"], "keep")
+                self.assertRegex(row["reason"], rf"^{start}, aunque \d+,\d s es mucho para este ritmo\.$")
+
     def test_answers_are_validated_and_warned(self):
         dead, doubtful, protected = (self.by_kind[k]["id"] for k in ("dead", "doubtful", "protected"))
         notes = []

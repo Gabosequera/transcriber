@@ -362,7 +362,7 @@ def _kind(row, pace):
         if applies:
             if seconds < long * limit:
                 return "protected", protects, "keep", True
-            return "doubtful", f"{why}, pero {_say(seconds)} es mucho para este ritmo.", "tighten", True
+            return "doubtful", f"{why}, aunque {_say(seconds)} es mucho para este ritmo.", "tighten", True
     if seconds < long:
         why = f"Algo larga para el ritmo de alrededor ({_say(seconds)}), pero puede tener intención."
         return "doubtful", why, "tighten", False
