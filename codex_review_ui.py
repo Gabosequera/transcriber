@@ -436,9 +436,24 @@ class DraftReview:
     def _standing(self):
         """(la última versión aplicada, el borrador más reciente si sigue abierto, si ese ya se dejó pasar).
 
-        Quien aplicó una versión teniendo otra más reciente ya eligió. Esa no vuelve sola."""
+        Quien aplicó una versión teniendo otra más reciente ya eligió. Esa no vuelve sola. Quien deshizo una con otra
+        más reciente abierta se quedó con la que deshizo, y es la que se le enseña mientras no pida otra."""
         applied, draft = self.recover(), self.studio.archive().active()
+        if draft and (undone := self._undone(draft["id"])):
+            return applied, undone, False
         return applied, draft, bool(draft and applied and applied["applied"]["over"] == draft["id"])
+
+    def _undone(self, newest):
+        archive = self.studio.archive()
+        for row in archive.list_recent():
+            if row["status"] not in ARCHIVED and row["id"] != newest:
+                try:
+                    draft = archive.load(row["id"])
+                except (OSError, ValueError):
+                    continue
+                if draft.get("ahead") == newest:
+                    return draft
+        return None
 
     def recover(self):
         """El archivo de borradores no entra en las versiones del proyecto, así que al abrir una se pone de acuerdo.
@@ -990,7 +1005,9 @@ class DraftReview:
         if draft["status"] != status:
             if status == "accepted" and mark:
                 mark = {**mark, "revision": self.w.trims["revision"]}  # Al rehacer, los recortes ya van por otra.
-            draft = archive.update(draft, status=status, applied=mark)
+            newest = archive.active()
+            draft = archive.update(draft, status=status, applied=mark,
+                                   ahead=newest["id"] if unapplied and newest else None)
             said = {"accepted": "Borrador aplicado", "dismissed": "Versión descartada"}.get(status, "Borrador pendiente")
             self.w.pipeline_title.configure(text="Podcast · " + said, text_color=SUCCESS if status == "accepted" else MUTED)
         if status not in ARCHIVED:

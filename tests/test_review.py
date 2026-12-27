@@ -685,6 +685,21 @@ class AdjustTests(Workspace):
         self.later()
         self.assertIn("Rehecho", self.w.editor.said[-1])
 
+    def test_the_draft_that_undo_brings_back_is_the_one_seen_on_reopening(self):
+        first, _ = self.propose()
+        self.review.accept(ask=False)
+        second, _ = self.propose()
+        self.w.layers.undo()
+        for _ in range(2):
+            self.reopen()
+            self.assertEqual((self.review.current["id"], self.review.pending), (first["id"], True))
+        self.review.accept(ask=False)
+        self.w.layers.undo()
+        third, _ = self.propose()
+        self.reopen()
+        self.assertEqual(self.review.current["id"], third["id"], "Una propuesta posterior manda.")
+        self.assertEqual([self.w.codex.archive().load(d["id"])["status"] for d in (first, second)], ["approved"] * 2)
+
     def test_applied_cuts_are_not_reported_as_a_failure_when_the_chat_cannot_be_saved(self):
         self.propose()
         settings(self.w.layers.store).write_text("{roto")
