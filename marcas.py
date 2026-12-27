@@ -214,8 +214,6 @@ class Registro:
         cands = []
         sc = _leer(sidecar_path(self.video))
         self.ilegible = sc is None and sidecar_path(self.video).is_file()
-        if self.ilegible:
-            self.avisos.append("no se pudieron leer. Si creas otras, ese archivo se conserva aparte.")
         st = None if self.local else _leer(store_path(self.fp))
         if sc is not None:
             if _identidad_ok(sc, self.fp):
@@ -226,6 +224,10 @@ class Registro:
                     "distinto) — quedó en cuarentena; usá «Reasociar» si corresponde.")
         if st is not None and _identidad_ok(st, self.fp):
             cands.append(("store", st))
+        if self.ilegible:                      # sin sidecar, el único candidato es la copia del store
+            self.avisos.append("su archivo no se pudo leer y se usa la copia que guarda la app. Si las cambias, ese "
+                               "archivo se conserva aparte." if cands else
+                               "no se pudieron leer. Si creas otras, ese archivo se conserva aparte.")
         if not cands:
             return
         cands.sort(key=lambda c: (int(c[1].get("revision") or 0), c[0] == "sidecar"))
@@ -473,7 +475,9 @@ class Registro:
             try:
                 kept = keep_aside(sp) if self.ilegible else ""
                 _escribir_atomico(sp, datos)
-                self.ilegible, self.apartado = False, kept or self.apartado
+                if self.origen != "store":     # con la copia del store no se perdió ninguna
+                    self.apartado = kept or self.apartado
+                self.ilegible = False
                 destino = "sidecar"
                 # espejo: si el store existe, que nunca quede con una revisión más nueva
                 stp = store_path(self.fp)
