@@ -111,5 +111,30 @@ class AlignTests(unittest.TestCase):
         self.assertEqual(out, [{"word": "a" * 300, "start": 0.2, "end": 0.4, "alignment_source": "whisper_unalignable"}])
 
 
+class MetalTests(unittest.TestCase):
+    def test_every_batch_takes_one_of_a_few_sizes(self):
+        """Metal guarda memoria por cada largo distinto. El silencio que lo completa no cuenta como audio."""
+        import torch
+        if not torch.backends.mps.is_available():
+            self.skipTest("Solo en un Mac con Metal")
+        sizes = []
+
+        def inside(sound, lengths):
+            sizes.append(sound.shape[1])
+            real = sound[0, :lengths[0]]
+            self.assertAlmostEqual(float(real.mean()), 0, places=4)
+            self.assertAlmostEqual(float(real.std()), 1, places=2)
+            self.assertEqual(float(sound[0, lengths[0]:].abs().sum()), 0)
+            return torch.zeros((1, sound.shape[1] // FRAME, 28), device="mps"), lengths // FRAME
+
+        rng = np.random.default_rng(5)
+        for seconds in np.linspace(0.5, align.WINDOW, 23):
+            sound = rng.normal(0.1, 0.2, int(seconds * align.RATE)).astype(np.float32)
+            out = align._metal(SimpleNamespace(model=inside), sound)
+            self.assertEqual(out.shape, (len(sound) // FRAME, len(align.LETTERS)))
+            self.assertEqual(float(out[:, -1].sum()), 0)            # «*» no quita probabilidad a nadie
+        self.assertLessEqual(len(set(sizes)), align.WINDOW // align.METAL)
+
+
 if __name__ == "__main__":
     unittest.main()
