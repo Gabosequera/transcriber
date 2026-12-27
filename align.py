@@ -9,6 +9,11 @@ una palabra en vez de en un hueco). Este módulo re-alinea el texto de whisper
 contra el audio a nivel acústico usando el modelo MMS de torchaudio (multilingüe,
 soporta español, corre en CPU o en la GPU) → bordes de palabra precisos (~20 ms).
 
+El modelo dice qué letra suena en cada fotograma de 20 ms y `_path` busca el camino que
+mejor las encaja, en orden. El silencio también es una respuesta suya, así que por sí solo
+no impide que una palabra lo cruce, y las cifras y las risas no las oye. Por eso el camino
+cuenta además con la energía del audio y con lo lejos que queda de los tiempos de whisper.
+
 Beneficio doble: además de arreglar la detección de respiraciones, deja los
 timestamps precisos para sincronizar motion-graphics.
 
@@ -19,25 +24,27 @@ API:  align_words(audio, words, log_cb=None) -> words con start/end corregidos.
 """
 from __future__ import annotations
 
+import re
 import unicodedata
 from pathlib import Path
 
+import numpy as np
+
 from torch_worker import isolated
 
-_MODEL = _TOK = _ALN = None
+_MODEL = None
 
 
 def unload():
     """Suelta el modelo MMS cacheado (liberar RAM/VRAM)."""
-    global _MODEL, _TOK, _ALN
-    _MODEL = _TOK = _ALN = None
+    global _MODEL
+    _MODEL = None
 
 
 def available() -> bool:
     # find_spec en vez de importar: torchaudio arrastra torch (~2 s) y la GUI llama
-    # esto al construirse (arranque — 2026-07-20). Los atributos forced_align/MMS_FA
-    # existen en todo torchaudio >= 2.1 (pin del proyecto); si faltaran, _load()
-    # falla con error claro al alinear.
+    # esto al construirse (arranque — 2026-07-20). MMS_FA existe en todo torchaudio >= 2.1
+    # (pin del proyecto); si faltara, _load() falla con error claro al alinear.
     from importlib.util import find_spec
     try:
         return find_spec("torchaudio") is not None
@@ -46,13 +53,13 @@ def available() -> bool:
 
 
 def _load():
-    global _MODEL, _TOK, _ALN
+    global _MODEL
     if _MODEL is None:
         import torch
         import torchaudio
 
         import hardware
-        if not hasattr(torchaudio.pipelines, "MMS_FA") or not hasattr(torchaudio.functional, "forced_align"):
+        if not hasattr(torchaudio.pipelines, "MMS_FA"):
             raise hardware.UserError("MMS necesita torch/torchaudio 2.8.0; repara la instalación.")
         b = torchaudio.pipelines.MMS_FA
 
@@ -61,44 +68,124 @@ def _load():
                 return b.get_model()
 
         model, _dev = hardware.load_model_safe(lambda d: read().to(d))
-        _MODEL, _TOK, _ALN = model, b.get_tokenizer(), b.get_aligner()
-    return _MODEL, _TOK, _ALN
+        _MODEL = model
+    return _MODEL
 
 
-def _norm(word: str) -> str:
-    """Normaliza a la tabla del MMS: minúsculas, sin acentos (ñ→n), solo [a-z']."""
-    w = unicodedata.normalize("NFKD", word)
-    w = "".join(c for c in w if not unicodedata.combining(c))
-    return "".join(c for c in w.lower() if ("a" <= c <= "z") or c == "'")
+RATE = 16000
+WINDOW = 32                                         # segundos de audio que puede abarcar un lote
+REPEAT = 5                                          # últimas palabras de un lote, que decide el siguiente
+LETTERS = "-aienoutsrmkldghybpwcvjzf'qx*"           # lo que distingue el MMS. «-» es silencio y «*», lo que sea
+# En logaritmos, como las probabilidades del modelo:
+NEAR = 2.0                                          # pierde una letra por cada segundo lejos de donde la oyó Whisper
+GAP = 0.2                                           # pierde una palabra por cada fotograma callado entre sus letras
+FLOOR = -8.0                                        # lo peor que puntúa una letra, por si whisper escribió otra
 
 
-WINDOW = 32                                         # segundos que puede abarcar un lote
+def _letters(word: str) -> str:
+    """Lo que se busca en el audio: minúsculas sin acentos (ñ→n), y «*» por cada cifra o signo que se lee y el
+    modelo no conoce. Los signos de puntuación no suenan."""
+    w = "".join(c for c in unicodedata.normalize("NFKD", word).lower() if not unicodedata.combining(c))
+    w = "".join(c if "a" <= c <= "z" or c == "'" else "*" for c in w
+                if c == "'" or c.isalnum() or c in "%&" or unicodedata.category(c)[0] == "S")
+    return re.sub(r"\*+", "*", w) if w.strip("'") else ""
 
 
-def _emission(model, seg, dev):
-    """Probabilidades del modelo para un lote de audio [1, muestras]."""
+def _pieces(words, i, floor, total, batch, margin):
+    """Los trozos de audio del lote que empieza en `i`, y la palabra que lo sigue. Los silencios largos no entran:
+    así un lote oye los dos lados, porque Whisper puede dejar una palabra en el que no es."""
+    pieces = []
+    for j in range(i, min(len(words), i + batch)):
+        a = max(0.0, min(total, max(floor, words[j]["start"])) - margin)
+        b = min(total, max(floor, words[j]["end"]) + margin)
+        if pieces and a <= pieces[-1][1]:
+            grown = [*pieces[:-1], (pieces[-1][0], max(b, pieces[-1][1]))]
+        else:
+            grown = [*pieces, (a, b)]
+        if pieces and sum(b - a for a, b in grown) > WINDOW:
+            return pieces, j
+        pieces = grown
+    return pieces, j + 1
+
+
+def _path(silence, letters, inside):
+    """La letra que suena en cada fotograma, o -1, por el camino más probable. `letters` es [fotogramas, letras] e
+    `inside` dice qué letras siguen a otra de su palabra. None si no caben."""
+    frames, count = letters.shape
+    if frames < count:
+        return None
+    states = 2 * count + 1                          # silencio, letra, silencio, letra… silencio
+    gain = np.empty((frames, states))
+    gain[:, ::2], gain[:, 1::2] = silence[:, None], letters
+    gain[:, :-1:2] -= GAP * inside
+    score = np.where(np.arange(states) < 2, gain[0], -np.inf)
+    came = np.zeros((frames, states), dtype=np.int8)
+    options = np.full((3, states), -np.inf)         # sigue donde estaba, avanza uno o salta un silencio
+    for t in range(1, frames):
+        options[0], options[1, 1:], options[2, 3::2] = score, score[:-1], score[1:-2:2]
+        came[t] = options.argmax(0)
+        score = options.max(0) + gain[t]
+    state = states - 1 - int(score[-2] > score[-1])
+    path = np.empty(frames, dtype=int)
+    for t in range(frames - 1, -1, -1):
+        path[t] = state
+        state -= int(came[t, state])
+    return np.where(path % 2, path // 2, -1)
+
+
+def _place(words, texts, emission, sound, cuts, floor):
+    """{palabra: (inicio, final)} de un lote. Donde el modelo no oye nada, y con las cifras es siempre así, decide la
+    voz más cercana a los tiempos de Whisper."""
+    edges = np.linspace(0, len(sound), len(emission) + 1).astype(int)
+    clock = np.concatenate([np.arange(a, b) for a, b in cuts])
+    starts, ends = clock[edges[:-1]] / RATE, (clock[edges[1:] - 1] + 1) / RATE
+    level = np.sqrt(np.add.reduceat(sound.astype(float) ** 2, edges[:-1]) / np.diff(edges))
+    loud = np.where(level > 0.03 * np.percentile(level, 95), 1, -1)     # 30 dB por debajo de la voz, calla
+    heard = starts >= floor - 0.001                                     # lo de antes es de otras palabras
+    emission, starts, ends, loud = emission[heard], starts[heard], ends[heard], loud[heard]
+    owner = np.array([k for k, text in texts.items() for _ in text], dtype=int)
+    if not len(owner):
+        return {}
+    letters = [LETTERS.index(c) for text in texts.values() for c in text]
+    t = np.arange(len(emission))[:, None]
+    first = np.searchsorted(ends, [words[k]["start"] for k in owner])
+    last = np.searchsorted(starts, [words[k]["end"] for k in owner])
+    far = np.maximum(0, np.maximum(first - t, t - last)) * (edges[-1] / RATE / (len(edges) - 1))
+    score = np.maximum(emission[:, letters], FLOOR) + loud[:, None] - NEAR * far
+    path = _path(emission[:, 0], score, np.append(False, owner[1:] == owner[:-1]))
+    if path is None:
+        return {}
+    of = np.where(path < 0, -1, owner[path])
+    return {k: (float(starts[at[0]]), float(ends[at[-1]])) for k in texts if len(at := np.flatnonzero(of == k))}
+
+
+def _emission(model, sound, dev):
+    """Probabilidades del modelo para un lote de audio: [fotogramas, letras], en logaritmos."""
     import torch
     import torch.nn.functional as F
 
-    if dev.type != "mps":
-        return model(seg.to(dev))[0].cpu()
-    # Metal guarda memoria por cada longitud distinta y no la suelta: con una hora de audio eran 13 GB. Todos los
-    # lotes miden lo mismo y el modelo ignora el relleno. La normalización se hace antes, solo con el audio.
-    padded = F.pad(F.layer_norm(seg, seg.shape), (0, WINDOW * 16000 - seg.shape[1]))
-    logits, frames = model.model(padded.to(dev), torch.tensor([seg.shape[1]], device=dev))
-    emission = logits.cpu()[:, :int(frames[0])].log_softmax(-1)
-    if not torch.isfinite(emission).all():
-        raise FloatingPointError("Metal devolvió valores no válidos")
-    return F.pad(emission, (0, 1))                  # la columna «cualquier cosa» que añade torchaudio
+    seg = torch.from_numpy(sound).unsqueeze(0)
+    with torch.inference_mode():
+        if dev.type != "mps":
+            return model(seg.to(dev))[0][0].cpu().numpy()
+        # Metal guarda memoria por cada longitud distinta y no la suelta: con una hora de audio eran 13 GB. Todos los
+        # lotes miden lo mismo y el modelo ignora el relleno. La normalización se hace antes, solo con el audio.
+        padded = F.pad(F.layer_norm(seg, seg.shape), (0, WINDOW * RATE - seg.shape[1]))
+        logits, frames = model.model(padded.to(dev), torch.tensor([seg.shape[1]], device=dev))
+        emission = logits.cpu()[:, :int(frames[0])].log_softmax(-1)
+        if not torch.isfinite(emission).all():
+            raise FloatingPointError("Metal devolvió valores no válidos")
+        return F.pad(emission, (0, 1))[0].numpy()   # la columna «*», que en la CPU añade torchaudio
 
 
 @isolated
-def align_words(audio, words, *, batch=120, margin=0.5, log_cb=None,
+def align_words(audio, words, *, batch=120, margin=1.0, log_cb=None,
                 progress_cb=None, cancel=None) -> list[dict]:
     """Devuelve una copia de `words` con start/end re-alineados. Procesa por lotes
     de `batch` palabras (ventana de audio acotada → memoria y CPU controladas).
-    Las palabras que no se pueden alinear (números, puntuación) se interpolan entre
-    vecinas. Si un lote falla, conserva los tiempos originales de ese lote.
+    Los números van a la voz más cercana a sus tiempos de whisper y un signo suelto no
+    dura nada. Si un lote falla, conserva los tiempos originales de ese lote.
+    Ninguna palabra empieza antes de que acabe la anterior.
     `progress_cb(frac 0..1, eta_seg|None)` se llama por lote."""
     import torch
 
@@ -110,97 +197,70 @@ def align_words(audio, words, *, batch=120, margin=0.5, log_cb=None,
     # puede tirar si torch ya hizo trabajo paralelo en el proceso.)
     hardware.apply_torch_threads()
 
-    model, tok, aln = _load()
+    model = _load()
     dev = next(model.parameters()).device
     if log_cb:
         extra = f" · usando {torch.get_num_threads()} hilos" if dev.type == "cpu" else ""
         log_cb(f"Alineador MMS en {hardware.device_name(dev.type)}{extra}.")
     from speech_windows import samples
     with samples(audio) as wav:
-        return _align(wav, words, model, tok, aln, dev, batch, margin, log_cb, progress_cb, cancel)
+        return _align(wav, words, model, dev, batch, margin, log_cb, progress_cb, cancel)
 
 
-def _align(wav, words, model, tok, aln, dev, batch, margin, log_cb, progress_cb, cancel):
+def _align(wav, words, model, dev, batch, margin, log_cb, progress_cb, cancel):
     import time
-
-    import torch
 
     import hardware
 
-    total = len(wav) / 16000.0
-    out: list[dict] = []
-    n_words = len(words)
+    total = len(wav) / RATE
+    out = [dict(w) for w in words]
+    texts = [_letters(w["word"]) for w in words]
     t_start = time.time()
 
-    i = 0
+    i, floor = 0, 0.0                               # la siguiente palabra y dónde acaba la anterior
     while i < len(words):
         if cancel is not None and cancel.is_set():
             raise InterruptedError("alineación MMS cancelada")
-        grp = words[i:i + batch]
-        # Un lote contado por palabras podía abarcar minutos de silencio.
-        while len(grp) > 1 and grp[-1]["end"] - grp[0]["start"] > 30.0:
-            grp = grp[:-1]
-        consumed = len(grp)
-        norms = [_norm(w["word"]) for w in grp]
-        idxs = [k for k, n in enumerate(norms) if n]        # posiciones alineables
-        if not idxs:
-            out.extend({**w, "alignment_source": "whisper_unalignable"} for w in grp)
-            i += consumed
-            continue
-
-        t0 = max(0.0, grp[0]["start"] - margin)
-        t1 = min(total, grp[-1]["end"] + margin)
-        if t1 - t0 > WINDOW:
-            raise hardware.UserError(f"Palabra con duración anómala en {t0:.3f}s; revisa la transcripción.")
-        seg = torch.tensor(wav[int(t0 * 16000):int(t1 * 16000)]).unsqueeze(0)
-        trans = [norms[k] for k in idxs]
-
-        newtimes: dict[int, tuple] = {}
-        heard = False                               # ¿dio el modelo un resultado válido?
+        pieces, j = _pieces(words, i, floor, total, batch, margin)
+        if sum(b - a for a, b in pieces) > WINDOW:
+            raise hardware.UserError(f"Palabra con duración anómala en {words[i]['start']:.3f}s; "
+                                     "revisa la transcripción.")
+        cuts = [(int(a * RATE), int(b * RATE)) for a, b in pieces]
+        sound = np.concatenate([wav[a:b] for a, b in cuts])
+        # Las últimas palabras se repiten en el lote siguiente, donde se oye lo que viene detrás.
+        done = j if j == len(words) else max(i + 1, j - REPEAT)
+        found, source = {}, "whisper_unalignable"
         try:
-            with torch.inference_mode():
-                emission = _emission(model, seg, dev)
-            heard = True
-            spans = aln(emission[0], tok(trans))
-            ratio = seg.size(1) / emission.size(1) / 16000.0
-            for j, k in enumerate(idxs):
-                s = spans[j]
-                newtimes[k] = (round(s[0].start * ratio + t0, 3),
-                               round(s[-1].end * ratio + t0, 3))
+            found = _place(words, {k: texts[k] for k in range(i, j) if texts[k]},
+                           _emission(model, sound, dev), sound, cuts, floor)
         except Exception as e:
             if dev.type == "cuda" and hardware.is_cuda_oom(e):
                 raise
-            if dev.type == "mps" and not heard:
-                raise                           # falló la GPU: torch_worker repite la pista en la CPU
+            if dev.type == "mps":
+                raise                               # falló la GPU: torch_worker repite la pista en la CPU
+            source = "whisper_fallback"
             if log_cb:
                 log_cb(f"(lote {i}: alineación falló, conservo tiempos de whisper — {e})")
-
-        for k, w in enumerate(grp):
-            nw = dict(w)
-            if k in newtimes:
-                nw["start"], nw["end"] = newtimes[k]
-                nw["alignment_source"] = "mms"
-            elif newtimes:                                  # interpolar no-alineable
-                prev = max([x for x in newtimes if x < k], default=None)
-                nxt = min([x for x in newtimes if x > k], default=None)
-                if prev is not None:
-                    nw["start"] = newtimes[prev][1]
-                    nw["end"] = round((newtimes[prev][1] + (newtimes[nxt][0] if nxt is not None
-                                       else newtimes[prev][1] + 0.1)) / 2, 3)
-                    nw["alignment_source"] = "mms_interpolated"
-                else:
-                    nw["alignment_source"] = "whisper_unalignable"
+        for k in range(i, done):
+            w = out[k]
+            if k in found:
+                start, end = found[k]
+                w["alignment_source"] = "mms_interpolated" if texts[k] == "*" else "mms"
+            elif not texts[k]:                      # un signo suelto no dura nada
+                start = end = floor or w["start"]
+                w["alignment_source"] = "mms_interpolated"
             else:
-                nw["alignment_source"] = "whisper_fallback"
-            out.append(nw)
+                start, end = w["start"], w["end"]
+                w["alignment_source"] = source
+            w["start"] = round(max(floor, start), 3)
+            w["end"] = floor = round(max(floor, start, end), 3)
 
-        i += consumed
-        done = min(i, n_words)
+        i = done
         if progress_cb:
-            frac = done / n_words
+            frac = done / len(words)
             el = time.time() - t_start
             eta = (el / frac - el) if frac > 0.05 else None
             progress_cb(frac, eta)
         if log_cb:
-            log_cb(f"Alineando timestamps… {done}/{n_words} palabras")
+            log_cb(f"Alineando timestamps… {done}/{len(words)} palabras")
     return out
