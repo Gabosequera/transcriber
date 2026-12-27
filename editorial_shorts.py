@@ -63,7 +63,7 @@ def refresh(document, cuts):
 
 def _changed(before, after, limits, length):
     if not after:
-        return "El episodio ya no contiene este short. Desactívalo o deshaz el corte."
+        return "El episodio ya no contiene este short. Descártalo o deshaz el corte."
     shared = math.fsum(max(0.0, min(b, d) - max(a, c)) for a, b in before for c, d in after)
     lost, gained = (math.fsum(b - a for a, b in spans) - shared for spans in (before, after))
     notes = [f"Un corte del episodio le quita {_decimal(lost)} s."] if lost > 0.05 else []
@@ -261,7 +261,7 @@ def from_montage(short, montage_doc, program):
         wanted.append(segment)
     segments = _pieces({"segments": wanted}, program)
     if not segments:
-        raise ValueError("El short se queda sin contenido. Recupera un tramo o desactívalo.")
+        raise ValueError("El short se queda sin contenido. Recupera un tramo o descártalo.")
 
     def shape(rows):
         return [(round(r["t_ini"], 3), round(r["t_fin"], 3), r["role"], r.get("camera")) for r in rows]
