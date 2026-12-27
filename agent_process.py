@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from contextlib import closing
 import json
 import os
 import queue
@@ -80,7 +81,7 @@ def follow(p, prompt, cancel, timeout, handle, *, name):
 
     def read():
         try:
-            with source:
+            with closing(source):
                 for line in source:
                     lines.put(line)
         finally:

@@ -569,7 +569,8 @@ class Tools:
         return self._memo["readings"]
 
     def _reading(self, kind):
-        return next((row for row in self._readings() if row["kind"] == kind), None)
+        rows = [row for row in self._readings() if row["kind"] == kind]
+        return next((row for row in rows if self._current(row)), rows[0] if rows else None)
 
     def _subject(self, kind):
         """De qué contenido habla un análisis pedido ahora."""
@@ -800,7 +801,8 @@ class Tools:
 
     def _leer_analisis(self, args):
         found = self._readings()
-        row = next((r for r in found if r["id"] == args["id"]), None) if "id" in args else next(iter(found), None)
+        row = (next((r for r in found if r["id"] == args["id"]), None) if "id" in args else
+               next((r for r in found if self._current(r)), found[0] if found else None))
         if row is None:
             raise Refused("no_existe", "No hay ningún análisis guardado con ese id." if "id" in args else
                           "Todavía no hay ningún análisis.", next="Pídelo con `pedir_analisis`.")
@@ -1347,7 +1349,9 @@ class Tools:
         self._memo = {}
         end = {"result": "terminado", "stop": None, **end}
         data = end.pop("data", {})
-        if end["result"] == "terminado" and job["by"] == "orquestador":
+        # Si la persona cambió algo mientras tanto, el resultado habla de otra cosa y la orden se puede repetir.
+        touched = any(row["kind"] == "persona" and row["at"] >= job["at"] for row in self.d.doc["notices"])
+        if end["result"] == "terminado" and job["by"] == "orquestador" and not touched:
             agent_run.remember(self.d.doc, job["digest"], self._state(), self._reply(
                 data, job=self._running(job, "terminado", end["text"]), then=f"Lee `{end['read']}`."))
         if self.d.doc["closing"] and end["result"] != "terminado":

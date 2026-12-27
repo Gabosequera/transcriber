@@ -311,7 +311,7 @@ def _run(name, command, env, place, text, reader, resumed, cancel, started, aliv
     """(final, mensaje, hora) de un proceso."""
     if cancel.is_set():  # Comprobar la cuenta puede tardar.
         return "cancelado", "", None
-    loose, finished, mute = deque(maxlen=50), threading.Event(), threading.Event()
+    loose, mute = deque(maxlen=50), threading.Event()
     lines, last = 0, time.monotonic()
 
     def handle(event):
@@ -347,9 +347,8 @@ def _run(name, command, env, place, text, reader, resumed, cancel, started, aliv
                     time.sleep(0.1)
             finally:
                 _kill(p)
-                if not finished.is_set():
-                    with suppress(OSError):
-                        tap.write(b"\n" + CLOSED)
+                with suppress(OSError):
+                    tap.write(b"\n" + CLOSED)
 
         watcher = threading.Thread(target=watch, daemon=True)
         try:
@@ -361,7 +360,6 @@ def _run(name, command, env, place, text, reader, resumed, cancel, started, aliv
         except TimeoutError:
             return "caido", f"{NAMES[name]} no terminó el turno en {TURN_TIMEOUT // 60} minutos.", None
         finally:
-            finished.set()
             _kill(p)
             watcher.join(2)
         errors.seek(max(0, errors.seek(0, os.SEEK_END) - 50_000))

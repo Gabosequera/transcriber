@@ -373,12 +373,13 @@ class Diligente:
             raise Again
         mine = [row for row in listed["shorts"] if not row["de_la_persona"]]
         if not mine and not listed["ajeno"].get("faltan"):
-            self.do("pedir_shorts")
-            return
+            if not self.do("pedir_shorts").get("repetida"):  # Ya se buscó y el episodio no da para otro.
+                return
         for row in mine:
             if row["estado"] == "descartado" or row["juicio"] and row["estado"] == "aceptado":
                 continue
-            said = self.pages("leer_shorts", id=row["ref"])["ajeno"]["texto"].split()
+            said = self.pages("leer_shorts", id=row["ref"])["ajeno"]["texto"]
+            said = re.sub(r"^[^:\n]+: |‖", "", said, flags=re.M).split()  # Cada línea empieza por quien habla.
             if said[0].strip(".,;:¡!¿?…").lower() in ORPHANS or row["nota"] < 70 and not row["nota_antigua"]:
                 self.do("editar_short", id=row["ref"], estado="descartado", motivo="No se entiende solo.")
                 continue
