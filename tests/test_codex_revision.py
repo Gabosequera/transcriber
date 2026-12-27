@@ -1,6 +1,7 @@
 """Conversación sobre un borrador guardado, con respuestas del modelo buenas, parciales y erróneas."""
 
 import json
+import re
 import unittest
 from copy import deepcopy
 from pathlib import Path
@@ -228,6 +229,16 @@ class ContextTests(Conversation):
         self.assertNotIn("605:palabra605", self.prompt(0))
         self.assertIn("605:palabra605", self.prompt(1))
         self.assertEqual(child["reply"], "La respuesta posterior lo explica.")
+
+    def test_a_draft_without_cuts_sends_the_conversation(self):
+        self.result = {**self.result, "items": []}
+        parent = self.save()
+        with patch.multiple(revision, _TEXT_LIMIT=40, _READ_LIMIT=30):
+            self.send(parent, reply(read=[(41, 10**6), (0, 9), (10**6, 10**6 + 1)]), reply(text="No hay nada que recuperar."),
+                      target="all")
+        first, second = (len(re.findall(r"\b\d+:\S", self.prompt(call).split("Transcripción de los pasajes")[1]))
+                         for call in (0, 1))
+        self.assertEqual((first, second), (40, 70))
 
     def test_long_cut_shows_both_edges_and_the_middle_on_request(self):
         self.result["items"] = [item(10, 1090, "Bloque"), item(2, 3, "Inicio")]
