@@ -101,6 +101,33 @@ def open_dir(title, start=None, remember=None) -> str | None:
     return _tk("dir", title, None, start)
 
 
+# ------------------------------------------------------- hay un diálogo abierto --
+_open = 0
+
+
+def watch() -> None:
+    """Cuenta los diálogos del sistema que abre Tk. `grab_current()` no los ve."""
+    from tkinter.commondialog import Dialog  # De aquí heredan messagebox y filedialog.
+    show = Dialog.show
+    if hasattr(show, "watched"):
+        return
+
+    def counted(self, **options):
+        global _open
+        _open += 1
+        try:
+            return show(self, **options)
+        finally:
+            _open -= 1
+
+    counted.watched = True
+    Dialog.show = counted
+
+
+def showing() -> bool:
+    return _open > 0
+
+
 # --------------------------------------------------------------- fallback Tk --
 def _tk(kind, title, filters, hint):
     from tkinter import filedialog

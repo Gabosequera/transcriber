@@ -113,35 +113,51 @@ def listen(master, audio, cancel=None):
     return {tid: pause_analysis.listen(path, spoken.get(tid, ()), cancel=cancel).runs for tid, path in audio.items()}
 
 
-def write_export(folder, document, master, info, cameras=None, *, cancel=None):
-    """Escribe el XML, los subtítulos y el archivo del panel. Devuelve (archivos, avisos, shorts del XML).
-
-    `cameras` es (decisiones, actividad, voces) del director. Lo que un short no admite se explica y el
-    resto sale igual. Los archivos aparecen todos a la vez, cuando ya están completos."""
-    fingerprint = master["media"]["fingerprint"]
-    index = cep.spoken(master)
-    sequences, captions, fine, warnings = [], {}, [], []
+def arranged(document, master, info, cameras=None, *, cancel=None):
+    """(secuencias, sus shorts, avisos) de lo que se exporta. `cameras` es (decisiones, actividad, voces) del director."""
+    sequences, fine, warnings = [], [], []
     for short in document["shorts"]:
         if short["state"] == "disabled":
             continue
         if cancel is not None and cancel.is_set():
             raise InterruptedError("Exportación de shorts cancelada.")
-        name = file_stem(short)
         try:
-            montage = shorts.montage(short, document, fingerprint)
+            montage = shorts.montage(short, document, master["media"]["fingerprint"])
             shots = []
             if cameras:
-                decisions, activity, rows = cameras
+                decisions, activity, voices = cameras
                 shots = editorial_angles.shots(decisions, info, master, editorial_angles.unused(montage, info["duracion"]),
-                                               activity=activity, rows=rows)
+                                               activity=activity, rows=voices)
             exchange.plan(info, montage, shots=shots, cancel=cancel)
         except ValueError as error:
             warnings.append(f"«{short['title']}» no se ha exportado. {error}")
             continue
-        sequences.append({"name": name, "document": montage, "shots": shots, "marks": ()})
+        sequences.append({"name": file_stem(short), "document": montage, "shots": shots, "marks": ()})
         fine.append(short)
+    return sequences, fine, warnings
+
+
+def expected(sequences):
+    """Lo que debe llevar el XML de esas secuencias, para releerlo con `exchange_audit.shorts`."""
+    rows = []
+    for sequence in sequences:
+        pieces = editorial_montaje.flatten(sequence["document"])
+        rows.append({"name": sequence["name"], "pieces": [(p["source_ini"], p["source_fin"]) for p in pieces],
+                     "cameras": [p.get("camera") for p in pieces],
+                     "shots": [(s.t_ini, s.t_fin, s.camera) for s in sequence["shots"]]})
+    return rows
+
+
+def write_export(folder, document, master, info, cameras=None, *, cancel=None):
+    """Escribe el XML, los subtítulos y el archivo del panel. Devuelve (archivos, avisos, shorts del XML, `expected`).
+
+    Lo que un short no admite se explica y el resto sale igual. Los archivos aparecen todos a la vez, cuando ya
+    están completos."""
+    sequences, fine, warnings = arranged(document, master, info, cameras, cancel=cancel)
+    index, captions = cep.spoken(master), {}
+    for sequence, short in zip(sequences, fine):
         try:
-            captions[name + ".json"] = cep.short_captions(master, short, document["program"], index=index)
+            captions[sequence["name"] + ".json"] = cep.short_captions(master, short, document["program"], index=index)
         except ValueError as error:
             warnings.append(f"«{short['title']}» sale sin subtítulos. {error}")
     if not sequences:
@@ -157,7 +173,7 @@ def write_export(folder, document, master, info, cameras=None, *, cancel=None):
         files = [XML, *([PANEL_FILE] if panel else []), *captions]
         for name in files:
             os.replace(Path(staging, name), folder / name)
-    return [folder / name for name in files], warnings + problems, fine
+    return [folder / name for name in files], warnings + problems, fine, expected(sequences)
 
 
 def _panel(master, document, rows):
@@ -224,6 +240,7 @@ class Shorts:
         self.saved = None  # Búsqueda a medias: lo que se pidió, desde dónde y lo ya respondido.
         self.damaged = ""  # Por qué no se abrió el archivo guardado. Dura hasta que se guarda otro.
         self.error, self.progress, self.exported = "", None, None
+        self.rows = None  # Lo que debe llevar el XML que se acaba de escribir.
         self.last = None  # Cómo acabó el último trabajo.
         self.dismissed = False  # La persona ya lo leyó.
         self.choice, self.picks = dict(director.DEFAULTS), {}
@@ -577,11 +594,12 @@ class Shorts:
         self.refresh()
 
     # ---- búsqueda ----
-    def request(self, choice=None, limits=None, instruction="", vertical=None, again=False):
+    def request(self, choice=None, limits=None, instruction="", vertical=None, again=False, origin="persona"):
         """Busca shorts en el episodio con los cortes aplicados. Devuelve `snapshot()` con la búsqueda en marcha.
 
         Lo que no se indique sigue como está elegido, menos la instrucción, que se queda vacía. Con `again` hace
-        otra búsqueda: conserva los aceptados, ajustados y descartados, y reemplaza el resto."""
+        otra búsqueda: conserva los aceptados, ajustados y descartados, y reemplaza el resto. Con `origin="agente"`
+        lo que la persona tiene elegido para sus búsquedas no cambia."""
         self._idle()
         if self.document and self.document["shorts"] and not again:
             raise ValueError("Ya hay shorts. Busca otra vez con again=True: se conservan los que ya has decidido.")
@@ -591,9 +609,9 @@ class Shorts:
         limits = {**self.limits, **only(limits or {}, shorts.LIMITS, "Cantidad y duración")}
         return self._launch(self._picked(choice or {}), limits, instruction,
                             self.vertical if vertical is None else bool(vertical),
-                            copy.deepcopy(self.document) if again else None, reuse)
+                            copy.deepcopy(self.document) if again else None, reuse, origin)
 
-    def resume(self, choice=None):
+    def resume(self, choice=None, origin="persona"):
         """Continúa la búsqueda que se quedó a medias. Lo ya respondido no se vuelve a pedir."""
         self._idle()
         if not self.saved:
@@ -602,9 +620,9 @@ class Shorts:
             raise ValueError("El episodio cambió desde que se paró la búsqueda. Empieza otra.")
         saved = self.saved
         return self._launch(self._picked(choice or {}), saved["limits"], saved["instruction"], self.vertical,
-                            saved["previous"], saved["checkpoint"])
+                            saved["previous"], saved["checkpoint"], origin)
 
-    def _launch(self, choice, limits, instruction, vertical, previous, checkpoint):
+    def _launch(self, choice, limits, instruction, vertical, previous, checkpoint, origin):
         w, store, agent = self.w, self.w.layers.store, choice["agent"]
         limits, catalog = shorts.check_limits(limits), self.catalog(agent)
         if catalog:
@@ -621,11 +639,12 @@ class Shorts:
         request = director.Request(master, program, copy.deepcopy(zones), limits, instruction,
                                    resume=checkpoint, previous=previous)
         make_folder(path.parent, 0o700)
-        self._adopt(choice)
-        self.limits, self.instruction = dict(limits), instruction
+        if origin == "persona":
+            self._adopt(choice)
+            self.limits, self.instruction = dict(limits), instruction
         if vertical != self.vertical:
             self.set_vertical(vertical)
-        job = self._begin(SEARCH, saved=saved, path=path)
+        job = self._begin(SEARCH, saved=saved, path=path, origin=origin)
 
         def progress(update):
             w.events.put({"tipo": "shorts:progress", "job": job, "update": update})
@@ -689,6 +708,7 @@ class Shorts:
     # ---- trabajos ----
     def _begin(self, label, **data):
         self.error, self.exported, self.last, self.dismissed = "", None, None, False
+        self.rows = None
         self.progress = {"step": 0, "steps": len(STEPS) if label == SEARCH else 0, "fraction": 0.0, "text": ""}
         self.job = {"label": label, "started": time.monotonic(), **data}
         return self.job
@@ -750,25 +770,8 @@ class Shorts:
             self.w.codex.catalogs.pop(agent, None)
             self.signed_out.add(agent)
             self.offline[agent] = event.get("error", "")
-        result = "done"
-        try:
-            before = ((job.get("saved") or {}).get("previous") or {}).get("shorts", ())
-            if event.get("halted") and any(not shorts.decided(s) and not shorts.unread(s) for s in before):
-                # Lo que ya estaba revisado no se cambia por ideas a medias. Al continuar se reemplaza.
-                # El aviso habla del orden de la lista nueva, que no se enseña.
-                why = event["document"]["notice"].replace(" Se ordenan por la nota de la lectura a ciegas.", "")
-                result, text = self._stopped(job, {
-                    "error": why + " Mientras tanto se conservan los shorts que ya tenías."})
-            elif "document" in event:
-                text = self._found(job, event["document"])
-                if event.get("halted"):
-                    result, text = "failed", self._halted(event["document"])
-            elif "files" in event:
-                text = self._written(event)
-            else:
-                result, text = self._stopped(job, event)
-        except (OSError, ValueError) as error:  # No se pudo guardar. La búsqueda se puede continuar sin repetirla.
-            result, text = self._stopped(job, {"error": f"No se pudo guardar el resultado. {explain(error)}"})
+        with w.layers.history.by(job.get("origin", "persona")):
+            result, text = self._closed(job, event)
         self.last = {"job": "search" if job["label"] == SEARCH else "export", "result": result, "text": text}
         w.pipeline_title.configure(text="Shorts · " + text, text_color=SUCCESS if result == "done" else WARNING)
         w.editor.status("Shorts · " + text)
@@ -776,6 +779,24 @@ class Shorts:
         self.refresh()
         if self.window and result == "cancelled":
             self.window.say(text)
+
+    def _closed(self, job, event):
+        """Guarda lo que trajo el trabajo. Devuelve cómo acabó y qué se dice."""
+        try:
+            before = ((job.get("saved") or {}).get("previous") or {}).get("shorts", ())
+            if event.get("halted") and any(not shorts.decided(s) and not shorts.unread(s) for s in before):
+                # Lo que ya estaba revisado no se cambia por ideas a medias. Al continuar se reemplaza.
+                # El aviso habla del orden de la lista nueva, que no se enseña.
+                why = event["document"]["notice"].replace(" Se ordenan por la nota de la lectura a ciegas.", "")
+                return self._stopped(job, {"error": why + " Mientras tanto se conservan los shorts que ya tenías."})
+            if "document" in event:
+                text = self._found(job, event["document"])
+                return ("failed", self._halted(event["document"])) if event.get("halted") else ("done", text)
+            if "files" in event:
+                return "done", self._written(event)
+            return self._stopped(job, event)
+        except (OSError, ValueError) as error:  # No se pudo guardar. La búsqueda se puede continuar sin repetirla.
+            return self._stopped(job, {"error": f"No se pudo guardar el resultado. {explain(error)}"})
 
     def _found(self, job, document):
         saved = job["saved"]
@@ -815,15 +836,23 @@ class Shorts:
         self.refresh()
 
     # ---- exportación ----
+    def frozen(self):
+        """(shorts sin descartar, transcripción, medio, cámaras) para `arranged`, copiados para otro hilo."""
+        w, angles, document = self.w, self.w.angles, copy.deepcopy(self._existing())
+        document["shorts"] = [s for s in document["shorts"] if s["state"] != "disabled"]
+        cameras = None
+        if angles.doc is not None and "sequence" in w.info:
+            cameras = copy.deepcopy(angles.doc), angles.activity, angles.voices
+        return document, self._master(), copy.deepcopy(w.info), cameras
+
     def export(self):
         """Exporta a Premiere los shorts que no están descartados. Devuelve las rutas que se van a escribir.
 
         Va en segundo plano. Al terminar, `snapshot()["exported"]` dice qué se escribió y qué no cupo."""
         self._idle()
-        w, document = self.w, copy.deepcopy(self._existing())
         if self.stale:
             raise ValueError("El episodio cambió desde que se buscaron los shorts. Actualízalos antes de exportar.")
-        document["shorts"] = [s for s in document["shorts"] if s["state"] != "disabled"]
+        w, (document, master, info, cameras) = self.w, self.frozen()
         if not document["shorts"]:
             raise ValueError("Todos los shorts están descartados. Recupera alguno para exportarlo.")
         angles, voices, base = w.angles, w.voices.review, w.projects.exports("Shorts")
@@ -840,17 +869,13 @@ class Shorts:
         except (OSError, ValueError):
             record = {}
         name, folder = export_folder(base, names, digest, record)
-        cameras = None
-        if angles.doc is not None and "sequence" in w.info:
-            cameras = copy.deepcopy(angles.doc), angles.activity, angles.voices
-        master, info = self._master(), copy.deepcopy(w.info)
         job = self._begin(EXPORT)
 
         def work():
-            files, warnings, done = write_export(folder, document, master, info, cameras, cancel=w.cancel)
+            files, warnings, done, rows = write_export(folder, document, master, info, cameras, cancel=w.cancel)
             record[name] = {"digest": digest, "files": _stamps(folder, [f.name for f in files])}
             atomic_write_json(record_path, record)
-            return {"files": files, "warnings": warnings, "shorts": done}
+            return {"files": files, "warnings": warnings, "shorts": done, "rows": rows}
 
         self._run(job, work, "Exportando shorts…")
         return [folder / n for n in names]
@@ -863,6 +888,7 @@ class Shorts:
         waiting = sum(s["state"] == "proposed" for s in rows)
         text = (f"{_many(len(rows), 'short exportado', 'shorts exportados')} en Exports/{where}"
                 + (f", {waiting} por decidir." if waiting else "."))
+        self.rows = event["rows"]
         self.exported = {"folder": str(folder), "files": [str(f) for f in files], "text": text, "warnings": warnings}
         for warning in warnings:
             self.w._append_log("Shorts · " + warning)

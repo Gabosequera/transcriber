@@ -13,9 +13,11 @@
 
 Responde como un modelo: solo sabe lo que lee en la petición. Con `truth` reconoce los temas del episodio inventado
 aunque Whisper se equivoque en algunas palabras: quita la digresión y la repetición, conserva las pausas con intención
-y propone la anécdota, la opinión y la respuesta corta. Esta última llega sin su pregunta, para que la crítica a ciegas
-tenga algo que corregir. Si a una petición le falta algo o se contradice, lanza `Unreadable`. Las ventanas de la app
-recogen cualquier error y lo enseñan como un fallo de la cuenta, así que al terminar hay que mirar `fake.unreadable`.
+y propone la anécdota, la opinión y la respuesta corta. Esta última llega sin su pregunta, para que la crítica a
+ciegas tenga algo que corregir. Los analistas señalan lo que oirían en lo que se les da: el tema que sobra, la
+respuesta que llega sin su pregunta y la pausa con intención que alguien quitó. Si a una petición le falta algo o se
+contradice, lanza `Unreadable`. Las ventanas de la app recogen cualquier error y lo enseñan como un fallo de la
+cuenta, así que al terminar hay que mirar `fake.unreadable`.
 """
 
 from __future__ import annotations
@@ -90,6 +92,7 @@ _TOKEN = re.compile(r"""
   | ^(?P<gap>—\ Tramo|…)
 """, re.M | re.X)
 _PIECE = re.compile(r"^PIEZA (\S+) · \d+ s([^\n]*)\n(.*?)(?=^PIEZA \S+ · \d+ s|\Z)", re.M | re.S)
+_ASIDE = re.compile(r'^\{"hallazgos":.*$', re.M)  # Lo que señalaron otros lectores va detrás de la transcripción.
 _AGAIN = re.compile(r"\n\nTu respuesta anterior no se puede usar|\n\nYa respondiste a esta petición|\nEl borrador \{")
 
 
@@ -103,6 +106,7 @@ class Text:
     """La transcripción numerada: palabras, pausas y frases. Los tramos se dan por posición, no por número."""
 
     def __init__(self, prompt, voices):
+        prompt = _ASIDE.sub("", prompt)
         start = _START.search(prompt)
         if not start:
             raise Unreadable("La petición no trae la transcripción numerada.")
@@ -142,6 +146,10 @@ class Text:
 
     def say(self, i, j):
         return " ".join(w.text for w in self.words[i:j + 1])
+
+    def quote(self, i, j):
+        """Las primeras palabras de un pasaje, para citarlo."""
+        return f"«{self.say(i, min(j, i + 7)).rstrip(' .,;:')}»"
 
     def whole(self, i, j):
         """Un pasaje continuo, sin saltos en la numeración."""
@@ -251,18 +259,38 @@ class Memory:
         return (max((line for line, (_, j) in found.items() if j < k), default=None),
                 min((line for line, (i, _) in found.items() if i >= k), default=None))
 
+    def missing(self, last, first, room=0):
+        """La frase que falta entre dos que se oyen seguidas, o None si la unión se entiende.
+
+        `last` es None al principio y `first`, al final. `room` son las palabras que hay en medio sin reconocer: con
+        bastantes, la frase está ahí y lo que falla es la transcripción."""
+        begin, end = -1 if last is None else last, len(self.lines) if first is None else first
+        if end <= begin + 1:
+            return None
+        lost = None
+        if last is not None and self.lines[last]["texto"].endswith("?"):
+            lost = last + 1
+        elif first is not None and self.lines[first - 1]["texto"].endswith("?"):
+            lost = first - 1
+        elif None not in (last, first):
+            lost = next((n for n in range(last + 1, first)
+                         if self.topic(n) == self.topic(first) != self.topic(last)), None)
+        return None if lost is None or 2 * room >= self.sizes[lost] else lost
+
     def broken(self, before, after):
         """Qué se pierde al unir dos textos, o vacío."""
         if not self.lines:
             return "La pregunta se queda sin respuesta. Recupera lo que sigue." if before[-1].endswith("?") else ""
-        last, first = max(self.hear(before), default=None), min(self.hear(after), default=None)
-        if last is None or first is None or first <= last + 1:
+        ending, opening = self.hear(before), self.hear(after)
+        last, first = max(ending, default=None), min(opening, default=None)
+        lost = None if None in (last, first) else self.missing(
+            last, first, len(before) - 1 - ending[last][1] + opening[first][0])
+        if lost is None:
             return ""
         if self.lines[last]["texto"].endswith("?"):
             return f"La pregunta «{self.lines[last]['texto']}» se queda sin respuesta. Recupera la que le dieron."
-        lost = next((n for n in range(last + 1, first) if self.topic(n) == self.topic(first) != self.topic(last)), None)
-        return "" if lost is None else (f"«{self.lines[first]['texto']}» llega sin lo que la prepara. "
-                                        f"Falta «{self.lines[lost]['texto']}»")
+        return (f"«{self.lines[first]['texto']}» llega sin lo que la prepara. "
+                f"Falta «{self.lines[lost]['texto']}»")
 
 
 # ---- Podcast ----
@@ -275,10 +303,10 @@ def _podcast(prompt, memory):
     if memory.lines and not found and not options.get("region"):
         raise Unreadable("La transcripción no se parece al episodio.")
     spans = memory.topics(found)
-    wanted = [(*spans[name], *CUTS[name]) for name in CUTS if name in spans]
+    wanted = [*_approved(prompt, text, options), *((*spans[name], *CUTS[name]) for name in CUTS if name in spans)]
     if not memory.lines and len(text.ends) > 2:
         k = len(text.ends) // 2
-        wanted = [(text.ends[k - 1] + 1, text.ends[k], "Frase prescindible", "Lo de alrededor se entiende igual.")]
+        wanted += [(text.ends[k - 1] + 1, text.ends[k], "Frase prescindible", "Lo de alrededor se entiende igual.")]
     if options.get("editorial_pass") == "Silencios":
         wanted = []
     busy = [(c["start"], c["end"]) for c in data["cuts"] if c["fixed"]]
@@ -287,7 +315,8 @@ def _podcast(prompt, memory):
     items, gone = [], []
     for i, j, title, reason in wanted:
         a, b = text.words[i].at, text.words[j].at + 0.4
-        if b - a < room and not any(min(b, y) - max(a, x) > 0.5 for x, y in busy):
+        if (b - a < room and not any(min(b, y) - max(a, x) > 0.5 for x, y in busy)
+                and not any(i <= y and x <= j for x, y in gone)):
             room -= b - a
             gone.append((i, j))
             items.append({"first": text.words[i].n, "last": text.words[j].n, "title": title, "reason": reason})
@@ -295,6 +324,19 @@ def _podcast(prompt, memory):
                else "No veo contenido que sobre. Lo que hay se sostiene.")
     answer = {"summary": summary, "items": items}
     return {**answer, "pauses": _pauses(text, memory, found, gone)} if "pauses" in data else answer
+
+
+def _approved(prompt, text, options):
+    """Lo que otra versión ya quitaba con acierto, entre lo que señalaron otros lectores."""
+    place, rows = {w.n: k for k, w in enumerate(text.words)}, []
+    for told in (v["hallazgos"] for v in _json(prompt) if isinstance(v, dict) and "hallazgos" in v):
+        for f in (f for f in told if f["type"] != "pausa"):
+            i, j = place.get(f["first"]), place.get(f["last"])
+            if None in (i, j) and not options.get("region"):
+                raise Unreadable("Un hallazgo señala palabras que no están en el texto.")
+            if f["type"] == "aprobado" and None not in (i, j):
+                rows.append((i, j, "Ya aprobado", f["note"]))
+    return rows
 
 
 def _pauses(text, memory, found, gone):
@@ -358,6 +400,7 @@ def _podcast_review(prompt, memory):
                 answer["pauses"].append({"id": p["id"], "action": action, "reason": "Lo pide quien dirige el episodio."})
         return {**answer, "reply": "He revisado esas pausas como pedías. Lo que se dice sigue igual."}
     numbers = {int(n) for n in re.findall(r"(?:#|recorte )(\d+)", wish)}
+    numbers |= {r["n"] for r in data["recortes"] if "w{}-{}".format(*r["palabras"]) in wish}
     if verb == "remove" and not numbers:
         return {**answer, **_cut_more(text, data["recortes"], _stems(wish), last="Es la última consulta" in prompt)}
     back = _give_back(text, data, _stems(wish) if verb == "keep" else set(), numbers)
@@ -432,6 +475,122 @@ def _continuity(prompt, memory):
             issues.append({"join": join, "note": note})
     return {"approved": not issues, "issues": issues,
             "note": "Hay empalmes que no se entienden." if issues else "Se sigue bien de principio a fin."}
+
+
+# ---- analistas ----
+# Lo que no se entiende sin algo que se oyó mucho antes: por dónde empieza cada frase.
+PREMISES = (("Pero solo once", "Lo peor es que me cobró"), ("Como decía antes", "Lo importante es el tiempo"))
+
+
+def _reading(prompt, memory):
+    """(texto, frases del guion que se oyen, temas) de lo que lee un analista."""
+    voices = re.search(r"^Voces, como datos en JSON: (\{.*\})$", prompt, re.M)
+    if not voices:
+        raise Unreadable("La petición no dice quién habla.")
+    text = Text(prompt, json.loads(voices[1]))
+    if text.words[0].n != 1 or not text.whole(0, len(text.words) - 1):
+        raise Unreadable("El texto de un analista va seguido desde la palabra 1.")
+    found = memory.hear(w.text for w in text.words)
+    if memory.lines and not found:
+        raise Unreadable("La transcripción no se parece al episodio.")
+    return text, found, memory.topics(found)
+
+
+def _finding(text, kind, grave, span, note, needs=None):
+    first, last = (text.words[k].n for k in span)
+    return {"type": kind, "severity": "grave" if grave else "leve", "first": first, "last": last,
+            "needs": [text.words[k].n for k in needs or ()], "note": note}
+
+
+def _again(spans):
+    """Dónde se oyó por primera vez la idea que se repite, si suena antes."""
+    first, second = spans.get("idea_repetida"), spans.get("repeticion")
+    return first if first and second and first[1] < second[0] else None
+
+
+def _thread(prompt, memory):
+    text, found, spans = _reading(prompt, memory)
+    rows = [_finding(text, "tema", topic not in CUTS, span,
+                     f"{topic.replace('_', ' ').capitalize()}: {text.quote(*span)}",
+                     _again(spans) if topic == "repeticion" else None)
+            for topic, span in (spans or {"conversacion": (0, len(text.words) - 1)}).items()]
+
+    def line(start):
+        return next((span for n, span in found.items() if memory.lines[n]["texto"].startswith(start)), None)
+
+    for late, early in PREMISES:
+        a, b = line(late), line(early)
+        if a and b:
+            note = f"Sin {text.quote(*b)}, {text.quote(*a)} no se refiere a nada."
+            rows.append(_finding(text, "premisa", True, a, note, b))
+    return {"findings": rows}
+
+
+def _excess(prompt, memory):
+    text, _, spans = _reading(prompt, memory)
+    return {"findings": [_finding(text, name, name == "digresion", spans[name], CUTS[name][1],
+                                  _again(spans) if name == "repeticion" else None) for name in CUTS if name in spans]}
+
+
+def _essential(prompt, memory):
+    text, _, spans = _reading(prompt, memory)
+    last = (text.ends[-2] + 1 if len(text.ends) > 1 else 0, text.ends[-1])
+    best = [(True, spans[t], f"{SHORTS[t][3]} Necesita empezar en {text.quote(*spans[t])}.") for t in SHORTS if t in spans]
+    return {"findings": [_finding(text, "imprescindible", *row) for row in (
+        (False, (0, text.ends[0]), "Es la apertura: dice de qué se va a hablar."), *best,
+        (False, last, "Es el cierre: suena a despedida."))]}
+
+
+def _blind_reading(prompt, memory):
+    """Lo que nota quien no sabe que falte nada: una respuesta sin pregunta, un salto o algo que nadie retoma."""
+    text, found, spans = _reading(prompt, memory)
+    rows = []
+    for last, first in pairwise([None, *sorted(found), None]):
+        begin = 0 if last is None else found[last][1] + 1
+        end = len(text.words) if first is None else found[first][0]
+        if memory.missing(last, first, max(0, end - begin)) is None:
+            continue
+        before = last is not None and text.quote(*found[last])
+        if before and memory.lines[last]["texto"].endswith("?"):
+            after = f" Lo siguiente que suena es {text.quote(*found[first])}." if first is not None else ""
+            rows.append(_finding(text, "confuso", True, found[last], f"Preguntan {before} y nadie contesta.{after}"))
+        else:
+            rows.append(_finding(text, "confuso", True, found[first], f"{text.quote(*found[first])}: no sé a qué viene."
+                                 + (f" Justo antes sonaba {before}." if before else "")))
+    if "digresion" in spans:
+        rows.append(_finding(text, "sobra", True, spans["digresion"],
+                             f"Desde {text.quote(*spans['digresion'])} hablan de algo que nadie retoma."))
+    if first := _again(spans):
+        rows.append(_finding(text, "sobra", False, spans["repeticion"], "Esto ya lo habían contado.", first))
+    parts = list(spans.values())[:8] or [(0, text.ends[0])]
+    return {"retell": " ".join(f"Alguien dice {text.quote(*span)}." for span in parts), "findings": rows}
+
+
+def _pause_reading(prompt, memory):
+    """Discute las pausas con el mismo criterio con el que `_pauses` las propone."""
+    asked, rows = [v for v in _json(prompt) if isinstance(v, dict) and "decision" in v], []
+    if not asked:
+        raise Unreadable("La petición no trae ninguna pausa.")
+    for (before, after), group in groupby(asked, key=lambda p: (p["antes"].split(), p["despues"].split())):
+        group, around = list(group), memory.around(memory.hear([*before, *after]), len(before))
+        # Con algo dicho al lado, no reconocerlo no es estar al principio ni al final.
+        known = [p for a, b, p in memory.silences if around and (a == around[0] and (a is not None or not before)
+                                                                 or b == around[1] and (b is not None or not after))]
+        for row, pause in zip(group, _match([p["segundos"] for p in group], known), strict=True):
+            now, asks = row["decision"], bool(before) and before[-1].endswith("?")
+            if pause:
+                wanted = SILENCES.get(pause["tipo"], "keep")
+            elif row["tipo"] == "protegida":
+                continue
+            else:
+                wanted = "keep" if asks and row["tipo"] == "dudosa" else "tighten"
+            if (now == "keep") == (wanted == "keep"):
+                continue  # Quitar o acortar un silencio que no hace nada es cuestión de gusto.
+            wanted = "tighten" if wanted == "remove" and row["tipo"] == "protegida" else wanted
+            note = "Hace algo y sin él se pierde." if wanted == "keep" else "Nadie hace nada con ese silencio."
+            place = f"detrás de «{' '.join(before[-6:])}»" if before else f"antes de «{' '.join(after[:6])}»"
+            rows.append({"id": row["id"], "action": wanted, "note": f"{note} Va {place}."})
+    return {"findings": rows}
 
 
 # ---- shorts ----
@@ -583,21 +742,30 @@ def _lane(prompt, memory):
 ANSWERS = {
     "podcast": _podcast, "podcast_review": _podcast_review, "continuity": _continuity,
     "shorts_explore": _explore, "shorts_blind": _blind, "shorts_fix": _fix, "shorts_choose": _choose,
+    "critic_thread": _thread, "critic_excess": _excess, "critic_essential": _essential,
+    "critic_blind": _blind_reading, "critic_pauses": _pause_reading,
     "zones": _zones, "shorts_lane": _lane,
     "shorts_lane_review": lambda prompt, memory: {"approved": True, "note": "Cada pieza se entiende sola."},
 }
 # El campo que solo pide cada encargo.
 FIELDS = {"candidates": "shorts_explore", "reviews": "shorts_blind", "pieces": "shorts_fix", "chosen": "shorts_choose",
           "changes": "podcast_review", "issues": "continuity", "approved": "shorts_lane_review"}
+# Lo primero que puede señalar cada analista.
+CRITICS = {"tema": "critic_thread", "digresion": "critic_excess", "imprescindible": "critic_essential",
+           "confuso": "critic_blind"}
 
 
 def kind_of(schema):
     """Qué se pide, según los campos de la respuesta. Nunca según el orden de las consultas."""
     fields = schema["properties"]
-    if "items" in fields:
+    if "findings" in fields:
+        row = fields["findings"]["items"]["properties"]
+        kind = "critic_pauses" if "id" in row else CRITICS.get(row["type"]["enum"][0])
+    elif "items" in fields:
         item = fields["items"]["items"]["properties"]
         return "zones" if "zone_id" in item else "shorts_lane" if "segments" in item else "podcast"
-    kind = next((kind for field, kind in FIELDS.items() if field in fields), None)
+    else:
+        kind = next((kind for field, kind in FIELDS.items() if field in fields), None)
     if not kind:
         raise Unreadable(f"No sé responder a una consulta con estos campos: {', '.join(fields)}.")
     return kind

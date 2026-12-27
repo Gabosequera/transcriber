@@ -24,6 +24,7 @@ _TEXT_LIMIT = 6000
 _READ_LIMIT = 2500
 _SAME_PASSAGE = 2.0  # Segundos. Dos recortes casi pegados se replantean juntos.
 _PAUSE_ID = re.compile(r"\bP\d{3,}\b")
+_FORMAT = "La respuesta llegó en un formato que Transcriptor no reconoce."
 
 SCHEMA = edit.obj(
     reply=edit.TEXT,
@@ -335,7 +336,24 @@ def names(numbers):
     return " y ".join(f"#{n}" for n in numbers) if len(numbers) < 3 else ", ".join(f"#{n}" for n in numbers)
 
 
-def _objection(change, items, source, scope_, visible, used):
+def returned(source, items, report, edits):
+    """{palabra: recorte} de lo que el editor devolvió al episodio moviendo un borde. Otro recorte no se lo puede llevar."""
+    found = {}
+    for n, item in enumerate(items, 1):
+        place = _located(item, len(source))
+        touch = place and edits.get(f"w{place[0]}-{place[1]}")
+        if touch and n in report.ranges and not touch.get("keep"):
+            start, end = report.ranges[n]
+            for i in range(place[0], place[1] + 1):
+                t = (source[i - 1]["t_ini"] + edit._voiced(source[i - 1])) / 2
+                # El borde que no movió puede haber cedido ante otra voz. Eso no es una decisión suya.
+                mine = t < start and "t_ini" in touch or t > end and "t_fin" in touch
+                if mine and not any(a <= t <= b for a, b in report.intervals):
+                    found[i] = n
+    return found
+
+
+def _objection(change, items, source, scope_, visible, used, spared):
     """Un motivo concreto para no aplicar este cambio, o None. Los demás cambios siguen adelante."""
     ids, cuts = change.get("replaces"), change.get("cuts")
     if not isinstance(ids, list) or not _list(cuts):
@@ -360,17 +378,23 @@ def _objection(change, items, source, scope_, visible, used):
         if unread:
             return (f"Un recorte quitaría las palabras {unread[0]}–{unread[-1]}, que no estaban en el texto "
                     "enviado. Hay que leerlas antes o elegir otros límites.")
+        if back := [i for i in range(place[0], place[1] + 1) if i in spared]:
+            return f"Un recorte quitaría las palabras {back[0]}–{back[-1]}, que el editor devolvió al ajustar #{spared[back[0]]}."
     return None
 
 
-def _decide(rows, answers, report, scope_, rejected):
-    """Las respuestas sobre pausas con las nuevas encima, y solo lo que cambia de verdad."""
+def decide(rows, answers, report, scope_, rejected, *, confirm=False):
+    """Las respuestas sobre pausas con las nuevas encima, y solo lo que cambia de verdad.
+
+    Con `confirm`, decir que una pausa se queda como está también es una respuesta y se guarda."""
+    if not _list(rows):
+        raise ValueError(_FORMAT)
     current, changes = {row["id"]: row for row in report.pauses}, {}
     for row in rows:
         name, action = row.get("id"), row.get("action")
         if not isinstance(name, str) or name not in current:
             rejected.append(f"La pausa {str(name)[:20]} no existe en esta versión.")
-        elif action not in edit.PAUSE_ACTIONS or name in changes:
+        elif action not in list(edit.PAUSE_ACTIONS) or name in changes:
             rejected.append(f"{name} llegó repetida o sin una acción válida.")
         elif name in scope_.settled:
             rejected.append(f"{name} es una decisión del editor y se conserva igual.")
@@ -378,24 +402,25 @@ def _decide(rows, answers, report, scope_, rejected):
             rejected.append(f"{name} ya se va con otro recorte.")
         elif name not in scope_.pauses:
             rejected.append(f"{name} está fuera del alcance elegido y se conserva igual.")
-        elif action != current[name]["action"]:
+        elif confirm or action != current[name]["action"]:
             changes[name] = {"id": name, "action": action, "reason": _spoken(row.get("reason"))}
     kept = [row for row in answers or [] if not isinstance(row, dict) or row.get("id") not in changes]
     return kept + list(changes.values()), list(changes.values())
 
 
-def interpret(response, source, items, scope_, visible, *, answers=None, report=None):
+def interpret(response, source, items, scope_, visible, *, answers=None, report=None, spared=()):
     """Aplica cada cambio válido por separado. Lo que no se nombra se conserva tal cual.
 
-    Con `report`, el borrador mide pausas y `answers` son las decisiones que ya tenía sobre ellas.
+    Con `report`, el borrador mide pausas y `answers` son las decisiones que ya tenía sobre ellas. `spared` es lo que
+    da `returned`, si nadie más que el editor puede volver a quitarlo.
     """
     if (not isinstance(response, dict) or not isinstance(response.get("reply"), str)
             or not _list(response.get("changes")) or not _list(response.get("read"))
             or report is not None and not _list(response.get("pauses"))):
-        raise ValueError("La respuesta llegó en un formato que Transcriptor no reconoce.")
+        raise ValueError(_FORMAT)
     used, rejected, accepted = set(), [], []
     for change in response["changes"]:
-        if objection := _objection(change, items, source, scope_, visible, used):
+        if objection := _objection(change, items, source, scope_, visible, used, spared):
             rejected.append(objection)
             continue
         ids = sorted(change["replaces"])
@@ -420,7 +445,7 @@ def interpret(response, source, items, scope_, visible, *, answers=None, report=
                 slot = next((i for i, (_, row) in enumerate(rows) if (_located(row, len(source)) or (0,))[0] > cut["first"]),
                             len(rows))
                 rows.insert(slot, (None, cut))
-    pauses = _decide(response["pauses"], answers, report, scope_, rejected) if report is not None else (None, [])
+    pauses = decide(response["pauses"], answers, report, scope_, rejected) if report is not None else (None, [])
     return Outcome(_spoken(response["reply"]), [row for _, row in rows], [n for n, _ in rows],
                    accepted, rejected, response["read"], *pauses)
 
@@ -436,6 +461,24 @@ def describe(outcome, before, after):
     } for change in outcome.changes]
 
 
+def _refusal(row):
+    # Si nadie se lo impide, es que no cabe el corte. El motivo que hay entonces es el de la IA para cortarla.
+    why = "No deja margen para cortarla sin tocar la voz." if row["by"] == "ai" else row["reason"]
+    return f"{row['id']} se conserva. {why}"
+
+
+def refused(asked, report):
+    """Las pausas que la IA pidió cortar y siguen enteras, con lo que lo impide.
+
+    No cuentan las que se van con un recorte ni las que decidió conservar el editor."""
+    wanted = {}
+    for row in asked if isinstance(asked, list) else ():
+        if isinstance(row, dict) and isinstance(row.get("id"), str) and row.get("action") in list(edit.PAUSE_ACTIONS):
+            wanted.setdefault(row["id"], row["action"])  # Con dos respuestas vale la primera.
+    return [_refusal(row) for row in report.pauses if wanted.get(row["id"], "keep") != "keep"
+            and row["action"] == "keep" and row["by"] != "user" and not row["covered"]]
+
+
 def describe_pauses(outcome, before, after):
     """Qué pausas cambian y cuáles se pidieron sin que se puedan tocar, con el motivo."""
     old, new = ({row["id"]: row for row in report.pauses} for report in (before, after))
@@ -443,7 +486,7 @@ def describe_pauses(outcome, before, after):
     for change in outcome.pause_changes:
         row = new[change["id"]]
         if change["action"] != "keep" and row["action"] == "keep":
-            missed.append(f"{row['id']} se conserva. {row['reason']}")
+            missed.append(_refusal(row))
         else:
             done.append({"id": row["id"], "key": row["key"], "t_ini": row["t_ini"], "t_fin": row["t_fin"],
                          "previous": old[row["id"]]["action"], "action": row["action"], "reason": row["reason"]})

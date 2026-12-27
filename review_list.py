@@ -1,7 +1,7 @@
 """«Por revisar»: lo que la persona tiene que escuchar o decidir, en una sola lista dentro del inspector.
 
-Las filas se calculan de lo que ya hay: las voces, el borrador y los planos. Solo se guarda qué se ha visto, por una
-clave que no cambia al calcularlo todo otra vez."""
+Las filas se calculan de lo que ya hay: las voces, el borrador, los planos y lo que dejó anotado el agente. Solo se
+guarda qué se ha visto, por una clave que no cambia al calcularlo todo otra vez."""
 
 from __future__ import annotations
 
@@ -25,10 +25,10 @@ from voice_review import REJECT
 
 SCHEMA = "editorial-review-seen/1"
 FILE = "revisado.json"
-KINDS = {"voice": "Voces", "cut": "Cortes", "pause": "Pausas", "camera": "Cámaras"}
-COLORS = {"voice": "#ffbe5b", "cut": CUT, "pause": PAUSE, "camera": SWATCH}
+KINDS = {"voice": "Voces", "cut": "Cortes", "pause": "Pausas", "camera": "Cámaras", "agent": "Agente"}
+COLORS = {"voice": "#ffbe5b", "cut": CUT, "pause": PAUSE, "camera": SWATCH, "agent": "#b79cf0"}
 STATES = {"cut": "Se quita", "shorter": "Se acorta", "kept": "Se queda", "aside": "Apartado", "doubt": "Por confirmar",
-          "overlap": "A la vez", "lost": "No se conservó"}
+          "overlap": "A la vez", "lost": "No se conservó", "listen": "Escúchalo"}
 ALL = "Todo"
 SHARED = 0.7  # s. Un «sí» o una risa encima de otra voz no es algo que revisar.
 BRIEF = "Pausa breve"  # Así empieza el motivo de las pausas naturales, que no se revisan.
@@ -124,6 +124,11 @@ def camera_items(shots, lane, shortest, to_program):
     return result
 
 
+def agent_items(points):
+    """Las reservas con las que el agente aprobó una fase y lo que la app resolvió cuando él no pudo."""
+    return [_item("agent", p["ref"], p["t"], p["end"], p["title"], p["detail"], "listen") for p in points]
+
+
 class ReviewList:
     def __init__(self, workspace):
         self.w = workspace
@@ -176,6 +181,8 @@ class ReviewList:
         shots = w.program.track.shots
         if shots:
             found += camera_items(shots, angles.lane, PACES[angles.doc["pace"]].shortest, w.program.to_program)
+        if agent := getattr(w, "agent", None):  # Llama a `refresh` cuando anota algo.
+            found += agent_items(agent.points())
         order = list(KINDS)
         return sorted({item["id"]: item for item in found}.values(), key=lambda i: (order.index(i["type"]), i["t"]))
 
@@ -299,6 +306,8 @@ class ReviewList:
             w.voices.select(tid, row)
         elif item["type"] == "camera":
             w.angles.lane.select(middle)
+        elif item["type"] == "agent":
+            return  # Puede ser cualquier cosa, también algo que ya no está. Basta con llevar ahí.
         elif w.program.on:
             joints = w.program.map.joints
             index = bisect_right(joints, middle, key=lambda joint: joint[1]) - 1
@@ -350,7 +359,7 @@ class ReviewList:
         return self.go(rows[at - 1]["id"])
 
     def show(self, kind=None):
-        """Enseña solo un tipo (`voice`, `cut`, `pause`, `camera`) o todos con None."""
+        """Enseña solo un tipo (`voice`, `cut`, `pause`, `camera`, `agent`) o todos con None."""
         if kind is not None and kind not in KINDS:
             raise ValueError("Elige " + ", ".join(KINDS) + ".")
         self.kind = kind

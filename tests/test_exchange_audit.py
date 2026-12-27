@@ -91,10 +91,33 @@ class EpisodeTests(AuditCase):
             with self.subTest(seed=seed):
                 self.assertEqual(self.audit(info, cuts=cuts, shots=shots), [])
 
-    def test_a_clip_may_step_one_frame_on_the_next(self):
-        """A 50 fps y con el corte en mitad de un fotograma, el que escribe redondea cada borde hacia un lado."""
-        cuts = [(15.501, 16.991), (57.86, 59.623), (61.852, 63.695)]
-        self.assertEqual(self.audit(split_episode("50"), cuts=cuts, shots=[]), [])
+    def test_a_cut_in_the_middle_of_a_frame(self):
+        """A 50 fps cada borde cae justo entre dos fotogramas, y los clips se siguen sin pisarse."""
+        info, cuts = split_episode("50"), [(15.501, 16.991), (57.86, 59.623), (61.852, 63.695)]
+        self.assertEqual(self.audit(info, cuts=cuts, shots=[]), [])
+        faults = self.audit(info, cuts=cuts, shots=[],
+                            damage=lambda root: nudge(tracks(root, "audio")[0][1], "start in", -1))
+        self.assertEqual(faults, ["La voz 1 no lleva lo que toca en 0:15."])
+
+    def test_a_split_shorter_than_a_frame_holds_the_last_picture(self):
+        """La cámara 2 cambia de archivo en 40,007 s con menos de un fotograma sin grabar y un corte que acaba ahí."""
+        info = split_episode("25", gap=.0399)
+        for cut in (39.9, 40.007, 40.02, 40.046):
+            with self.subTest(cut):
+                self.assertEqual(self.audit(info, cuts=[(30.0, cut)], shots=[]), [])
+
+    def test_the_clock_of_the_sequence(self):
+        """A 30 en vez de a 29,97 dura lo mismo en fotogramas, y a la hora se ha ido más de tres segundos."""
+        def clock(root):
+            for tag in root.iter("ntsc"):
+                tag.text = "FALSE"
+
+        info = split_episode("30000/1001")
+        self.assertEqual(self.audit(info, cuts=[(10, 12)], shots=[]), [])
+        self.assertEqual(self.audit(info, cuts=[(10, 12)], shots=[], damage=clock),
+                         ["Va a 30,00 fotogramas por segundo y debía ir a 29,97."])
+        info["video"]["fps"], info["frame_rate"] = 29.98, None  # Un reloj algo irregular es el de siempre.
+        self.assertEqual(self.audit(info, cuts=[(10, 12)], shots=[]), [])
 
     def test_damaged_files(self):
         def missing(root):
@@ -158,13 +181,12 @@ class EpisodeTests(AuditCase):
         self.assertEqual(self.audit(info, cuts=cuts, shots=shots), [])
         wrong, hole = "La voz 1 no lleva lo que toca en 0:10.", "A la voz 1 le falta un trozo en "
 
-        def lap(voice, camera, root):  # Cada clip está dentro de su margen y juntos se pisan dos fotogramas.
-            nudge(voice[0], "end out", 1)
+        def lap(voice, camera, root):  # El clip está dentro de su margen y aun así pisa al anterior.
             nudge(voice[1], "start in", -1)
 
         def both(voice, camera, root):
-            nudge(camera[1], "end out", 2)
-            nudge(camera[2], "start in", 2)
+            nudge(camera[1], "end out", 1)
+            nudge(camera[2], "start in", 1)
 
         def dark(voice, camera, root):
             nudge(camera[1], "end out", -3)
@@ -300,6 +322,11 @@ class ShortsTests(AuditCase):
         self.assertTrue(all("La imagen no llena el cuadro" in f for f in self.audit()))
         self.assertEqual(len(self.audit()), 2)
 
+    def test_a_picture_out_of_the_centre(self):
+        self.write()
+        self.damage(lambda root: setattr(root.find(".//parameter[parameterid='center']/value/horiz"), "text", "0.4"))
+        self.assertEqual(self.audit(), ["Secuencia 1: La imagen no está en el centro en 0:00."])
+
     def test_one_camera_and_only_one(self):
         for value, text in (("TRUE", "Se ven dos cámaras a la vez"), ("FALSE", "No se ve ninguna cámara")):
             self.write()
@@ -343,15 +370,24 @@ class ShortsTests(AuditCase):
             self.assertEqual(self.audit(piece, info=info, shots=shots), [])
 
     def test_a_short_is_judged_like_the_episode_next_to_a_change_of_file(self):
-        """La cámara 1 cambia de archivo en 0:40 con dos fotogramas de hueco y la elegida no graba. El que escribe
-        puede dejar ahí hasta un segundo sin imagen, y exportar otra vez daría lo mismo."""
-        info = split_episode(gap=.08)
+        """La cámara 1 cambia de archivo en 0:40 con dos fotogramas de hueco y la elegida no graba. En cuanto vuelve
+        es la única que hay, así que esperar un segundo dejaría la pantalla en negro."""
+        def dark(root):
+            clip = next(c for c in tracks(root, "video")[0].findall("clipitem") if int(c.findtext("in")) == 0)
+            self.assertEqual(clip.findtext("enabled"), "TRUE")
+            clip.find("enabled").text = "FALSE"
+
+        info, piece = split_episode(gap=.08), {"01": [(30.0, 40.8)]}
         del info["videos"][0], info["sequence"]["tracks"][0]
         shots = [Shot(0, 35, 0, "voice"), Shot(35, 45, 1, "voice"), Shot(45, 90, 0, "voice")]
-        xml.write(self.path, info, shots=shots)
-        self.assertEqual(audit.episode(self.path, info, [], shots), [])
-        self.write({"01": [(30.0, 50.0)]}, info=info, shots=shots)
-        self.assertEqual(self.audit({"01": [(30.0, 50.0)]}, info=info, shots=shots), [])
+        xml.write(self.path, info, cuts=disabled((40.8, 90)), shots=shots)
+        self.assertEqual(audit.episode(self.path, info, [(40.8, 90)], shots), [])
+        self.damage(dark)
+        self.assertEqual(audit.episode(self.path, info, [(40.8, 90)], shots), ["No se ve ninguna cámara en 0:40."])
+        self.write(piece, info=info, shots=shots)
+        self.assertEqual(self.audit(piece, info=info, shots=shots), [])
+        self.damage(dark)
+        self.assertEqual(self.audit(piece, info=info, shots=shots), ["Secuencia 1: No se ve ninguna cámara en 0:10."])
 
 
 if __name__ == "__main__":

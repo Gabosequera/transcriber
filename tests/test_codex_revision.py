@@ -7,6 +7,7 @@ from copy import deepcopy
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from test_podcast_conflicts import episode, item
@@ -263,6 +264,23 @@ class ContextTests(Conversation):
         self.send(self.save(), reply(change([2], (300, 305))))
         self.assertIn("300:palabra300", self.prompt())
         self.ask.assert_called_once()
+
+
+class ReturnedTests(unittest.TestCase):
+    def test_only_what_the_editor_moved_counts_as_given_back(self):
+        source = [{"t_ini": i, "t_fin": i + .8} for i in range(12)]
+        report = SimpleNamespace(ranges={1: (3, 6.8)}, intervals=[[3, 6.8]])
+
+        def back(ranges=((3, 6.8),), **touch):
+            report.intervals = [list(r) for r in ranges]
+            return revision.returned(source, [item(2, 9, "a")], report, {"w2-9": touch} if touch else {})
+        self.assertEqual(back(), {})
+        self.assertEqual(back(keep=False), {})  # Un borde sin mover puede haber cedido ante otra voz.
+        self.assertEqual(back(t_ini=3), {2: 1, 3: 1})
+        self.assertEqual(back(t_fin=6.8), {8: 1, 9: 1})
+        self.assertEqual(back(t_ini=3, t_fin=6.8), {2: 1, 3: 1, 8: 1, 9: 1})
+        self.assertEqual(back(ranges=[(1, 6.8)], t_ini=3, t_fin=6.8), {8: 1, 9: 1})  # Lo que otro corte ya se lleva.
+        self.assertEqual(back(t_ini=3, keep=True), {})  # Conservado entero: lo protege la app.
 
 
 class ImperfectAnswerTests(Conversation):

@@ -2,6 +2,7 @@
 
 import copy
 import re
+import unicodedata
 import unittest
 from pathlib import Path
 
@@ -145,6 +146,12 @@ class GateTests(unittest.TestCase):
         # Repetir lo de la persona sí es cosa del agente.
         self.assertEqual(codes("shorts", shorts=[short(repeats=["short-002"]), theirs]), ["repite"])
 
+    def test_shorts_waiting_for_a_decision_are_not_missing(self):
+        """Pedir otra búsqueda con doce propuestos sin mirar gastaría consultas para nada."""
+        rows = [short(), short("short-002", state="proposed"), short("short-003", state="disabled")]
+        self.assertEqual(codes("shorts", minimum=2, shorts=rows), ["sin_decidir"])
+        self.assertEqual(codes("shorts", minimum=3, shorts=rows), ["sin_decidir", "pocos"])
+
     def test_a_verdict_of_the_wrong_kind_is_no_verdict(self):
         wrong = {"judgements": {**GOOD["cortes"]["judgements"], W: {"verdict": "rebatido"}, NOTICE: {"verdict": "bien"}}}
         fault, = gates.check("cortes", facts("cortes", **wrong))
@@ -200,6 +207,22 @@ class QuoteTests(unittest.TestCase):
     def test_another_voice_in_the_middle_does_not_break_a_sentence(self):
         self.assertTrue(gates.quoted("yo no volví a hablar con él nunca", self.words))
         self.assertTrue(gates.quoted("sí claro por qué", self.words))
+
+    def test_two_people_in_one_microphone_are_two_voices(self):
+        room = [{**w, "track_id": "sala"} for w in self.words]
+        self.assertTrue(gates.quoted("yo no volví a hablar con él nunca", room))
+        self.assertTrue(gates.quoted("sí claro por qué", room))
+
+    def test_accents_can_come_as_two_characters(self):
+        apart = [{**w, "text": unicodedata.normalize("NFD", w["text"])} for w in self.words]
+        for text, words in (("volvi\u0301 a hablar con", self.words), ("volví a hablar con", apart)):
+            self.assertTrue(gates.quoted(text, words))
+
+    def test_the_pieces_of_a_word_do_not_count_as_words(self):
+        words = [{"text": t, "track_id": "A"} for t in ("en", "www.mi-web.com", "hay", "1.000.000", "euros")]
+        for text in ("www.mi-web.com", "1.000.000 euros", "en - www.mi-web.com ... hay"):
+            self.assertFalse(gates.quoted(text, words), text)
+        self.assertTrue(gates.quoted("en www.mi-web.com hay 1.000.000", words))
 
     def test_what_nobody_said_is_rejected(self):
         for text in ("", "…", "con él nunca", "yo no quise hablar con él", "yo volví a hablar con él",

@@ -97,6 +97,7 @@ class Flow:
         self.signing = None  # Acceso a la cuenta pendiente de aprobar en el navegador.
         self.then = None  # Lo que espera a que el flujo se detenga.
         self.opening = False  # Hay una transcripción nueva y la app aún enseña la anterior.
+        self.covered = False  # La franja del agente ocupa el sitio de esta.
         self._timer = self._clock = self._idle = None
         self._speech = self._pauses = (None, None)
         self._edition = None  # Cómo estaban el borrador, los cortes y las cámaras al mirarlos por última vez.
@@ -224,18 +225,19 @@ class Flow:
         self.strip.refresh()
 
     # ---- acciones, sin diálogos ----
-    def start(self, files=None, options=None):
+    def start(self, files=None, options=None, *, driver=None):
         """Prepara el episodio desde lo que falte. `options`: `pace`, `ai` y `target_seconds`.
 
         Sin `files` trabaja con las pistas que ya hay. Los archivos de un intento a medias los retoma `resume`. Quien
-        eligió seguir sin IA continúa sin ella hasta que lo cambie aquí o con `use_ai`."""
+        eligió seguir sin IA continúa sin ella hasta que lo cambie aquí o con `use_ai`. Con `driver` lo prepara para un
+        agente, que pide la propuesta por su cuenta."""
         files = [str(Path(f).expanduser().resolve()) for f in files or ()]
         lost = next((f for f in files if not Path(f).is_file()), None)
         if lost:
             raise ValueError(f"No se encuentra {Path(lost).name}. Elige los archivos otra vez.")
         if not files and not self.w.info and not (self.doc and self.doc["files"]):
             raise ValueError("Elige los micros y las cámaras del episodio.")
-        return self._go(files if files or self.w.info else None, options)
+        return self._go(files if files or self.w.info else None, options, driver=driver)
 
     def resume(self):
         """Continúa un flujo que se quedó a medias, también tras cerrar la app."""
@@ -364,7 +366,8 @@ class Flow:
         """Todo lo que hace falta para seguir el flujo desde fuera, en JSON puro."""
         found = self.state
         error = found["error"]
-        return {**found, "progress": self.fraction if self.running else None,
+        return {**found, "run": self.doc and self.doc["run"], "opening": self.opening,
+                "progress": self.fraction if self.running else None,
                 "seconds": round(time.monotonic() - self.since) if self.running else None,
                 "detail": self.detail if self.running else "",
                 "pending": {"cameras": bool(self.question),
@@ -457,7 +460,7 @@ class Flow:
         """Se terminó sin la IA y todavía le queda algo que hacer."""
         doc = self.doc
         return bool(doc and doc["finished_at"] and doc["steps"]["proposal"]["state"] == "skipped"
-                    and self.w.codex.ready() and (self.cuts != "read" or self.outpaced))
+                    and not doc.get("driver") and self.w.codex.ready() and (self.cuts != "read" or self.outpaced))
 
     @property
     def paced(self):
@@ -538,7 +541,7 @@ class Flow:
         return sequence_retime.transcribed(master, self.w.info) if master.get("tracks") else None
 
     # ---- marcha ----
-    def _go(self, files=None, options=None, *, placed=False):
+    def _go(self, files=None, options=None, *, placed=False, driver=None):
         w = self.w
         if self.running:
             raise ValueError("El episodio ya se está preparando.")
@@ -552,7 +555,7 @@ class Flow:
         media = self._media_key() if w.info else None
         if placed:
             self._place(doc, media)
-        flow.begin(doc, files, options, media=media)
+        flow.begin(doc, files, options, media=media, driver=driver)
         try:
             flow.save(self.path, doc)
         except OSError as error:
@@ -738,6 +741,8 @@ class Flow:
         return flow.Fact(self._pauses_key())  # Si la medición no está en la sesión, la hace la propuesta.
 
     def _fact_proposal(self):
+        if self.doc.get("driver"):
+            return flow.Fact(skip="La pide el agente")
         if not self.doc["options"]["ai"]:
             return flow.Fact(skip="Sin IA")
         key, made, cuts = self._proposal_key(), self._made(), self.cuts
@@ -1176,7 +1181,8 @@ class Flow:
         self.w.pipeline_title.configure(text="Cámaras asignadas" if known else "Falta asignar las cámaras")
         if known:
             if not assigned:
-                self._assign(guess["cameras"])
+                with self.w.layers.history.by("app"):  # `answer_cameras` guarda por el mismo sitio, y ahí decide la persona.
+                    self._assign(guess["cameras"])
             self._finished("cameras", self.keys["cameras"], "Asignadas a mano" if assigned else guess["why"])
         else:
             self.stopping = self.stopping or self.w.cancel.is_set()
@@ -1244,10 +1250,11 @@ class Flow:
         self.w.review_list.refresh()
         self.running = False
         self._emit(flow.close(self.doc, "review", "done"))
-        self.w.editor.status("Episodio listo para revisar.")
+        said = "Episodio preparado" if self.doc.get("driver") else "Episodio listo para revisar"
+        self.w.editor.status(said + ".")
         if self.doc["steps"]["proposal"]["state"] == "skipped":  # El fallo o la cancelación de la IA ya no cuentan.
-            self.w.pipeline_title.configure(text="Episodio listo para revisar", text_color=SUCCESS)
-        if self.question and not self.question["asked"]:
+            self.w.pipeline_title.configure(text=said, text_color=SUCCESS)
+        if self.question and not self.question["asked"] and not self.doc.get("driver"):  # Al agente no lo frena.
             self.press(self.ask)
 
     # ---- eventos ----
@@ -1269,8 +1276,10 @@ class Flow:
         elif kind == "trims_loaded":
             self.opening = False
             self._guard(self.look)
-        elif self.running and kind == "edits_load_failed":
-            self._guard(self._stop, "failed", event["error"])
+        elif kind == "edits_load_failed":
+            self.opening = False  # La transcripción nueva no se abrirá.
+            if self.running:
+                self._guard(self._stop, "failed", event["error"])
         elif not self.job:
             if kind == "ui_error" and self.doc and self.doc["finished_at"] and not self.w.codex.ready():
                 self.doc["finished_at"] = None  # Sin la transcripción no hay nada que revisar.
@@ -1526,7 +1535,7 @@ class Strip:
 
     def refresh(self):
         owner, doc = self.flow, self.flow.doc
-        shown = bool(doc and (owner.running or not doc["seen"]))
+        shown = bool(doc and (owner.running or not doc["seen"])) and not owner.covered
         look = None
         if shown:
             states = {step: row["state"] for step, row in doc["steps"].items()}

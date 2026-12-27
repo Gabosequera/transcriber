@@ -313,7 +313,11 @@ os._exit(0)
         with self.assertRaises(ValueError):
             self.project.prepare(state, {str(a): str(b)})
         atomic_write_json(folder / "editorial/views/trims.json", {"cuts": []})
+        atomic_write_json(self.project.root / "AI/agente/encargo.json", {})
+        atomic_write_json(self.project.root / "AI/codex/x/agente", {})
         other = self.project.duplicate(self.root / "Copia", state)
+        self.assertFalse((other.root / "AI/agente").exists())  # El encargo sigue siendo del original.
+        self.assertTrue((other.root / "AI/codex/x/agente").exists())
         self.assertEqual(other.load(), state)
         self.assertTrue(
             (other.folder(folder.name) / "editorial/views/trims.json").exists()

@@ -744,7 +744,7 @@ class DraftReview:
         """Lo último que se habló va primero. Lo que decidió el agente y lo que frenó la app, por separado."""
         body = self.body
         if draft.get("reply") or draft.get("instruction"):
-            body.insert("end", "Tú\n", "heading")
+            body.insert("end", "Agente\n" if draft["turn"].get("origin") == "agente" else "Tú\n", "heading")
             body.insert("end", draft.get("instruction", "") + "\n")
             body.insert("end", ai_agents.name(draft["turn"]) + "\n", "heading")
             body.insert("end", (draft.get("reply") or "No añadió ninguna explicación.") + "\n\n")
@@ -957,7 +957,8 @@ class DraftReview:
         self.clear()
         self.w.layers._after_write()
         try:
-            s.record_podcast(draft, doc)
+            if self.w.layers.history.origin == "persona":  # El agente no escribe en el chat de la persona.
+                s.record_podcast(draft, doc)
         except FAILURES as error:
             # Los recortes ya están guardados. Quien llama no debe entender que no se aplicaron.
             self.w._append_log(f"Historial de Podcast · {error}")

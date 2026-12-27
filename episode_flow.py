@@ -111,11 +111,15 @@ def save(path, doc):
 
 
 # ---- transiciones ----
-def begin(doc, files=None, changes=None, *, media=None):
+def begin(doc, files=None, changes=None, *, media=None, driver=None):
     """Empieza o continúa. Los pasos hechos conservan su huella y se comprueban al llegar a ellos.
 
-    `media` son las pistas que había al elegir `files`. Sin `files` sigue pendiente lo que se eligió antes."""
+    `media` son las pistas que había al elegir `files`. Sin `files` sigue pendiente lo que se eligió antes. `driver` es
+    quien lleva solo esta marcha. No va en `options`, que valen también para las siguientes."""
     doc["options"] = options(changes, doc["options"])
+    doc.pop("driver", None)
+    if driver:
+        doc["driver"] = driver
     if files is not None:
         doc.update(files=list(files), media=media)
     doc.update(run=uuid.uuid4().hex, finished_at=None, error=None, seen=False)

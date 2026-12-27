@@ -94,7 +94,8 @@ class Projects:
         changes = project is not self.current
         if changes:
             self.w.review_list.show()  # El filtro de «Por revisar» era para el otro.
-            self.w.flow.reset()  # Antes de soltar la carpeta: anota ahí lo que quede a medias.
+            self.w.agent.reset()  # Antes de soltar la carpeta: los dos anotan ahí lo que quede a medias.
+            self.w.flow.reset()
             if self.current:
                 self.current.release()
                 forget_project(self.current.file)
@@ -103,6 +104,7 @@ class Projects:
             watch_project(project.file)
         if changes and project:
             self.w.flow.load()
+            self.w.agent.load()
         if project:
             try:
                 paths = [project.file] + [p for p in self.recent() if p != project.file]
@@ -124,17 +126,18 @@ class Projects:
         )
 
     def leaving(self, then):
-        """True si «Preparar episodio» está en marcha. Al aceptar, se detiene y después sigue `then`."""
-        flow = self.w.flow
-        if not flow.running:
+        """True si el agente o «Preparar episodio» están en marcha. Al aceptar, se detienen y después sigue `then`."""
+        flow, agent = self.w.flow, self.w.agent
+        if not (agent.working or flow.running):
             return False
+        title, text = ("Agente", "El agente está trabajando en este episodio. Para cambiar de proyecto hay que pararlo.") \
+            if agent.working else ("Preparar episodio", "Se está preparando el episodio. Para cambiar de proyecto hay que "
+                                                        "detenerlo.")
         if messagebox.askokcancel(
-            "Preparar episodio",
-            "Se está preparando el episodio. Para cambiar de proyecto hay que detenerlo. Lo terminado se conserva "
-            "y podrás continuar cuando vuelvas a abrir este proyecto.",
+            title, text + " Lo terminado se conserva y podrás continuar cuando vuelvas a abrir este proyecto.",
             parent=self.w.f.winfo_toplevel(),
         ):
-            flow.leave(then)
+            (agent if agent.working else flow).leave(then)
         return True
 
     def new(self, folder=None):

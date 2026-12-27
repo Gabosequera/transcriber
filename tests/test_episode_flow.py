@@ -13,6 +13,7 @@ from unittest import mock
 import episode_flow as flow
 import episode_flow_ui
 from agent_process import LoginRequired
+from editorial_history import HistoryStack
 from editorial_io import read_json
 
 STEPS = list(flow.STEPS)
@@ -90,7 +91,7 @@ class Workspace:
         self.mics = types.SimpleNamespace(embeddings=True)
         self.sources = types.SimpleNamespace(import_episode=self.import_episode, on_ready=None, loading=False,
                                              cameras=types.SimpleNamespace(available=False, show=mock.Mock()))
-        self.layers = types.SimpleNamespace(store=None)
+        self.layers = types.SimpleNamespace(store=None, history=HistoryStack())
         self.voices = types.SimpleNamespace(master=None)
         self.review_list = types.SimpleNamespace(count=7, refresh=lambda: self.calls.append("review"), open=mock.Mock())
         self.angles = Angles(self)
@@ -734,6 +735,33 @@ class FlowTests(unittest.TestCase):
             w.flow.event({"tipo": "flow:models", "id": job, "agent": "codex", "catalog": {"modelo-a": ["Auto"]}})
             w.run()
         self.assertEqual((w.flow.state["state"], w.calls.count("proposal")), ("done", 1))
+
+    def test_an_agent_that_prepares_the_episode_asks_for_the_proposal_itself(self):
+        w = self.w
+        origins = []
+        assign = w.flow._assign
+        w.flow._assign = lambda found: (origins.append(w.layers.history.origin), assign(found))[1]
+        w.flow.start(self.files, driver="agente")
+        self.assertEqual(w.flow.snapshot()["run"], w.flow.doc["run"])
+        w.run()
+        self.assertNotIn("proposal", w.calls)
+        self.assertEqual(w.flow.doc["steps"]["proposal"], {**w.flow.doc["steps"]["proposal"], "state": "skipped",
+                                                           "note": "La pide el agente"})
+        self.assertFalse(w.flow.without_ai)  # La franja no ofrece pedirla otra vez.
+        self.assertIn("Episodio preparado.", w.log)
+        self.assertEqual(set(origins) - {"app"}, set())
+        w.flow.start()  # Ahora la pide la persona, y sin cortes de la IA la propuesta sí hace falta.
+        self.assertNotIn("driver", w.flow.doc)
+        w.run()
+        self.assertEqual(w.calls.count("proposal"), 1)
+
+    def test_a_transcript_that_cannot_open_is_not_being_opened(self):
+        w = self.w
+        w.flow.start(self.files)
+        w.flow.opening = True
+        w.flow.running = False
+        w.flow.observe({"tipo": "edits_load_failed", "error": "No se pudo abrir."})
+        self.assertFalse(w.flow.opening)
 
     def test_without_ai_until_someone_asks_for_it(self):
         w = self.w

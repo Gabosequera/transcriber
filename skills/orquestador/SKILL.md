@@ -28,7 +28,7 @@ Una propuesta bien explicada no es una propuesta buena: los motivos están escri
 3. Lee `leer_cortes` y el programa entero con `leer_guion`. Pide el análisis de `programa`, que lo escucha a ciegas.
 4. `juzgar` cada corte, aviso, rechazo y hallazgo grave. Corrige con `rectificar` o `pedir_correccion`. Si cambió lo que se dice, relee lo nuevo y pide otra escucha a ciegas. `aprobar` los cortes.
 5. Pide el análisis de `pausas` y lee `leer_pausas`. En un solo `rectificar`, contesta todas las dudosas y adopta lo que te convenza. Rebate el resto con `juzgar`. `aprobar` las pausas y `resolver_propuesta` para aplicar.
-6. `leer_camaras`, `corregir_plano` donde haga falta y `aprobar`. Si falta que la persona diga quién sale en cada cámara, sigue con los shorts.
+6. `leer_camaras`, `corregir_plano` donde haga falta, `juzgar` cada plano raro que dejes y `aprobar`. Si falta que la persona diga quién sale en cada cámara, sigue con los shorts.
 7. `pedir_shorts`. Lee cada uno por separado con `leer_shorts`. Acéptalo, ajústalo o descártalo con `editar_short`, juzga los que se quedan y `aprobar`.
 8. `exportar` el episodio y los shorts. `terminar` con el informe.
 
@@ -40,7 +40,7 @@ Una propuesta bien explicada no es una propuesta buena: los motivos están escri
 
 **Lo quitado, entero.** `leer_cortes` enseña doce palabras por cada lado, y doce palabras no bastan para aprobar. Con `leer_guion` en `original`, lee lo que hay dentro de cada corte largo. Ahí se esconden la risa, el nombre que se usará después y la frase que valía el episodio.
 
-Si una lectura trae `cursor`, no has terminado. Y tú tienes un punto ciego: ya conoces el original, así que tu cabeza rellena los huecos. Quien escucha a ciegas no puede. **Cuando dice que se pierde, tiene razón en que se pierde.** No lo rebatas explicando lo que falta. Rebátelo solo si puedes citar dónde se oye.
+Si una lectura trae `cursor`, no has terminado. Y tú tienes un punto ciego: ya conoces el original, así que tu cabeza rellena los huecos. Quien escucha a ciegas no puede. **Cuando dice que se pierde, tiene razón en que se pierde.** No lo rebatas explicando lo que falta. Rebátelo solo si encuentras dónde se oye, y di en el motivo con qué palabras y en qué número.
 
 ## Un corte
 
@@ -104,14 +104,14 @@ Si falla por una frase que falta o que sobra, ajusta los tramos, dos veces como 
 
 ## Juzgar
 
-`bien`: está bien por algo que puedes nombrar. `mal`: hay que corregirlo. `rebatido`: el aviso o el hallazgo se equivoca y lo has comprobado.
+`bien`: está bien por algo que puedes nombrar. `mal`: hay que corregirlo. `rebatido`: el aviso o el hallazgo se equivoca y lo has comprobado. En un plano raro o en un rechazo de la app significa que está bien como está, y dices por qué.
 
-La cita demuestra que estuviste allí: cuatro palabras seguidas o más, copiadas tal cual del short o de lo que se dice junto al corte. Hace falta para dar un `bien` y para rebatir un aviso o un hallazgo grave. Elige las que sostienen tu juicio, mejor las que quedan a los lados. Si no encuentras cuáles copiar, es que aún no lo has leído.
+La cita demuestra que estuviste allí: cuatro palabras seguidas o más, copiadas tal cual del short o de lo que se dice junto al sitio, a menos de 40 palabras. Hace falta para dar un `bien` y para rebatir un aviso o un hallazgo grave. Elige las que sostienen tu juicio, mejor las que quedan a los lados. Si no encuentras cuáles copiar, es que aún no lo has leído. Si lo que te da la razón suena lejos, eso va en el motivo, con sus palabras y su número.
 
 | Motivo que no vale | Motivo que vale |
 |---|---|
 | «El corte mejora el ritmo» | «Quita la búsqueda del recibo. “Me cobraron dos veces” sigue directo con “y encima me dieron las gracias”» |
-| «El aviso no aplica» | «Sí se sabe quién es Marta: “mi socia, Marta” suena antes de este punto y nadie lo quitó» |
+| «El aviso no aplica» | «Sí se sabe quién es Marta: “mi socia, Marta” suena mucho antes, en la 3120, y nadie lo quitó» |
 | «Buen short» | «Abre con el despido, se sabe por qué a los diez segundos y acaba en “y me contrató la competencia”» |
 
 Los analistas señalan y tú decides. No los obedezcas por costumbre ni los rebatas por comodidad. Si dos se contradicen, relee el pasaje: suele ser ahí donde se gana el episodio.

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import copy
 import queue
+import sys
 import threading
 import time
 from bisect import bisect_right
@@ -244,7 +245,7 @@ class AutomaticWorkspace:
         self.fingerprint = None
         self.track_widgets: list[dict] = []
         self.events: queue.Queue = queue.Queue()
-        self.listeners = {}       # prefijo de «tipo» («flow:», «shorts:») → quien atiende sus eventos
+        self.listeners = {}       # prefijo de «tipo» («flow:», «shorts:») → quien atiende sus eventos. «*» los ve todos
         self.cancel = threading.Event()
         self.worker: threading.Thread | None = None
         self.result: dict | None = None
@@ -293,6 +294,8 @@ class AutomaticWorkspace:
         self.shorts = Shorts(self)
         from episode_flow_ui import Flow
         self.flow = Flow(self)
+        from agent_ui import Director
+        self.agent = Director(self)
         self.activity = Activity(self, self.f.winfo_toplevel().activity_slot)
         self._set_processing(False)
         self.editor.clip_timing = self.timing
@@ -969,9 +972,14 @@ class AutomaticWorkspace:
             self._pump_timer = self.f.after(100, self._pump)
 
     def _drain(self):
-        try:
-            for _ in range(200):
+        for _ in range(200):
+            try:
                 event = self.events.get_nowait()
+            except queue.Empty:
+                break
+            try:
+                if watch := self.listeners.get("*"):  # Antes de atenderlo: después ya no se sabe de quién era el trabajo.
+                    watch(event)
                 kind = event.get("tipo")
                 if (prefix := kind.partition(":")[0]) in self.listeners:
                     self.listeners[prefix](event)
@@ -1209,8 +1217,8 @@ class AutomaticWorkspace:
                     self.flow.observe(event)
                     if event.get("title"):
                         self.f.after(1, lambda e=event: messagebox.showerror(e["title"], e["error"]))
-        except queue.Empty:
-            pass
+            except Exception:  # El que falla se anota. Los demás avisos siguen llegando.
+                self.f._root().report_callback_exception(*sys.exc_info())
         if self.codex.busy:
             self.codex.tick()
         self._poll_counter += 1
@@ -2022,6 +2030,7 @@ class AutomaticWorkspace:
     def cerrar(self):
         self.f.after_cancel(self._pump_timer)
         self.f.after_cancel(self.projects.timer)
+        self.agent.close()
         self.flow.close()
         self.projects.flush(automatic=True)
         self.cancel.set()

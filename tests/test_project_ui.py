@@ -25,7 +25,8 @@ class Rescue(unittest.TestCase):
         self.addCleanup(forget_project, project.file)
         self.said = []
         w = SimpleNamespace(
-            f=Mock(), info=None, listeners={}, flow=Mock(running=False), timing=Mock(busy=lambda: False),
+            f=Mock(), info=None, listeners={}, flow=Mock(running=False), agent=Mock(working=False),
+            timing=Mock(busy=lambda: False),
             codex=Mock(busy=False), sources=Mock(loading=False), editor=Mock(status=self.said.append),
             review_list=Mock(), _append_log=self.said.append)
         with patch("app_paths.STATE_DIR", self.root / "estado"):

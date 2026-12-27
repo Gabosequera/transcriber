@@ -21,9 +21,9 @@ import media_sequence as seq
 from editorial_angles import EDGE
 
 SLACK = 1.5 + 1e-6  # Fotogramas. Se redondean el corte, el programa y el archivo, medio como mucho cada uno.
-LAP = 1 + 1e-6  # Fotogramas. Dos clips seguidos se pueden pisar uno si el corte cae justo en medio de un fotograma.
 FLASH = 2 + 1e-6  # Fotogramas. Un plano que no llega a dos se lo queda el de al lado.
 JOIN = 1.0  # s. Tras cambiar de archivo, una cámara puede tardar esto en volver para no dar un destello.
+SAME = 1 / 2000  # Entre 29,97 y 30 hay el doble. Una cámara con el reloj algo irregular no llega a tanto.
 VERTICAL = (1080, 1920)
 
 
@@ -37,6 +37,7 @@ class Clip(NamedTuple):
     on: bool
     source: tuple  # (dirección, pista dentro del archivo)
     size: tuple  # A qué tamaño se ve la imagen.
+    center: tuple  # Cuánto se aparta del centro del cuadro.
 
 
 class Sequence(NamedTuple):
@@ -116,15 +117,16 @@ def _read(path):
 
 
 def _clip(item, files, on):
-    def value(name, default):
-        return float(item.findtext(f".//parameter[parameterid='{name}']/value") or default)
+    def value(name, default, part=""):
+        return float(item.findtext(f".//parameter[parameterid='{name}']/value{part}") or default)
 
     file = files[item.find("file").get("id")]
     width, height = _size(file.find("media/video"))
     return Clip(*(int(item.findtext(tag)) for tag in ("start", "end", "in", "out", "duration")),
                 speed=value("speed", 100) / 100, on=on and item.findtext("enabled") != "FALSE",
                 source=(file.findtext("pathurl"), int(item.findtext("sourcetrack/trackindex")) - 1),
-                size=(width * value("scale", 100) / 100, height * value("scale", 100) / 100))
+                size=(width * value("scale", 100) / 100, height * value("scale", 100) / 100),
+                center=(value("center", 0, "/horiz"), value("center", 0, "/vert")))
 
 
 def _size(node):
@@ -143,8 +145,10 @@ def _kept(cuts, length):
     return pieces + ([(at, length, None)] if at < length else [])
 
 
-def _takes(info):
-    """(cámaras, voces), con lo que grabó cada archivo de cada una."""
+def _takes(info, fps):
+    """(cámaras, voces), con lo que grabó cada archivo de cada una.
+
+    Entre dos archivos de una cámara separados menos de un fotograma se sostiene la última imagen."""
     rows = seq.tracks(info)
 
     def take(row, start, seconds):
@@ -157,7 +161,7 @@ def _takes(info):
         files = {rows[i]["path"]: rows[i] for i in group}
         first = rows[group[0]]
         parts = camera.get("parts") or [{"path": first["path"], "offset": seq.timing(first)[0], "duration": camera["duration"]}]
-        cameras.append([take(files[p["path"]], p["offset"], p["duration"]) for p in parts])
+        cameras.append([take(files[p["path"]], a, b - a) for p, a, b in seq.spans(parts, hold=1 / fps)])
     sound = [r for r in rows if r["kind"] == "audio"]
     return cameras, [[take(r, p["delta"], p["duracion"])] for r, p in zip(sound, info["pistas"], strict=True)]
 
@@ -192,10 +196,13 @@ def _plans(pieces, shots, camera, edge, fps):
 # ---- comparar ----
 def _compare(sequence, info, pieces, shots, edge=0.0):
     fps, faults = sequence.fps, []
+    clock = float(Fraction(str(info.get("frame_rate") or (info["video"] or {}).get("fps") or 25)))
+    if abs(clock / fps - 1) > SAME:
+        return [f"Va a {_number(fps)} fotogramas por segundo y debía ir a {_number(clock)}."]
     want = math.fsum(b - a for a, b, *_ in pieces)
     if abs(sequence.length - want * fps) > SLACK:
-        faults.append(f"Dura {_seconds(sequence.length / fps)} y debía durar {_seconds(want)}.")
-    cameras, voices = _takes(info)
+        faults.append(f"Dura {_number(sequence.length / fps)} s y debía durar {_number(want)} s.")
+    cameras, voices = _takes(info, fps)
     for name, lanes, takes in (("cámara", sequence.video, cameras), ("voz", sequence.audio, voices)):
         if len(lanes) != len(takes):
             faults.append(f"Pistas de {name}: hay {len(lanes)} y debía haber {len(takes)}.")
@@ -231,7 +238,7 @@ def _misplaced(clips, laid, fps):
         return False
 
     return [clip.start for before, clip in zip([None, *clips], clips)
-            if not fits(clip) or before and before.end - clip.start > LAP]
+            if not fits(clip) or before and before.end > clip.start]
 
 
 def _holes(clips, laid):
@@ -270,14 +277,15 @@ def _screen(sequence, cameras, pieces, plans, director):
     for x, y in pairwise(sorted(points)):
         t = (x + y) / 2
         on = [n for n, lane in enumerate(shown) if _at(lane, t)]
-        if len(on) > 1 and y - x > LAP:
+        if len(on) > 1:
             double.append(x)
-        if len(on) > 1 or y - x <= FLASH:
+            continue
+        if y - x <= FLASH:
             continue
         there = [n for n, lane in enumerate(filmed) if _at(lane, t)]
         _, _, want, firm = _at(plans, t) or (0, 0, None, False)
         if not on:
-            if firm and want in there or director and any(steady(n, t) for n in there):
+            if there and (director or want in there):
                 none.append(x)
         elif firm and on != [want] and (not director or want in there and steady(want, t)):
             wrong.append(x)
@@ -294,8 +302,13 @@ def _at(rows, t):
 def _framed(sequence, size, *, fill):
     if sequence.size != size:
         return ["El formato es de {} × {} y debía ser de {} × {}.".format(*sequence.size, *size)]
-    small = [c.start for lane in sequence.video for c in lane if min(c.size[0] - size[0], c.size[1] - size[1]) < -0.5]
-    return _told("La imagen no llena el cuadro", small, sequence.fps) if fill else []
+    if not fill:
+        return []
+    clips = [c for lane in sequence.video for c in lane]
+    small = [c.start for c in clips if min(c.size[0] - size[0], c.size[1] - size[1]) < -0.5]
+    moved = [c.start for c in clips if any(c.center)]
+    return [*_told("La imagen no llena el cuadro", small, sequence.fps),
+            *_told("La imagen no está en el centro", moved, sequence.fps)]
 
 
 def _told(what, frames, fps):
@@ -308,5 +321,5 @@ def _told(what, frames, fps):
             + (f" y en {more} {'sitio' if more == 1 else 'sitios'} más." if more else ".")]
 
 
-def _seconds(value):
-    return f"{value:.2f} s".replace(".", ",")
+def _number(value):
+    return f"{value:.2f}".replace(".", ",")

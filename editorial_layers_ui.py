@@ -389,8 +389,7 @@ class LayersController:
             self.undoing = previous
             back = self._go_back(current)
             if isinstance(error, OSError):     # con espacio o permiso, la misma entrada valdrá
-                stack.give_back(entry)
-                stack.settle(entry, {doc: self._doc_revision(doc) for doc in entry.docs})
+                stack.give_back(entry, {doc: self._doc_revision(doc) for doc in entry.docs})
                 rest = "Todo sigue como estaba." if back else "Quedó a medias: repítelo cuando se pueda guardar."
             else:
                 stack.discard(entry)

@@ -22,6 +22,7 @@ import editorial_shorts as shorts
 import editorial_trims as trims
 import shorts_ui
 from agent_process import LoginRequired
+from editorial_history import HistoryStack
 
 MODELS = {"claude-opus-5-6": ["low", "medium", "high"], "claude-sonnet-5": ["low", "high"]}
 FPS = 25
@@ -32,6 +33,7 @@ class Layers:
 
     def __init__(self, store):
         self.store, self.documents, self.done, self.undone = store, {}, [], []
+        self.history, self.origins = HistoryStack(), []
 
     def register(self, name, read, restore):
         self.documents[name] = read, restore
@@ -41,6 +43,7 @@ class Layers:
         before = copy.deepcopy(read())
         run()
         self.done.append((label, before, copy.deepcopy(read())))
+        self.origins.append(self.history.origin)
 
     def undo(self, redo=False):
         source, target = (self.undone, self.done) if redo else (self.done, self.undone)
@@ -234,6 +237,27 @@ class ShortsTests(unittest.TestCase):
         self.search(again=True)
         self.assertEqual((self.s.error, self.s.signed_out), ("Inicia sesión.", {"claude"}))
         self.assertEqual(len(self.s.document["shorts"]), 5)
+
+    def test_a_search_of_the_agent(self):
+        before = copy.deepcopy((self.s.choice, self.s.limits, self.s.instruction, self.s.vertical))
+        choice = {"agent": "claude", "model": "claude-sonnet-5", "effort": "low"}
+        self.s.request(choice, LIMITS, "Ágiles", True, origin="agente")
+        self.assertEqual(self.w.layers.history.origin, "persona", "La orden ya acabó y el trabajo sigue.")
+        self.w.pump()
+        self.assertEqual(self.s.last["result"], "done")
+        self.assertEqual(self.w.layers.origins, ["agente"])
+        self.assertEqual((self.s.choice, self.s.limits, self.s.instruction), before[:3], "Lo que tenía elegido la persona.")
+        self.search(again=True)
+        self.assertEqual(self.w.layers.origins, ["agente", "persona"])
+
+    def test_the_rows_to_read_the_file_again(self):
+        self.with_shorts(short((0, 25, "Historia"), short_id="short-001"),
+                         short((100, 130, "Historia"), short_id="short-002", state="disabled"))
+        sequences, fine, _ = shorts_ui.arranged(*self.s.frozen())
+        self.assertEqual([s["short_id"] for s in fine], ["short-001"])
+        row, = shorts_ui.expected(sequences)
+        self.assertEqual(set(row), {"name", "pieces", "cameras", "shots"})
+        self.assertEqual(len(row["pieces"]), len(row["cameras"]))
 
     def test_cancel_and_failure_keep_what_was_answered(self):
         explore = self.agent.explore

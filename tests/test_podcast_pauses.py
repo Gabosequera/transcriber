@@ -418,7 +418,7 @@ class RequestTests(Episode):
     def timeline(self):
         return [{"layer_id": "autor", "items": self.zones}]
 
-    def send(self, *responses, parent=None, **kwargs):
+    def send(self, *responses, parent=None, origin=None, **kwargs):
         self.ask.reset_mock()
         self.ask.side_effect = responses[0] if responses and callable(responses[0]) else responses
         self.updates.clear()
@@ -426,6 +426,8 @@ class RequestTests(Episode):
         meta = {"basis": podcast.basis("d", self.timeline, self.cuts, {}), "turn": turn}
         if parent:
             meta["turn"]["options"] = parent["turn"]["options"]
+        if origin:
+            turn["origin"] = origin
         before = deepcopy(self.cuts)
         draft = podcast.Request(self.archive, meta, parent=parent, **kwargs).run(
             self.store, self.timeline, self.cuts, [], self.archive.directory.parent, Event(), self.updates.append)

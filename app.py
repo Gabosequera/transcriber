@@ -177,6 +177,7 @@ class App(ctk.CTk):
         if sys.platform == "darwin":
             from workspace_controls import install_menus
             install_menus(self, self.automatico)
+            self.automatico.agent.button(self.header, self._abrir_agente).grid(row=0, column=3, padx=(16, 0))
         self._tab_activa = self.tabs.get()
         self._mostrar_vista("automatico")
 
@@ -187,7 +188,7 @@ class App(ctk.CTk):
 
     def _build_app_header(self):
         """Header común: identidad a la izquierda y menú global a la derecha."""
-        header = ctk.CTkFrame(self, height=40, fg_color="#1c2026", corner_radius=0,
+        header = self.header = ctk.CTkFrame(self, height=40, fg_color="#1c2026", corner_radius=0,
                               border_width=0)
         header.grid(row=0, column=0, sticky="ew")
         header.grid_propagate(False)
@@ -213,7 +214,7 @@ class App(ctk.CTk):
             fg_color="transparent", hover_color="#2a322d", text_color="#dfe6e1",
             font=ctk.CTkFont(size=24), command=self._toggle_menu,
         )
-        self.menu_btn.grid(row=0, column=4, padx=(4, 10), pady=3)
+        self.menu_btn.grid(row=0, column=5, padx=(4, 10), pady=3)
 
         self.menu_panel = ctk.CTkFrame(
             self, width=268, fg_color="#202622", corner_radius=10,
@@ -221,7 +222,7 @@ class App(ctk.CTk):
         )
         self.menu_panel.grid_columnconfigure(0, weight=1)
         ctk.CTkButton(header, text="Ajustes", width=72, height=26, fg_color="#30363f",
-                      command=self._abrir_ajustes).grid(row=0, column=3, padx=(16, 0))
+                      command=self._abrir_ajustes).grid(row=0, column=4, padx=(16, 0))
         self.mode_switch = ctk.CTkSegmentedButton(
             header, values=["Automático", "Manual"], command=self._cambiar_modo,
             height=26, selected_color="#3264ae", selected_hover_color="#4074be",
@@ -244,6 +245,12 @@ class App(ctk.CTk):
             fg_color="transparent", hover_color="#2a322d", command=self._buscar_actualizacion,
         )
         self.update_button.grid(row=7, column=0, sticky="ew", padx=8, pady=(0, 8))
+
+    def _abrir_agente(self):
+        if self._vista_actual != "automatico":
+            self.mode_switch.set("Automático")
+            self._cambiar_modo("Automático")
+        self.automatico.agent.open()
 
     @staticmethod
     def _app_version():

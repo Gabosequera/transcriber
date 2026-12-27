@@ -111,6 +111,7 @@ def _shorts(facts):
     rows = facts["shorts"]
     mine = [s for s in rows if not s["person"]]
     chosen = [s for s in mine if s["state"] == "accepted"]
+    waiting = [s["ref"] for s in mine if s["state"] == "proposed"]
     gone = {s["ref"] for s in rows if s["state"] == "disabled"}
     count = len(chosen) + sum(s["person"] and s["state"] != "disabled" for s in rows)
     low, high = facts["limits"]
@@ -120,12 +121,13 @@ def _shorts(facts):
 
     return {
         "caducado": facts["stale"],
-        "sin_decidir": [s["ref"] for s in mine if s["state"] == "proposed"],
+        "sin_decidir": waiting,
         "sin_leer": refs(lambda s: not s["read"]),
         "duracion": refs(lambda s: not low <= round(s["seconds"], 3) <= high),
         "repite": refs(lambda s: set(s["repeats"]) - gone),
         "nota": refs(lambda s: not s["adjusted"] and (s["score"] or 0) < PASS_SCORE),
-        "pocos": count < facts["minimum"] and not facts["shortfall"].strip(),
+        # Los que faltan por decidir ya cierran la puerta, y con ellos puede haber de sobra.
+        "pocos": count + len(waiting) < facts["minimum"] and not facts["shortfall"].strip(),
         **_judged(facts, [s["ref"] for s in chosen], ()),
     }
 
@@ -188,7 +190,7 @@ def quoted(text, words):
     wanted, voices = _said(text), {}
     for w in words:
         voices.setdefault(voice_key(w), []).append(w)
-    if len(wanted) < QUOTE:
+    if sum(bool(_said(part)) for part in text.split()) < QUOTE:  # «www.mi-web.com» es una y no cuatro.
         return False
     for rows in (words, *voices.values()):
         said = [t for w in rows for t in _said(w["text"])]

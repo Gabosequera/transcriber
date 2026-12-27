@@ -59,11 +59,12 @@ def _edit_paths(folder):
             yield path
 
 
-def _copy_work(source, target):
+def _copy_work(source, target, skip=()):
     if source.is_symlink() or any(p.is_symlink() for p in source.rglob("*")):
         raise ValueError("No se pueden duplicar enlaces dentro del proyecto.")
     try:
-        shutil.copytree(source, target, dirs_exist_ok=True)
+        shutil.copytree(source, target, dirs_exist_ok=True,
+                        ignore=lambda folder, names: skip if Path(folder) == source else ())
     except shutil.Error as error:
         raise ValueError("No se pudo copiar el proyecto entero. Comprueba el espacio y los permisos de esa carpeta.") from error
     for path in (target, *target.rglob("*")):  # The copy of a read-only project can be edited.
@@ -532,7 +533,7 @@ class Project:
                 pairs.append((self.folder(data["active"]), other.folder(data["active"])))
             for source, target in pairs:
                 if source.exists():
-                    _copy_work(source, target)
+                    _copy_work(source, target, skip=("agente",))  # Un encargo a medias no pasa a la copia.
             if data["active"]:
                 _rebase_copy(other.folder(data["active"]))
             other.save(data)

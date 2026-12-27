@@ -13,6 +13,8 @@ from test_editorial_shorts import FP
 from test_editorial_shorts import episode as plain_episode
 from test_timeline_ai import make_store
 
+import agent_critics as critics
+import agent_pages as pages
 import ai_agents
 import claude_local
 import codex_editor as edit
@@ -24,6 +26,7 @@ import premiere_json as cep
 import shorts_director as director
 from agent_process import LoginRequired
 from codex_drafts import DraftStore
+from timeline_ai import voice_key
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import episode_media as media
@@ -227,6 +230,147 @@ class FakeTests(unittest.TestCase):
                 self.assertEqual((fixed["status"], fixed["result"]["items"]), ("approved", []))
                 self.assertEqual(self.kinds, ["podcast_review", "continuity"])
 
+    # ---- analistas ----
+    def analyse(self, kind, draft=None):
+        """Los hallazgos de un análisis con lo que se le da de verdad: solo su texto, sin saber qué se ha cortado."""
+        self.fake.calls.clear()
+        report = podcast.inspect_draft(self.master, [], self.cuts, draft) if draft else None
+        cuts = report.document["cuts"] if draft else []
+        kept = pages.remaining(edit.Material(self.master).index, cuts, self.master["media"]["duration"])
+        names = {key: f"Voz {n}" for n, key in enumerate(sorted({voice_key(w) for w in self.source}), 1)}
+        rows = [{"id": r["id"], "seconds": r["seconds"], "kind": r["kind"], "why": r["reason"], "action": r["action"],
+                 "left": r["left"], "between": (p["after"], p["before"])}
+                for r, p in zip(report.pauses, self.measured["pauses"], strict=True) if not r["covered"]] if draft else []
+        now = pages.shortened([(c["t_ini"], c["t_fin"]) for c in cuts if c["enabled"]])
+        material = pages.material(kind, self.source, kept, voices=names, seconds=100.0, now=now, pace="balanced",
+                                  long=1.7, pauses=rows)
+
+        def ask(prompt, schema):
+            return ai_agents.ask("claude", "", prompt, schema, "claude-opus-5-6", "high", self.cancel)
+
+        return critics.run(kind, material, ask, self.cancel, self.updates.append)
+
+    def said(self, span):
+        return " ".join(w["text"] for w in self.source[span[0] - 1:span[1]])
+
+    def numbers(self, start, end=None):
+        """Los números de las frases del guion que van de una a otra, por cómo empiezan."""
+        a, b = (next(r for r in self.truth["frases"] if r["texto"].startswith(text)) for text in (start, end or start))
+        inside = [i for i, w in enumerate(self.source, 1) if a["ini"] <= w["t_ini"] < b["fin"]]
+        return inside[0], inside[-1]
+
+    def seed(self, *, items=None, pauses=None):
+        """Una propuesta como la de siempre, con otros recortes o con otras decisiones sobre algunas pausas."""
+        def answer(prompt):
+            good = self.fake.reply("podcast", prompt)
+            cuts = good["items"] if items is None else [
+                {"first": a, "last": b, "title": "Prueba", "reason": "Prueba"} for a, b in items]
+            return {**good, "items": cuts, "pauses": [
+                {**p, "action": (pauses or {}).get(p["id"], p["action"])} for p in good["pauses"]]}
+
+        self.fake.answer("podcast", answer)
+        return self.request()
+
+    def test_three_analysts_read_the_whole_episode(self):
+        found = self.analyse("episodio")
+        self.assertEqual(sorted(self.kinds), ["critic_essential", "critic_excess", "critic_thread"])
+        rows = {}
+        for f in found:
+            rows.setdefault(f["type"], []).append(f)
+        self.assertEqual([len(rows[k]) for k in ("tema", "premisa", "digresion", "repeticion", "imprescindible")],
+                         [len(media.SCRIPT), 2, 1, 1, 5])
+        self.assertRegex(self.said([rows["digresion"][0][k] for k in ("first", "last")]), "^Por cierto.* Volvamos al pan\\.$")
+        self.assertRegex(self.said(rows["repeticion"][0]["needs"]), "^Lo importante es el tiempo")
+        late = rows["premisa"][-1]
+        self.assertEqual(self.said([late["first"], late["last"]]), "Pero solo once.")
+        self.assertRegex(self.said(late["needs"]), "Once, según sus cuentas")
+        best = [self.said([f["first"], f["last"]]) for f in rows["imprescindible"]]
+        for text, start in zip(best, ("Bienvenidos", "¿Es verdad que una noche", "Dime algo", "¿Volverías", "Pero solo once"),
+                               strict=True):
+            self.assertTrue(text.startswith(start), text)
+
+    def test_the_analysts_have_nothing_against_the_usual_proposal(self):
+        draft = self.request()
+        for kind in ("programa", "pausas"):
+            self.assertEqual(self.analyse(kind, draft), [], kind)
+            self.assertEqual(self.kinds, ["critic_blind" if kind == "programa" else "critic_pauses"])
+        self.assertIn("Bienvenidos", self.analyse("programa") and self.fake.calls[0]["answer"]["retell"])
+
+    def test_a_blind_reader_notices_what_was_planted(self):
+        """Cada defecto con el recorte que lo deja, y lo que tiene que señalar solo con lo que se oye."""
+        drift, again = self.numbers("Por cierto", "Nada, que me voy"), self.numbers("Como decía antes", "Es que lo repito")
+        question, answer = self.numbers("¿Volverías a trabajar"), self.numbers("No. Nunca.", "Es que me habría")
+        music = self.numbers("¿Y trabajabas con música")
+        for items, kind, start, quoted in (
+                ([drift, again, question], "confuso", "No. Nunca.", "Con eso basta"),
+                ([drift, again, answer], "confuso", "¿Volverías a trabajar", "Pues nos quedamos con eso"),
+                ([drift, again, music], "confuso", "Con la radio", "Después venía la parte bonita"),
+                ([again], "sobra", "Por cierto", "nadie retoma"),
+                ([drift], "sobra", "¿Cómo decía antes", "ya lo habían contado")):
+            with self.subTest(start):
+                rows = self.analyse("programa", self.seed(items=items))
+                self.assertEqual([(f["type"], f["severity"]) for f in rows],
+                                 [(kind, "leve" if start == "¿Cómo decía antes" else "grave")])
+                self.assertTrue(self.said([rows[0]["first"], rows[0]["last"]]).startswith(start))
+                self.assertIn(quoted, rows[0]["note"])
+                for a, b in items:  # No puede saber qué se quitó.
+                    self.assertNotIn(self.said([a, min(b, a + 5)]), self.fake.calls[0]["prompt"] + rows[0]["note"])
+
+    def test_a_line_that_was_only_misheard_is_not_a_hole(self):
+        """La respuesta está, aunque la transcripción no se parezca al guion."""
+        for track in self.master["tracks"].values():
+            for w in track["words"]:
+                w["text"] = {"Nunca.": "Punta."}.get(w["text"], w["text"])
+        self.use(self.master)
+        self.assertEqual(self.analyse("programa", self.request()), [])
+
+    def test_the_pauses_analyst_defends_the_ones_that_mean_something(self):
+        kinds = {}
+        for pause in self.measured["pauses"]:
+            truth = next(p for p in self.truth["pausas"] if p["ini"] <= pause["t_ini"] and pause["t_fin"] <= p["fin"])
+            kinds.setdefault(truth["tipo"], []).append(pause["id"])
+        weighty, laugh, dead = kinds["respuesta_con_peso"][0], kinds["tras_risa"][0], kinds["aire_muerto"][1]
+        # Acortar en vez de quitar un silencio que no hace nada no se discute.
+        draft = self.seed(pauses={kinds["principio"][0]: "tighten", weighty: "remove", laugh: "tighten", dead: "keep"})
+        found = {f["id"]: f for f in self.analyse("pausas", draft)}
+        self.assertEqual({k: f["action"] for k, f in found.items()}, {weighty: "keep", laugh: "keep", dead: "remove"})
+        self.assertIn("después de todo aquello?", found[weighty]["note"])
+        # De una pausa que no reconoce entre otras frases solo sabe lo que le dicen.
+        strange = {"id": "P099", "segundos": 1.8, "tipo": "protegida", "decision": "keep", "queda": 1.8, "motivo": "",
+                   "antes": "nada parecido", "despues": "tampoco aquí"}
+        first = {**strange, "antes": "", "despues": self.truth["frases"][0]["texto"]}
+        for row, action in ((strange, None), ({**strange, "tipo": "aire muerto"}, "tighten"), (first, "tighten")):
+            told = self.fake.reply("critic_pauses", "Pausas\n" + edit.compact(row))["findings"]
+            self.assertEqual([f["action"] for f in told], [action] if action else [])
+
+    def test_the_answer_of_who_directs_fixes_what_the_analysts_found(self):
+        """El orquestador devuelve la pregunta, quita la digresión y repone la pausa con una sola respuesta."""
+        question, again = self.numbers("¿Volverías a trabajar"), self.numbers("Como decía antes", "Es que lo repito")
+        weighty = next(p["id"] for p in self.measured["pauses"] if p["seconds"] == 2.3)
+        draft = self.seed(items=[again, question], pauses={weighty: "remove"})
+        drift = next(f for f in self.analyse("programa", draft) if f["type"] == "sobra")
+        told, = self.analyse("pausas", draft)
+        cut = {"first": drift["first"], "last": drift["last"], "title": "Bombilla", "reason": "Nadie la retoma."}
+        fixed = self.request(draft, answer={
+            "changes": [{"replaces": [2], "cuts": [], "reason": "La respuesta necesita su pregunta."},
+                        {"replaces": [], "cuts": [cut], "reason": cut["reason"]}],
+            "pauses": [{"id": told["id"], "action": told["action"], "reason": told["note"]}]})
+        self.assertEqual((fixed["status"], self.kinds, fixed["rejected"]), ("approved", ["continuity"], []))
+        self.assertEqual([i["title"] for i in fixed["result"]["items"]], ["Bombilla", "Prueba"])
+        self.assertEqual((self.analyse("programa", fixed), self.analyse("pausas", fixed)), ([], []))
+
+    def test_the_proposal_reads_what_others_pointed_out(self):
+        """Los hallazgos van tras la transcripción y no son palabras del episodio."""
+        cut = self.numbers("Eso te iba a preguntar")
+        told = [*self.analyse("episodio"), {"type": "aprobado", "severity": "leve", "first": cut[0], "last": cut[1],
+                                            "needs": None, "note": "A las 3:30 no aporta 12:nada."}]
+        draft = self.request(findings=told)
+        self.assertEqual((draft["status"], [i["title"] for i in draft["result"]["items"]]),
+                         ("approved", ["Ya aprobado", "Digresión sin retorno", "Idea repetida"]))
+        told[-1]["last"] = len(self.source) + 1
+        with self.assertRaisesRegex(fake_ai.Unreadable, "no están en el texto"):
+            self.request(findings=told)
+
     # ---- shorts ----
     def test_five_passes_give_the_three_moments(self):
         cuts = self.request()["document"]
@@ -347,8 +491,19 @@ class FakeTests(unittest.TestCase):
             self.search()
         self.search(cuts=self.request()["document"])
         self.assertEqual(self.fake.unreadable, ["La petición trae algo que el episodio ya no tiene: digresion."])
-        with self.assertRaisesRegex(fake_ai.Unreadable, "estos campos: plan"):
-            ai_agents.ask("claude", "", "Hola", edit.obj(plan=edit.TEXT), "claude-opus-5-6", "high", self.cancel)
+        self.analyse("programa")
+        program = self.fake.calls[0]["prompt"]
+        self.analyse("pausas", self.request())
+        silences = self.fake.calls[0]["prompt"]
+        for kind, prompt, note in (("critic_blind", program.replace("Voces, como", "Gente, como"), "quién habla"),
+                                   ("critic_blind", re.sub(r"(?<= )1:\S+", "", program), "desde la palabra 1"),
+                                   ("critic_pauses", re.sub(r"^\{.*\}$", "", silences, flags=re.M), "ninguna pausa")):
+            with self.subTest(note), self.assertRaisesRegex(fake_ai.Unreadable, note):
+                self.fake.reply(kind, prompt)
+        other = edit.array(edit.obj(type={"type": "string", "enum": ["otro"]}))  # Un analista que no conoce.
+        for shape, note in ((edit.obj(plan=edit.TEXT), "plan"), (edit.obj(findings=other), "findings")):
+            with self.subTest(note), self.assertRaisesRegex(fake_ai.Unreadable, f"estos campos: {note}"):
+                ai_agents.ask("claude", "", "Hola", shape, "claude-opus-5-6", "high", self.cancel)
         # Una respuesta inventada por la prueba tampoco puede saltarse el esquema.
         self.fake.answer("podcast", lambda prompt: {"summary": "Sin lista"})
         with self.assertRaisesRegex(fake_ai.Unreadable, "campos"):
@@ -360,6 +515,9 @@ class FakeTests(unittest.TestCase):
         draft = self.request()
         self.assertEqual((draft["status"], len(draft["result"]["items"])), ("approved", 1))
         self.assertTrue({"keep", "tighten"} >= {p["action"] for p in draft["result"]["pauses"]})
+        self.assertEqual({f["type"] for f in self.analyse("episodio")}, {"tema", "imprescindible"})
+        self.assertEqual(self.analyse("programa", draft), [])
+        self.assertEqual(self.analyse("pausas", draft), [])
         doc = self.search()
         self.assertGreaterEqual(len(doc["shorts"]), 3)
         # Sin puntuación ni pausas, con otras voces.

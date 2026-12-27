@@ -16,6 +16,7 @@ import customtkinter as ctk
 
 import ai_agents
 import app_paths
+import claude_local
 import codex_editor as edit
 import codex_podcast as podcast
 from agent_process import LoginRequired, Update
@@ -936,43 +937,53 @@ class Studio:
             else:
                 self.status(explain(error), True)
 
-    def propose(self, options, *, agent, model, effort, pauses=None, instruction="", on_done):
+    def propose(self, options, *, agent, model, effort, pauses=None, findings=None, instruction="", on_done,
+                origin="persona"):
         """Pide una propuesta de Podcast sin abrir la ventana, por el mismo camino que `send`.
 
         on_done(borrador | None, error | None) se llama una sola vez en Tk, también si no puede empezar, si falta
-        la cuenta o si se cancela. Con los dos, el borrador es lo que dio tiempo a guardar antes de cancelar."""
-        self._order(on_done, lambda: self._launch(
+        la cuenta o si se cancela. Con los dos, el borrador es lo que dio tiempo a guardar antes de cancelar.
+        `findings` es lo que señalaron otros lectores. Con `origin="agente"` no toca el chat ni las preferencias de
+        la persona, y si no puede empezar lanza ValueError en el acto, igual que los tres siguientes."""
+        self._order(on_done, origin, lambda: self._launch(
             "Podcast", self._podcast_options(options, pauses), agent=agent, model=model, effort=effort,
-            feedback=instruction.strip(), pauses=pauses, on_done=on_done))
+            feedback=instruction.strip(), pauses=pauses, findings=findings, on_done=on_done, origin=origin))
 
-    def recheck(self, draft, on_done):
-        """Repite solo la revisión de continuidad, con el agente que hizo esa versión."""
-        self._order(on_done, lambda: self._continue(draft, on_done, RECHECK, recheck=True))
+    def recheck(self, draft, on_done, *, choice=None, origin="persona"):
+        """Repite solo la revisión de continuidad, con el agente que hizo esa versión o con el de `choice`."""
+        self._order(on_done, origin, lambda: self._continue(draft, on_done, RECHECK, choice, origin, recheck=True))
 
-    def revise(self, draft, feedback, on_done):
+    def revise(self, draft, feedback, on_done, *, choice=None, origin="persona"):
         """Pide una corrección con texto. El agente puede tocar cualquier recorte, menos lo que ajustó el usuario."""
         def start():
             text = feedback.strip()
             if not text:
                 raise ValueError("Escribe qué quieres cambiar en la propuesta.")
-            self._continue(draft, on_done, text, feedback=text, target="all")
+            self._continue(draft, on_done, text, choice, origin, feedback=text, target="all")
 
-        self._order(on_done, start)
+        self._order(on_done, origin, start)
 
-    def _order(self, on_done, start):
-        """Un pedido que no puede empezar termina por el mismo sitio que los demás."""
+    def amend(self, draft, answer, on_done, *, choice=None, origin="agente"):
+        """Guarda otra versión con la respuesta de quien dirige. Solo se consulta la continuidad, si cambia lo que se dice."""
+        self._order(on_done, origin, lambda: self._continue(draft, on_done, "", choice, origin, answer=answer,
+                                                            target="all"))
+
+    def _order(self, on_done, origin, start):
+        """Un pedido de la persona que no puede empezar termina por el mismo sitio que los demás."""
         try:
             self._free()
             start()
         except (OSError, ValueError) as error:
+            if origin == "agente":  # Esperar al evento le costaría un turno.
+                raise ValueError(explain(error)) from error
             self.w.events.put({"tipo": "codex_done", "refused": on_done, "error": explain(error)})
 
-    def _continue(self, draft, on_done, request, **repair):
+    def _continue(self, draft, on_done, request, choice, origin, **repair):
         turn = draft["turn"]
         self._launch(
-            "Podcast", turn["options"], agent=ai_agents.known(turn.get("agent")), model=turn["model"],
-            effort=turn["effort"], feedback=request, guided=turn.get("guide"), on_done=on_done,
+            "Podcast", turn["options"], feedback=request, guided=turn.get("guide"), on_done=on_done, origin=origin,
             repair={"parent": draft, "edits": self.review.edits_for(draft), **repair},
+            **(choice or {"agent": ai_agents.known(turn.get("agent")), "model": turn["model"], "effort": turn["effort"]}),
         )
 
     def _podcast_options(self, options, pauses):
@@ -1000,45 +1011,49 @@ class Studio:
 
     @staticmethod
     def _offered(catalog, agent, model, effort):
-        if effort not in catalog.get(model, []):
+        """El nombre exacto con el que la cuenta ofrece ese modelo, que puede llevar fecha o [1m]."""
+        exact = claude_local.variant(catalog, model)
+        if effort not in catalog.get(exact, []):
             raise ValueError(f"Tu cuenta de {ai_agents.NAMES[agent]} no ofrece {model} con razonamiento {effort}. "
                              "Elige otro modelo.")
+        return exact
 
     def _launch(self, mode, options, *, agent, model, effort, feedback, guided=True, memory=None, repair=None,
-                pauses=None, on_done=None, typed=False):
+                pauses=None, findings=None, on_done=None, typed=False, origin="persona"):
         """El único camino de un pedido. Lanza ValueError si no puede empezar. Si empieza, acaba en `_finish`.
 
-        Con `typed`, lo que se envía es el texto de la ventana, y se borra al enviarlo."""
+        Con `typed`, lo que se envía es el texto de la ventana, y se borra al enviarlo. Lo que pide el agente no lleva
+        el chat de la persona ni cambia lo que ella tiene elegido."""
         w = self.w
         self._free()
         if agent not in ai_agents.TRANSPORTS:
             raise ValueError("Elige Codex o Claude.")
-        parent = repair["parent"] if repair else None
+        parent, mine = repair["parent"] if repair else None, origin == "persona"
         if not self.win:
             self._attach()
         elif self.mode.get() != mode:
             self.select(mode)
-        if self.agent != agent:
+        if mine and self.agent != agent:
             self.agent = agent
             if self.win:
                 self.agents.set(self.agent_name)
-        name, known = self.agent_name, self.catalogs.get(agent)
+        name, known = ai_agents.NAMES[agent], self.catalogs.get(agent)
         if known:
-            self._offered(known, agent, model, effort)
+            model = self._offered(known, agent, model, effort)
         # Una guía ilegible solo impide el pedido si se iba a usar.
         guided = guided and (parent or self.prefs.get("guides", {}).get(mode, True))
         guide = edit.load_guide(mode) if mode in edit.GUIDES and guided else None
         memory = memory or self.prefs.get("memory", "Últimas 4")
         n = CONTEXT[memory]
         root, active, turns, seen = self._chat(mode)
-        history = turns if n is None else turns[-n:] if n else []
+        history = [] if not mine else turns if n is None else turns[-n:] if n else []
         path = active or new_chat_path(root)
         if any(p.is_symlink() for p in (path.parent, path.parent.parent, self.base, self.base.parent)):
             raise ValueError("Selecciona una carpeta local sin enlaces simbólicos para los chats.")
         make_folder(path.parent, 0o700)
         if not repair and stamp(path) != seen:
             raise ValueError("Otra ventana cambió el chat. Vuelve a seleccionarlo.")
-        if self.win or not repair:
+        if mine and (self.win or not repair):
             self._remember(mode, options, memory, model, effort)
         store = self.store.detached()
         store.master = self.current_master()
@@ -1053,6 +1068,8 @@ class Studio:
         }
         if mode in edit.GUIDES:
             turn["guide"] = guide.name if guide else None
+        if not mine:
+            turn["origin"] = origin
         request = None
         if mode == "Podcast":
             metadata = {
@@ -1063,7 +1080,8 @@ class Studio:
             bases = self.bases()
             if parent and self.compatible(parent):
                 bases.add(parent["basis"])
-            request = podcast.Request(self.archive(), metadata, bases=frozenset(bases), pauses=pauses, **(repair or {}))
+            request = podcast.Request(self.archive(), metadata, bases=frozenset(bases), pauses=pauses, findings=findings,
+                                      **(repair or {}))
         self.pending = {
             "signature": None if request else signature(w),
             "mode": mode,
@@ -1074,6 +1092,7 @@ class Studio:
             "repair": repair,
             "on_done": on_done,
             "typed": typed,
+            "origin": origin,
         }
         measured = self.store.root / "views" / MEASURED
         self.busy = True
@@ -1089,7 +1108,7 @@ class Studio:
                 if not known:
                     catalog = ai_agents.TRANSPORTS[agent].models()
                     w.events.put({"tipo": "codex_models", "agent": agent, "catalog": catalog})
-                    self._offered(catalog, agent, model, effort)
+                    turn["model"] = self._offered(catalog, agent, model, effort)
                 if request:
                     if options.get("pauses") and not parent and not request.pauses:
                         import pause_analysis
@@ -1103,7 +1122,7 @@ class Studio:
                 else:
                     doc, summary, count = edit.interpret(
                         store, timeline, cuts, mode, options, history, feedback,
-                        path.parent, model, effort, w.cancel, progress, guide=guide, agent=agent,
+                        path.parent, turn["model"], effort, w.cancel, progress, guide=guide, agent=agent,
                     )
                     event = {"doc": doc, "summary": summary, "count": count}
             except Exception as error:
@@ -1160,7 +1179,7 @@ class Studio:
         if self.live:
             self.live.append(update, when)
         elif update.kind in PHASES:
-            name, text = self.agent_name, update.text.partition("\n")[0]
+            name, text = ai_agents.NAMES[self.pending["turn"]["agent"]], update.text.partition("\n")[0]
             self.w.pipeline_title.configure(text=f"{name} · {PHASES[update.kind]}")
             self.w.editor.status(f"{name} · {text}")
             self.w._append_log(f"{name} · {text}")
@@ -1176,7 +1195,8 @@ class Studio:
             self.signed_out.add(agent)
         self.controls()
         try:
-            draft = self._deliver(event, pending)
+            with w.layers.history.by(pending["origin"]):  # Llega en un evento posterior a la orden.
+                draft = self._deliver(event, pending)
             if draft and w.cancel.is_set():
                 error = "Revisión cancelada. El borrador está guardado."
         except Exception as problem:
