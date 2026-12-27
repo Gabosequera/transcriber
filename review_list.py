@@ -15,7 +15,7 @@ import codex_editor
 import editorial_trims as trims
 from angle_director import PACES
 from angles_lane import SWATCH
-from codex_lane import CUT, PAUSE
+from codex_lane import CUT, DONE, PAUSE
 from codex_ui import MEASURED
 from editorial_io import atomic_write_json, explain, read_json
 from editorial_layers import clock, elide
@@ -548,7 +548,13 @@ class ReviewList:
         self.show(next((key for key, text in KINDS.items() if text == label), None))
 
     def _decide(self, action):
-        self._run(lambda: self.decide(self.selected, action))
+        def change():
+            identifier, review = self.selected, self.w.codex.review
+            before = review.edits
+            self.decide(identifier, action)
+            review.lane.tell(identifier.partition(":")[2], before, DONE.get(action))
+
+        self._run(change)
 
     def _toggle_seen(self):
         def change():

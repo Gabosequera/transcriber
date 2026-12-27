@@ -1164,6 +1164,22 @@ class ReviewListTests(Workspace):
         self.propose({**PROPOSAL, "pauses": answers}, APPROVED)
         self.assertEqual([i["id"] for i in rows.items() if not i["seen"]], ["pause:p40-41"], "Se vio cuando se quitaba.")
 
+    def test_the_buttons_say_the_same_as_the_keys(self):
+        self.propose()
+        rows, lane = self.w.review_list, self.review.lane
+        lane.select("w24-26")
+        lane.keep()  # Lo último que dijo el teclado.
+        for key, action, key_does in (("pause:p30-31", "remove", lane.remove), ("pause:p30-31", "restore", lane.restore),
+                                      ("cut:w3-5", "keep", lane.keep), ("cut:w3-5", "remove", lane.remove)):
+            rows.go(key)
+            self.w.editor.said.clear()
+            rows._decide(action)
+            self.w.layers.undo()
+            key_does()
+            said, undone, same = self.w.editor.said
+            self.assertEqual((said, undone[:8]), (same, "Deshecho"))
+            self.assertIn("Deshacer lo recupera", said)
+
     def test_voice_corrections_that_were_lost_wait_in_the_list(self):
         rows, voices = self.w.review_list, self.w.voices
         first = voices.review.lanes["A"].rows[0]

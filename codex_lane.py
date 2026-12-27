@@ -25,6 +25,7 @@ ISSUE_RANGE = "#493b26"
 HEIGHT = 42
 NOTICE = 20
 FONT = ("TkDefaultFont", 10, "bold")
+DONE = {"keep": "Se conserva", "restore": "Como lo propuso el agente"}
 
 
 def _state(row):
@@ -420,21 +421,26 @@ class DraftLane:
         before = self.review.edits
         try:
             self.studio.w.review_list.stay_seen(self.selected, change)
-            done = done or _loss(self.chosen() or {}) + " al aplicar"  # Hay pausas que se acortan aunque se pida quitarlas.
-            self.editor.status(done + " · Deshacer lo recupera" if self.review.edits is not before
-                               else "Este corte ya estaba así.")
+            self.tell(self.selected, before, done)
         except (OSError, ValueError) as error:
             self.editor.status(explain(error))
             self.editor._dibujar_timeline()
 
+    def tell(self, key, before, done=None):
+        """Dice abajo cómo queda un corte, se decida aquí o en «Por revisar»."""
+        # Hay pausas que se acortan aunque se pida quitarlas.
+        done = done or _loss(self.review.find(key) or {}) + " al aplicar"
+        self.editor.status(done + " · Deshacer lo recupera" if self.review.edits is not before
+                           else "Este corte ya estaba así.")
+
     def keep(self):
-        self._run(lambda: self.review.set_keep(self.selected, True), "Se conserva")
+        self._run(lambda: self.review.set_keep(self.selected, True), DONE["keep"])
 
     def remove(self):
         self._run(lambda: self.review.set_keep(self.selected, False))
 
     def restore(self):
-        self._run(lambda: self.review.restore_piece(self.selected), "Como lo propuso el agente")
+        self._run(lambda: self.review.restore_piece(self.selected), DONE["restore"])
 
     def _edge(self, name):
         row, t = self.chosen(), self.editor.source_time()
