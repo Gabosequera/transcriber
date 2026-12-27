@@ -221,6 +221,17 @@ def _carry(state, name, copy_file):
         state.setdefault("lost", []).append(name)
 
 
+def _reachable(edits):
+    """The settings of a draft at its new times. A cut with no length left goes back to its proposal, or stays kept."""
+    result = {}
+    for key, row in edits.items():
+        if {"t_ini", "t_fin"} <= row.keys() and row["t_fin"] - row["t_ini"] < editorial_trims.MIN_CUT_SECONDS - 1e-9:
+            row = {k: v for k, v in row.items() if k == "keep"}
+        if row:
+            result[key] = row
+    return result
+
+
 def carry_draft_edits(source, target, before, after, lead=0.0):
     """The settings name words and seconds of one speech. They only move when all of it starts later.
 
@@ -230,7 +241,11 @@ def carry_draft_edits(source, target, before, after, lead=0.0):
     document = draft_edits.load(source, codex_podcast.speech(before)) if lead else {}
     if draft_edits.own(document):
         away = {k: document.pop(k) for k in ("away",) if k in document}  # Each one on the clock of its own speech.
-        draft_edits.save(target, {**later(document, lead), **away, "speech": codex_podcast.speech(after)})
+        document = later(document, lead)
+        document["edits"] = _reachable(document["edits"])
+        if "others" in document:
+            document["others"] = {scope: _reachable(edits) for scope, edits in document["others"].items()}
+        draft_edits.save(target, {**document, **away, "speech": codex_podcast.speech(after)})
     else:
         atomic_write_json(target, draft_edits.validate(read_json(source)))
 
@@ -239,6 +254,8 @@ def later_draft(draft, seconds, master, said):
     """The open draft at its new times. It becomes another version, because what an agent answered is never rewritten."""
     draft = {k: v for k, v in draft.items() if k not in codex_drafts._RESERVED}
     moved = {k: later(draft[k], seconds, (*EDGES, "start", "end")) for k in DRAFTED if k in draft}
+    if "edits" in moved:
+        moved["edits"] = _reachable(moved["edits"])
     if span := codex_podcast.reach(draft):
         moved["reach"] = later(span, seconds)
     if moved.get("document"):

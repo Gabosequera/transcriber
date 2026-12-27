@@ -485,6 +485,20 @@ class Reprojection(unittest.TestCase):
             sequence_retime.publish_edits(new, dict(again, path=str(root / "vuelta/Secuencia.tseq")), dict(state), there, None, None)
             self.assertEqual(draft_edits.load(root / "vuelta/editorial/views/draft-edits.json", speech)["others"], others)
 
+    def test_a_setting_before_the_new_start_does_not_take_the_others_along(self):
+        speech = codex_podcast.speech(self.master)
+        gone, kept, rest = {"t_ini": 1.0, "t_fin": 7.0}, {"t_ini": 2.0, "t_fin": 9.02, "keep": True}, {"t_ini": 8.0, "t_fin": 11.0}
+        edits = {"p0-1": gone, "p1-2": kept, "w1-2": rest, "w5-9": {"keep": True}}
+        there = {"p1-2": {"keep": True}, "w1-2": {"t_ini": 0.0, "t_fin": 2.0}, "w5-9": {"keep": True}}
+        with tempfile.TemporaryDirectory() as tmp:
+            source, target = Path(tmp, "a.json"), Path(tmp, "b.json")
+            draft_edits.save(source, {**draft_edits.new(speech), "scope": "esta", "edits": edits, "others": {"otra": edits}})
+            sequence_retime.carry_draft_edits(source, target, self.master, self.master, -9.0)
+            moved = draft_edits.load(target, speech)
+            self.assertEqual((moved["scope"], moved["edits"], moved["others"]), ("esta", there, {"otra": there}))
+        draft = {"turn": {"options": {}}, "edits": edits}
+        self.assertEqual(sequence_retime.later_draft(draft, -9.0, self.master, "")["edits"], there)
+
     def test_marks_that_cannot_be_read_do_not_stay_behind_in_silence(self):
         with tempfile.TemporaryDirectory() as tmp:
             old = dict(self.old, path=str(Path(tmp, "antes/Secuencia.tseq")))
