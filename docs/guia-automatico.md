@@ -269,8 +269,8 @@ la nueva va a una carpeta `Versión 2` y la anterior no se toca.
 
 - El XML no lleva los subtítulos dentro. Van en los archivos `.json`, palabra por palabra y con los
   tiempos del short ya montado.
-- Cada bloque es de una sola voz. Si dos personas hablan a la vez, uno de los bloques puede salir algo
-  más tarde para no mezclar las frases.
+- Cada bloque es de una sola voz. Si dos personas hablan a la vez o se contestan con palabras sueltas muy
+  seguidas, un bloque puede salir algo más tarde para que dé tiempo a leerlo y no se mezclen las frases.
 - Se hacen al exportar. Si cambias un short, exporta otra vez.
 - El texto es el de la transcripción. Si una palabra está mal escrita, corrígela en Premiere.
 
@@ -1129,7 +1129,7 @@ En modo Montaje valen las mismas herramientas y teclas que en los carriles:
 | Cambiar la cámara | Clic derecho sobre los clips → **Cámara de la selección**. Puedes elegir un ángulo o seguir al monitor de Fuente |
 | Configurar una pista | Clic derecho → **Usar como destino**, **Bloquear** u **Ocultar del programa** |
 | Subir a otra pista | Arrastrar **hacia arriba** hasta la pista vacía: se crea una nueva encima. `Ctrl` + `Shift` + `↑` / `↓` cambian de pista sin mover el tiempo |
-| Estirar o encoger | Arrastrar un borde (8 px): el inicio mueve juntos el tiempo de fuente y el de secuencia; el fin solo alarga o acorta; ninguno pisa al vecino |
+| Estirar o encoger | Arrastrar un borde (8 px): el inicio mueve juntos el tiempo de fuente y el de secuencia; el fin solo alarga o acorta; ninguno pisa al vecino. En un short, al alargar o acortar por cualquiera de los dos bordes, los tramos de después se apartan o se acercan |
 | Cortar | `C` y clic sobre el clip, o ⌘K en el cabezal |
 | Recortar al cabezal | `[` / `]` ajustan el borde. `Q` / `W` recortan el inicio o final y cierran el hueco de esa pista |
 | Empujar | ⌘← / ⌘→ mueven la selección un fotograma. Añade ⇧ para mover cinco. También funcionan ⌥← / ⌥→ y ⇧⌥← / ⇧⌥→ para uno y diez |
