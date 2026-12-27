@@ -330,6 +330,8 @@ def publish_edits(old, new, state, store, plan, montage):
             store.root.parent.name if state.get("removed_voice") else None))
     if state["marks"]:
         marcas.Registro(path, fp, length, local=True).reemplazar(state["marks"])
+    elif (sidecar := marcas.sidecar_path(old.get("path", ""))).is_file() and marcas._leer(sidecar) is None:
+        state.setdefault("lost", []).append("zonas y notas")
     target = editorial_layers.LayerStore(root, master)
     for layer in store.layers.values() if store else []:
         target.save(

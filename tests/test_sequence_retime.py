@@ -12,6 +12,7 @@ import editorial_layers
 import editorial_montaje
 import editorial_shorts
 import editorial_trims
+import marcas
 import sequence_retime
 import voice_review
 from editorial_io import atomic_write_json, read_json
@@ -425,6 +426,20 @@ class Reprojection(unittest.TestCase):
             self.assertEqual((edits["edits"], edits.get("others")), ({}, None))
             sequence_retime.publish_edits(new, dict(again, path=str(root / "vuelta/Secuencia.tseq")), dict(state), there, None, None)
             self.assertEqual(draft_edits.load(root / "vuelta/editorial/views/draft-edits.json", speech)["others"], others)
+
+    def test_marks_that_cannot_be_read_do_not_stay_behind_in_silence(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            old = dict(self.old, path=str(Path(tmp, "antes/Secuencia.tseq")))
+            new = dict(self.new, path=str(Path(tmp, "después/Secuencia.tseq")))
+            store = editorial_layers.LayerStore(Path(tmp, "antes/editorial"), self.master)
+            marks = marcas.Registro(old["path"], self.fp, 24, local=True)
+            marks.borrar(marks.agregar_punto(1))  # Un archivo sin marcas que sí se lee.
+            for text, lost in ((None, None), ('{"schema": 2}', ["zonas y notas"])):
+                if text:
+                    marcas.sidecar_path(old["path"]).write_text(text)
+                state = {"processed": False, "marks": [], "trims": None, "order": []}
+                sequence_retime.publish_edits(old, new, state, store, None, None)
+                self.assertEqual(state.get("lost"), lost)
 
     def test_a_moved_voice_does_not_carry_drafts(self):
         self.assertTrue(sequence_retime.speech_moved(self.master, self.old, self.new))
