@@ -103,6 +103,13 @@ def smoke():
         assert panel.width == 398
         app.overrideredirect(False)
         app.geometry("1020x670")
+        title = w.pipeline_title._label
+        for text, fits in (("Shorts · " + "12 shorts exportados, " * 6, False), ("Operación terminada", True)):
+            w.pipeline_title.configure(text=text)
+            update()
+            assert (title.winfo_width() >= title.winfo_reqwidth()) == fits
+            assert fits or title.cget("anchor") == "w", "Un resultado que no cabe pierde el principio"
+        assert title.winfo_x() > 0, "Lo que cabe sigue a la derecha, junto a Registro"
         panel.select("Audio")
         panel.audio.project.set_open(True)
         panel.audio.advanced.set_open(True)
