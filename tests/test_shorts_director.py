@@ -10,6 +10,7 @@ from test_editorial_shorts import FP, episode
 import editorial_shorts as shorts
 import premiere_json as cep
 import shorts_director as director
+from agent_process import LoginRequired
 
 LIMITS = {"min_seconds": 20, "max_seconds": 75, "minimum": 3, "maximum": 5}
 
@@ -211,11 +212,15 @@ class DirectorTests(unittest.TestCase):
             raise ValueError("Límite de uso de Claude alcanzado.")
 
         # Una búsqueda que la IA dejó a medias se distingue de una completa.
+        def expired(_):
+            raise LoginRequired("Inicia sesión.")
+
         for answers, halted in (({}, False), ({"critic": broken}, True), ({"select": broken}, True),
-                                ({"critic": lambda _: {"reviews": []}}, False)):
+                                ({"select": expired}, True), ({"critic": lambda _: {"reviews": []}}, False)):
             request = director.Request(self.master, shorts.freeze([], 600), limits=LIMITS)
             request.run(Agent(self.ideas(4), **answers), self.cancel, self.updates.append)
             self.assertEqual(request.halted, halted, answers)
+            self.assertEqual(request.signed_out, expired in answers.values())
         # Sin crítica no hay nada aprobado. Se entrega lo encontrado, avisando pieza a pieza.
         doc = self.run_with(Agent(self.ideas(4), critic=broken))
         self.assertEqual(len(doc["shorts"]), 4)

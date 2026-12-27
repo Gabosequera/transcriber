@@ -108,6 +108,17 @@ class ModelTests(unittest.TestCase):
             montaje.ripple_trim(doc, "clip-000001", "end", 6)
         self.assertEqual(spans(doc)[0], (0, 5))
 
+    def test_an_edge_that_grows_pushes_the_others_away(self):
+        doc = doc_with((10, 15), (40, 45), (60, 62))
+        for edge, delta, source in (("start", -3, (37, 45)), ("end", 4, (40, 49)), ("start", 2, (42, 45)),
+                                    ("start", -99, (0, 45))):
+            grown, clip = montaje.trim_edge(doc, "clip-000002", edge, delta, ripple=True)
+            end = 5 + source[1] - source[0]
+            self.assertEqual((clip["source_ini"], clip["source_fin"]), source)
+            self.assertEqual(spans(grown), [(0, 5), (5, end), (end, end + 2)], (edge, delta))
+        _, clip = montaje.trim_edge(doc, "clip-000002", "start", -3)
+        self.assertEqual(clip["source_ini"], 40, "En el Montaje no se aparta nadie.")
+
     def test_half_open_edits_hidden_track_and_locks(self):
         doc = doc_with((10, 15), (40, 45))
         doc, _ = montaje.add_clip(doc, 70, 75, track="V2", at=3)
@@ -520,6 +531,28 @@ class LoanTests(unittest.TestCase):
         self.m.set_gap_policy()
         self.assertEqual((self.saved, self.m.doc["keep_gaps"]), ([], False))
         self.assertIs(self.w.shown[-1], self.m.doc, "La casilla vuelve a su sitio.")
+
+    def test_a_short_grows_from_any_edge(self):
+        """El primero está en 0, así que su inicio se arrastra hacia antes del principio."""
+        self.open()
+        self.w.layers.tool, self.ed.video_height = "select", 60
+        self.ed._x2t = lambda x, g: x / 10
+        self.ed._t2x = lambda t, g: t * 10
+        gesture = lambda phase, t: self.m.gesture("V1", phase, SimpleNamespace(x=t * 10, y=20, state=0), (0, 1000), 10)
+        for phase, t in (("press", 0), ("motion", -2), ("release", -2)):
+            gesture(phase, t)
+        self.assertEqual((self.ranges(), spans(self.m.doc)), ([(58, 70), (75, 80)], [(0, 12), (12, 17)]))
+        for phase, t in (("press", 12), ("motion", 13), ("release", 13)):  # Su fin, que toca al segundo.
+            gesture(phase, t)
+        self.assertEqual((self.ranges(), spans(self.m.doc)), ([(58, 71), (75, 80)], [(0, 13), (13, 18)]))
+
+    def test_the_start_at_the_playhead_leaves_the_playhead_there(self):
+        self.open()
+        self.ed._mover_playhead.side_effect = lambda t: setattr(self.ed, "t_play", t)
+        self.m.select(["clip-000001"])
+        self.ed.t_play = 4.0
+        self.m._trim_to_playhead("start")
+        self.assertEqual((self.ranges(), self.ed.t_play), ([(64, 70), (75, 80)], 0.0))
 
     def test_a_failed_save_changes_nothing(self):
         def fail(doc):

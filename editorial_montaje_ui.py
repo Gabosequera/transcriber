@@ -1027,6 +1027,8 @@ class MontageController:
         delta = t - (clip["seq_ini"] if edge == "start" else montaje.seq_fin(clip))
         new_doc, _ = montaje.trim_edge(self.doc, clip["clip_id"], edge, delta, ripple=bool(self.lent))
         self.transact("recortar " + ("inicio" if edge == "start" else "fin"), lambda: self.save(new_doc))
+        if edge == "start" and self.lent:  # El clip no se mueve de sitio: lo que había en el cabezal es ahora su inicio.
+            self.w.editor._mover_playhead(clip["seq_ini"])
 
     def _nudge(self, frames):
         ids = list(self.selection) or ([self.selected] if self.selected else [])

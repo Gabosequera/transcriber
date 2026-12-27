@@ -266,6 +266,17 @@ class AdjustTests(Workspace):
             self.review.set_keep("w3-5", True)
         self.assertEqual(len(self.w.layers.history), steps)
 
+    def test_a_draft_that_misses_an_original_says_which_one_and_waits_for_it(self):
+        self.propose()
+        note = "No se encuentra un original válido en Cámara 1.mov."
+        with patch("codex_editor.cep.podcast", side_effect=ValueError(note)):
+            self.assertRaisesRegex(ValueError, note, self.review.accept, ask=False)
+            self.review._preview(self.review.current, 0, compatible=True)  # Como al abrir la conversación mientras falta.
+            self.assertIsNone(self.review.report.document)
+            self.assertRaisesRegex(ValueError, note, self.review.accept, ask=False)
+        self.assertEqual(self.w.trims["cuts"], [])
+        self.assertTrue(self.review.accept(ask=False), "Ya está el archivo.")
+
     def test_accept_and_discard_return_everything_with_undo(self):
         draft, _ = self.propose()
         self.review.set_keep("w24-26", True)
@@ -889,6 +900,30 @@ class LaneTests(Workspace):
         self.w.layers.action("edit.deselect")
         gesture("release", self.event(piece["t_ini"] - 1), G, 10)
         self.assertEqual(self.saved(), {})
+
+    def test_what_is_chosen_in_the_lane_is_chosen_in_the_list(self):
+        """Los botones del panel actúan sobre lo que se acaba de pulsar."""
+        self.propose()
+        rows, lane = self.w.review_list, self.review.lane
+        rows.go("cut:w3-5")
+        lane.select("w24-26")
+        self.assertEqual(rows.selected, "cut:w24-26")
+        self.w.layers.action("edit.item_next")
+        self.assertEqual((lane.selected, rows.selected, rows.previous()["id"]), ("p40-41", "pause:p40-41", "pause:p30-31"))
+        lane.select("p10-11")
+        self.assertEqual(rows.selected, "pause:p10-11")
+
+    def test_a_voice_or_a_shot_empties_the_detail_of_the_draft(self):
+        self.propose()
+        lane, layers = self.review.lane, self.w.layers
+        layers.detail = Mock()
+        for choose in (lambda: self.w.voices.select("A", self.w.voices.review.row_at("A", 1.0)),
+                       lambda: self.w.angles.lane.select(1.0)):
+            lane.select("p10-11")
+            layers.detail.reset_mock()
+            choose()
+            self.assertIsNone(lane.selected)
+            layers.detail.clear.assert_called()
 
     def test_a_thousand_pieces_draw_no_more_than_the_pixels(self):
         lane = self.review.lane

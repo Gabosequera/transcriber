@@ -607,6 +607,42 @@ class ShortsTests(unittest.TestCase):
                 self.s.request(again=True, **wrong)
         self.assertEqual((self.s.job, self.s.choice), (None, chosen))
 
+    def test_a_session_that_expires_in_the_middle_offers_to_sign_in(self):
+        def expired(_):
+            raise LoginRequired("Inicia sesión.")
+
+        entered, allow = threading.Event(), threading.Event()
+
+        def login(cancel):
+            entered.set()
+            self.assertTrue(allow.wait(10))
+
+        shorts_ui.ai_agents.TRANSPORTS["claude"].login = login
+        self.w.codex.catalogs["claude"] = MODELS
+        self.agent.answers["select"] = expired
+        self.search()
+        self.assertTrue(self.s.resumable)
+        self.assertEqual((self.s.signed_out, self.s.catalog()), ({"claude"}, {}))
+        self.assertEqual([action for _, action in self.notices()], ["Iniciar sesión"])
+        self.s.choose(agent="codex")
+        shorts_ui.notices(self.s)[0][1][1]()  # Entra con el agente de la búsqueda, no con el que se ve.
+        entered.wait(10)
+        self.assertEqual(self.notices(), [("Aprueba el acceso en", "Cancelar")])
+        allow.set()
+        self.account()
+        self.assertEqual([action for _, action in self.notices()], ["Continuar"])
+        self.agent.answers = {}
+        self.s.resume()
+        self.w.pump()
+        self.assertEqual((self.s.document["notice"], self.s.resumable), ("", False))
+
+    def test_the_second_click_never_reaches_what_took_that_place(self):
+        window, done = SimpleNamespace(_clicked=-1.0, _act=lambda action: action()), []
+        with patch("shorts_ui.time.monotonic", side_effect=[10.0, 10.1, 10.4, 10.7, 10.8]):
+            for name in ("Cancelar", "Continuar", "Continuar"):
+                shorts_ui.ShortsWindow._once(window, lambda n=name: done.append(n))
+        self.assertEqual(done, ["Cancelar", "Continuar"])
+
     def test_the_progress_never_goes_back(self):
         self.w.voices.master = self.w.layers.store.master = episode(6000)
         self.w.trims = trims.new_document(FP, 3000)
@@ -684,6 +720,12 @@ class ShortsTests(unittest.TestCase):
         (folder / (names[1] + ".json")).write_text("mío")
         self.assertEqual(self.export()[1]["folder"], str(folder / "Versión 3"))
         self.assertEqual((folder / (names[1] + ".json")).read_text(), "mío")
+
+    def test_shorts_with_material_in_common_are_told_when_they_are_exported(self):
+        self.with_shorts(short((10, 40, "Uno"), title="Uno"), short((37.3, 70, "Dos"), title="Dos"),
+                         short((70, 95, "Tres"), title="Tres"))
+        self.assertEqual(self.export()[1]["warnings"], [
+            "«Uno» y «Dos» comparten 2,7 s. El panel de Premiere no los monta juntos: hazlo por separado o usa el XML."])
 
     def test_a_failed_or_cancelled_export_leaves_nothing_half_written(self):
         self.with_shorts(short((10, 40, "Historia")), short((50, 70, "Otra")))

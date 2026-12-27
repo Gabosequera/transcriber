@@ -605,7 +605,9 @@ class DraftReview:
                 hint = ("La revisión lee el montaje que queda y señala empalmes, sin proponer otros recortes. "
                         "Arriba puedes preguntar o pedir cambios antes.")
             elif not doc:
-                hint = "Falta una decisión para calcular el montaje. Escribe, por ejemplo, «Arregla lo que está mal»."
+                hint = ("Esto no lo arregla la IA. Cuando esté resuelto, podrás aplicar los cortes."  # Falta un original.
+                        if any(p["code"] == "document" for p in report.problems) else
+                        "Falta una decisión para calcular el montaje. Escribe, por ejemplo, «Arregla lo que está mal».")
             elif issue:
                 hint = ("Escribe, por ejemplo, «Arregla lo que está mal» o pregunta por un recorte. "
                         "Cada respuesta se guarda como otra versión.")
@@ -905,14 +907,15 @@ class DraftReview:
     def _applicable(self):
         if self.pending and self.report and not self.report.document:
             self._preview(self.current, self.selected, compatible=self.compatible)  # Quizá ya se lee lo que faltaba.
+            self._publish()
             self._calculated(self.report)
+            self._refresh_frame()
         if not self.pending or not podcast.can_apply(self.current, self.report):
             raise ValueError("Esta versión todavía no se puede aplicar.")
 
-    @staticmethod
-    def _calculated(report):
+    def _calculated(self, report):
         if report and not report.document:
-            raise ValueError(report.problems[0]["note"])
+            raise ValueError(self._blocked(report))
 
     def _accept(self):
         s = self.studio

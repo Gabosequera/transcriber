@@ -46,7 +46,7 @@ class LaneTests(unittest.TestCase):
         editor._carril_en.side_effect = lambda y: ({"nombre": "angles"}, 20) if y >= 20 else ({"nombre": "autor"}, 0)
         editor.tl.bbox.return_value, editor.tl.winfo_width.return_value = (10, 10, 60, 30), 1008
         layers = SimpleNamespace(selected=None, clear_selection=Mock(), leave=Mock(), _set_cursor=Mock(),
-                                 draft=SimpleNamespace(selected=None))
+                                 draft=SimpleNamespace(selected=None), sync_detail=Mock())
         self.a = SimpleNamespace(
             w=SimpleNamespace(editor=editor, layers=layers, voices=SimpleNamespace(selection=None)),
             track=Track([Shot(0, 20, 0, "voice"), Shot(20, 50, 1, "voice"), Shot(50, 60, 2, "together"),
@@ -339,6 +339,17 @@ class MonitorTests(unittest.TestCase):
         self.ed._piece = {"source_ini": 0.0, "source_fin": 30.0, "camera": 0}  # The clip has its own camera.
         self.play(19)
         self.assertIsNone(self.ed._vnext)
+
+    def test_an_original_that_is_gone_stops_the_playback_and_says_so(self):
+        ed = self.ed
+        ed.repro, ed.btn_play, ed._warmup, ed._gap_until = Mock(), Mock(), None, None
+        ed.info["path"], ed.t_play, ed._chain = "Episode.tseq", 0.0, None
+        ed._activas, ed._src_of, ed._stop_preview = lambda: [0], lambda t: (t, None), Mock()
+        ed.repro.play.side_effect = ValueError("No se encuentra un original válido en Cam B.mov")
+        ed._restart_audio()
+        ed._stop_preview.assert_called_once_with()
+        ed.btn_play.configure.assert_called_once_with(text="▶")
+        ed.status.assert_called_once_with("⚠ No puedo reproducir: No se encuentra un original válido en Cam B.mov")
 
 
 class StillTests(unittest.TestCase):

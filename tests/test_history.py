@@ -245,6 +245,30 @@ class DocumentTests(test_review.Workspace):
         self.w.layers.undo(redo=True)
         self.assertEqual(self.documents(), after)
 
+    def test_without_the_project_folder_nothing_is_lost(self):
+        """La carpeta de un disco que se desconectó. Cada ⌘Z tiraba una entrada."""
+        w = self.w
+        self.propose()
+        self.review.set_keep("w24-26", True)
+        before = self.documents()
+        self.review.accept(ask=False)
+        after, steps = self.documents(), len(w.layers.history)
+        w.projects.current = SimpleNamespace(root=self.root, gone=True)
+        for _ in range(2):
+            w.layers.undo()
+            self.assertEqual(self.said, "✗ No se pudo deshacer «Claude · General». No se encuentra la carpeta del "
+                                        f"proyecto «{self.root.name}». Todo sigue como estaba.")
+        self.assertEqual((self.documents(), len(w.layers.history)), (after, steps))
+        w.projects.current = None
+        w.layers.undo()
+        self.assertEqual(self.documents(), before)
+        w.projects.current = SimpleNamespace(root=self.root, gone=True)
+        w.layers.undo(redo=True)
+        self.assertIn("No se pudo rehacer", self.said)
+        w.projects.current = None
+        w.layers.undo(redo=True)
+        self.assertEqual(self.documents(), after)
+
     def test_an_edit_that_cannot_be_saved_leaves_no_trace(self):
         self.propose()
         self.review.set_keep("w24-26", True)

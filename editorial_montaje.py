@@ -508,23 +508,12 @@ def ripple_close_gaps(document: dict, track: str) -> dict:
 
 def ripple_trim(document, clip_id, edge, playhead):
     """Remove part of a clip and move later edits on its track by the removed duration."""
-    doc = _clone(document)
-    clip = clip_by_id(doc, clip_id)
+    clip = clip_by_id(document, clip_id)
     a, b = clip["seq_ini"], seq_fin(clip)
     t = _round(finite_time(playhead, name="playhead"))
     if edge not in ("start", "end") or not a < t < b:
         raise ValueError("Coloca el cabezal dentro del clip.")
-    if edge == "start":
-        removed = t - a
-        clip["source_ini"] = _round(clip["source_ini"] + removed)
-    else:
-        removed = b - t
-        clip["source_fin"] = _round(clip["source_fin"] - removed)
-    clip["edited"] = True
-    for later in track_clips(doc, clip["track_id"], exclude=clip_id):
-        if later["seq_ini"] >= b - EPS:
-            later.update(seq_ini=_round(later["seq_ini"] - removed), edited=True)
-    return validate_document(doc)
+    return trim_edge(document, clip_id, edge, t - (a if edge == "start" else b), ripple=True)[0]
 
 
 def check_locks(previous, current):
@@ -707,7 +696,7 @@ def trim_edge(document: dict, clip_id: str, edge: str, delta: float, *, ripple=F
         end, grown = seq_fin(clip_by_id(document, clip_id)), delta if edge == "end" else -delta
         for later in track_clips(doc, clip["track_id"], exclude=clip_id):
             if later["seq_ini"] >= end - EPS:
-                later["seq_ini"] = _round(later["seq_ini"] + grown)
+                later.update(seq_ini=_round(later["seq_ini"] + grown), edited=True)
     clip["edited"] = True
     return validate_document(doc), clip
 

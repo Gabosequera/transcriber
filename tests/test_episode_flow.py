@@ -1160,6 +1160,20 @@ class FlowTests(unittest.TestCase):
         self.assertEqual((round(seen[1], 3), round(seen[10], 3), round(seen[-1], 3)), (0.1, 0.25, 0.5))
         self.assertIn("50 %", w.flow.message()[0])
 
+    def test_the_second_click_of_a_double_click_is_for_nobody(self):
+        strip, clock, one, other = object.__new__(STRIP), mock.Mock(return_value=10.0), mock.Mock(), mock.Mock()
+        strip.flow, strip._clicked = types.SimpleNamespace(press=lambda action: action()), -1.0
+        one.side_effect = lambda: setattr(clock, "return_value", 13.0)  # Lo que tarda la acción no cuenta.
+        with mock.patch("episode_flow_ui.time.monotonic", clock):
+            strip._click(one)
+            clock.return_value = 13.3
+            strip._click(other)
+            other.assert_not_called()
+            clock.return_value = 13.6
+            strip._click(other)
+        one.assert_called_once_with()
+        other.assert_called_once_with()
+
     def test_the_strip_always_offers_a_way_to_go_on(self):
         for seed in range(30):
             with self.subTest(seed=seed):

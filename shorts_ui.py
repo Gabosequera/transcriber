@@ -964,8 +964,13 @@ def notices(s):
     if s.error and not s.dismissed:
         rows.append((s.error, ("Cerrar", s.dismiss)))
     if s.resumable:
-        rows.append((document.get("notice") or "La última búsqueda se quedó a medias. Lo ya respondido no se vuelve a pedir.",
-                     ("Iniciar sesión", s.sign_back) if s.saved["choice"]["agent"] in s.signed_out else ("Continuar", s.resume)))
+        agent = s.saved["choice"]["agent"]
+        if s.sign_in and s.choice["agent"] == agent:
+            rows.append(("Aprueba el acceso en el navegador y vuelve aquí.", ("Cancelar", s.cancel_sign_in)))
+        else:
+            rows.append((document.get("notice")
+                         or "La última búsqueda se quedó a medias. Lo ya respondido no se vuelve a pedir.",
+                         ("Iniciar sesión", s.sign_back) if agent in s.signed_out else ("Continuar", s.resume)))
     if not rows and (text := " ".join(filter(None, (document.get("notice"), document.get("shortfall"))))):
         rows.append((text, None))
     return rows
@@ -1515,7 +1520,7 @@ class ShortsWindow(ctk.CTkToplevel):
     def _draw_banner(self):
         rows = notices(self.s)
         while len(self.banner_rows) < len(rows):
-            label = ctk.CTkLabel(self.banner, text="", text_color=TEXT, anchor="w", justify="left", wraplength=720)
+            label = ctk.CTkLabel(self.banner, text="", text_color=TEXT, anchor="w", justify="left", wraplength=620)
             self.banner_rows.append((label, self._button(self.banner, "", None, 110)))
         for n, (label, button) in enumerate(self.banner_rows):
             text, action = rows[n] if n < len(rows) else ("", None)

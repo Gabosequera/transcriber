@@ -281,6 +281,7 @@ class AnglesLane:
         w = self.a.w
         if w.layers.selected or w.voices.selection or w.layers.draft.selected:
             w.layers.clear_selection()
+            w.layers.sync_detail()
         self.selected = t
         self.editor._dibujar_timeline()
 
