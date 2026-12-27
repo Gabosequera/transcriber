@@ -307,6 +307,48 @@ class DecidedSilenceTests(unittest.TestCase):
 
 
 class ReviewPackageTests(unittest.TestCase):
+    def test_silence_cuts_give_way_to_a_microphone_transcribed_later(self):
+        """Un invitado en remoto habla en los huecos de los demás. Su voz salía cortada sin decirlo."""
+        master = master_fixture()
+        for index, track in enumerate(master["tracks"].values()):
+            track["stream_index"] = index
+        document = editorial_trims.new_document(FINGERPRINT, 60.0)
+        editorial_trims.apply_silence_analysis(document, editorial_trims.analyze_silences(master))
+        editorial_trims.add_cut(document, 50, 52)  # Lo que decidió la persona se queda, aunque alguien hable ahí.
+        editorial_trims.add_cut(document, 54, 56, edited=True)
+        for a, b, extra in ((3.3, 3.8, {}), (12.7, 13.1, {}), (57, 58, {"edited": True})):
+            editorial_trims.add_cut(document, a, b, origin="ai").update(pause={"action": "remove"}, **extra)
+        places = lambda doc: [(c["t_ini"], c["t_fin"], c["origin"]) for c in doc["cuts"]]
+        self.assertEqual(places(document)[:4], [(0.0, 1.6, "silence"), (3.3, 3.8, "ai"), (3.4, 9.6, "silence"),
+                                                (10.9, 11.6, "silence")])
+        late = {"track_id": "C", "label": "Invitado", "stream_index": 2, "laughter": [
+                    {"event_id": "C-laugh-00001", "t_ini": 15.0, "t_fin": 16.0}],
+                "words": [word("C", 1.0, 1.4, "Buenas"), word("C", 3.1, 3.5, "vale"), word("C", 9.7, 9.9, "bien"),
+                          word("C", 19.5, 22.5, "sí"),  # Estirada sobre el silencio que la sigue.
+                          *(word("C", t, t + .4, "eh") for t in (51, 55, 57.2))]}
+        new = {**master, "tracks": {**master["tracks"], "C": late}, "conversation": {**master["conversation"], "utterances": [
+            *master["conversation"]["utterances"],  # Lo que ese micro recoge de los demás no es una voz nueva.
+            {"utterance_id": "C-u-000001", "track_id": "C", "duplicate_secondary": True,
+             "word_ids": [late["words"][2]["word_id"]]}]}}
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            path, base = root / "views/trims.json", root / "master.json"
+            path.parent.mkdir()
+            self.assertEqual(editorial_trims.follow(root, base, new), [])
+            editorial_trims.save_document(path, document)
+            editorial_io.atomic_write_json(base, new)
+            self.assertEqual(editorial_trims.follow(root, base, new), [])  # Ya estaba transcrito al analizar.
+            editorial_io.atomic_write_json(base, master)
+            message, = editorial_trims.follow(root, base, new)
+            self.assertEqual(message, "Recortes de silencio quitados porque ahora se oye ahí una voz nueva · 5 "
+                                      "(0:00.0, 0:03.3, 0:03.4, 0:12.8, 0:41.0)")
+            after = editorial_trims.load_document(path)
+            self.assertEqual(places(after), [
+                (10.9, 11.6, "silence"), (12.7, 13.1, "ai"), (21.55, 39.6, "silence"), (50.0, 52.0, "user"),
+                (54.0, 56.0, "user"), (57.0, 58.0, "ai")])
+            path.write_text("{")
+            self.assertIn("⚠ No se pudo comprobar", editorial_trims.follow(root, base, new)[0])
+
     def test_review_marks_enabled_cuts_and_request_carries_the_rules(self):
         master = master_fixture()
         plan = plan_fixture(master, [0, 30, 60])

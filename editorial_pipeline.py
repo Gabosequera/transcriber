@@ -21,6 +21,7 @@ import codex_chunker
 import diarization
 import editorial_chunks
 import editorial_master
+import editorial_trims
 import medios
 import prosodia
 import voice_review
@@ -830,7 +831,8 @@ def _run(spec: dict, *, event_cb=None, cancel: threading.Event | None = None) ->
                         plan = editorial_chunks.validate_plan(candidate, base_master)
                 except (ValueError, OSError):
                     pass
-            for message in voice_review.follow(root, master_path, base_master, info):
+            for message in (*voice_review.follow(root, master_path, base_master, info),
+                            *editorial_trims.follow(root, master_path, base_master)):
                 _emit(event_cb, "log", message=message)
             atomic_write_json(master_path, base_master)
             if plan:

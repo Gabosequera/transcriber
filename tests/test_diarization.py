@@ -10,6 +10,7 @@ import diarization
 import editorial_master
 import editorial_pipeline
 import editorial_projects
+import editorial_trims
 import voice_review
 from editorial_io import atomic_write_json, read_json
 
@@ -194,6 +195,21 @@ class PipelineTests(unittest.TestCase):
             review = voice_review.Review(path.parent, master)
             self.assertEqual([review.words[wid]["text"] for wid in review.edits], ["sí"])
             self.assertIn("Correcciones de voz conservadas · 1 palabra", [e.get("message") for e in events])
+
+    def test_a_microphone_transcribed_later_is_not_cut_by_the_silences_of_before(self):
+        later = [{"word": "¿Y", "start": 0.3, "end": 0.6, "prob": 0.9}]
+        with self.pipeline(lambda track: sample_words() if track == "A" else later) as spec:
+            master = Path(editorial_pipeline.run({**spec, "tracks": spec["tracks"][:1]})["master"])
+            document = editorial_trims.new_document(read_json(master)["media"]["fingerprint"], 4)
+            editorial_trims.add_cut(document, 0, 0.7, origin="silence")
+            editorial_trims.add_cut(document, 3.5, 4, origin="silence")
+            path = editorial_trims.save_document(master.parent / "views/trims.json", document)
+            for tracks, left in ((spec["tracks"][:1], 2), (spec["tracks"], 1)):
+                events = []
+                editorial_pipeline.run({**spec, "tracks": tracks}, event_cb=events.append)
+                self.assertEqual(len(editorial_trims.load_document(path)["cuts"]), left)
+            self.assertIn("Recortes de silencio quitados porque ahora se oye ahí una voz nueva · 1 (0:00.0)",
+                          [e.get("message") for e in events])
 
     def test_missing_hugging_face_access_fails_before_transcription(self):
         with mock.patch.dict("os.environ", {"HF_TOKEN": ""}), \

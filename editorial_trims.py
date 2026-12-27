@@ -22,7 +22,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import editorial_chunks
-from editorial_io import (SCHEMA_CHUNKS, atomic_write_json, atomic_write_text, digest_json,
+from editorial_io import (SCHEMA_CHUNKS, atomic_write_json, atomic_write_text, digest_json, explain,
                           finite_time, format_time, read_json)
 
 
@@ -613,6 +613,45 @@ def apply_silence_analysis(document: dict, analysis: dict, protected=()) -> dict
     document["silence"] = {key: analysis[key] for key in
                            ("version", "params", "analyzed_at", "tracks_measured", "stats")}
     return document
+
+
+def give_way(document: dict, master: dict, tracks) -> list[dict]:
+    """Quita los recortes de silencio, los de la heurística y las pausas de la AI, donde habla o se ríe alguien en
+    `tracks`, los micros que se acaban de transcribir: al hacerlos nadie los había oído. Los que editó el usuario se
+    quedan. Devuelve los quitados."""
+    from editorial_master import excluded_words
+    bleed, sounds = excluded_words(master), []
+    for track in tracks:
+        sounds += [(float(w["t_ini"]), _word_end(w)) for w in track["words"] if w["word_id"] not in bleed]
+        sounds += [(float(laugh["t_ini"]), float(laugh["t_fin"])) for laugh in track.get("laughter") or []]
+    gone = [cut for cut in document["cuts"]
+            if cut["enabled"] and not cut.get("edited") and (cut["origin"] == "silence" or cut.get("pause"))
+            and any(a < cut["t_fin"] and b > cut["t_ini"] for a, b in sounds)]
+    for cut in gone:
+        remove_cut(document, cut)
+    return gone
+
+
+def follow(root: str | Path, master_path: str | Path, master: dict) -> list[str]:
+    """Antes de publicar otra transcripción, los recortes de silencio ceden ante los micros que la anterior no tenía.
+    Devuelve qué contar."""
+    path, master_path = Path(root) / "views" / "trims.json", Path(master_path)
+    try:
+        document = load_document(path)
+        if document is None:
+            return []
+        old = read_json(master_path)["tracks"].values() if master_path.is_file() else ()
+        known = {track.get("stream_index") for track in old}
+        gone = give_way(document, master, [t for t in master["tracks"].values() if t["stream_index"] not in known])
+        if gone:
+            save_document(path, document)
+    except (OSError, ValueError, TypeError, KeyError) as error:
+        return [f"⚠ No se pudo comprobar si los recortes de silencio pisan una voz nueva. {explain(error)}"]
+    if not gone:
+        return []
+    from editorial_layers import clock
+    where = ", ".join(clock(cut["t_ini"]) for cut in gone[:5]) + (f" y {len(gone) - 5} más" if len(gone) > 5 else "")
+    return [f"Recortes de silencio quitados porque ahora se oye ahí una voz nueva · {len(gone)} ({where})"]
 
 
 # ------------------------------------------------------- propuesta de la AI --
