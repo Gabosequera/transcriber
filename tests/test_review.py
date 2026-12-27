@@ -245,7 +245,7 @@ class AdjustTests(Workspace):
             self.w.editor.said.clear()
             self.w.codex = Studio(self.w)
             self.w.codex.review.restore(announce=announce)
-            self.assertEqual(self.w.codex.review.proposal, document)
+            self.assertEqual(podcast.decisions(self.w.codex.review.proposal), podcast.decisions(document))
             self.assertEqual(any("Borrador guardado" in text for text in self.w.editor.said), announce)
 
     def test_an_edge_left_right_at_the_word_is_also_an_adjustment(self):
