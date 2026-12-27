@@ -198,6 +198,27 @@ class Exchange(unittest.TestCase):
                             self.assertAlmostEqual(float(int(clip.findtext("in")) / fps) + row.get("offset", 0), start,
                                                    delta=float(1 / fps))
 
+    def test_a_label_outside_the_grid_of_a_variable_camera_does_not_stop_the_export(self):
+        info = fixture(25)
+        path = info["sequence"]["tracks"][1]["path"]
+        source, prints = info["_sources"][path]
+        cuts = {"cuts": [{"enabled": True, "t_ini": 0, "t_fin": 7}]}
+
+        def export(writer, label, fps):  # The phone declares 30, and its average is written at 25.
+            row = dict(source, video=dict(source["video"], fps=fps), frame_rate="25/1", timecode=label)
+            return ET.fromstring(writer(xml.plan(dict(info, _sources={**info["_sources"], path: (row, prints)}), cuts=cuts), "Móvil"))
+
+        for label, string, start in (("01:00:00:27", "00:00:00:00", 0), ("01:00:00;27", "00:00:00:00", 0),
+                                     ("01:00:00:03", "01:00:00:03", 90003)):
+            with self.subTest(label=label):
+                self.assertEqual(export(xml.xmeml, label, 26.167).findall(".//file/timecode/string")[1].text, string)
+                root = export(xml.fcpxml, label, 26.167)
+                self.assertEqual(root.findall(".//asset")[1].get("start"), f"{start}/25s")
+                clip = root.findall(".//asset-clip")[1]
+                self.assertEqual((clip.get("start"), clip.get("tcFormat")), (f"{start + 150}/25s", "NDF"))
+        for writer in (xml.xmeml, xml.fcpxml):  # In a file of constant rate it is still an error.
+            self.assertRaisesRegex(ValueError, "fuera de rango", export, writer, "01:00:00:27", 25.0)
+
     def episode(self):
         """Two microphones as the clock, a camera with drift and another split across two files."""
         info = fixture("630762000/26309473")

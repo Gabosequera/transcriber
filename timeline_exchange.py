@@ -325,6 +325,19 @@ def source_origin(tc, fps):
     return position
 
 
+def recorded_timecode(source, fps):
+    """Label of a file. A variable camera counts it in the rate it declares, not in the grid of its average,
+    so a label that does not fit there is left out: the cuts do not depend on it."""
+    tc = source.get("timecode")
+    try:
+        source_origin(tc, fps)
+    except ValueError:
+        if rate((source.get("video") or {}).get("fps") or fps) == fps:
+            raise
+        return None
+    return tc
+
+
 def timecode(parent, fps, tc=None):
     t = node(parent, "timecode")
     add_rate(t, fps)
@@ -425,7 +438,7 @@ def _sequence(parent, data, name, files, *, number=1, prefix="", frame=None):
                 node(file, "pathurl", path.as_uri())
                 add_rate(file, src_rate)
                 node(file, "duration", frames(source["duracion"], src_rate))
-                timecode(file, src_rate, source.get("timecode"))
+                timecode(file, src_rate, recorded_timecode(source, src_rate))
                 streams = node(file, "media")
                 if source["video"]:
                     picture(node(streams, "video"), source["video"], src_rate)
@@ -503,9 +516,10 @@ def fcpxml(data, name):
         sources.setdefault(Path(piece["path"]).resolve(), piece["source"])
     clocks = {file: rate(source.get("frame_rate") or (source.get("video") or {}).get("fps") or fps)
               for file, source in sources.items()}
+    labels = {file: recorded_timecode(source, clocks[file]) for file, source in sources.items()}
     for file, source in sources.items():
         clock = clocks[file]
-        origin = source_origin(source.get("timecode"), clock)
+        origin = source_origin(labels[file], clock)
         if file not in files:
             files[file] = f"asset{len(files) + 1}"
             asset = node(
@@ -531,7 +545,7 @@ def fcpxml(data, name):
         for p in row["pieces"]:
             file, source = Path(p["path"]).resolve(), p["source"]
             clock = clocks[file]
-            origin = source_origin(source.get("timecode"), clock)
+            origin = source_origin(labels[file], clock)
             length = p["end"] - p["start"]
             start = origin + frames(p["in"], clock)
             clip = node(
@@ -543,7 +557,7 @@ def fcpxml(data, name):
                 offset=t(p["start"]),
                 start=t(start, clock),
                 duration=t(length),
-                tcFormat="DF" if ";" in (source.get("timecode") or "") else "NDF",
+                tcFormat="DF" if ";" in (labels[file] or "") else "NDF",
                 srcEnable=row["kind"],
                 enabled=str(int(p["enabled"])),
             )
