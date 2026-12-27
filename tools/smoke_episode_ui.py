@@ -959,6 +959,7 @@ def cierre_fallos(s):
     if w.flow.doc["error"]:
         draft = w.codex.review.current or {}
         s.comprueba(draft.get("document"), "Los cortes ya propuestos se conservan si falla la lectura de continuidad")
+        s.gira(0.6)  # La IA simulada falla al momento, y otro clic tan seguido cuenta como doble clic.
         s.pulsa(w.flow.strip.actions["retry"])
         preparar(s, hasta=looking)
         s.igual([c["kind"] for c in s.fake.calls].count("podcast"), asked,
@@ -2467,10 +2468,10 @@ def subtitulos(s, row, doc, sequence):
     bad = []
     for block, following in zip(blocks, [*blocks[1:], None]):
         segment = doc["segments"][block["segment_index"] - 1]
-        until = {round(following["start"] if following else total, 2), round(segment["end"], 2)}
+        until = {following["start"] if following else total, segment["end"]}
         first, said = block["words"][0]["short_start"], " ".join(w["text"] for w in block["words"])
-        if block["text"].split() != said.split() or abs(block["start"] - first) > 0.005 or round(block["end"], 2) not in until:
-            bad.append((round(block["start"], 2), round(block["end"], 2), block["text"], first, sorted(until), said))
+        if block["text"].split() != said.split() or abs(block["start"] - first) > 0.005 or min(abs(block["end"] - t) for t in until) > 0.006:
+            bad.append((block["start"], block["end"], block["text"], first, sorted(until), said))
     s.igual(bad[:4], [], f"Bloques de «{name}» con otro texto u otros tiempos que sus palabras "
             "(empieza, acaba, texto, y lo que toca)")
 
