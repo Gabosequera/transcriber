@@ -786,13 +786,15 @@ class FlowTests(unittest.TestCase):
                 self.check_clean()
 
     def test_processing_with_files_added_after_the_last_sync_offers_to_sync_them_first(self):
-        def stopped(*pictures):
-            """Se detiene al transcribir y llegan dos micros más, donde caen todos."""
+        def stopped(*pictures, here=False):
+            """Se detiene al transcribir y llegan dos micros más, donde caen todos. Lo primero puede estar ya importado."""
             self.setUp()
             w = self.w
             w.sound, w.chosen, w.pictures = [], [], list(pictures)
             w.fail["transcript"] = "Falta memoria."
-            w.flow.start(self.files[4 - len(pictures):])
+            if here:
+                w.media()
+            w.flow.start([] if here else self.files[4 - len(pictures):])
             w.run()
             w.fail.clear()
             w.sound, w.chosen = ["a.wav", "b.wav"], [0, 1]
@@ -806,9 +808,10 @@ class FlowTests(unittest.TestCase):
                 w.press_process()
             return question.call_args and question.call_args.args[1:]
 
-        for pictures in (("c.mov", "d.mov"), ("d.mov",)):  # Una sola cámara no llegó a sincronizarse con nada.
-            with self.subTest(pictures):
-                w = stopped(*pictures)
+        # Una sola cámara no llegó a sincronizarse con nada.
+        for pictures, here in ((("c.mov", "d.mov"), False), (("d.mov",), False), (("d.mov",), True)):
+            with self.subTest(pictures, here=here):
+                w = stopped(*pictures, here=here)
                 calls = list(w.calls)
                 title, heading, text, answers = asked(w)
                 self.assertEqual((title, heading), ("Procesar pistas", "Falta sincronizar 2 archivos"))
@@ -821,7 +824,7 @@ class FlowTests(unittest.TestCase):
                 w.run()
                 self.assertEqual((w.flow.state["state"], w.calls[len(calls):][:2]), ("done", ["sync", "transcript"]))
                 self.assertEqual(w.flow.late, [])
-                w = stopped(*pictures)
+                w = stopped(*pictures, here=here)
                 asked(w, "process")
                 self.assertTrue(w.processing)
                 w.fail["transcript"] = "Falta memoria."
@@ -852,6 +855,12 @@ class FlowTests(unittest.TestCase):
         w.media(program=3600.0)
         w.sources.on_ready({"operation": "cameras", "sync": w.report(["e.mov"])})
         self.assertEqual(w.flow.late, ["a", "b"])
+        w.sources.cameras.available = True  # Con transcripción, lo que se añade se sincroniza solo.
+        self.assertEqual(w.flow.late, [])
+        w.sources.cameras.available = False
+        w.sound, w.pictures = ["a.wav"], []
+        w.media(program=3600.0)
+        self.assertEqual(w.flow.late, [])  # Uno solo no tiene con qué compararse.
         # «Sincronizar» no mueve los micros de un episodio preparado: el que no iba en 0 sigue sin sitio.
         for event in ({"tipo": "already_synced", "skipped": ["b"]}, None):
             with self.subTest(event):
