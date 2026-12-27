@@ -74,7 +74,8 @@ Archivos: `sequence_ui.py`, `cameras_ui.py`, `media_sequence.py`, `voice_sync.py
   sin cambiar de velocidad. El que no comparte sonido con los demás, como la segunda mitad de una grabación, se
   coloca con una cámara que lo oiga. Las cámaras se ajustan a los micros y pueden empezar en negativo. `outsiders`
   son `{path, label, reason}` y no vuelven en `rows`. De los micros solo se apartan las copias idénticas y la mezcla
-  de la grabadora, salvo los de `keep`, que son los que alguien añadió a mano.
+  de la grabadora, salvo los de `keep`, que son los que alguien añadió a mano. Una mezcla que la grabadora comprimió o
+  ecualizó no se aparta: su fila de `report` lleva `parts`, `[{path, label}]`, las pistas que parece sumar.
 - `Sources.import_episode(files)`: una sola operación que recoge, sincroniza, une las cámaras partidas,
   aparta lo ajeno y publica la secuencia, con `program` igual a la duración de los micros.
   `state["operation"] == "episode"`, `state["sync"]`, `state["outsiders"]`. Sirve en un proyecto vacío y
@@ -232,8 +233,8 @@ Archivos: `episode_flow.py` y `episode_flow_ui.py` (nuevos), `automatico_ui.py`,
 - Pasos: `import`, `sync`, `voices` (quién habla), `transcript`, `pauses`, `proposal`, `cameras`, `review`.
   `voices` y `transcript` son la misma corrida de `editorial_pipeline.run`, y se distinguen por sus eventos.
 - Estado en `<proyecto>/AI/flujo.json` (`episode-flow/1`): qué pasos terminaron, con qué huella, opciones,
-  archivos apartados, la pregunta pendiente y `looked`, las huellas de las cámaras ya decididas. Al reabrir el proyecto,
-  ofrece «Continuar».
+  archivos apartados, la pregunta pendiente, `looked`, las huellas de las cámaras ya decididas, y `kept`, las de los
+  archivos que parecían una mezcla y la persona dijo que son otra voz. Al reabrir el proyecto, ofrece «Continuar».
 - `Flow.start(files=None, options=None)`, `cancel()`, `resume()`, `retry()`, `skip_ai()`, `apply()`, `state`,
   `event(event)`, `reset()` y `load()` al cambiar de proyecto.
 - Una franja fina bajo la barra del proyecto enseña los pasos, el actual y qué hacer si algo falla.
@@ -317,15 +318,16 @@ Qué debe quedar:
     cosas quedan por ver y cuántos cortes faltan por aplicar.
   - `used`, `paced`, `outpaced` y `again`: el ritmo de los cortes que hay, si ya no se puede cambiar, si no es el elegido y si
     hace falta otra propuesta.
-  - `without_ai`, y `adrift`: `{ruta: nombre}` de los micros sin sitio.
+  - `without_ai`, `adrift`: `{ruta: nombre}` de los micros sin sitio, `drifting`: los que tienen un reloj que se separa, y
+    `mixed`: los que parecen la mezcla de otros y nadie ha contestado.
 - `snapshot()` es JSON puro: `state`, `step`, `steps`, `options`, `error`, `running`, `progress`, `seconds`, `detail`, `outsiders` y
-  `pending`, con `cameras` y `account` (sí o no), `microphones` (nombres), `review` y `cuts` (cuántos).
+  `pending`, con `cameras` y `account` (sí o no), `microphones` y `mixes` (nombres), `review` y `cuts` (cuántos).
 - `episode_flow.compare(doc, fact, steps)` sustituye a `changed`: mira si lo hecho sigue valiendo, y `True` es que algo cambió.
 - `start()` respeta «Seguir sin IA» salvo con `options={"ai": True}`. Con pistas en el proyecto olvida los archivos de un intento
   a medias. Para retomarlos, `resume()`.
 - `flow:finished` trae `state` = `done`, `failed`, `cancelled` o `waiting`, además de `id`, `run`, `step`, `message` y `project`. Si las
   cámaras se asignan a mano, llega con el flujo ya terminado. `waiting` es de `proposal` (falta la cuenta) o de `sync` (un
-  micro sin sitio). En `sync`, `resume()` da por bueno el sitio donde está.
+  micro sin sitio o una posible mezcla). En `sync`, `resume()` da por bueno el sitio donde está y que es otra voz.
 - Un paso hecho vuelve a `pending`, sin evento, si la sesión abierta no tiene su resultado.
 - El ritmo no se cambia desde que se pide la propuesta hasta el final de esa marcha.
 - Sin diálogos: `w.process(rebuild=False)`, `w.projects.create(folder)`, `w.projects.keep()` y

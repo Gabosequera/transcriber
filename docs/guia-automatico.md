@@ -77,10 +77,21 @@ mínima, la app usa el 60 % del episodio. Es un límite para no quitar de más, 
 | **Micro partido en varios archivos** | Cada parte se coloca con una cámara que grabara a la vez. Sigue siendo una pista aparte |
 | **Copia exacta de otro archivo** | Se aparta |
 | **Mezcla de la grabadora**, con todos los micros juntos | Se aparta para no oír dos veces cada voz. Si la quieres, usa **Secuencia → Añadir pistas de audio** |
+| **Mezcla que la grabadora retocó**, por ejemplo con un compresor | Entra, porque la app no puede estar segura. Te pregunta si es otra voz |
 | **Cámara sin sonido en común con los micros** | Se aparta. Para colocarla a mano, usa **Secuencia → Añadir pistas de video** |
 | **Archivo que no se puede leer** | Se aparta. Comprueba que se abre en otro programa |
 
 Si se ha apartado algo, la franja enseña **Ver apartados**, que nombra cada archivo y dice el motivo.
+
+**Si el reloj de un micro se separa.** Dos grabadoras no cuentan el tiempo exactamente igual, y en una
+toma larga una acaba antes que la otra. Si se nota, la franja dice «… no va a la vez toda la toma» y
+**Ver sincronía** cuenta cuánto. Escucha el principio y el final. Si oyes eco, ajusta la velocidad de esa
+pista en Premiere: la app la coloca, pero no cambia su velocidad.
+
+**Si quitas el micro que empezaba antes.** Al pulsar **Continuar**, el episodio pasa a empezar con el
+siguiente micro. Los cortes, las marcas, las zonas y los shorts se mueven con las voces que quedan. Lo que
+cortaste en el rato que desaparece se va con él. Si ahí hay marcas, zonas o clips de Montaje, la app se
+para y te pide que los quites antes.
 
 ### Qué pregunta y cuándo
 
@@ -88,6 +99,7 @@ Si se ha apartado algo, la franja enseña **Ver apartados**, que nombra cada arc
 |---|---|---|
 | Al empezar, si no hay nada importado | Los archivos y, si aún no hay proyecto, la carpeta | Elige todos los archivos a la vez. La carpeta debe estar vacía |
 | Al sincronizar, si no sabe dónde va un micro | «No se sabe dónde va…» | Arrastra esa pista a su sitio o añade una cámara que grabara a la vez. Después pulsa **Continuar** |
+| Al sincronizar, si un archivo parece la suma de otros | «… parece la mezcla de…» | Quítalo en **Pistas**. Si es otra voz, pulsa **Continuar** y no vuelve a preguntar por él |
 | Al pedir los cortes, si falta la sesión | «… no tiene la sesión iniciada» | Pulsa **Conectar y reintentar** y aprueba el acceso en el navegador, o **Seguir sin IA** |
 | Al final, si no está claro | «¿Quién sale en cada cámara?» | Marca quién aparece en cada imagen y pulsa **Usar estas cámaras** |
 
@@ -402,7 +414,8 @@ partes o corregir algo.
   shorts, para no perder lo que grabó.
   También se conserva la transcripción al reordenar pistas o añadir cámaras.
   Procesa de nuevo para incorporar voces nuevas o recalcular el aislamiento.
-  Quitar una voz transcrita deja la transcripción en la versión anterior.
+  Quitar una voz transcrita deja la transcripción en la versión anterior. Para volver a ella, usa
+  **Archivo → Recuperar versión**.
   Si **⌘Z** sobre un cambio de pistas fuera a quitar trabajo hecho después, antes te pregunta.
 - Desliza dos dedos sobre el inspector derecho para recorrerlo. En el timeline, desliza
   verticalmente para ver más pistas y horizontalmente para moverte por el tiempo al ampliar.
