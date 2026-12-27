@@ -388,8 +388,7 @@ Diseñada con Codex (5 rondas → READY) e implementada con review de 4 rondas �
 - Un cambio de código reutiliza el runtime. Un cambio de dependencias crea otro runtime,
   pero jamás vuelve a descargar pesos presentes en `shared/cache` o `shared/models`.
 - El runtime Windows usa torch/torchaudio 2.8.0 con CUDA 12.8 (índice cu128; se fijan
-  juntos porque el alineador MMS usa `torchaudio.functional.forced_align`, retirado en
-  versiones posteriores — `tools/build_release.py` es la fuente de verdad): soporta las RTX
+  juntos y el alineador saca su modelo de `torchaudio.pipelines.MMS_FA` — `tools/build_release.py` es la fuente de verdad): soporta las RTX
   3050/4070 y Blackwell (RTX 5080).
 - REGLA WINDOWS: los modelos torch corren en CPU (`hardware.use_gpu_torch()` = False
   en nt) — torch y CTranslate2 chocan por cuDNN si comparten GPU (crash nativo
