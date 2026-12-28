@@ -132,7 +132,7 @@ La pregunta de las cámaras no bloquea la revisión. Con **Ahora no** queda pend
   avisa y lo detiene.
 - Al volver a abrir el proyecto, nada arranca solo. Pulsa **Continuar** y sigue donde quedó.
 - **Seguir sin IA** termina la preparación sin propuesta de cortes. Más tarde puedes pulsar
-  **Pedir a la IA**.
+  **Pedir a la IA**. El botón también sale si descartas la propuesta.
 - **✕** quita la franja y no borra nada. **Preparar episodio** la vuelve a mostrar.
 
 ### Si algo falla

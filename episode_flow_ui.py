@@ -102,6 +102,7 @@ class Flow:
         self.signing = None  # Acceso a la cuenta pendiente de aprobar en el navegador.
         self.then = None  # Lo que espera a que el flujo se detenga.
         self.opening = False  # Hay una transcripción nueva y la app aún enseña la anterior.
+        self.dismissed = False  # La persona descartó la última propuesta.
         self._timer = self._clock = self._idle = None
         self._speech = self._pauses = (None, None)
         self._edition = None  # Cómo estaban el borrador, los cortes y las cámaras al mirarlos por última vez.
@@ -287,7 +288,10 @@ class Flow:
         return self.snapshot()
 
     def use_ai(self):
-        """Pide la propuesta que se dejó sin hacer. La transcripción se envía a la cuenta elegida en Podcast."""
+        """Pide la propuesta que se dejó sin hacer o que se descartó. La transcripción se envía a la cuenta elegida en
+        Podcast."""
+        if self.without_ai and self.dismissed:
+            return self._go([], {"ai": True}, anew=True)
         return self.start(options={"ai": True})
 
     def connect(self):
@@ -461,10 +465,13 @@ class Flow:
 
     @property
     def without_ai(self):
-        """Se terminó sin la IA y todavía le queda algo que hacer."""
+        """Se terminó sin la IA, o sin lo que propuso, y todavía le queda algo que hacer."""
         doc = self.doc
-        return bool(doc and doc["finished_at"] and doc["steps"]["proposal"]["state"] == "skipped"
-                    and self.w.codex.ready() and (self.cuts != "read" or self.outpaced))
+        if not doc or not doc["finished_at"] or not self.w.codex.ready():
+            return False
+        if doc["steps"]["proposal"]["state"] == "skipped":
+            return self.cuts != "read" or self.outpaced
+        return self.dismissed and not self.cuts
 
     @property
     def paced(self):
@@ -571,7 +578,7 @@ class Flow:
         return sequence_retime.transcribed(master, self.w.info) if master.get("tracks") else None
 
     # ---- marcha ----
-    def _go(self, files=None, options=None, *, placed=False):
+    def _go(self, files=None, options=None, *, placed=False, anew=False):
         w = self.w
         if self.running:
             raise ValueError("El episodio ya se está preparando.")
@@ -585,6 +592,8 @@ class Flow:
         media = self._media_key() if w.info else None
         if placed:
             self._place(doc, media)
+        if anew:  # La descartada cuenta como hecha, y solo por eso no se pediría otra.
+            doc["steps"]["proposal"].update(state="pending", key=None)
         flow.begin(doc, files, options, media=media)
         try:
             flow.save(self.path, doc)
@@ -774,6 +783,7 @@ class Flow:
         return flow.Fact(self._pauses_key())  # Si la medición no está en la sesión, la hace la propuesta.
 
     def _fact_proposal(self):
+        self.dismissed = False
         if not self.doc["options"]["ai"]:
             return flow.Fact(skip="Sin IA")
         key, made, cuts = self._proposal_key(), self._made(), self.cuts
@@ -804,6 +814,7 @@ class Flow:
                 return ""  # Los quitó la persona después de aplicarlos.
             return "Los cortes que aplicaste no están en esta versión" if any(c.get("codex") for c in cuts) else ""
         if draft["status"] == "dismissed":
+            self.dismissed = True
             return ""
         if not draft.get("document"):
             return "La última propuesta no terminó"

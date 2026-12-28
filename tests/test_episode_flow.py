@@ -1479,6 +1479,23 @@ class FlowTests(unittest.TestCase):
                 w.turn()
                 if not why:
                     self.assertEqual((w.flow.state["state"], w.flow.again), ("done", False))
+                    w.flow.start()
+                    w.run()
+                    self.assertNotIn("proposal", w.calls)  # Solo se pide otra con su botón.
+                    self.assertIn("Sin propuesta de cortes de la IA. Si la pides, la transcripción se envía",
+                                  w.flow.message()[0])
+                    self.assertIn("ai", w.buttons())
+                    w.flow.use_ai()
+                    w.run()
+                    self.assertEqual((w.flow.state["state"], w.calls.count("proposal")), ("done", 1))
+                    self.assertNotIn("ai", w.buttons())
+                    w.hide("dismissed")
+                    w.turn()
+                    self.assertIn("ai", w.buttons())
+                    w.codex.review.current["status"], w.codex.review.pending = "approved", True  # ⌘Z.
+                    w.turn()
+                    self.assertNotIn("ai", w.buttons())
+                    self.check_clean()
                     continue
                 self.assertIn(f"Falta «Cortes». {why}. Lo anterior se conserva.", w.flow.message()[0])
                 self.assertEqual((w.buttons(), w.flow.again), (["skip", "resume"], True))
