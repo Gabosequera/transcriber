@@ -33,7 +33,7 @@ después los contratos. Los contratos mandan. Quien necesite cambiar uno lo anot
 | 6 | Primera versión: commit, push y release | Hecha: `macos-v0.7.0`. Cierre con 1138 pruebas, seis ensayos y el episodio con 1466 comprobaciones |
 | 7 | MCP, avisos y agente orquestador | Escrito entero en la rama `mcp-agente`, con IA simulada. Unido en `version-final` |
 | 8 | Whisper en la GPU del Mac y optimización, en un clon aparte | Unido en `version-final` |
-| 9 | Interfaz ordenada y auditoría de toda la app | Hecha por áreas: 73 fallos corregidos. La revisión de cierre encontró 25 más, 3 graves, y 7 al comprobarlos, 2 graves. Todos corregidos y unidos. Falta repetir sobre esta unión la batería, los siete ensayos, el episodio completo y el del agente |
+| 9 | Interfaz ordenada y auditoría de toda la app | Hecha por áreas: 73 fallos corregidos. La revisión de cierre encontró 21 más, 3 graves, y 6 al comprobarlos, 2 graves. Todos corregidos y unidos. Falta repetir sobre esta unión la batería, los siete ensayos, el episodio completo y el del agente |
 | 10 | Versión final: commit, push y release | Pendiente. Será la 0.8.0: unir `version-final` a `macos`, subir la versión, empaquetar, probar desde el ZIP y publicar |
 
 ## Límites conocidos de la primera versión
