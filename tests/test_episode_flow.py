@@ -87,6 +87,7 @@ class Workspace:
         self.info = self.fingerprint = self.trims = None
         self.drafts, self.work = [], []
         self.lost = ()  # Los micros que la sincronía no sabe dónde van.
+        self.wrong = []  # Lo que mide de un episodio transcrito en el que no puede mover nada.
         self.gone = ""  # Lo que se queda fuera al cambiar el principio.
         self.heard = {}  # {archivo: lo que además se midió de él}
         label = types.SimpleNamespace(configure=lambda **k: None, cget=lambda _k: "No se pudo empezar.")
@@ -257,7 +258,7 @@ class Workspace:
         def work():
             self.calls.append("sync")
             self._problem("sync")
-            self.events.put({"tipo": "already_synced", "skipped": [Path(name).stem for name in self.lost]})
+            self.events.put({"tipo": "already_synced", "skipped": [Path(name).stem for name in self.lost], "sync": self.wrong})
         self._background(work, label="sync")
         self.sources.loading = True
         return True
@@ -1278,6 +1279,19 @@ class FlowTests(unittest.TestCase):
         entry.update(offset=0.05)  # Casi en su sitio: la voz no se oye dos veces.
         w.sources.on_ready({"operation": "sync", "sync": [entry], "skipped": ["b"]})
         self.assertEqual(w.flow.apart, [])
+
+    def test_a_microphone_out_of_place_is_told_when_nothing_else_moves(self):
+        """Dos micros transcritos donde cayeron, sin cámaras: la sincronía lo mide y no cambia nada."""
+        w = self.w
+        w.media()
+        w.transcribed()
+        w.wrong = [{"path": "/medios/b.wav", "label": "b", "status": "mismatch", "offset": 6.5, "at": 0.0}]
+        w.flow.start()
+        w.run()
+        self.assertEqual((w.calls[0], w.flow.state["state"]), ("sync", "done"))
+        self.assertIn("b está 6,5 s fuera de su sitio", w.flow.message()[0])
+        self.assertTrue(STRIP.visible(types.SimpleNamespace(flow=w.flow))["outsiders"])
+        self.assertEqual(self.doc()["steps"]["sync"]["note"], "b está 6,5 s fuera de su sitio")
 
     def test_a_file_that_is_taken_away_and_comes_back_has_to_be_synced_again(self):
         """Vuelve al principio, aunque ya se hubiera sincronizado y las pistas sean otra vez las mismas."""

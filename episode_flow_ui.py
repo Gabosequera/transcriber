@@ -1144,10 +1144,12 @@ class Flow:
             *([gone] if gone else [])]
 
     def _unmoved(self, event):
-        """«Sincronizar» no ha movido nada. Un micro que no está entre los dudosos ya estaba en su sitio."""
-        self._gathered({"operation": "sync", "sync": [
+        """«Sincronizar» no ha movido nada. Un micro que no está entre los dudosos ya estaba en su sitio.
+
+        Lo que ha medido se cuenta igual: uno transcrito fuera de su sitio tampoco se mueve."""
+        self._gathered({"operation": "sync", "sync": [*event["sync"], *(
             {"path": path, "label": name, "role": "mic", "status": "same", "offset": 0.0}
-            for path, name in self.adrift.items() if name not in event["skipped"]]})
+            for path, name in self.adrift.items() if name not in event["skipped"])]})
 
     # ---- transcribir ----
     def _listen(self, row):

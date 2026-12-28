@@ -293,7 +293,7 @@ class Sources:
                                         length is not None, state, mixes=not kind, only=only, whole=whole)
                     if operation == "sync" and [(seq.timing(r), r.get("group")) for r in existing] == [
                             (seq.timing(r), r.get("group")) for r in result]:
-                        w.events.put({"tipo": "already_synced", "skipped": state["skipped"]})
+                        w.events.put({"tipo": "already_synced", "skipped": state["skipped"], "sync": state["sync"]})
                         return
                 moved = lead  # Only to undo one of these or to do it again.
                 # Without a transcribed voice there will be another import, and that one goes back.

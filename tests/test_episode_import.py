@@ -1362,6 +1362,14 @@ class ImportTests(EpisodeCase):
         self.assertEqual([r["label"] for r in self.w.info["sequence"]["tracks"]], ["Micro 1", "Micro 2"])
         self.assertEqual([o["label"] for o in self.done[-1]["outsiders"]], ["Muda 2"])
 
+    def test_what_was_measured_is_told_although_nothing_moves(self):
+        late = self.sound("Micro 2", self.guest, START + 4, STOP, self.folder())
+        self.by_hand(self.mic_a, late)
+        self.assertTrue(self.sources.import_episode())
+        event = [self.w.events.get() for _ in range(self.w.events.qsize())][-1]
+        self.assertEqual((event["tipo"], [(e["label"], e["status"], round(e["offset"], 1)) for e in event["sync"]]),
+                         ("already_synced", [("Micro 2", "mismatch", 4.0)]))
+
     def test_a_mix_only_enters_a_transcribed_episode_on_purpose(self):
         mix = self.sound("Mezcla", 0.6 * self.host + 0.45 * self.guest, START, STOP, self.folder())
         self.sources.import_episode([self.mic_a, self.mic_b])
