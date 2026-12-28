@@ -16,7 +16,8 @@ por defecto, memoria y las claves de API de los servicios online.
 
 Herramientas de línea de comandos del flujo de edición (las usa la IA, ver la skill
 `/clipear` del entorno de desarrollo): `vistas.py` (vistas y dossiers), `edl.py` (EDL con
-gate de bordes, render y revisión del rough cut), `consolidar.py`, `ava.py`, `cara.py`.
+gate de bordes y revisión del rough cut), `consolidar.py`, `ava.py`, `cara.py`. `edl.py render`
+necesita además `tools/cortar_clip.py`, que no viene con la app.
 
 ## Transcribir
 

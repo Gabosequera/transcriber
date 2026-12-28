@@ -114,7 +114,7 @@ renumeran (autor.marcas, video.*.vlm).
   indice_senales.md (semillas con cuotas), directivas.md (ledger marcas+Ava, solo si
   hay), dossier por demanda (con "Contexto visual VLM").
 - `edl.py`: EDL versionada en ms + gate mecánico de bordes sobre words.json + render
-  (cortar_clip.py) + cut_view con junction cards y riesgo_base.
+  (con cortar_clip.py, que no está en el repositorio) + cut_view con junction cards y riesgo_base.
 
 ### La skill /clipear
 

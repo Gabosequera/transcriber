@@ -366,5 +366,17 @@ class ReasonTests(unittest.TestCase):
             escena_audio._load()
 
 
+class CommandLineTests(unittest.TestCase):
+    def test_render_says_what_is_missing(self):
+        import edl
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "corte.json"
+            document = {"source": {"path": "video.mkv"}, "sequence": []}
+            document["validacion"] = {"resultado": "OK", "edl_hash": edl._hash_editorial(document)}
+            path.write_text(json.dumps(document), encoding="utf-8")
+            with self.assertRaisesRegex(RuntimeError, "cortar_clip.py, que no viene con la app"):
+                edl.render(path, "video.mkv", Path(folder) / "corte.mp4")
+
+
 if __name__ == "__main__":
     unittest.main()

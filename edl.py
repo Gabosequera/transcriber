@@ -11,7 +11,7 @@ bordes anclados a palabras del words.json). De la EDL salen, deterministas:
                cierre o pausa ≥450 ms) o join_policy declarada. Mid-frase sin policy =
                error. `editorial_exception` queda en frontera de revisión (NO
                auto-aprobable). Resuelve y escribe word_in_id/word_out_id.
-  · render   — el rough cut reproducible (reusa tools/cortar_clip.py: frame-accurate).
+  · render   — el rough cut reproducible (con tools/cortar_clip.py, que no viene con la app: frame-accurate).
   · cutview  — lo que Ava ve de SU PROPIA edición (nunca un master_cut completo):
                - cut_timeline.json    (items con rango CUT y rango SOURCE)
                - transcript_cut.md    (NUNCA prosa continua: separadores [SEGMENTO]/[CORTE]
@@ -327,7 +327,8 @@ def render(edl_path, fuente, salida, pistas="0,1", log_cb=print) -> Path:
                                Path("/mnt/data/productions/tools/cortar_clip.py")) if p.exists()),
                   None)
     if not cortar:
-        raise RuntimeError("No encuentro cortar_clip.py")
+        raise RuntimeError("render necesita tools/cortar_clip.py, que no viene con la app. La EDL validada ya tiene "
+                           "los tramos: córtalos con FFmpeg o en tu editor.")
     tramos = [f"{it['source_in_ms']/1000:.3f}-{it['source_out_ms']/1000:.3f}"
               for it in edl["sequence"]]
     cmd = [sys.executable, str(cortar), str(fuente), str(salida), *tramos, "--pistas", pistas]
