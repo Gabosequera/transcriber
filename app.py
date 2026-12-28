@@ -165,6 +165,7 @@ class App(ctk.CTk):
             from workspace_controls import install_menus
             install_menus(self, self.automatico)
             self.createcommand("::tk::mac::Quit", self._cerrar)  # Sin esto ⌘Q sale en el acto, sin guardar ni parar nada.
+            self.createcommand("::tk::mac::ShowPreferences", self._abrir_ajustes)  # «Settings… ⌘,» del menú de la app.
             self.automatico.agent.button(self.header, self._abrir_agente).grid(row=0, column=3, padx=(16, 0))
         self._tab_activa = self.tabs.get()
         self._mostrar_vista("automatico")
@@ -344,11 +345,13 @@ class App(ctk.CTk):
     def _abrir_ajustes(self):
         self._vista_antes_ajustes = "automatico" if self._modo == "Automático" else "manual"
         self._mostrar_vista("ajustes")
+        self.mode_switch.set("")               # sin marcar: pulsar cualquiera de los dos lleva a su vista
         if sys.platform == "darwin":
             self._settings_detect(save=False)
         self._cerrar_menu()
 
     def _volver_de_ajustes(self):
+        self.mode_switch.set(self._modo)
         self._mostrar_vista(self._vista_antes_ajustes)
 
     def _al_cambiar_tab(self):
