@@ -108,6 +108,12 @@ class KeymapSettings:
         top.focus_set()
         self.refresh()
 
+    def stop(self):
+        """Al salir de Ajustes ya no se espera la tecla: la siguiente es para la app."""
+        if self.recording:
+            self._recording = None
+            self.refresh()
+
     @property
     def recording(self):
         """Espera la tecla de una acción: es para ella, aunque ya haga otra cosa."""

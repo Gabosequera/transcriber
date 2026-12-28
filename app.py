@@ -310,6 +310,8 @@ class App(ctk.CTk):
         self.unbind("<Escape>")
 
     def _mostrar_vista(self, vista):
+        if self._vista_actual == "ajustes" and vista != "ajustes":
+            self.keymap_settings.stop()
         if self._vista_actual == "automatico" and vista != "automatico":
             try:
                 self.automatico.desactivar()

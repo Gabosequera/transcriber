@@ -106,6 +106,17 @@ print(settings.recording, *keymap.current().chords("view.fit"))
 """)
         self.assertEqual(said, ["False Ctrl+O"])
 
+    def test_leaving_the_settings_stops_waiting_for_the_key(self):
+        said = self.run_app("""
+import keymap
+app._abrir_ajustes()
+app.keymap_settings.record("view.fit")
+app._volver_de_ajustes()
+send(app, "<Key-m>")
+print(app.keymap_settings.recording, *keymap.current().chords("view.fit"))
+""")
+        self.assertEqual(said, ["False Shift+Z"])
+
     def test_without_media_a_button_says_what_is_missing(self):
         said = self.run_app("""
 w = app.automatico
