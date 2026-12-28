@@ -27,7 +27,8 @@ después los contratos. Los contratos mandan. Quien necesite cambiar uno lo anot
 | 4 | Ronda 4, sobre lo cambiado desde la 3 | Hecha: 15 fallos, 3 graves. Todos corregidos. Con todo unido: 1086 pruebas, seis ensayos y el episodio con 1435 comprobaciones |
 | 4 | Importación en Premiere 2027, con medios inventados: cortes, cámaras, tamaños y shorts en 9:16, exactos al fotograma. Salió que se perdía el canal derecho de un micro estéreo y la segunda voz de un video de OBS | Hecha y corregida |
 | 4 | Ronda 5: lo cambiado desde la 4, proyectos de la 0.6.0, otros materiales y cierres bruscos | Hecha: 15 fallos, 1 grave (un video con una persona en cada pista solo transcribía a la primera). Todos corregidos, y 3 más que salieron al comprobarlos |
-| 4 | Ronda 6, sobre el resultado: lo cambiado, tiempos y audio, datos y deshacer, y uso real | En curso |
+| 4 | Ronda 6, sobre el resultado: lo cambiado, tiempos y audio, datos y deshacer, y uso real | Hecha: 18 fallos, 4 graves, todos en recorridos poco comunes (un video con voces por pista importado antes, un video recortado sin recodificar, volver a transcribir con Claude y añadir los micros después de transcribir con las cámaras). Todos corregidos, y 5 más que salieron al comprobarlos |
+| 4 | Ronda 7: el recorrido normal entero, lo cambiado en la 6 y los datos | En curso |
 | 5 | Episodio real en copia aislada, con la IA simulada: de importar a los shorts sin errores, cerrando a mitad sin repetir nada, y la vista, el XML y el video coinciden. Guía y README | Hecho |
 | 6 | Primera versión: commit, push y release | Pendiente |
 | 7 | MCP, avisos y agente orquestador | Escrito entero en la rama `mcp-agente`, con IA simulada. Otro agente rompe y cierra herramientas e interfaz. Se une tras la primera versión |
@@ -55,6 +56,11 @@ después los contratos. Los contratos mandan. Quien necesite cambiar uno lo anot
   voz dentro de la mezcla, esa voz puede transcribirse dos veces: se quita **VOZ** a una de las pistas.
 - Un micro que se apaga y vuelve, o que acaba en un siseo fuerte, no se avisa.
 - Al copiar los originales a un disco exFAT cambia su fecha, y «Retomar con lo ya hecho» transcribe otra vez.
+- Con las corbatas en las pistas 3 y 4 de una cámara y su micro interno en la 1 y la 2, se transcribe el interno.
+- Un video recortado sin recodificar, cuya imagen empieza después que su sonido, sale a su hora en la app y en el video. En Premiere no
+  está comprobado.
+- Tras volver a transcribir, los borradores de antes siguen en el disco, pero no salen en Borradores.
+- En un short, un clip desactivado se quita al cerrarlo. La app lo avisa.
 - Reproducir sin el disco de las cámaras se detiene sin decir que falta el archivo. Ajustar y exportar sí lo dicen.
 - Un borrador hecho el 27-12 con una versión de desarrollo puede pedir una propuesta nueva. La 0.6.0 no se ve afectada.
 
@@ -526,3 +532,16 @@ Qué debe quedar:
 - Al abrir un proyecto reservado, `Project.clear_unfinished` borra las carpetas de exportación a medias y para su FFmpeg.
 - La propuesta de la IA y su revisión no necesitan el disco de los originales: `media_sequence.read(path, offline=True)`.
 - En los atajos sigue ganando el primero registrado, así que una acción nueva con atajo se registra al final.
+
+**Ronda 6 de revisión · reglas que cambian**
+- **El segundo 0 de un video es su primer fotograma**, también al exportar y al reproducir. `medios.previo(path)` dice cuánto sonido graba antes, y
+  `medios.desde(path, t)` busca con margen en `.mts`, `.m2ts` y `.ts`, que entran por el fotograma clave siguiente.
+- **`own_voices` da por repetida** también la pista que oye las mismas sílabas con un retardo fijo, y no toma por mezcla la que lleva a la otra persona
+  más de 20 dB por debajo. Si falta sitio en el disco para comparar, se para y lo dice.
+- **Dibujar un corte no toca los desactivados**: los rodea al fundir y quedan como estaban.
+- **Una transcripción nueva sigue con el agente, la duración mínima y la conversación** del proyecto (`codex_ui.preferences`).
+- **Los ajustes de un borrador guardan `at`**, los segundos que señala cada uno. Si cambian los números de palabra, pasan al corte que empieza y acaba en
+  el mismo sitio, con 0,05 s de margen (`draft_edits.renumbered`). Los guardados antes no lo llevan.
+- **Añadir micros a un episodio transcrito por una cámara** no le quita la voz: la ventana de sincronía lo dice y ofrece «Usar solo los micros».
+- Tras descartar la propuesta, la franja ofrece **Pedir a la IA**. «Preparar episodio» sigue sin gastar otra consulta.
+- «Abrir archivo exportado» abre el video fuera de la app si no tiene proyecto hijo.
