@@ -140,15 +140,15 @@ class Projects:
     def new(self, folder=None):
         if self.leaving(lambda: self.new(folder)) or not self.ready() or not self.flush(leave=LEAVE):
             return False
-        path = folder or self.choose()
-        if not path:
-            return False
-        try:
-            self._create(path)
-        except ValueError as error:
-            messagebox.showerror("Nuevo proyecto", str(error))
-            return False
-        return True
+        while path := folder or self.choose():
+            try:
+                self._create(path)
+                return True
+            except ValueError as error:
+                messagebox.showerror("Nuevo proyecto", str(error))
+            if folder:
+                break
+        return False  # Quien ya había elegido sus archivos solo los pierde si cancela el selector.
 
     def create(self, folder):
         """Crea un proyecto en una carpeta vacía y lo abre, sin preguntar."""

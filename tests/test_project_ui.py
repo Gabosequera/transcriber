@@ -71,6 +71,22 @@ class Rescue(unittest.TestCase):
         self.assertEqual(self.asked[-1][2], ["find", "retry"])
         self.assertEqual(read_json(self.project.file)["editor"], {"position": 7})
 
+    def test_a_folder_with_things_asks_only_for_another_folder(self):
+        busy = self.root / "Grabaciones"
+        busy.mkdir()
+        (busy / "Micro.wav").touch()
+        self.p.empty = Mock()
+        pick, error = project_ui.filedialog.askdirectory, project_ui.messagebox.showerror
+        pick.side_effect = [str(busy), str(self.root / "Nuevo")]
+        self.assertTrue(self.p.new())  # «Preparar episodio» sigue con los archivos que ya se eligieron.
+        self.assertIn("carpeta vacía", error.call_args.args[1])
+        self.assertEqual(self.p.empty.call_args.args[0].root, self.root / "Nuevo")
+        pick.side_effect = [str(busy), ""]
+        self.assertFalse(self.p.new())
+        self.assertFalse(self.p.new(busy))  # Sin selector no se vuelve a pedir.
+        self.assertEqual((self.p.empty.call_count, error.call_count), (1, 3))
+        self.assertEqual([path.name for path in busy.iterdir()], ["Micro.wav"])
+
     def test_saving_includes_the_note_being_written(self):
         note = self.p.w.editor._marca_prompt
         self.assertTrue(self.p.flush(automatic=True))  # Este no parte en varios cambios lo que se escribe.
