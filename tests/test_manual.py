@@ -119,6 +119,14 @@ class GateTests(unittest.TestCase):
         for samples, best in ((9e8, "FLOAT"), (1.2e9, "PCM_24"), (1.5e9, None)):
             self.assertEqual(gate._subtype(self.root / "FLOAT.wav", out, samples), best)
 
+    def test_an_audio_it_cannot_read_is_explained(self):
+        import gate
+        audio = self.root / "voz.m4a"
+        audio.write_bytes(b"otra cosa")
+        for run in (lambda: gate.process(audio, self.words, self.root / "sale.wav"), lambda: gate.analyze(audio, self.words)):
+            with self.assertRaisesRegex(RuntimeError, "«voz.m4a».*conviértelo a WAV"):
+                run()
+
 
 if __name__ == "__main__":
     unittest.main()

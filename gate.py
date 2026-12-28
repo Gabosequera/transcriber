@@ -342,6 +342,14 @@ def _compute(data, sr, words, total, *, use_vad, pre, post, min_gap,
     return _gap_energy(data, sr, gaps)
 
 
+def _read(audio):
+    try:
+        return sf.read(str(audio), always_2d=True)
+    except RuntimeError as error:
+        raise RuntimeError(f"No se puede leer «{audio.name}». Limpiar audio admite WAV, AIFF, FLAC, MP3 y OGG: "
+                           "si es de otro tipo, conviértelo a WAV.") from error
+
+
 def _subtype(audio, out, samples):
     """Los bits del original, si la salida los admite. None es lo de siempre: 16 bits."""
     source = sf.info(str(audio)).subtype
@@ -360,7 +368,7 @@ def analyze(audio, words_json, *, use_vad=False, breaths_json=None,
     """Detecta y devuelve (gaps anotados, duración) sin escribir audio."""
     words = load_words(words_json)
     breaths = load_breaths(breaths_json) if breaths_json else None
-    data, sr = sf.read(str(Path(audio)), always_2d=True)
+    data, sr = _read(Path(audio))
     total = len(data) / sr
     gaps = _compute(data, sr, words, total, use_vad=use_vad, breaths=breaths,
                     use_shield=use_shield, word_shrink=word_shrink,
@@ -383,7 +391,7 @@ def process(audio, words_json, out, *, use_vad=False, breaths_json=None,
     words = load_words(words_json)
     breaths = load_breaths(breaths_json) if breaths_json else None
     log(f"Leyendo {audio.name}…")
-    data, sr = sf.read(str(audio), always_2d=True)
+    data, sr = _read(audio)
     total = len(data) / sr
 
     gaps = _compute(data, sr, words, total, use_vad=use_vad, breaths=breaths,
