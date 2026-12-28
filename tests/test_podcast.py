@@ -163,6 +163,19 @@ class PodcastExportTests(unittest.TestCase):
                 podcast_export.export_plan(master_path, plan, source, root / "canceladas", cancel=cancel)
             self.assertEqual(list((root / "canceladas").iterdir()), [])
 
+    def test_a_folder_without_its_list_only_counts_if_the_video_is_there(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp) / "podcast-1"
+            (folder / "projects").mkdir(parents=True)
+            for name in (".DS_Store", "accepted-plan.json"):
+                (folder / name).touch()
+            with self.assertRaisesRegex(FileExistsError, "el video no está en su carpeta") as found:
+                podcast_export._check_new(folder)
+            self.assertNotIsInstance(found.exception, podcast_export.AlreadyExported)
+            (folder / "001.mp4").touch()
+            with self.assertRaises(podcast_export.AlreadyExported):
+                podcast_export._check_new(folder)
+
     @staticmethod
     def _source_with_gop(root, name, gop):
         source = root / name

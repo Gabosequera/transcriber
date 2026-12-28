@@ -597,9 +597,9 @@ def _check_new(destination):
         return
     try:
         names = [row["file"] for row in read_json(destination / "exports.json")["files"] if row.get("file")]
-    except (OSError, ValueError, KeyError, TypeError):
-        names = []
-    missing = next((name for name in names if not (destination / name).is_file()), None)
+    except (OSError, ValueError, KeyError, TypeError):  # Sin la lista, se mira lo que hay.
+        names = [path.name for path in destination.glob("[!.]*.*") if path.suffix != ".json"]
+    missing = next((name for name in names or ("el video",) if not (destination / name).is_file()), None)
     if missing:  # Alguien se llevó el video. El nombre va antes que la ruta: en la barra de estado puede no caber entera.
         raise FileExistsError(f"Esto ya se exportó, pero {missing} no está en su carpeta. Para exportarlo otra vez, "
                               f"borra la carpeta {destination.name}, que está en {destination.parent}")
