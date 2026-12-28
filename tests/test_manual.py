@@ -9,6 +9,7 @@ import sys
 import tempfile
 import threading
 import unittest
+import warnings
 from importlib.util import find_spec
 from pathlib import Path
 from types import SimpleNamespace
@@ -339,6 +340,18 @@ class FaceRegionTests(unittest.TestCase):
             self.assertEqual(pipeline._region_cara(ctx), used)
         ctx.spec["rects"]["camara"]["confirmado"] = False
         self.assertIsNone(pipeline._region_cara(ctx))
+
+    @unittest.skipUnless(find_spec("mediapipe") and find_spec("scipy"), "MediaPipe")
+    def test_a_region_without_any_face_still_gives_valid_json(self):
+        samples = [{"t": i / 8, "presente": False} for i in range(80)]
+        with tempfile.TemporaryDirectory() as folder, warnings.catch_warnings(), \
+                patch.object(cara, "_ffprobe_dur", return_value=10), \
+                patch.object(cara, "_muestrear", return_value=samples):
+            warnings.simplefilter("ignore")
+            cara.analizar_video("video.mkv", outdir=folder, region=(0, 0, 100, 100), emociones=False)
+            for path in Path(folder).glob("*.json"):
+                with self.subTest(path.name):
+                    json.loads(path.read_text(encoding="utf-8"), parse_constant=self.fail)
 
 
 class ReasonTests(unittest.TestCase):

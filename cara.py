@@ -1390,9 +1390,9 @@ def analizar_video(video, *, outdir=None, fps=FPS_MUESTREO, cancel=None,
         "fuente_mirada": "pose_cabeza+iris",
         "region_fuente": region_fuente,            # "usuario" (rect del wizard) o "auto"
         "mirada_preset": mira_presets_listar()[1],
-        "pose_neutral": {"yaw_med": round(float(np.nanmedian(yaw)), 1),
-                         "pitch_med": round(float(np.nanmedian(pit)), 1),
-                         "roll_med": round(float(np.nanmedian(rol)), 1)},
+        # Sin ninguna cara no hay mediana, y un NaN deja el JSON (y el master) ilegible fuera de Python.
+        "pose_neutral": {f"{eje}_med": round(float(np.nanmedian(x)), 1) if ok.any() else None
+                         for eje, x in (("yaw", yaw), ("pitch", pit), ("roll", rol))},
         "baseline": {**base, **base_emo},
         "params": {"z_on": Z_ON, "z_off": Z_OFF, "min_prom_z": MIN_PROM_Z,
                    "reaccion_gap": REACCION_GAP, "canales": CANALES, "mirada": MIRADA_CFG,
