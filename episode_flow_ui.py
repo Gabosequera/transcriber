@@ -27,7 +27,7 @@ import episode_flow as flow
 import media_sequence as seq
 from agent_process import LoginRequired
 from codex_ui import DOUBLE_CLICK
-from editorial_io import atomic_write_json, digest_json, explain, read_json
+from editorial_io import atomic_write_json, digest_json, explain, read_json, track_id
 from editorial_layers import clock
 from editorial_trims import enabled_intervals, identity, removed_seconds
 from inspector.components import button, enabled, grid_when, menu, note
@@ -39,6 +39,13 @@ DOING = {
     "voices": "Preparando las voces", "transcript": "Transcribiendo", "pauses": "Midiendo las pausas",
     "cameras": "Mirando quién sale en cada cámara", "review": "Preparando la revisión",
 }
+WORKS = {  # Lo que hace el pipeline, por el principio de su identificador. Sus nombres internos siguen en el Registro.
+    "extract_": "Preparando el sonido de {}", "focus": "Separando las voces", "whisper_": "Transcribiendo {}",
+    "transcribe_": "Transcribiendo {}", "align_": "Ajustando las palabras de {}", "verify": "Repasando las palabras",
+    "diarize_": "Distinguiendo quién habla en {}", "prosody_": "Midiendo la intensidad de {}",
+    "laughter_": "Buscando risas en {}", "master": "Guardando la transcripción", "chunk": "Guardando la transcripción",
+}
+SHORT = 24  # letras. El nombre de un micro que cabe entero en la franja.
 SETTLE = 60.0  # s. Lo que se espera a que se abra la sesión cuando ya no hay nada trabajando.
 READ = ("pending", "warning", "approved")  # Los estados de un borrador con la continuidad leída.
 LOST = ("unplaced", "failed")  # Cómo cuenta la sincronía que no sabe dónde va un archivo.
@@ -1082,8 +1089,17 @@ class Flow:
             self._begin("transcript")
             self.fraction = fraction  # Es el mismo trabajo.
         if event.get("status") == "running":
-            self.detail = event.get("label") or ""
+            self.detail = self._told(event.get("step") or "") or event.get("label") or ""
             self.strip.refresh()
+
+    def _told(self, step):
+        """El trabajo del pipeline, contado con el nombre del micro. Vacío si no se conoce."""
+        kind = next((kind for kind in WORKS if step.startswith(kind)), None)
+        if not kind:
+            return ""
+        place, names = step.removeprefix(kind), {track_id(i): t for i, t in enumerate(self.w._selected_tracks())}
+        name = (names.get(place) or {}).get("label") or f"la voz {place}"
+        return WORKS[kind].format(name if len(name) <= SHORT else name[:SHORT - 1].rstrip() + "…")
 
     def _transcribed(self):
         if self.doc is None:
@@ -1635,7 +1651,7 @@ class Flow:
             parts = [self.detail or text]
             if self.fraction is not None:
                 parts.append(f"{self.fraction:.0%}".replace("%", " %"))
-            parts.append(lasting(time.monotonic() - self.since))
+            parts.append(f"lleva {lasting(time.monotonic() - self.since)}")
             if self.signing_ahead or self.unsigned:  # Sin cuenta aún no se envía nada. Se dice cuando la haya.
                 return " · ".join(parts) + ". " + (APPROVE if self.signing_ahead else (
                     f"{ai_agents.NAMES[self.unsigned]} no tiene la sesión iniciada: conéctala o usa "

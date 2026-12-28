@@ -1690,7 +1690,27 @@ class FlowTests(unittest.TestCase):
                 said("progress", step=step, fraction=part)
         self.assertEqual(seen, sorted(seen))
         self.assertEqual((round(seen[1], 3), round(seen[10], 3), round(seen[-1], 3)), (0.1, 0.25, 0.5))
-        self.assertIn("50 %", w.flow.message()[0])
+        self.assertTrue(w.flow.message()[0].startswith("Guardando la transcripción · 50 % · lleva 0 s"), w.flow.message())
+
+    def test_each_work_of_the_transcription_has_its_words(self):
+        w = self.w
+        names = {0: "Micro A", 1: "Entrevista larga en el estudio"}
+        w._selected_tracks = lambda: [{"stream_index": i, "label": name, "focus": True} for i, name in names.items()]
+        w.flow.start(self.files)
+        w.run(until=lambda: w.task and w.flow.state["steps"]["voices"] == "running")
+        for step, said in {
+            "extract_A": "Preparando el sonido de Micro A", "focus": "Separando las voces",
+            "whisper_A": "Transcribiendo Micro A", "transcribe_A": "Transcribiendo Micro A",
+            "align_B": "Ajustando las palabras de Entrevista larga en el…", "verify": "Repasando las palabras",
+            "diarize_A": "Distinguiendo quién habla en Micro A", "prosody_A": "Midiendo la intensidad de Micro A",
+            "laughter_A": "Buscando risas en Micro A", "master": "Guardando la transcripción",
+            "chunk_plan": "Guardando la transcripción", "chunks": "Guardando la transcripción",
+            "nuevo_A": "Paso nuevo · A",
+        }.items():
+            with self.subTest(step):
+                w.flow.observe({"tipo": "step", "step": step, "label": "Paso nuevo · A", "status": "running"})
+                self.assertEqual(w.flow.detail, said)
+                self.assertTrue(w.flow.message()[0].startswith(said + " · lleva 0 s"), w.flow.message())
 
     def test_the_second_click_of_a_double_click_is_for_nobody(self):
         strip, clock, one, other = object.__new__(STRIP), mock.Mock(return_value=10.0), mock.Mock(), mock.Mock()
