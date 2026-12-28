@@ -1616,6 +1616,7 @@ class Window(ctk.CTkToplevel):
         self.d, self.page, self.files, self.folder = owner, None, [], ""
         self._drawn = self._read = self._on = None  # Lo pintado, lo leído y la página que se ve.
         self._format = None  # (proyecto, formato de sus shorts) con que se marcó «En vertical».
+        self._filled = None  # (proyecto, ritmo, duración mínima) con que se rellenó el formulario.
         self._fresh = self._checked = False  # Hay algo dicho que aún no se ha pintado, y el formulario enseña la espera.
         last = owner.doc["agent"] if owner.doc else shorts_director.DEFAULTS
         self.choice, self._picks = dict(last), {}
@@ -1693,13 +1694,9 @@ class Window(ctk.CTkToplevel):
         self.request.insert("1.0", REQUEST)
         row = line(4, "Ritmo")
         self.pace = put(menu(row, list(episode_flow.PACES.values()), width=150), (0, 20))
-        self.pace.set(episode_flow.PACES[self.d.w.flow.pace])
         word(row, "Duración mínima")
         self.least = entry(row, 76)
         self.least.configure(placeholder_text="45:00")
-        flow = self.d.w.flow.doc
-        if target := flow and flow["options"]["target_seconds"]:
-            self.least.insert(0, format_time(target).removeprefix("00:").removesuffix(".000"))
         word(row, "opcional")
         row = line(5, "Shorts")
         self.clips = put(check(row, "Sacar shorts", self.refresh), (0, 16))
@@ -1892,6 +1889,7 @@ class Window(ctk.CTkToplevel):
         if shape != self._format:  # Es otro proyecto o se eligió en la ventana Shorts.
             self._format = shape
             (self.vertical.select if shape[1] else self.vertical.deselect)()
+        self._fill()
         allowed = d.outsiders
         if not allowed and self.driver.get() != self.OWN:  # Se quitó el permiso: vuelve a dirigir el de la app.
             self.driver.set(self.OWN)
@@ -1922,6 +1920,24 @@ class Window(ctk.CTkToplevel):
         elif self._checked:  # Se canceló desde la franja.
             self.say("")
         self._checked = bool(d.checking)
+
+    def _fill(self):
+        """El ritmo y la duración mínima del episodio abierto. Lo que se cambia aquí se queda, salvo en otro proyecto."""
+        w = self.d.w
+        target = w.flow.doc and w.flow.doc["options"]["target_seconds"]
+        found = (w.projects.current, episode_flow.PACES[w.flow.pace],
+                 format_time(target).removeprefix("00:").removesuffix(".000") if target else "")
+        if found == self._filled:
+            return
+        project, pace, least = self._filled or (None, self.pace.get(), "")
+        self._filled = found
+        other = project not in (None, found[0])  # Un encargo sin proyecto lo crea al empezar, y sigue siendo el mismo.
+        if other or self.pace.get() == pace:
+            self.pace.set(found[1])
+        written = self.least.get()
+        if written != found[2] and (other or written == least):  # Sin nada que cambiar, sigue a la vista el ejemplo.
+            self.least.delete(0, "end")
+            self.least.insert(0, found[2])
 
     def _draw_run(self):
         d, doc = self.d, self.d.doc

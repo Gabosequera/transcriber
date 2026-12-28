@@ -1381,7 +1381,7 @@ class Window(agent_ui.Window):
 
     def __init__(self, owner):
         self.d, self.page, self.files, self.folder = owner, None, [], ""
-        self._drawn = self._read = self._on = self._format = None
+        self._drawn = self._read = self._on = self._format = self._filled = None
         self._fresh = self._checked = False
         self.choice, self._picks, self.numbers, self.said = dict(AGENT), {}, {}, ""
         self.pages = {name: Mock(place_at={}) for name in ("form", "run", "others")}
@@ -1439,6 +1439,32 @@ class WindowTests(Case):
             self.window.refresh()
             self.window.refresh()
             box.select.assert_called_once()
+
+    def test_the_form_follows_the_open_episode_and_keeps_what_she_changes(self):
+        window, flow = self.window, self.w.flow
+        window.pace.set.side_effect = lambda text: setattr(window.pace.get, "return_value", text)
+        window.least.insert.side_effect = lambda _at, text: setattr(window.least.get, "return_value", text)
+        window.least.delete.side_effect = lambda *_: setattr(window.least.get, "return_value", "")
+        window.least.get.return_value, window._filled = "", None
+
+        def shown(pace, target=None):
+            flow.pace, flow.doc = pace, {"options": {"target_seconds": target}}
+            window.refresh()
+            return window.pace.get(), window.least.get()
+
+        self.assertEqual(shown("lively", 2700.0), ("Ágil", "45:00"))
+        self.assertEqual(shown("calm", 2700.0), ("Tranquilo", "45:00"))  # Se cambió en la franja.
+        window.pace.set("Normal")
+        self.assertEqual(shown("lively", 60.0), ("Normal", "01:00"))  # Lo que eligió aquí no se toca.
+        window.least.get.return_value = ""
+        self.assertEqual(shown("lively", 90.0), ("Normal", ""))
+        self.w.projects.current = SimpleNamespace(root=self.root / "otro")
+        self.assertEqual(shown("calm"), ("Tranquilo", ""))  # Otro proyecto no hereda lo de este.
+        self.w.projects.current = None
+        shown("calm")
+        window.pace.set("Ágil")
+        self.w.projects.current = SimpleNamespace(root=self.root / "nuevo")
+        self.assertEqual(shown("calm")[0], "Ágil")  # Empezar crea el proyecto del mismo encargo.
 
     def test_who_directs_is_only_asked_when_others_are_allowed(self):
         window, driver = self.window, self.window.driver
