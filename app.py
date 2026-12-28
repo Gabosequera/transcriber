@@ -1093,7 +1093,7 @@ class App(ctk.CTk):
         t0 = time.time()
         try:
             log = lambda m: self.msgs.put(("tx_log", m))
-            with jobs.heavy(log):                       # serializa jobs pesados (no sobre-suscribir)
+            with jobs.heavy(log, cancel=self.cancel):   # serializa jobs pesados (no sobre-suscribir)
                 models.free_if_tight(log=log)
                 res = core.transcribe(
                     kw.pop("audio"), kw.pop("outdir"),
@@ -1101,7 +1101,11 @@ class App(ctk.CTk):
                     log_cb=log, cancel=self.cancel, **kw)
             self.msgs.put(("tx_done", res, time.time() - t0))
         except Exception as e:
-            self.msgs.put(("tx_error", str(e)))
+            if self.cancel.is_set():                    # esperando su turno o a mitad de MMS
+                log("Cancelado.")
+                self.msgs.put(("tx_done", None, 0))
+            else:
+                self.msgs.put(("tx_error", str(e)))
 
     # ============================================================ TAB 2: GATE --
     def _build_gate(self, p):

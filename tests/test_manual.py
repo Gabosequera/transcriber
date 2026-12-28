@@ -2,7 +2,9 @@
 
 import json
 import os
+import queue
 import tempfile
+import threading
 import unittest
 from importlib.util import find_spec
 from pathlib import Path
@@ -63,6 +65,37 @@ class TranscribeTests(unittest.TestCase):
             self.app.App._pick_out(self.w)
         self.pick(one)
         self.assertEqual(self.w.out_entry.get(), str(two.parent))  # La eligió la persona, aunque sea la misma.
+
+    def work(self, transcribe):
+        self.w.msgs, self.w.cancel = queue.Queue(), threading.Event()
+        with patch.object(core, "transcribe", transcribe), patch.object(self.app.models, "free_if_tight"):
+            worker = threading.Thread(target=self.app.App._work_tx, args=(self.w,),
+                                      kwargs={"audio": "a", "outdir": "b"})
+            worker.start()
+            yield worker
+            worker.join(5)
+        self.assertFalse(worker.is_alive())
+        yield list(self.w.msgs.queue)
+
+    def test_cancelling_is_never_an_error(self):
+        def interrupted(*_args, cancel, **_options):
+            cancel.set()
+            raise InterruptedError("inferencia cancelada")
+
+        def broken(*_args, **_options):
+            raise RuntimeError("roto")
+
+        _, said = self.work(interrupted)
+        self.assertEqual(said, [("tx_log", "Cancelado."), ("tx_done", None, 0)])
+        _, said = self.work(broken)
+        self.assertEqual(said, [("tx_error", "roto")])
+
+    def test_it_can_be_cancelled_while_it_waits_for_another_job(self):
+        with self.app.jobs.heavy():
+            steps = self.work(lambda *_args, **_options: self.fail("no debía empezar"))
+            next(steps)
+            self.w.cancel.set()
+            self.assertEqual(next(steps)[-1], ("tx_done", None, 0))
 
 
 @UI
@@ -127,7 +160,8 @@ class GateTests(unittest.TestCase):
         import gate
         audio = self.root / "voz.m4a"
         audio.write_bytes(b"otra cosa")
-        for run in (lambda: gate.process(audio, self.words, self.root / "sale.wav"), lambda: gate.analyze(audio, self.words)):
+        for run in (lambda: gate.process(audio, self.words, self.root / "sale.wav"),
+                    lambda: gate.analyze(audio, self.words)):
             with self.assertRaisesRegex(RuntimeError, "«voz.m4a».*conviértelo a WAV"):
                 run()
 
