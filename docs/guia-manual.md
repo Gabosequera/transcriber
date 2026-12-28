@@ -3,7 +3,8 @@
 El modo Manual (cabecera → **Manual**) conserva las herramientas originales del proyecto, las
 del pipeline de auto-clipping para VODs de gameplay y reacción. Son cuatro pestañas;
 **Ajustes** está en la cabecera y contiene hardware (CPU/hilos/GPU), el modelo Whisper
-por defecto, memoria y las claves de API de los servicios online.
+por defecto, memoria y el token de Hugging Face. Las claves de API de los servicios online se
+escriben en el paso 2 de **Extraer metadata**.
 
 1. **Transcribir** — audio → palabras con timestamps (Whisper + alineación forzada MMS,
    ~50 ms de precisión). Es la base de todo lo demás.
