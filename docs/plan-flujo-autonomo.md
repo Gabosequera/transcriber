@@ -30,8 +30,8 @@ después los contratos. Los contratos mandan. Quien necesite cambiar uno lo anot
 | 4 | Ronda 6, sobre el resultado: lo cambiado, tiempos y audio, datos y deshacer, y uso real | En curso |
 | 5 | Episodio real en copia aislada, con la IA simulada: de importar a los shorts sin errores, cerrando a mitad sin repetir nada, y la vista, el XML y el video coinciden. Guía y README | Hecho |
 | 6 | Primera versión: commit, push y release | Pendiente |
-| 7 | MCP, avisos y agente orquestador | Escrito entero en la rama `mcp-agente`, con IA simulada. Otro agente rompe y cierra herramientas e interfaz. Se une tras la primera versión |
-| 8 | Whisper en la GPU del Mac y optimización, en un clon aparte | Hecho en la rama del clon. Se une tras la primera versión |
+| 7 | MCP, avisos y agente orquestador | Escrito entero en la rama `mcp-agente`, con IA simulada. Unido en `version-final` |
+| 8 | Whisper en la GPU del Mac y optimización, en un clon aparte | Unido en `version-final` |
 | 9 | Interfaz ordenada y auditoría de toda la app | Pendiente |
 | 10 | Versión final: commit, push y release | Pendiente |
 
@@ -44,7 +44,6 @@ después los contratos. Los contratos mandan. Quien necesite cambiar uno lo anot
 - La app no sabe a cuántos fotogramas va la secuencia de Premiere: fuera del JSON quedan los recortes de menos de dos a la
   velocidad más lenta que admite el panel, unos 83 ms.
 - Silenciar una pista (M/S) no afecta a las exportaciones.
-- Whisper va en la CPU: la GPU llega en la versión siguiente.
 - La copia exacta por bloques falla con un MKV con fotogramas B. No publica nada y pide elegir otro formato.
 - Al mezclar una cámara HDR (HLG) con una normal, el vídeo no convierte el color de ninguna.
 - Un clip con cámara elegida a mano que solo cubre una parte se ve en negro ahí en el monitor. El XML pone la otra cámara.
@@ -54,8 +53,7 @@ después los contratos. Los contratos mandan. Quien necesite cambiar uno lo anot
 - Quién habla en cada pista de un video se decide con umbrales medidos con voces sintéticas. Con un juego bastante más alto que la
   voz dentro de la mezcla, esa voz puede transcribirse dos veces: se quita **VOZ** a una de las pistas.
 - Un micro que se apaga y vuelve, o que acaba en un siseo fuerte, no se avisa.
-- Al copiar los originales a un disco exFAT cambia su fecha, y «Retomar con lo ya hecho» transcribe otra vez.
-- Reproducir sin el disco de las cámaras se detiene sin decir que falta el archivo. Ajustar y exportar sí lo dicen.
+- Al copiar los originales a un disco exFAT cambia su fecha, y «Solo lo que cambió» transcribe otra vez.
 - Un borrador hecho el 27-12 con una versión de desarrollo puede pedir una propuesta nueva. La 0.6.0 no se ve afectada.
 
 ## Reglas para todos
@@ -362,6 +360,13 @@ Qué debe quedar:
 - Sin diálogos: `w.process(rebuild=False)`, `w.projects.create(folder)`, `w.projects.keep()` y
   `w.projects.write_timeline(filename, draft=None | "apply" | "ignore")`. `projects.open()` y `save_as()` todavía preguntan.
 - Al importar, `state["lost"]` dice qué ediciones dañadas se quedaron en la versión anterior.
+- `timeline_done` trae `program`: sí si se exportó el episodio, no si fue un Montaje o un short. `Flow.observe(event)` lo recibe al
+  final de esa rama de `_drain`, después de guardar. Con él la franja sabe qué archivo enseñar en Finder. No se guarda en
+  `flujo.json`, y deja de valer si cambian los cortes, las cámaras o el borrador.
+- `w.activity.hush(on)` esconde o repone el título, el avance y «Cancelar» de la cabecera. La franja lo llama mientras ella misma
+  o la del agente los enseña. **Registro** no se mueve.
+- `w.codex.use(agente)` elige el agente del proyecto, con la conversación abierta o cerrada, y lo guarda. Lanza `ValueError` si no se
+  puede. El último usado se recuerda en el Mac junto al ritmo. Manda lo elegido en el proyecto, después lo recordado y después Codex.
 
 **G · Revisión**
 - `codex`: `propose`, `recheck`, `revise(draft, feedback, on_done)`, `marked()`. Cancelado con el borrador ya guardado, `on_done` recibe los dos:
@@ -369,6 +374,12 @@ Qué debe quedar:
 - `codex.review`: `proposal`, `report`, `current`, `pending`, `find`, `touched`, `set_range`, `set_keep`, `restore_piece`,
   `accept(ask=True)`, `discard(ask=True)`. `accept(ask=False)` aplica aunque haya avisos: antes se mira `current["status"]`.
 - `review_list`: `items`, `count`, `open`, `go`, `next`, `previous`, `mark`, `mark_shown` (da por vistas las que se enseñan), `show`, `refresh`, `decide(id, "keep"|"remove"|"restore")`.
+- Lo que decide la persona queda visto siempre, también si «ya estaba así», con el botón, con una tecla, con el clic derecho o moviendo
+  un borde. Lo hace `review_list.stay_seen`, que mete la marca en la misma entrada del historial con `layers.join(entry, doc, fn)`:
+  ⌘Z devuelve la decisión y deja la fila sin ver si no lo estaba antes.
+- `review_list.approve(*, then_next=False)` es `E` y `⇧E` sobre el borrador: da por visto lo elegido sin cambiarlo y, con `then_next`,
+  va a lo siguiente sin ver. Devuelve `False` si no le toca, y entonces `edit.accept` sigue su camino en los demás carriles y en
+  Montaje. Solo actúa si lo elegido en la lista sigue elegido en el timeline. Como **Visto**, no entra en el historial.
 - Quien cambie cortes, voces o cámaras termina en `w.angles.edited()`.
 - El borrador guarda `said`, la huella de lo que se dice y de las palabras descartadas. Solo se esconde si cambia. Corregir una voz,
   cortar o proteger una zona no lo invalida. En los borradores sin `said`, la equivalencia se anota en `draft-bases.json`.

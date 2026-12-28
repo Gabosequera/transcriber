@@ -11,7 +11,7 @@ Módulo PURO (sin Tk en la lógica; testeable en CI Linux):
     letras se resuelven por `keysym.lower()` para que Shift+letra funcione igual con
     CapsLock. En Windows, AltGr (Ctrl+Alt) con un carácter que no es letra ni dígito
     es el modo normal de escribir `[`, `]` o `@` en teclados latinos: se trata como
-    tecla sin modificadores.
+    tecla sin modificadores. En el Mac pasa lo mismo con `[`, `]` y la barra invertida, que llegan con ⌥ o ⇧.
   · `Keymap.load()`: defaults + `keymap.json` en `app_paths.CONFIG_DIR` (por máquina).
     Ids desconocidos se ignoran con aviso; conflictos (un acorde en dos acciones) se
     reportan y gana el primero en orden de registro. `resolve(chord)` es un lookup de
@@ -144,6 +144,12 @@ def normalize_chord(text: str) -> str:
     return format_chord(*parse_chord(text))
 
 
+def _typed(mods, key, platform):
+    """En los teclados latinos de Mac, `[`, `]` y `\\` solo se escriben con ⌥ o ⇧: ahí no son parte del atajo."""
+    written = platform == "darwin" and key in ("bracketleft", "bracketright", "backslash") and "Ctrl" not in mods
+    return frozenset() if written else mods
+
+
 # ---- inventario (diseño §3; el orden de registro decide los conflictos) ----
 _register("transport.play_pause", "Play / pausa", "Transporte", "space")
 _register("transport.pause", "Pausa", "Transporte", "K")
@@ -178,9 +184,9 @@ _register("nav.goto", "Ir a tiempo…", "Navegación", "Ctrl+G")
 _register("nav.sel_start", "Inicio de la selección", "Navegación", "Shift+I")
 _register("nav.sel_end", "Fin de la selección", "Navegación", "Shift+O")
 
-_register("edit.split", "Dividir en el playhead", "Edición", "Ctrl+K")
-_register("edit.trim_start", "Recortar inicio al playhead", "Edición", "bracketleft")
-_register("edit.trim_end", "Recortar fin al playhead", "Edición", "bracketright")
+_register("edit.split", "Dividir en el cabezal", "Edición", "Ctrl+K")
+_register("edit.trim_start", "Recortar inicio al cabezal", "Edición", "bracketleft")
+_register("edit.trim_end", "Recortar fin al cabezal", "Edición", "bracketright")
 _register("edit.nudge_prev", "Empujar 1 fotograma atrás", "Edición", "Ctrl+Left", "Alt+Left")
 _register("edit.nudge_next", "Empujar 1 fotograma adelante", "Edición", "Ctrl+Right", "Alt+Right")
 _register("edit.nudge_prev_5", "Empujar 5 fotogramas atrás", "Edición", "Ctrl+Shift+Left")
@@ -189,8 +195,8 @@ _register("edit.nudge_prev_10", "Empujar 10 fotogramas atrás", "Edición", "Alt
 _register("edit.nudge_next_10", "Empujar 10 fotogramas adelante", "Edición", "Alt+Shift+Right")
 _register("edit.item_prev", "Item anterior del carril", "Edición", "Shift+Tab")
 _register("edit.item_next", "Item siguiente del carril", "Edición", "Tab")
-_register("edit.accept", "Aceptar (marca de revisión: se corta igual que un propuesto)", "Edición", "E")
-_register("edit.accept_next", "Aceptar y pasar al siguiente", "Edición", "Shift+E")
+_register("edit.accept", "Aceptar (se corta igual que un propuesto; en el borrador, darlo por visto)", "Edición", "E")
+_register("edit.accept_next", "Aceptar o dar por visto, y pasar al siguiente", "Edición", "Shift+E")
 _register("edit.toggle", "Desactivar (no se corta; en una marca cicla la decisión)", "Edición", "X")
 _register("edit.activate", "Activar: vuelve a propuesto (se corta)", "Edición", "P")
 _register("edit.delete", "Borrar", "Edición", "Delete", "BackSpace", "D")
@@ -216,11 +222,11 @@ _register("view.fit", "Ver todo", "Vista", "Shift+Z")
 _register("view.zoom_sel", "Zoom a la selección", "Vista", "Z")
 _register("view.inspector", "Mostrar u ocultar el inspector", "Vista", "Ctrl+4")
 _register("view.transcript", "Buscar en la transcripción y marcar un rango", "Vista", "Ctrl+F")
-_register("view.follow", "Seguir al playhead", "Vista", "F")
-_register("view.center", "Centrar el playhead", "Vista", "Shift+C")
+_register("view.follow", "Seguir al cabezal", "Vista", "F")
+_register("view.center", "Centrar el cabezal", "Vista", "Shift+C")
 _register("view.skip_trims", "Saltar recortes al reproducir", "Vista", "Shift+T")
-_register("loop.set_in", "Repetir: entrada en el playhead (o click derecho en la regla)", "Vista")
-_register("loop.set_out", "Repetir: salida en el playhead (o Ctrl+click derecho en la regla)", "Vista")
+_register("loop.set_in", "Repetir: entrada en el cabezal (o click derecho en la regla)", "Vista")
+_register("loop.set_out", "Repetir: salida en el cabezal (o Ctrl+click derecho en la regla)", "Vista")
 _register("loop.clear", "Repetir: quitar el rango (o Shift+click derecho en la regla)", "Vista")
 
 # ---- montaje (plan-montaje-ai.md §7.2): el timeline de secuencia con pistas de video ----
@@ -292,7 +298,7 @@ def chord_from_event(keysym: str, state: int, platform: str | None = None) -> st
         mods.add("Alt")
     if shift:
         mods.add("Shift")
-    return format_chord(mods, key)
+    return format_chord(_typed(mods, key, platform), key)
 
 
 # ---- keymap ----
@@ -318,7 +324,8 @@ class Keymap:
             clean = []
             for chord in chords:
                 try:
-                    clean.append(normalize_chord(chord))
+                    mods, key = parse_chord(chord)
+                    clean.append(format_chord(_typed(mods, key, sys.platform), key))  # «⌥[» guardado antes sigue valiendo
                 except ValueError as error:
                     self.warnings.append(f"{identifier}: {error}")
             if tuple(clean) != ACTIONS[identifier].defaults:

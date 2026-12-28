@@ -124,6 +124,40 @@ class AudioTests(unittest.TestCase):
                 np.testing.assert_array_equal(x[-512:],audio[1][-512:])
                 np.testing.assert_array_equal(x[:961],audio[1][:961])
 
+    def test_windows_checked_at_once_land_where_they_belong(self):
+        import time
+
+        from voice_focus import HOP, _verify
+
+        blocks = 48 * 150 + 7
+        prob = np.where(np.arange(blocks) // 48 % 5 == 3, 0.1, 0.9).astype("float32")
+        wav = np.repeat(np.arange(1, blocks + 1, dtype="float32"), HOP)
+        wav[48 * HOP * 10:48 * HOP * 12] = 0
+        lock, running, most = threading.Lock(), 0, 0
+
+        def encode(clip):
+            nonlocal running, most
+            with lock:
+                running += 1
+                most = max(most, running)
+            time.sleep(0.001 * (int(clip[0]) % 3))    # terminan en otro orden
+            with lock:
+                running -= 1
+            return np.array([clip.mean() / blocks, clip[0] / blocks])
+
+        marks, profiles = [], [np.array([1.0, 0.0]), np.array([0.0, 1.0]), None]
+        with patch("hardware.cpu_threads", return_value=6):
+            cosine, rival = _verify(wav, prob, profiles, 0, encode, marks.append)
+        self.assertEqual(marks, sorted(marks))
+        self.assertGreater(most, 1)
+        self.assertLessEqual(most, 4)
+        for a in range(0, blocks, 48):
+            b = min(blocks, a + 48)
+            clip = wav[max(0, a - 9) * HOP:(b + 9) * HOP]
+            heard = (prob[a:b] > 0.3).sum() >= 4 and clip.any()
+            self.assertAlmostEqual(cosine[a], clip.mean() / blocks if heard else 0, places=5)
+            self.assertAlmostEqual(rival[b - 1], clip[0] / blocks if heard else 0, places=5)
+
     def test_overlapping_reply_inside_rival_embedding_window(self):
         from voice_focus import decide, independent_reply
 

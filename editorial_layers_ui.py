@@ -25,6 +25,14 @@ def _font(size, **options):
     return font
 
 
+SHOWN = {"Cortes sugeridos (AI)": "Cortes de la IA", "Cortes profundos (AI)": "Cortes profundos de la IA"}
+
+
+def lane_title(layer):
+    """El nombre con el que se enseña un carril. Los proyectos llevan dentro el de fábrica: solo cambia al dibujarlo."""
+    return SHOWN.get(layer["name"], layer["name"])
+
+
 def _rounded(canvas, x1, y1, x2, y2, radius, *, fill, outline):
     """Rectángulo redondeado con primitivas exactas (el canvas no tiene una propia y
     el polígono suavizado deja el borde irregular): relleno en cruz + 4 sectores,
@@ -108,7 +116,7 @@ class LayerDetailBar:
         canvas.create_oval(x, cy - 5, x + 10, cy + 5, fill=color,
                            outline="#ffffff" if selected else color, width=2 if selected else 1)
         x += 18
-        x = self._text(x, cy, layer["name"].upper(), self.f_small, colors["muted"], width * .18) + 8
+        x = self._text(x, cy, lane_title(layer).upper(), self.f_small, colors["muted"], width * .18) + 8
         label = ("↳ " if item.get("parent_id") else "") + (item["label"] or "(sin etiqueta)")
         x = self._text(x, cy, label, self.f_label, colors["text"], width * .3) + 10
         badge, badge_color = self.STATES.get(item["state"], (str(item["state"]).upper(), colors["muted"]))
@@ -288,6 +296,13 @@ class LayersController:
         result = self.transact(label, doc_ids, fn)
         self.w.angles.edited()
         return result
+
+    def join(self, entry, doc, fn):
+        """Suma a una entrada recién registrada otro documento que cambia con ella: al deshacerla vuelven los dos."""
+        before = self._doc_snapshot(doc)
+        fn()
+        after = self._doc_snapshot(doc)
+        entry.before[doc], entry.after[doc], entry.expect[doc] = before, after, self._digest(after)
 
     def _record(self, label, before):
         after = {doc: self._doc_snapshot(doc) for doc in before}
@@ -509,7 +524,7 @@ class LayersController:
                     if primary and len(self.selection) > 1:   # el primario: punto en el borde superior
                         cx = (a + b) / 2
                         canvas.create_oval(cx - 3, y + 9, cx + 3, y + 15, fill="white", outline="")
-        canvas.create_text(g[0] + 4, y + 1, text="ZONAS IA" if author else layer["name"], anchor="nw",
+        canvas.create_text(g[0] + 4, y + 1, text="ZONAS IA" if author else lane_title(layer), anchor="nw",
                            fill="#e9b977" if author else "#aab6af",
                            font=("TkDefaultFont", 8))
 
@@ -658,7 +673,7 @@ class LayersController:
         self.select([(lid, i["item_id"], 0) for i in layer["items"]])
         self._redraw()
         self.sync_detail()
-        self.w.editor.status(f"{len(self.selection)} items seleccionados en «{layer['name']}»")
+        self.w.editor.status(f"{len(self.selection)} items seleccionados en «{lane_title(layer)}»")
         return True
 
     # ---- gestos ----
@@ -829,7 +844,7 @@ class LayersController:
                 a, b = sorted((d["t0"], d["t1"]))
                 if self.apply_box(d["lid"], a, b, subtract=d["subtract"]):
                     editor.status(f"{format_time(a)} → {format_time(b)} · {'Restado de' if d['subtract'] else 'Añadido a'} "
-                                  f"«{self.find(d['lid'])[0]['name']}»")
+                                  f"«{lane_title(self.find(d['lid'])[0])}»")
             elif d["kind"] == "marquee" and moved:
                 self._marquee(d)
             elif d["kind"] == "move" and moved:
@@ -877,7 +892,7 @@ class LayersController:
             return
         self.select([(lid, iid, 0) for iid in ids])
         layer, _ = self.find(lid)
-        editor.status(f"{len(ids)} item(s) seleccionados en «{layer['name']}»"
+        editor.status(f"{len(ids)} item(s) seleccionados en «{lane_title(layer)}»"
                       + (" (varios carriles: se eligió el que tenía más)" if len(lanes) > 1 else ""))
 
     def _item_color(self, layer, item):
@@ -984,7 +999,7 @@ class LayersController:
         if not ops:
             self.w.editor.status("la caja no toca ningún item")
             return None
-        label = ("restar " if subtract else "dibujar ") + f"caja en «{layer['name']}»"
+        label = ("restar " if subtract else "dibujar ") + f"caja en «{lane_title(layer)}»"
         created = []
 
         def do():
@@ -1265,7 +1280,7 @@ class LayersController:
 
     def nudge_selection(self, frames):
         """Empuje explícito con varios seleccionados: mueve el conjunto ±n
-        fotogramas (una escritura) y el playhead lo sigue."""
+        fotogramas (una escritura) y el cabezal lo sigue."""
         import editorial_nav
         items = self.selected_items()
         if not items:
@@ -1414,7 +1429,7 @@ class LayersController:
         return lid, layer, item, segment
 
     def split(self):
-        """S: divide el tramo del item seleccionado en el playhead (recortes: dos
+        """S: divide el tramo del item seleccionado en el cabezal (recortes: dos
         cortes; bloques: nuevo límite validado; marcas: dos regiones; capas: dos items)."""
         if self.w.worker and self.w.worker.is_alive():
             raise ValueError("espera a que termine la operación del proyecto")
@@ -1458,11 +1473,11 @@ class LayersController:
         new_id = self.transact("dividir item", [doc], do)
         self.selected = (lid, new_id, 0)
         self._after_write()
-        self.w.editor.status("dividido en el playhead")
+        self.w.editor.status("dividido en el cabezal")
         return True
 
     def trim_edge(self, edge):
-        """[ / ]: lleva el inicio o el fin del tramo seleccionado al playhead."""
+        """[ / ]: lleva el inicio o el fin del tramo seleccionado al cabezal."""
         lid, layer, item, segment = self._selected_item()
         t = self.w.editor.t_play
         index = edits.range_at(item["ranges"], t, preferred=segment)
@@ -1475,7 +1490,7 @@ class LayersController:
         return True
 
     def nudge(self, frames):
-        """Alt+←/→: empuja el item ±n fotogramas; el playhead lo sigue."""
+        """Alt+←/→: empuja el item ±n fotogramas; el cabezal lo sigue."""
         import editorial_nav
         lid, layer, item, segment = self._selected_item()
         fps = (self.w.info.get("video") or {}).get("fps") if self.w.info else None
@@ -1488,7 +1503,7 @@ class LayersController:
 
     def step_item(self, direction):
         """Tab / Shift+Tab: item anterior/siguiente dentro del carril seleccionado
-        (o el carril bajo el último click); el playhead va a su inicio."""
+        (o el carril bajo el último click); el cabezal va a su inicio."""
         lid = self.selected[0] if self.selected else None
         if lid is None:
             lid = next((l["layer_id"] for l in self.all() if l["items"]), None)
@@ -1573,6 +1588,10 @@ class LayersController:
         if not self.store:
             return False
         editor = self.w.editor
+        # En el borrador y en lo que señala «Por revisar», E da por visto lo que hay sin cambiarlo.
+        if action in ("edit.accept", "edit.accept_next") and (
+                self.w.review_list.approve(then_next=action == "edit.accept_next")):
+            return True
         if self.draft.action(action):
             return True
         if action == "edit.undo":
@@ -1803,7 +1822,7 @@ class LayersController:
         item_hit = self.hit(lid, e.x, g)
         layer, _ = self.find(lid)
         if not item_hit:
-            menu.add_command(label=f"Carril «{layer['name']}»", state="disabled")
+            menu.add_command(label=f"Carril «{lane_title(layer)}»", state="disabled")
             menu.add_command(label="Añadir capa encima…", accelerator=self._chord("layers.new_lane"),
                              command=lambda: (self.clear_selection(lid), self.new_lane_dialog()))
             return True
@@ -1817,15 +1836,15 @@ class LayersController:
         item = item_hit[0]
         many = len(self.selection) > 1
         menu.add_command(label=(f"{len(self.selection)} items seleccionados" if many
-                                else f"{layer['name']} · {item['label']}"), state="disabled")
+                                else f"{lane_title(layer)} · {item['label']}"), state="disabled")
         menu.add_command(label="Editar comentario y rangos", accelerator=self._chord("edit.edit"),
                          command=self.edit_dialog)
         for label, action in (("Aceptar (revisado; se corta)", "edit.accept"),
                               ("Activar (propuesto; se corta)", "edit.activate"),
                               ("Desactivar (no se corta)", "edit.toggle"),
-                              ("Dividir en el playhead", "edit.split"),
-                              ("Recortar inicio al playhead", "edit.trim_start"),
-                              ("Recortar fin al playhead", "edit.trim_end"),
+                              ("Dividir en el cabezal", "edit.split"),
+                              ("Recortar inicio al cabezal", "edit.trim_start"),
+                              ("Recortar fin al cabezal", "edit.trim_end"),
                               ("Borrar", "edit.delete")):
             menu.add_command(label=label, accelerator=self._chord(action),
                              command=lambda a=action: editor.ejecutar(a))
@@ -2027,9 +2046,18 @@ class LayersController:
         if not self.store:
             return
         win = ctk.CTkToplevel(self.w.f)
-        win.title("Capas del proyecto")
+        win.title("Organizar carriles")
         win.geometry("600x470")
         win.transient(self.w.f.winfo_toplevel())
+
+        def close(_event=None):
+            from toolbar_ui import close_editor_dialog
+            close_editor_dialog(win, self.w.editor.tl)
+            return "break"
+
+        win.protocol("WM_DELETE_WINDOW", close)
+        for keys in ("<Escape>", "<Command-w>" if self.w.editor.aqua else "<Control-w>"):
+            win.bind(keys, close)
         listing = tk.Listbox(win, bg="#19221c", fg="white", height=10)
         listing.pack(fill="both", expand=True, padx=15, pady=12)
         name = ctk.CTkEntry(win, placeholder_text="Nombre de la capa")
@@ -2043,7 +2071,7 @@ class LayersController:
             listing.delete(0, "end")
             for layer in current:
                 kind = {"recortes": "recortes", "topics": "temas", "ai": "AI", "user": "pedidos"}.get(layer["kind"], layer["kind"])
-                listing.insert("end", f"{layer['name']} · {kind} · {len(layer['items'])} items · {layer['layer_id']}")
+                listing.insert("end", f"{lane_title(layer)} · {kind} · {len(layer['items'])} items · {layer['layer_id']}")
             if select in [l["layer_id"] for l in current]:
                 index = [l["layer_id"] for l in current].index(select)
                 listing.selection_set(index)
@@ -2066,7 +2094,7 @@ class LayersController:
                     if lid.startswith("trims:"):
                         answer = messagebox.askyesnocancel(
                             "Borrar carril de recortes",
-                            f"¿Mover los {len(layer['items'])} cortes de «{layer['name']}» al carril "
+                            f"¿Mover los {len(layer['items'])} cortes de «{lane_title(layer)}» al carril "
                             "«Recortes»? (No = borrarlos)", parent=win)
                         if answer is None:
                             return
@@ -2082,7 +2110,7 @@ class LayersController:
                 self.snapshot()
                 refresh(select=lid)
             except Exception as error:
-                messagebox.showerror("Capas", explain(error), parent=win)
+                messagebox.showerror("Organizar carriles", explain(error), parent=win)
         row = ctk.CTkFrame(win, fg_color="transparent")
         row.pack(pady=4)
         for label, mode in (("▲ Subir", "up"), ("▼ Bajar", "down")):

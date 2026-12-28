@@ -1343,12 +1343,11 @@ class Reproductor:
         pf, pp = procs
         for p in (pp, pf):             # primero ffplay; ffmpeg muere solo por EPIPE
             if p.poll() is None:
-                p.terminate()
+                p.kill()               # con `terminate`, ffplay cierra antes el sonido y la ventana espera 0,1 s
                 try:
                     p.wait(timeout=2)
                 except subprocess.TimeoutExpired:
-                    p.kill()
-                    p.wait()
+                    pass
         if self._reader:
             self._reader.join(timeout=1)
             self._reader=None

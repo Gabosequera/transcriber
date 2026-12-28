@@ -29,6 +29,8 @@ KINDS = {"voice": "Voces", "cut": "Cortes", "pause": "Pausas", "camera": "Cámar
 COLORS = {"voice": "#ffbe5b", "cut": CUT, "pause": PAUSE, "camera": SWATCH, "agent": "#b79cf0"}
 STATES = {"cut": "Se quita", "shorter": "Se acorta", "kept": "Se queda", "aside": "Apartado", "doubt": "Por confirmar",
           "overlap": "A la vez", "lost": "No se conservó", "listen": "Escúchalo"}
+APPROVED = {"cut": "Se quita al aplicar", "shorter": "Se acorta al aplicar", "kept": "Se queda",
+            "aside": "Apartado, no se corta"}  # Lo que dice la barra de estado al dar por bueno un corte.
 ALL = "Todo"
 SHARED = 0.7  # s. Un «sí» o una risa encima de otra voz no es algo que revisar.
 BRIEF = "Pausa breve"  # Así empieza el motivo de las pausas naturales, que no se revisan.
@@ -267,24 +269,68 @@ class ReviewList:
             raise ValueError("Esta pausa ya se aplicó así. Para quitarla, córtala en el timeline.")
         key = identifier.partition(":")[2]
         if action == "restore":
-            review.restore_piece(key)
+            self.stay_seen(key, lambda: review.restore_piece(key))
         elif action in ("keep", "remove"):
-            review.set_keep(key, action == "keep")
+            self.stay_seen(key, lambda: review.set_keep(key, action == "keep"))
         else:
             raise ValueError("Elige keep, remove o restore.")
-        return self.mark(identifier) if self.find(identifier) else None
+        return self.find(identifier)
+
+    def _of(self, key):
+        """La fila de un corte o una pausa del borrador, o None. Las pausas breves no tienen."""
+        return next((i for i in self.items() if i["type"] in ("cut", "pause") and i["id"].partition(":")[2] == key), None)
 
     def stay_seen(self, key, change):
-        """Aplica lo que la persona decide en el timeline sobre un corte. Si ya lo había visto, sigue visto."""
-        def row():
-            return next((item for item in self.items() if item["type"] in ("cut", "pause")
-                         and item["id"].partition(":")[2] == key), None)
+        """Aplica lo que la persona decide sobre un corte. Queda visto, también si ya estaba así.
 
-        before = row()
+        ⌘Z devuelve las dos cosas a la vez: si nadie lo había visto antes, vuelve a estar sin ver."""
+        layers = self.w.layers
+        last = layers.history.peek_undo()
         change()
-        after = row()
-        if before and before["seen"] and after and not after["seen"]:
-            self.mark(after["id"])
+        item, entry = self._of(key), layers.history.peek_undo()
+        if item and item["id"] == self.selected:
+            self.settled = self.selected
+        if not item or item["seen"]:
+            return
+        if entry is last:  # No cambió nada, así que no hay nada que deshacer.
+            self.mark(item["id"])
+        else:
+            layers.join(entry, "seen", lambda: self._sweep([*self._sweeps, [self._decision(item)]]))
+
+    def approve(self, *, then_next=False):
+        """`E`: da por bueno lo elegido tal como está. Con `then_next`, `⇧E`, pasa además a lo siguiente sin ver.
+
+        True si era para la lista. Una fila que ya no está elegida en el timeline se quedó atrás y no se marca."""
+        lane, item = self.w.codex.review.lane, self.find(self.selected) if self.selected else None
+        if lane.chosen():
+            item = self._of(lane.selected)
+        elif not item or not self._held(item):
+            return False
+
+        def change():
+            if item:
+                self.mark(item["id"])
+                if item["id"] == self.selected:
+                    self.settled = self.selected
+            said = APPROVED.get(item["state"] if item else "kept")
+            self.w.editor.status("Visto" + (f" · {said}" if said else ""))
+            if then_next:
+                self.next()
+
+        self._run(change)
+        return True
+
+    def _held(self, item):
+        """Si lo que señala la fila sigue elegido en el timeline. Lo que no se puede elegir, si no se eligió otra cosa."""
+        w, lane, shot = self.w, self.w.codex.review.lane, self.w.angles.lane.chosen()
+        if item["type"] in ("cut", "pause"):
+            return lane.selected == item["id"].partition(":")[2]
+        if item["type"] == "camera":
+            return shot is not None and shot == w.angles.track.index((item["t"] + item["end"]) / 2)
+        row = self._voice(item)[1] if item["type"] == "voice" else None
+        if row:
+            return w.voices.selection is row
+        return not (lane.selected or shot is not None or w.voices.selection or w.layers.selected and w.layers.selected[1])
 
     def go(self, identifier):
         """Lleva el cabezal a una fila y selecciona en el timeline lo que señala."""
@@ -302,7 +348,7 @@ class ReviewList:
 
     def point(self, key):
         """Lo que se elige en el carril del borrador es lo elegido aquí. Sin fila, nada queda elegido."""
-        item = next((i for i in self.items() if i["type"] in ("cut", "pause") and i["id"].partition(":")[2] == key), None)
+        item = self._of(key)
         if (item and item["id"]) == self.selected:
             return
         self.selected, self.settled = item and item["id"], None
@@ -325,6 +371,8 @@ class ReviewList:
 
     def _select(self, item):
         w, middle = self.w, (item["t"] + item["end"]) / 2
+        if item["type"] in ("voice", "agent"):
+            w.angles.lane.selected = None
         if item["type"] == "voice":
             tid, row = self._voice(item)
             w.voices.select(tid, row)
@@ -333,15 +381,19 @@ class ReviewList:
             w.angles.lane.select(middle)
             w.editor.ver_carril("angles", "program:shots")
         elif item["type"] == "agent":
-            return  # Puede ser cualquier cosa, también algo que ya no está. Basta con llevar ahí.
-        elif w.program.on:
-            joints = w.program.map.joints
-            index = bisect_right(joints, middle, key=lambda joint: joint[1]) - 1
-            w.program.select(index if index >= 0 and middle < joints[index][2] else None)
-            w.editor.ver_carril("program:cuts")
-            return
+            # Puede ser cualquier cosa, también algo que ya no está. Basta con llevar ahí y soltar lo de antes, para que
+            # las teclas no actúen sobre ello.
+            w.layers.clear_selection()
+            w.layers.sync_detail()
         else:
+            # También en Con cortes: la barra de detalle y, al volver a Original, las teclas van a lo que señala la lista.
             w.codex.review.lane.select(item["id"].partition(":")[2])
+            if w.program.on:
+                joints = w.program.map.joints
+                index = bisect_right(joints, middle, key=lambda joint: joint[1]) - 1
+                w.program.select(index if index >= 0 and middle < joints[index][2] else None)
+                w.editor.ver_carril("program:cuts")
+                return
             w.editor.ver_carril("codex:draft")
         w.editor._dibujar_timeline()
 
@@ -373,7 +425,8 @@ class ReviewList:
         start = at + here
         item = next((row for row in rows[start:] + rows[:start] if not row["seen"]), None)
         if item is None:
-            self.w.editor.status("No queda nada por revisar.")
+            self.w.editor.status(f"En {KINDS[self.kind]} ya está todo visto. Elige Todo para ver lo demás."
+                                 if self.kind and self.count else "No queda nada por revisar.")
             return None
         return self.go(item["id"])
 
@@ -480,8 +533,12 @@ class ReviewList:
             self._tops.append(self._tops[-1] + (HEAD if isinstance(row, tuple) else ROW))
         self.filter.set(KINDS.get(self.kind, ALL))
         waiting = sum(not item["seen"] for item in items)
+        flow = getattr(self.w, "flow", None)
+        # Solo si la franja está a la vista y tiene qué aplicar.
+        strip = flow and flow.doc and not flow.doc["seen"] and not flow.covered and flow.unapplied
         self.summary.configure(text=(
-            f"Quedan {waiting} de {len(items)}. Pulsa una para ir a ese punto." if waiting else
+            f"Queda{'n' * (waiting > 1)} {waiting} de {len(items)}. Pulsa una para ir a ese punto."
+            + " Con todo visto, arriba sale Aplicar cortes." * bool(strip) if waiting else
             "Todo visto." if items else "No hay nada por revisar." if self.ready() else
             "Procesa las voces o abre un proyecto para ver qué conviene revisar."))
         shown = sum(not item["seen"] for item in rows)
@@ -594,7 +651,6 @@ class ReviewList:
             identifier, review = self.selected, self.w.codex.review
             before = review.edits
             self.decide(identifier, action)
-            self.settled = identifier
             review.lane.tell(identifier.partition(":")[2], before, DONE.get(action))
 
         self._run(change)

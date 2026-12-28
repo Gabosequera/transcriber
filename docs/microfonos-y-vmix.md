@@ -33,7 +33,7 @@ La selección automática busca fragmentos sostenidos de habla por encima del ni
 - Arrastra con clic derecho sobre la regla del timeline. Usa de 3 a 8 segundos donde solo hable esa persona. Se admiten de 1 a 30 segundos. También puedes seleccionar una zona si no hay un rango de reproducción activo.
 - En la fila correcta pulsa **Usar selección como voz**. La próxima pasada usará solo ese intervalo para identificar a esa persona. **Automática** borra la selección manual.
 - Si una interjección legítima quedó fuera, selecciona su intervalo y pulsa **Conservar**. Así pasará al transcriptor aunque el detector la hubiera rechazado. Whisper todavía puede omitir palabras.
-- Pulsa **Listo → Reanudar**. El proyecto reutiliza los pasos válidos y recalcula los afectados. La configuración se recupera del proyecto procesado. Revisa el montaje si cambió el texto.
+- Pulsa **Listo** y después el botón de transcribir de la pestaña **Audio**. Si dice **Volver a transcribir…**, elige **Solo lo que cambió**. El proyecto reutiliza los pasos válidos y recalcula los afectados. La configuración se recupera del proyecto procesado. Revisa el montaje si cambió el texto.
 
 **[Revisar voces en el timeline](guia-automatico.md#revisar-voces-en-el-timeline)**.
 Al abrir la fuente, los carriles de colores representan las intervenciones verificadas

@@ -28,6 +28,9 @@ CLICK_PX = 4
 MAGNET_PX = 6
 LANE_PREFIX = "montage:"
 TOPICS_LANE = "montage:topics"
+EMPTY = ("Montaje está vacío: sirve para reordenar tramos a mano. Para ver el episodio cortado, vuelve a Fuente y pulsa "
+         "Con cortes.")
+EMPTY_NARROW = "Montaje está vacío. Para ver el episodio cortado, vuelve a Fuente y pulsa Con cortes."
 
 
 class Loan:
@@ -183,6 +186,11 @@ class MontageController:
         """¿Tiene clips el Montaje del usuario? Un documento prestado no cuenta."""
         return bool(self.own and self.own["clips"])
 
+    @property
+    def empty(self):
+        """Lo que se ve no tiene ni un clip."""
+        return not (self.doc or {}).get("clips")
+
     def save(self, doc):
         """Único punto de escritura de lo que se ve: persiste (revisión +1) y refresca el mapa.
         El documento prestado lo guarda su dueño."""
@@ -294,8 +302,9 @@ class MontageController:
         self._hover_state = None
         self.w.montage_changed()
         if not quiet:
-            editor.status("Modo Montaje: la regla mide la secuencia; V1 abajo, V2 encima; arrastra un clip "
-                          "hacia arriba para crear una pista" if mode == "montage" else "Modo Fuente")
+            editor.status("Modo Fuente" if mode == "source" else EMPTY if self.empty else
+                          "Modo Montaje: la regla mide la secuencia; V1 abajo, V2 encima; arrastra un clip "
+                          "hacia arriba para crear una pista")
 
     def _recall(self, mode):
         """La vista, la posición y el rango donde quedó un modo, o el principio si es nuevo."""
@@ -345,11 +354,13 @@ class MontageController:
         if props.get("hidden"):
             flags += " · oculta"
         clips = self._clips_of(track)
-        if not clips:
+        if self.empty and track == "V1":
+            canvas.create_text(g[0] + 40, y + self.lane_height / 2, anchor="w", width=max(120, g[1] - 52),
+                               fill="#aab6af", font=("TkDefaultFont", 10),
+                               text=EMPTY if g[1] >= 540 else EMPTY_NARROW)  # dos renglones, que es lo que cabe
+        elif not clips:
             canvas.create_text(g[0] + 40, y + self.lane_height / 2, anchor="w", fill="#4d5751",
-                               text="pista vacía: suelta un clip aquí" if track != "V1"
-                               else "Añade una selección de Fuente o crea un montaje desde Secuencia",
-                               font=("TkDefaultFont", 8))
+                               text="pista vacía: suelta un clip aquí", font=("TkDefaultFont", 8))
         for clip in clips:
             a_t, b_t = clip["seq_ini"], montaje.seq_fin(clip)
             if b_t < start or a_t > start + span:
@@ -583,7 +594,7 @@ class MontageController:
             self.clear_selection()
             self._redraw()
             self.sync_detail()
-            return False                        # el editor mueve el playhead
+            return False                        # el editor mueve el cabezal
         clip, mode = hit
         cid = clip["clip_id"]
         if shift:
@@ -967,7 +978,7 @@ class MontageController:
         if clip is None:
             piece = self.map().to_source(t) if self.doc else None
             if piece is None:
-                raise ValueError("el playhead no está sobre un clip")
+                raise ValueError("el cabezal no está sobre un clip")
             clip = montaje.clip_by_id(self.doc, piece["clip_id"])
         self._split_at(clip, t)
 
@@ -1143,7 +1154,7 @@ class MontageController:
                               ("Editar etiqueta y motivo", "edit.edit"),
                               ("Aceptar", "edit.accept"), ("Activar", "edit.activate"),
                               ("Desactivar (no se reproduce ni exporta)", "edit.toggle"),
-                              ("Dividir en el playhead", "edit.split"),
+                              ("Dividir en el cabezal", "edit.split"),
                               ("Subir de pista", "montage.move_up"), ("Bajar de pista", "montage.move_down"),
                               ("Borrar dejando hueco", "edit.delete"),
                               ("Borrar y cerrar hueco", "montage.ripple_delete")):

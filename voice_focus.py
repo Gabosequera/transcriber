@@ -68,7 +68,7 @@ class VoicePrint:
         if not Path(model).is_file():
             raise ValueError("Falta el modelo local 3D-Speaker. Ejecuta setup-macos.command.")
         self.model = so.SpeakerEmbeddingExtractor(
-            so.SpeakerEmbeddingExtractorConfig(model=str(model), num_threads=2, provider="cpu")
+            so.SpeakerEmbeddingExtractorConfig(model=str(model), num_threads=1, provider="cpu")
         )
 
     def __call__(self, wav):
@@ -196,23 +196,31 @@ def enroll(x, level, prob, risk, encode, sample=None):
 
 
 def _verify(wav, prob, profiles, i, encode, progress):
+    from concurrent.futures import ThreadPoolExecutor
+
+    import hardware
+
     cosine = np.zeros_like(prob)
     rival = np.zeros_like(prob)
     known = [p for j, p in enumerate(profiles) if j != i and p is not None]
     if profiles[i] is None:
         return cosine, rival
-    for a in range(0, len(prob), 48):
-        b = min(len(prob), a + 48)
-        if a % 480 == 0:
-            progress(a / len(prob))
-        if (prob[a:b] > 0.3).sum() < 4:
-            continue
-        clip = wav[max(0, a - 9) * HOP : (b + 9) * HOP]
-        if len(clip) < RATE * 0.45 or np.max(abs(clip)) < 1e-6:
-            continue
-        vector = encode(clip)
-        cosine[a:b] = vector @ profiles[i]
-        rival[a:b] = max((vector @ v for v in known), default=0.0)
+    spans = [(a, min(len(prob), a + 48)) for a in range(0, len(prob), 48)]
+    spans = [(a, b) for a, b in spans if (prob[a:b] > 0.3).sum() >= 4]
+
+    def voice(clip):
+        return None if len(clip) < RATE * 0.45 or np.max(abs(clip)) < 1e-6 else encode(clip)
+
+    # One thread per window is faster than several inside each. Reading stays here, and 64 windows bound the memory.
+    with ThreadPoolExecutor(max(1, min(8, hardware.cpu_threads() - 2))) as pool:
+        for k in range(0, len(spans), 64):
+            part = spans[k : k + 64]
+            progress(part[0][0] / len(prob))
+            clips = [wav[max(0, a - 9) * HOP : (b + 9) * HOP] for a, b in part]
+            for (a, b), vector in zip(part, pool.map(voice, clips)):
+                if vector is not None:
+                    cosine[a:b] = vector @ profiles[i]
+                    rival[a:b] = max((vector @ v for v in known), default=0.0)
     return cosine, rival
 
 

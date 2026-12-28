@@ -206,6 +206,12 @@ class Workspace(Episode):
         self.w.f.after.reset_mock()
         return self.w.editor.said[-1]
 
+    def cameras(self, **fields):
+        doc = editorial_angles.new_document(self.cuts["media"], self.total, 2)
+        doc.update(cameras=[["A1"], ["B1"]], **fields)
+        self.w.angles.save(doc)
+        self.w.angles.edited()
+
     def shown(self, key):
         return self.review.find(key)
 
@@ -1185,12 +1191,6 @@ class OpeningTests(Workspace):
 
 
 class CameraTests(Workspace):
-    def cameras(self, **fields):
-        doc = editorial_angles.new_document(self.cuts["media"], self.total, 2)
-        doc.update(cameras=[["A1"], ["B1"]], **fields)
-        self.w.angles.save(doc)
-        self.w.angles.edited()
-
     def test_shots_follow_the_draft_and_respect_what_was_fixed(self):
         self.cameras()
         self.w.angles.fix([(12.0, 18.0, 1)], "usar V2")
@@ -1276,7 +1276,7 @@ class ReviewListTests(Workspace):
         rows, lane = self.w.review_list, self.review.lane
         lane.select("w3-5")
         lane.keep()
-        self.assertFalse(rows.find("cut:w3-5")["seen"], "Nadie la había visto.")
+        self.assertTrue(rows.find("cut:w3-5")["seen"], "Lo decidió la persona.")
         for item in rows.items():
             rows.mark(item["id"])
         for key, decide in (("w24-26", lane.keep), ("p20-21", lane.remove), ("p20-21", lane.restore)):
@@ -1288,6 +1288,155 @@ class ReviewListTests(Workspace):
         answers = [*PROPOSAL["pauses"][:3], answer("P004", "keep", "Cierra.")]
         self.propose({**PROPOSAL, "pauses": answers}, APPROVED)
         self.assertEqual([i["id"] for i in rows.items() if not i["seen"]], ["pause:p40-41"], "Se vio cuando se quitaba.")
+
+    def test_undoing_a_decision_brings_back_the_row_as_it_was(self):
+        """Con teclas, con los botones o moviendo un borde. Lo que ya se había visto sigue visto."""
+        self.propose()
+        rows, lane = self.w.review_list, self.review.lane
+        key, row = "w3-5", lambda: rows.find("cut:w3-5")["seen"]
+        piece = self.shown(key)
+        middle = (piece["t_ini"] + piece["t_fin"]) / 2
+        ways = {"conservar": lane.keep, "el borde": lambda: lane._run(lambda: self.review.set_range(key, middle, None)),
+                "el botón": lambda: rows.decide("cut:" + key, "keep")}
+        for before in (False, True):
+            rows.mark("cut:" + key, before)
+            for name, decide in ways.items():
+                with self.subTest(name, before=before):
+                    steps = len(self.w.layers.history)
+                    lane.select(key)
+                    decide()
+                    lane.restore()  # Dos decisiones seguidas: cada ⌘Z devuelve la suya.
+                    self.assertEqual((row(), len(self.w.layers.history)), (True, steps + 2))
+                    self.w.layers.undo()
+                    self.assertTrue(row())
+                    self.w.layers.undo()
+                    self.assertEqual((row(), self.saved()), (before, {}))
+                    for _ in range(2):
+                        self.w.layers.undo(redo=True)
+                    self.assertTrue(row())
+                    for _ in range(2):
+                        self.w.layers.undo()
+                    self.assertEqual((row(), "cut:w3-5:cut" in read_json(rows._path)["seen"]), (before, before))
+
+    def test_a_key_that_changes_nothing_also_counts_as_seen(self):
+        self.propose()
+        rows, lane = self.w.review_list, self.review.lane
+        self.review.set_keep("w3-5", True)
+        steps, edits = len(self.w.layers.history), self.review.edits
+        for key, press in (("w3-5", lane.keep), ("w24-26", lane.restore)):
+            self.assertFalse(rows.find("cut:" + key)["seen"])
+            lane.select(key)
+            press()
+            self.assertEqual(self.w.editor.said[-1], "Este corte ya estaba así.")
+            self.assertTrue(rows.find("cut:" + key)["seen"])
+        self.assertEqual((len(self.w.layers.history), self.review.edits), (steps, edits))
+        lane.select("p20-21")
+        with patch.object(self.review, "set_keep", side_effect=ValueError("Está protegida.")):
+            lane.remove()
+        self.assertFalse(rows.find("pause:p20-21")["seen"], "No se pudo decidir nada.")
+
+    def test_e_approves_what_is_there_without_changing_it(self):
+        self.propose()
+        rows, lane, said = self.w.review_list, self.review.lane, self.w.editor.said
+        edits, steps = self.review.edits, len(self.w.layers.history)
+        for key, text in (("w3-5", "Se quita al aplicar"), ("p10-11", "Se acorta al aplicar"), ("p20-21", "Se queda")):
+            lane.select(key)
+            self.assertTrue(self.w.layers.action("edit.accept"))
+            self.assertEqual((said[-1], lane.selected, rows._of(key)["seen"]), ("Visto · " + text, key, True))
+        self.assertEqual((self.review.edits, len(self.w.layers.history)), (edits, steps), "Ver no es decidir.")
+        self.assertFalse(lane.action("edit.accept"), "Ya no quita el corte.")
+
+    def test_the_whole_list_is_reviewed_with_shift_e(self):
+        """Cortes, pausas, voces, planos y lo que dejó el agente, sin tocar el ratón."""
+        self.w.agent = SimpleNamespace(points=lambda: [
+            {"ref": "w3-5", "t": 1.0, "end": 2.5, "title": "Reserva del agente", "detail": "No hay otra toma."}])
+        self.w.voices.review.lost = [{"track": "Micro C", "t": 3.0, "voice": "Eva", "text": "bien"}]
+        self.propose()
+        rows, lane = self.w.review_list, self.review.lane
+        self.cameras()
+        shot = self.w.angles.track.shots[0]
+        camera = [review_list._item("camera", f"{round(shot.t_ini * 1000)}-{shot.camera}", shot.t_ini, shot.t_fin, "V1",
+                                    "Motivo", "doubt")]
+        with patch("review_list.camera_items", return_value=camera):
+            rows.refresh()
+            self.assertEqual({i["type"] for i in rows.items()}, set(review_list.KINDS))
+            rows.next()
+            for left in range(rows.count, 0, -1):
+                self.assertEqual(rows.count, left)
+                self.assertTrue(self.w.layers.action("edit.accept_next"), rows.selected)
+            self.assertEqual((rows.count, self.w.editor.said[-1]), (0, "No queda nada por revisar."))
+
+    def test_a_row_left_behind_is_not_approved(self):
+        self.w.agent = SimpleNamespace(points=lambda: [
+            {"ref": "w3-5", "t": 1.0, "end": 2.5, "title": "Reserva del agente", "detail": "No hay otra toma."}])
+        self.propose()
+        self.cut_by_hand(1.0, 2.0)
+        rows, lane, everything = self.w.review_list, self.review.lane, self.w.review_list.count
+        cut = self.w.trims["cuts"][0]
+        other = ("trims:main", cut["cut_id"], 0)
+        for item in {i["type"]: i for i in rows.items()}.values():
+            with self.subTest(item["type"]):
+                rows.go(item["id"])
+                self.w.layers.select([other])
+                self.assertTrue(self.w.layers.action("edit.accept"))
+                self.assertEqual(rows.count, everything)
+                self.w.layers.action("edit.activate")
+        self.assertFalse(self.w.trims["cuts"][0].get("accepted"))
+        rows.go("cut:w3-5")
+        rows.go(next(i["id"] for i in rows.items() if i["type"] == "agent"))
+        self.assertIsNone(lane.selected, "Las teclas ya no actúan sobre el corte de antes.")
+        rows.go("cut:w3-5")
+        lane.select(None)
+        self.w.layers.action("edit.accept")
+        self.assertEqual(rows.count, everything)
+
+    def test_with_the_cuts_view_the_keys_follow_the_list_too(self):
+        """La unión elegida, la barra de detalle y las teclas al volver a Original señalan la misma fila."""
+        self.propose()
+        rows, lane, program = self.w.review_list, self.review.lane, self.w.program
+        rows.go("cut:w3-5")
+        program.set(True)
+        for identifier, joint in (("cut:w24-26", True), ("pause:p20-21", False)):  # La segunda se queda: no hay unión.
+            rows.go(identifier)
+            self.assertEqual((lane.selected, program.selected is not None), (identifier.partition(":")[2], joint))
+        program.set(False)
+        self.assertTrue(self.w.layers.action("edit.accept"))
+        self.assertEqual([i["id"] for i in rows.items() if i["seen"]], ["pause:p20-21"])
+
+    def test_nothing_left_in_a_filter_is_not_nothing_left(self):
+        self.propose()
+        rows, said = self.w.review_list, self.w.editor.said
+        rows.show("pause")
+        rows.mark_shown()
+        self.assertIsNone(rows.next())
+        self.assertEqual(said[-1], "En Pausas ya está todo visto. Elige Todo para ver lo demás.")
+        rows.show()
+        rows.mark_shown()
+        rows.show("pause")
+        rows.next()
+        self.assertEqual((rows.count, said[-1]), (0, "No queda nada por revisar."))
+
+    def test_the_list_says_where_the_cuts_are_applied(self):
+        self.propose()
+        rows = self.w.review_list
+        rows.page = rows.filter = rows.all_seen = Mock()
+        rows.canvas, rows.summary, rows._show = Mock(), Mock(), False
+        waiting = rows.count
+        plain = f"Quedan {waiting} de {waiting}. Pulsa una para ir a ese punto."
+
+        def said(**flow):
+            self.w.flow = SimpleNamespace(**{"doc": {"seen": False}, "covered": False, "unapplied": 4, **flow})
+            with patch.multiple(rows, _draw=Mock(), _show_actions=Mock()), patch("review_list.grid_when"):
+                rows._render()
+            return rows.summary.configure.call_args.kwargs["text"]
+
+        self.assertEqual(said(), plain + " Con todo visto, arriba sale Aplicar cortes.")
+        for flow in ({"doc": None}, {"doc": {"seen": True}}, {"covered": True}, {"unapplied": 0}):
+            with self.subTest(flow):
+                self.assertEqual(said(**flow), plain)
+        for item in [i for i in rows.items() if not i["seen"]][1:]:
+            rows.mark(item["id"])
+        self.assertTrue(said(unapplied=0).startswith(f"Queda 1 de {waiting}. "))
 
     def test_the_buttons_say_the_same_as_the_keys(self):
         self.propose()

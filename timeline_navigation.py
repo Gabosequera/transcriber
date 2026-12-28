@@ -202,7 +202,6 @@ class TimelineNavigation:
         win.title("Controles del timeline")
         win.transient(top)
         win.resizable(False, False)
-        win.columnconfigure(1, weight=1)
         option, pan = ("⌥", "⌘ o ⇧") if ed.aqua else ("Alt", "Mayús")
 
         def shortcut(*actions):
@@ -213,66 +212,73 @@ class TimelineNavigation:
                 for action in actions
             )
 
-        rows = [
-            ("RATÓN Y TRACKPAD", ""),
+        mouse = [
             ("Dos dedos  ↔  /  ↕", "Recorrer el tiempo o las pistas"),
             (f"{pan} + rueda", "Recorrer el tiempo al ampliar"),
             (f"{option} + rueda", "Ampliar o reducir bajo el puntero"),
             (f"{option} ⇧ + rueda", "Mover el cabezal por fotogramas"),
             ("Botón central + arrastre", "Mover la vista en ambos ejes"),
             ("Barra inferior", "Arrastrar el centro o ajustar los extremos"),
-            ("TECLADO", ""),
+        ]
+        if ed.aqua:
+            mouse[2:2] = [
+                ("Pellizco", "Ampliar o reducir bajo el puntero"),
+                ("⌥⌘ + rueda", "Ajustar el zoom con precisión"),
+            ]
+        review = [
+            (shortcut("edit.toggle"), "Conservar"),
+            (shortcut("edit.activate"), "Quitar"),
+            (shortcut("edit.accept", "edit.accept_next"), "Visto / Visto y siguiente"),
+            (shortcut("edit.delete"), "Volver a la propuesta"),
+            (shortcut("edit.item_next", "edit.item_prev"), "Siguiente / anterior"),
+            (shortcut("edit.trim_start", "edit.trim_end"), "Llevar el inicio / el fin al cabezal"),
+            (shortcut("view.program"), "Original / Con cortes"),
+        ]
+        keyboard = [
+            (shortcut("transport.play_pause"), "Reproducir o pausar"),
             (shortcut("tools.hand", "tools.select"), "Mano / Selección"),
-            (
-                shortcut("view.toggle_fit", "view.zoom_sel"),
-                "Vista completa o anterior / Ver selección",
-            ),
-            (
-                shortcut("view.page_prev", "view.page_next"),
-                "Pantalla anterior / siguiente",
-            ),
+            (shortcut("view.toggle_fit", "view.zoom_sel"), "Vista completa o anterior / Ver selección"),
+            (shortcut("view.page_prev", "view.page_next"), "Pantalla anterior / siguiente"),
             (shortcut("view.audio_up", "view.audio_down"), "Cambiar altura del audio"),
             (shortcut("view.video_up", "view.video_down"), "Cambiar altura del video"),
             (shortcut("nav.frame_prev", "nav.frame_next"), "Mover el cabezal"),
             (shortcut("edit.nudge_prev", "edit.nudge_next"), "Mover la selección"),
-            (
-                shortcut("montage.slip_left", "montage.slip_right"),
-                "Deslizar el contenido del clip en Montaje",
-            ),
+            (shortcut("montage.slip_left", "montage.slip_right"), "Deslizar el contenido del clip en Montaje"),
             ("", "Añade Mayús a las flechas para mover 5 fotogramas."),
         ]
-        if ed.aqua:
-            rows[3:3] = [
-                ("Pellizco", "Ampliar o reducir bajo el puntero"),
-                ("⌥⌘ + rueda", "Ajustar el zoom con precisión"),
-            ]
-        for row, (keys, label) in enumerate(rows):
-            for col, value in enumerate((keys, label)):
-                tk.Label(
-                    win,
-                    text=value,
-                    anchor="w",
-                    bg="#151b22",
-                    fg="#76d9ad" if not label else "#f1f6fc" if not col else "#c5d3e1",
-                    font=(
-                        "TkDefaultFont",
-                        11 if not label else 12,
-                        "normal" if col else "bold",
-                    ),
-                ).grid(
-                    row=row,
-                    column=col,
-                    padx=(18, 12),
-                    pady=(10 if not label else 2, 2),
-                    sticky="w",
-                )
+        # En una sola columna no cabe en la pantalla de un portátil.
+        for side, blocks in enumerate(((("REVISAR CORTES", review), ("RATÓN Y TRACKPAD", mouse)),
+                                       (("TECLADO", keyboard),))):
+            column = tk.Frame(win, bg="#151b22")
+            column.grid(row=0, column=side, sticky="n", padx=(6, 6))
+            rows = [row for title, block in blocks for row in ((title, ""), *block)]
+            for row, (keys, label) in enumerate(rows):
+                for col, value in enumerate((keys, label)):
+                    tk.Label(
+                        column,
+                        text=value,
+                        anchor="w",
+                        bg="#151b22",
+                        fg="#76d9ad" if not label else "#f1f6fc" if not col else "#c5d3e1",
+                        font=(
+                            "TkDefaultFont",
+                            11 if not label else 12,
+                            "normal" if col else "bold",
+                        ),
+                    ).grid(
+                        row=row,
+                        column=col,
+                        padx=12,
+                        pady=(10 if not label else 2, 2),
+                        sticky="w",
+                    )
         tk.Label(
             win,
             text="Puedes cambiar las teclas en Ajustes → Atajos del editor.",
             bg="#151b22",
             fg="#96adbe",
             font=("TkDefaultFont", 11),
-        ).grid(row=len(rows), columnspan=2, sticky="w", padx=18, pady=12)
+        ).grid(row=1, columnspan=2, sticky="w", padx=18, pady=12)
 
         def close(event=None):
             toolbar_ui.close_editor_dialog(win, ed.tl)

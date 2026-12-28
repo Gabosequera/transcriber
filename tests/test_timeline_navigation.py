@@ -1,6 +1,9 @@
 import unittest
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
-from timeline_navigation import scroll_action, unpack_scroll
+import keymap
+from timeline_navigation import TimelineNavigation, scroll_action, unpack_scroll
 
 
 class ScrollTests(unittest.TestCase):
@@ -48,3 +51,20 @@ class ScrollTests(unittest.TestCase):
             self.assertGreater(factor, 1)
             self.assertAlmostEqual(factor * self.scroll(0, -42, state)[1], 1.0)
         self.assertLess(self.scroll(0, 42, 24)[1], self.scroll(0, 42, 16)[1])
+
+
+class HelpTests(unittest.TestCase):
+    def test_the_help_shows_the_keys_that_review_a_draft(self):
+        nav = object.__new__(TimelineNavigation)
+        nav.editor, nav.help_window = SimpleNamespace(aqua=True, tl=Mock()), None
+        with patch("timeline_navigation.tk") as tk, patch.object(keymap, "_CURRENT", keymap.Keymap({"edit.toggle": ["U"]})), \
+                patch.object(keymap.sys, "platform", "darwin"):
+            nav.show_help()
+        said = [call.kwargs["text"] for call in tk.Label.call_args_list]
+        rows = dict(zip(said[::2], said[1::2]))
+        for keys, label in (("U", "Conservar"), ("P", "Quitar"), ("E  /  ⇧E", "Visto / Visto y siguiente"),
+                            ("Supr", "Volver a la propuesta"), ("Tab  /  ⇧Tab", "Siguiente / anterior"),
+                            ("[  /  ]", "Llevar el inicio / el fin al cabezal"), ("⇧⌘M", "Original / Con cortes"),
+                            ("Espacio", "Reproducir o pausar")):
+            self.assertEqual(rows[keys], label)
+        self.assertEqual([title for title, label in zip(said[::2], said[1::2]) if not label], ["REVISAR CORTES", "RATÓN Y TRACKPAD", "TECLADO"])

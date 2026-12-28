@@ -461,8 +461,8 @@ class DraftLane:
         """Teclas con una pieza seleccionada. True si eran para ella."""
         if self.chosen() is None:
             return False
-        run = {"edit.toggle": self.keep, "edit.activate": self.remove, "edit.accept": self.remove,
-               "edit.delete": self.restore, "edit.edit": self.studio.review_issue,
+        run = {"edit.toggle": self.keep, "edit.activate": self.remove, "edit.delete": self.restore,
+               "edit.edit": self.studio.review_issue,
                "edit.trim_start": lambda: self._edge("t_ini"), "edit.trim_end": lambda: self._edge("t_fin"),
                "edit.item_prev": lambda: self.step(-1), "edit.item_next": lambda: self.step(+1),
                "edit.deselect": lambda: self.cancel() or self.select(None)}.get(action)
