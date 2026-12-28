@@ -120,6 +120,7 @@ class Flow:
         self.then = None  # Lo que espera a que el flujo se detenga.
         self.opening = False  # Hay una transcripción nueva y la app aún enseña la anterior.
         self.covered = False  # La franja del agente ocupa el sitio de esta.
+        self.dismissed = False  # La persona descartó la última propuesta.
         self._timer = self._clock = self._idle = None
         self._speech = self._pauses = (None, None)
         self._edition = None  # Cómo estaban el borrador, los cortes y las cámaras al mirarlos por última vez.
@@ -309,7 +310,10 @@ class Flow:
         return self.snapshot()
 
     def use_ai(self):
-        """Pide la propuesta que se dejó sin hacer. La transcripción se envía a la cuenta elegida en Podcast."""
+        """Pide la propuesta que se dejó sin hacer o que se descartó. La transcripción se envía a la cuenta elegida en
+        Podcast."""
+        if self.without_ai and self.dismissed:
+            return self._go([], {"ai": True}, anew=True)
         return self.start(options={"ai": True})
 
     def connect(self):
@@ -513,10 +517,13 @@ class Flow:
 
     @property
     def without_ai(self):
-        """Se terminó sin la IA y todavía le queda algo que hacer."""
+        """Se terminó sin la IA, o sin lo que propuso, y todavía le queda algo que hacer."""
         doc = self.doc
-        return bool(doc and doc["finished_at"] and doc["steps"]["proposal"]["state"] == "skipped"
-                    and not doc.get("driver") and self.w.codex.ready() and (self.cuts != "read" or self.outpaced))
+        if not doc or not doc["finished_at"] or doc.get("driver") or not self.w.codex.ready():
+            return False
+        if doc["steps"]["proposal"]["state"] == "skipped":
+            return self.cuts != "read" or self.outpaced
+        return self.dismissed and not self.cuts
 
     @property
     def coming(self):
@@ -657,7 +664,7 @@ class Flow:
         return sequence_retime.transcribed(master, self.w.info) if master.get("tracks") else None
 
     # ---- marcha ----
-    def _go(self, files=None, options=None, *, placed=False, driver=None):
+    def _go(self, files=None, options=None, *, placed=False, driver=None, anew=False):
         w = self.w
         if self.running:
             raise ValueError("El episodio ya se está preparando.")
@@ -671,6 +678,8 @@ class Flow:
         media = self._media_key() if w.info else None
         if placed:
             self._place(doc, media)
+        if anew:  # La descartada cuenta como hecha, y solo por eso no se pediría otra.
+            doc["steps"]["proposal"].update(state="pending", key=None)
         flow.begin(doc, files, options, media=media, driver=driver)
         try:
             flow.save(self.path, doc)
@@ -861,6 +870,7 @@ class Flow:
         return flow.Fact(self._pauses_key())  # Si la medición no está en la sesión, la hace la propuesta.
 
     def _fact_proposal(self):
+        self.dismissed = False
         if self.doc.get("driver"):
             return flow.Fact(skip="La pide el agente")
         if not self.doc["options"]["ai"]:
@@ -893,6 +903,7 @@ class Flow:
                 return ""  # Los quitó la persona después de aplicarlos.
             return "Los cortes que aplicaste no están en esta versión" if any(c.get("codex") for c in cuts) else ""
         if draft["status"] == "dismissed":
+            self.dismissed = True
             return ""
         if not draft.get("document"):
             return "La última propuesta no terminó"
@@ -1042,12 +1053,19 @@ class Flow:
         for entry in found.get("sync", ()):
             if entry["path"] in parts:
                 entry.setdefault("parts", parts[entry["path"]])
-        if known and state.get("operation") != "episode":
+        whole = state.get("operation") == "episode"
+        if known and not (whole and not state.get("before")):
             here = {row["path"] for row in seq.tracks(self.w.info)}
             sync, outsiders = ({entry["path"]: entry for entry in (*known.get(name, ()), *found.get(name, ()))}
                                for name in ("sync", "outsiders"))
-            found = {**known, "gone": found.get("gone", ""), "sync": list(sync.values()),
-                     "outsiders": [entry for path, entry in outsiders.items() if path not in here]}
+            apart = [entry for path, entry in outsiders.items() if path not in here]
+            if whole:  # Lo que está en el timeline se ha medido entero otra vez. Lo que se apartó antes, no.
+                left = {entry["path"] for entry in apart}
+                fresh = {entry["path"] for entry in found.get("sync", ())}
+                found["sync"] = [entry for path, entry in sync.items() if path in fresh or path in left]
+                found["outsiders"] = apart
+            else:
+                found = {**known, "gone": found.get("gone", ""), "sync": list(sync.values()), "outsiders": apart}
         self.doc["import"] = found
 
     def _gathered(self, state):
@@ -1084,7 +1102,25 @@ class Flow:
             for path, name in self.adrift.items() if name not in event["skipped"]]})
 
     # ---- transcribir ----
+    def _listen(self, row):
+        """«＋ Importar» solo marca la primera pista de un video. Mira si en las demás habla alguien más."""
+        w, job = self.w, self._launched()
+
+        def work():
+            w.events.put({"tipo": "flow:voices", "id": job, "row": row, "found": w.sources.hear(row)})
+
+        gc.collect()
+        w._background(work, label="voices")
+        w.pipeline_title.configure(text="Escuchando las pistas del video…")
+
+    def _listened(self, event):
+        self.w.sources.heard(event["row"], *event["found"])
+        self._again()
+
     def _do_transcript(self):
+        if row := self.w.sources.unheard():
+            self._listen(row)
+            return
         self.keys = {"voices": self._voices_key(), "transcript": self._transcript_key()}
         self._launched()
         self.w.process()
@@ -1197,8 +1233,7 @@ class Flow:
             if studio.catalog:
                 return agent, studio.model.get(), studio.effort.get(), prefs
         else:
-            prefs = codex_ui.load(codex_ui.settings(store), {})
-            prefs = codex_ui.load(w.projects.current.root / "AI" / (codex_ui.chat_origin(store) + ".json"), prefs)
+            prefs = codex_ui.preferences(store, w.projects.current)[1]
             agent = codex_ui.elected(prefs, self.remembered)
         saved = prefs if agent == ai_agents.DEFAULT else prefs.get("agents", {}).get(agent, {})
         return agent, saved.get("model"), saved.get("effort"), prefs
@@ -1206,8 +1241,10 @@ class Flow:
     @property
     def agent(self):
         """Quién recibirá la transcripción: el elegido en el proyecto o el último que se usó en este Mac."""
+        if self.picked:  # Aún no está guardado en el proyecto, y es lo último que dijo la persona.
+            return self.picked
         try:
-            return self._chosen()[0] if self.w.codex.ready() else self.remembered
+            return self._chosen()[0] if self.w.layers.store and self.w.projects.current else self.remembered
         except (OSError, ValueError):
             return self.remembered
 
@@ -1480,15 +1517,16 @@ class Flow:
     def event(self, event):
         """Los eventos `flow:`. Los de un trabajo anterior solo liberan la app."""
         kind = event["tipo"]
-        if kind in ("flow:pauses", "flow:cameras"):
+        done = {"flow:voices": self._listened, "flow:pauses": self._measured, "flow:cameras": self._deduced}.get(kind)
+        if done:
             self.w._background_done()
         if kind == "flow:models":
             if event["id"] == self.account:
                 self._guard(self._connected, event)
             elif self.ahead and event["id"] == self.ahead[1]:
                 self._guard(self._foreseen, event)
-        elif kind in ("flow:pauses", "flow:cameras") and event["id"] == self.job:
-            self._guard(self._measured if kind == "flow:pauses" else self._deduced, event)
+        elif done and event["id"] == self.job:
+            self._guard(done, event)
 
     def observe(self, event):
         """Lo que la app anuncia de sus trabajos. Sirve para seguir los que lanzó el flujo."""

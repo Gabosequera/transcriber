@@ -995,6 +995,10 @@ class LayersController:
             raise ValueError("en «Bloques» la herramienta Corte solo mueve límites (arrastra un borde)")
         layer, _ = self.find(lid)
         parts = self._parts(lid)
+        if lid.startswith("trims:") and not subtract:
+            # Fundir lo dibujado con un corte desactivado lo cortaría entero, o dejaría sin cortar todo lo demás.
+            off = {i["item_id"] for i in layer["items"] if i["state"] == "disabled"}
+            parts = [part for part in parts if part[0] not in off]
         ops = edits.box_subtract(parts, a, b) if subtract else edits.box_add(parts, a, b)
         if not ops:
             self.w.editor.status("la caja no toca ningún item")

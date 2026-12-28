@@ -396,6 +396,7 @@ class Shorts:
     def _changed(self):
         self._sync()
         self.refresh()
+        self.w.inspector.export.show_view()  # Con un short abierto, «Salida» dice en qué formato sale.
 
     def refresh(self):
         if self.window:

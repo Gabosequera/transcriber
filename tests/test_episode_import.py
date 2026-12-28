@@ -4,6 +4,7 @@ import json
 import queue
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import unittest
@@ -15,11 +16,12 @@ import editorial_layers
 import media_sequence as sequence
 import medios
 import project_store
+from editorial_io import explain
 
 try:
     import numpy as np
 
-    from voice_sync import RATE, align_added, align_episode
+    from voice_sync import RATE, align_added, align_episode, own_voices
 except ImportError:
     np = None
 
@@ -375,6 +377,17 @@ class AlignTests(EpisodeCase):
         placed = sequence.lead_voice(list(sequence.collect([self.wide, self.parts[0]])), str(self.parts[0]), 0)
         self.assertEqual([r["voice"] for r in placed if r["kind"] == "audio"], [False, True])
 
+    def test_a_voice_unmarked_after_comparing_stays_so_when_another_camera_arrives(self):
+        rows = [dict(kind=kind, path=path, stream=i, label=path) for path, kind, i in (
+            ("obs", "video", 0), ("obs", "audio", 0), ("obs", "audio", 1), ("c", "video", 0), ("c", "audio", 0))]
+        voices = lambda rows: [r["voice"] for r in rows if r["kind"] == "audio"]
+        rows[1]["voice"] = True
+        self.assertEqual(voices(sequence.lead_voice(rows, "obs", 0, 1)), [True, True, False])
+        rows[2]["voice"] = False
+        self.assertEqual(voices(sequence.lead_voice(rows, "obs", 0, 1)), [True, False, False])
+        rows[1]["voice"] = False  # Without any, the camera speaks again.
+        self.assertEqual(voices(sequence.lead_voice(rows, "c", 0)), [False, False, True])
+
     def test_an_added_microphone_that_shares_no_sound_starts_with_its_twin(self):
         twin = self.sound("Gemelo", scene(self.rng, 42)[0], 0, STOP - START, self.folder())
         rows = sequence.collect([self.mic_a, twin])
@@ -490,12 +503,18 @@ class ImportTests(EpisodeCase):
         self.assertNotIn("a mano", entries["Rota"]["lines"][1])
 
     def test_a_video_with_one_person_in_each_track_gives_all_their_voices(self):
-        """OBS or a camera with two microphones. A mix already has everybody, and two microphones of one camera too."""
+        """OBS or a camera with two microphones. A mix already has everybody, and two microphones of one camera too.
+        The one that the camera has inside only repeats them from afar, unless somebody has no other."""
         a, b = scene(self.rng, 30)
         hiss = lambda level=8: self.rng.standard_normal(len(a)) * level
         music = np.sin(np.arange(len(a)) * 0.2) * 900
         game = hiss(900)
         room = lambda one, two: one * a + two * b + 0.4 * delayed(a + b, self.rng.integers(5, 40)) + hiss(60)
+        walls = np.exp(-np.arange(1600) / 260) * self.rng.standard_normal(1600)
+        afar = lambda sound: 0.03 * np.convolve(delayed(sound, 6), walls)[: len(a)] + hiss(20)
+        lapels = (a + 0.12 * delayed(b, 4) + hiss(), b + 0.12 * delayed(a, 4) + hiss())
+        c = np.where(np.arange(len(a)) > 26 * RATE, a + b, 0)  # Somebody without a microphone speaks at the end.
+        others = [sound * (c == 0) + 0.2 * delayed(c, 5) for sound in lapels]
 
         class Speech:  # These people only make noise, so any sound that is not steady counts as speech.
             def __init__(self, count):
@@ -508,7 +527,12 @@ class ImportTests(EpisodeCase):
                  "mezcla con un juego": ((a + b + game, a, b + game), "V=="), "juego": ((a + hiss(), b + game), "VV"),
                  "mezcla después": ((a + hiss(), b + hiss(), a + b), "VV="), "micro y mezcla": ((a, a + b), "=V"),
                  "música": ((a + hiss(), b + hiss(), music), "VV+"), "cámara": ((room(0.5, 0.4), room(0.4, 0.5)), "V="),
-                 "solapas": ((a + 0.12 * delayed(b, 4) + hiss(), b + 0.12 * delayed(a, 4) + hiss()), "VV"),
+                 "solapas": (lapels, "VV"), "solapas y cámara": ((*lapels, afar(a + b)), "VV="),
+                 "solapa y cámara": ((a + hiss(), afar(a)), "V="), "alguien sin micro": ((*others, afar(a + b)), "VV+"),
+                 "cámara delante": ((3 * afar(a + b), *lapels), "V++"),  # The clear ones are never taken for the echo.
+                 "cables que se cuelan": ((a + 0.03 * b + hiss(2), b + 0.03 * a + hiss(2)), "VV"),
+                 "pista de seguridad": ((a + hiss(), 0.08 * a + hiss(2)), "V="),
+                 "seguridad delante": ((0.08 * a + hiss(2), a + hiss()), "V="),
                  "dos veces": ((a + hiss(), a + hiss()), "V="), "sin conectar": ((a + hiss(), hiss(2)), "V+")}
         for name, (sounds, expected) in cases.items():
             with self.subTest(name), mock.patch("voice_focus.Speech", Speech):
@@ -523,6 +547,85 @@ class ImportTests(EpisodeCase):
                 rows = [r for r in sequence.read(self.w.info["path"])["tracks"] if r["kind"] == "audio"]
                 self.assertEqual("".join("V" if r["voice"] else "=" if r.get("repeats") else "+" for r in rows), expected)
                 self.assertEqual([bool(r.get("focus")) for r in rows], [r["voice"] and expected.count("V") > 1 for r in rows])
+
+    def test_without_room_to_compare_the_tracks_it_is_told(self):
+        """A full disk is not a track that cannot be read. Going on would transcribe only one person, and say nothing."""
+        real = subprocess.Popen
+
+        def failing(text):
+            script = f"import sys; sys.stderr.write({text!r}); sys.exit(1)"
+            return mock.patch.multiple(subprocess, Popen=lambda _args, **k: real([sys.executable, "-c", script], **k))
+
+        two = {"pistas": [{"delta": 0}, {"delta": 0}]}
+        with mock.patch("medios.inspeccionar", return_value=two):
+            with failing("Error writing trailer: No space left on device"), self.assertRaises(OSError) as full:
+                own_voices(self.wide, 0)
+            self.assertEqual(explain(full.exception), "No queda espacio en el disco.")
+            with failing("Decoder not found"):
+                self.assertEqual(own_voices(self.wide, 0), ([0], []))
+
+    def test_the_other_tracks_of_an_imported_video_are_heard_where_they_are(self):
+        """Importing marks only the first one. What somebody marked, compared or moved stays."""
+        a, b = scene(self.rng, 30)
+        root = self.folder()
+        sounds = [self.sound(name, data, 0, 30, root) for name, data in (("0", a), ("1", b), ("2", a + b))]
+        inputs = [x for sound in sounds for x in ("-i", str(sound))]
+        for name, maps in (("Charla", (1, 2)), ("Mezcla", (3, 1, 2)), ("Muda", (1,))):
+            subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=red:size=64x48:rate=25:duration=30", *inputs,
+                            "-map", "0", *(x for i in maps for x in ("-map", str(i))), "-c:v", "mpeg4", "-c:a", "pcm_s16le",
+                            str(root / f"{name}.mkv")], check=True, **medios.flags_subprocess())
+
+        class Speech:  # These people only make noise.
+            def __init__(self, count):
+                pass
+
+            def step(self, frame):
+                return (frame.std(axis=1) > 0.005).astype(float)
+
+        class Box:
+            def __init__(self, on):
+                self.on = on
+
+            def get(self):
+                return self.on
+
+            select, deselect = (lambda self: setattr(self, "on", True)), (lambda self: setattr(self, "on", False))
+
+        def boxes(*marked):
+            for i, t in enumerate(self.w.track_widgets):
+                t["selected"] = Box(i in marked)
+
+        def voices():
+            rows = [r for r in sequence.read(self.w.info["path"])["tracks"] if r["kind"] == "audio"]
+            return "".join("V" if r["voice"] else "=" if r.get("repeats") else "-" for r in rows)
+
+        for name, expected in (("Charla", "VV"), ("Mezcla", "V==")):
+            with self.subTest(name), mock.patch("voice_focus.Speech", Speech):
+                self.w.info = self.w.projects.current = None
+                self.new()
+                self.sources.add([str(root / f"{name}.mkv")])
+                self.drain()
+                rows, path = self.w.info["sequence"]["tracks"], self.w.info["path"]
+                self.assertEqual([r["voice"] for r in rows if r["kind"] == "audio"], [True] + [False] * (len(expected) - 1))
+                for row in rows:
+                    sequence.retime(row, 4.5, 1.0)  # Somebody moved it.
+                boxes(1)
+                self.assertIsNone(self.sources.unheard())  # Another choice.
+                boxes(0)
+                lead = self.sources.unheard()
+                self.assertEqual(lead["stream"], 0)
+                self.sources.heard(lead, *self.sources.hear(lead))
+                self.assertEqual((voices(), self.w.info["path"]), (expected, path))
+                self.assertEqual({sequence.timing(r) for r in self.w.info["sequence"]["tracks"]}, {(4.5, 1.0)})
+                self.assertEqual(self.w.mics.enabled, {0, 1} if name == "Charla" else set())
+                boxes(0)
+                self.assertIsNone(self.sources.unheard())  # Unmarking one of them afterwards is a choice too.
+        self.w.info = self.w.projects.current = None
+        self.new()
+        self.sources.add([str(root / "Muda.mkv")])
+        self.drain()
+        boxes(0)
+        self.assertIsNone(self.sources.unheard())  # Nothing to compare it with.
 
     def test_cameras_imported_first_stop_being_voices(self):
         self.new()
@@ -619,6 +722,33 @@ class ImportTests(EpisodeCase):
             self.drain()
         self.assertEqual([p["titulo"] for p in self.w.info["pistas"]], ["Plano"])
         self.assertEqual([v["label"] for v in self.w.info["videos"]], ["Plano", "Toma 1"])
+
+    def test_microphones_that_reach_a_transcribed_camera_may_take_its_place(self):
+        from cameras_ui import _explain, heard
+
+        w, false = self.w, "el de cámara solo ha servido para sincronizar"
+        self.sources.import_episode([self.wide])
+        self.drain()
+        self.transcribe("Plano")
+        with mock.patch("sequence_retime.publish_edits"), mock.patch.object(self.sources, "restore"), \
+                mock.patch.object(self.sources.cameras, "show"):
+            self.sources.add([str(self.mic_a), str(self.mic_b)])
+            self.assertIsInstance(self.drain(), list)
+            self.assertEqual(heard(w.info), ["Plano"])  # Its words are still here, and removing the microphones keeps them.
+            said = _explain(self.done[-1], heard(w.info))
+            self.assertIn("El sonido de Plano es voz del episodio.", said)
+            self.assertNotIn(false, said)
+            w.info["sequence"]["tracks"][1]["locked"] = True
+            self.sources.cameras.only_microphones()
+            self.assertIn("Desbloquea", w.editor.status.call_args.args[0])
+            w.info["sequence"]["tracks"][1]["locked"] = False
+            self.transcribe("Plano")
+            self.sources.cameras.only_microphones()
+            self.assertIsInstance(self.drain(), list)
+        self.assertEqual([p["titulo"] for p in w.info["pistas"]], ["Micro 1", "Micro 2"])
+        self.assertEqual([v["label"] for v in w.info["videos"]], ["Plano"])
+        self.assertEqual(heard(w.info), [])
+        self.assertIn(false, _explain({"operation": "cameras"}, heard(w.info)))
 
     def test_cancel_and_failure_leave_the_session_as_it_was(self):
         self.new()

@@ -14,6 +14,7 @@ from unittest import mock
 import editorial_chunks
 import editorial_io
 import editorial_pipeline
+import media_sequence
 import medios
 import podcast_export
 import test_editorial_phase1 as fixtures
@@ -204,6 +205,29 @@ class PodcastExportTests(unittest.TestCase):
                 podcast_export.export_plan(master_path, plan, source, root / "out2", fmt="copy", trims=trims)
             with self.assertRaisesRegex(ValueError, "desconocido"):
                 podcast_export.export_plan(master_path, plan, source, root / "out3", fmt="vhs")
+
+    def test_copy_mode_finds_the_keyframes_of_a_picture_that_starts_late(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            source, *_ = self._source_with_gop(root, "original.mp4", 25)
+            trimmed = root / "recortado.mp4"
+            subprocess.run(["ffmpeg", "-v", "error", "-itsoffset", "0.4", "-i", str(source), "-i", str(source),
+                            "-map", "0:v", "-map", "1:a", "-c", "copy", str(trimmed)],
+                           check=True, **medios.flags_subprocess())
+            episode, info = media_sequence.publish(media_sequence.collect([trimmed]), root, "Episodio")
+            master = {"media": {"duration": info["duracion"], "fingerprint": info["sequence_fp"]},
+                      "conversation": {"utterances": [], "clean_utterance_ids": []}, "tracks": {}}
+            master_path = editorial_io.atomic_write_json(root / "master.json", master)
+            output = podcast_export.export_plan(master_path, plan_for(master, [0, 2.32, info["duracion"]]), episode,
+                                                root / "out", fmt="copy")
+            files = editorial_io.read_json(output / "exports.json")["files"]
+            self.assertAlmostEqual(files[1]["t_ini"], 2.0, delta=0.01)
+            # El segundo lleva los fotogramas 50 a 149 del original, y el primero llega hasta ahí.
+            count = [len(subprocess.check_output(["ffprobe", "-v", "error", "-select_streams", "v", "-show_entries",
+                                                  "packet=pts", "-of", "csv=p=0", str(output / f["file"])], text=True,
+                                                 **medios.flags_subprocess()).split()) for f in files]
+            self.assertEqual(count[1], 100)
+            self.assertGreaterEqual(count[0], 50)
 
     def test_reencoding_formats_cut_exactly(self):
         encoders = subprocess.run(["ffmpeg", "-hide_banner", "-encoders"], capture_output=True,

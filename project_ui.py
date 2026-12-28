@@ -143,15 +143,15 @@ class Projects:
     def new(self, folder=None):
         if self.leaving(lambda: self.new(folder)) or not self.ready() or not self.flush(leave=LEAVE):
             return False
-        path = folder or self.choose()
-        if not path:
-            return False
-        try:
-            self._create(path)
-        except ValueError as error:
-            messagebox.showerror("Nuevo proyecto", str(error))
-            return False
-        return True
+        while path := folder or self.choose():
+            try:
+                self._create(path)
+                return True
+            except ValueError as error:
+                messagebox.showerror("Nuevo proyecto", str(error))
+            if folder:
+                break
+        return False  # Quien ya había elegido sus archivos solo los pierde si cancela el selector.
 
     def create(self, folder):
         """Crea un proyecto en una carpeta vacía y lo abre, sin preguntar."""
@@ -520,7 +520,8 @@ class Projects:
             w._append_log(text)
             w.f.after(1, ed.status, text)  # Después de lo que se dice al abrir, que lo taparía.
 
-    def export_timeline(self, suffix=".xml"):
+    def export_timeline(self, suffix=".xml", parent=None):
+        """`parent` es la ventana que lo pide, para que las preguntas salgan sobre ella y no la dejen detrás."""
         if not self.ready() or not self.w.info or not self.flush():
             return
         w, draft = self.w, None
@@ -529,14 +530,14 @@ class Projects:
             w.editor.status("Añade clips al montaje antes de exportarlo.")
             return
         if not montage and w.codex.review.pending:
-            draft = self.ask_draft()
+            draft = self.ask_draft(parent=parent)
             if not draft:
                 return
         name = "Montaje" if montage else "Fuente"
         if lent:
             name = shorts_ui.file_stem({"short_id": lent.doc["short_id"], "title": lent.title})
         filename = filedialog.asksaveasfilename(
-            parent=w.f.winfo_toplevel(),
+            parent=parent or w.f.winfo_toplevel(),
             title="Exportar timeline",
             initialdir=self.exports("XML") or Path(w.info["path"]).parent,
             initialfile=name + suffix,
@@ -553,10 +554,10 @@ class Projects:
         except (OSError, ValueError) as error:
             messagebox.showerror("Exportar timeline", explain(error))
 
-    def ask_draft(self, *, video=False):
+    def ask_draft(self, *, video=False, parent=None):
         """Hay cortes propuestos sin aplicar: `apply`, `ignore` o None si se cancela."""
         applied = sum(c.get("enabled", True) for c in (self.w.trims or {}).get("cuts", ()))
-        return DraftDialog(self.w.f.winfo_toplevel(), applied, video=video).ask()
+        return DraftDialog(parent or self.w.f.winfo_toplevel(), applied, video=video).ask()
 
     def write_timeline(self, filename, *, draft=None):
         """Exporta a .xml o .fcpxml lo que enseña la app, sin preguntar.

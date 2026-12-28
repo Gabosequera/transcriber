@@ -1807,7 +1807,7 @@ class AutomaticWorkspace:
         self.inspector.export.show_result(True)
         self._append_log("Pulsa «Abrir archivo exportado» en Salida para "
                          + ("seguir sobre el video corto. Se heredaron los temas y las capas." if child_master
-                            else "verlo aquí."))
+                            else "verlo fuera de la app."))
 
     def _open_exported_child(self):
         pending = getattr(self, "_export_child", None)
@@ -1816,6 +1816,10 @@ class AutomaticWorkspace:
         video, child_master = pending
         if not video.is_file():
             messagebox.showerror("No existe", f"No encuentro {video}")
+            return
+        if child_master is None:  # No hay nada que seguir editando. Cargarlo aquí dejaría el proyecto.
+            if not dialogs.launch(video):
+                self.editor.status(f"No se pudo abrir {video.name}. Está en {video.parent}.")
             return
         if not self.projects.ready() or not self.projects.flush():
             return

@@ -85,6 +85,22 @@ class Rescue(unittest.TestCase):
         self.p.activate(other)  # Guardar otra vez el mismo no lo suelta.
         self.assertEqual(len(seen), 3)
 
+    def test_a_folder_with_things_asks_only_for_another_folder(self):
+        busy = self.root / "Grabaciones"
+        busy.mkdir()
+        (busy / "Micro.wav").touch()
+        self.p.empty = Mock()
+        pick, error = project_ui.filedialog.askdirectory, project_ui.messagebox.showerror
+        pick.side_effect = [str(busy), str(self.root / "Nuevo")]
+        self.assertTrue(self.p.new())  # «Preparar episodio» sigue con los archivos que ya se eligieron.
+        self.assertIn("carpeta vacía", error.call_args.args[1])
+        self.assertEqual(self.p.empty.call_args.args[0].root, self.root / "Nuevo")
+        pick.side_effect = [str(busy), ""]
+        self.assertFalse(self.p.new())
+        self.assertFalse(self.p.new(busy))  # Sin selector no se vuelve a pedir.
+        self.assertEqual((self.p.empty.call_count, error.call_count), (1, 3))
+        self.assertEqual([path.name for path in busy.iterdir()], ["Micro.wav"])
+
     def test_saving_includes_the_note_being_written(self):
         note = self.p.w.editor._marca_prompt
         self.assertTrue(self.p.flush(automatic=True))  # Este no parte en varios cambios lo que se escribe.
@@ -259,6 +275,18 @@ class Output(unittest.TestCase):
             p.export_timeline()
         self.assertEqual([c.kwargs["initialfile"] for c in ask.call_args_list],
                          ["02 ¿Pan sí o no.fcpxml", "Montaje.xml"])
+
+    def test_the_questions_come_up_over_the_window_that_exports(self):
+        w = MagicMock(info={"path": "/x/Secuencia.tseq"}, listeners={}, trims=None)
+        w.montage.mode, w.montage.lent, w.codex.review.pending = "source", None, True
+        p, main, cameras = project_ui.Projects(w), w.f.winfo_toplevel(), Mock()
+        p.ready = p.flush = lambda: True
+        with patch.object(project_ui, "DraftDialog") as draft, \
+                patch.object(project_ui.filedialog, "asksaveasfilename", return_value="") as ask:
+            p.export_timeline(parent=cameras)  # «Cámaras y voces» no se queda detrás de la principal.
+            p.export_timeline()
+        self.assertEqual([call.args[0] for call in draft.call_args_list], [cameras, main])
+        self.assertEqual([call.kwargs["parent"] for call in ask.call_args_list], [cameras, main])
 
     def test_the_timeline_tells_which_originals_are_gone(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -501,11 +529,23 @@ class Output(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             video = Path(folder) / "Episodio.mov"
             video.touch()
-            w = Mock(_export_child=(video, None))
+            w = Mock(_export_child=(video, Path(folder) / "master.json"))
             for ready in (False, True):
                 w.projects.ready.return_value = ready
                 automatico_ui.AutomaticWorkspace._open_exported_child(w)
                 self.assertEqual(w.editor.cargar.called, ready)
+
+    def test_a_final_file_opens_outside_and_the_project_stays(self):
+        with tempfile.TemporaryDirectory() as folder:
+            (video := Path(folder) / "001.mp4").touch()
+            w = Mock(_export_child=(video, None))
+            for opened in (True, False):
+                with patch.object(automatico_ui.dialogs, "launch", return_value=opened) as launch:
+                    automatico_ui.AutomaticWorkspace._open_exported_child(w)
+                launch.assert_called_once_with(video)
+                self.assertEqual(w.editor.status.called, not opened)
+            w.editor.cargar.assert_not_called()
+            w.inspector.export.show_result.assert_not_called()
 
     def test_the_review_is_not_up_to_date_until_it_is_written(self):
         w = Mock(_review_stale=True, trims={"cuts": []})

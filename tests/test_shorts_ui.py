@@ -118,6 +118,7 @@ class Workspace:
         self.projects = SimpleNamespace(current=SimpleNamespace(root=root), exports=lambda name: root / "Exports" / name)
         self.codex = SimpleNamespace(ready=lambda: True, catalogs={}, review=SimpleNamespace(pending=False))
         self.angles = SimpleNamespace(doc=None, activity=None, voices=None)
+        self.inspector = SimpleNamespace(export=MagicMock())
         self.program = SimpleNamespace(on=False, set=lambda on: setattr(self.program, "on", on))
         self.activity = SimpleNamespace(request_cancel=lambda: self.cancel.set(), update_progress=MagicMock())
         self.montage = Montage(self)
@@ -412,7 +413,9 @@ class ShortsTests(unittest.TestCase):
         gate.set()
         self.w.pump()
         self.assertEqual((self.s.vertical, self.s.document["vertical"]), (False, False))
+        self.w.inspector.export.show_view.reset_mock()
         self.s.set_vertical(True)
+        self.w.inspector.export.show_view.assert_called_once_with()  # «Salida» avisa de que ella no lo hace vertical.
         self.w.layers.undo()
         self.assertEqual((self.s.vertical, self.s.document["vertical"], self.s.snapshot()["vertical"]), (False,) * 3)
         self.w.layers.undo(redo=True)

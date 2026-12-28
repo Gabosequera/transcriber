@@ -148,8 +148,9 @@ def _frames(part, start, seconds, size, stop, *, color=False, one=False):
     """Pictures of a stretch of a file, [n, height, width] in gray or [n, height, width, 3]."""
     width, height = size
     local, chip = (start - part["offset"]) / part["scale"], (part.get("video") or {}).get("codec") in HARDWARE
+    local = max(0.0, local) + medios.previo(part["path"])
     for hardware in (("-hwaccel", "videotoolbox"), ()) if chip and sys.platform == "darwin" else ((),):
-        data = _run(["ffmpeg", "-v", "error", "-nostdin", *hardware, "-ss", f"{max(0.0, local):.3f}",
+        data = _run(["ffmpeg", "-v", "error", "-nostdin", *hardware, *medios.desde(part["path"], local),
                      "-t", f"{seconds / part['scale']:.3f}", "-i", str(part["path"]), "-map", "0:v:0", "-an",
                      *(("-frames:v", "1") if one else ()), "-vf",
                      ("" if one else f"fps={FPS},") + f"scale={width}:{height}:flags=area",

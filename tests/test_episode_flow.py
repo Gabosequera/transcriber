@@ -102,7 +102,9 @@ class Workspace:
         self.mics = types.SimpleNamespace(embeddings=True)
         self.run_button = types.SimpleNamespace(configure=lambda command: setattr(self, "press_process", command))
         self._process_tracks = lambda: self.process()
+        self.alone = None  # La pista que marcó «＋ Importar» en un video con otras que nadie ha mirado.
         self.sources = types.SimpleNamespace(import_episode=self.import_episode, on_ready=None, loading=False,
+                                             unheard=lambda: self.alone, hear=self.hear, heard=self.mark,
                                              cameras=types.SimpleNamespace(available=False, show=mock.Mock()))
         self.layers = types.SimpleNamespace(store=None, history=HistoryStack())
         self.voices = types.SimpleNamespace(master=None)
@@ -253,6 +255,14 @@ class Workspace:
         self._background(work, label="sync")
         self.sources.loading = True
         return True
+
+    def hear(self, row):
+        self.calls.append("hear")
+        self._problem("hear")
+        return [0, 1], []
+
+    def mark(self, row, streams, repeats):
+        self.alone, self.chosen = None, streams
 
     def process(self):
         def work():
@@ -496,6 +506,27 @@ class FlowTests(unittest.TestCase):
         self.assertEqual(w.sources.cameras.show.call_args[0][0]["operation"], "episode")
         self.check_clean()
 
+    def test_what_stayed_out_is_still_told_after_adding_a_forgotten_microphone(self):
+        w = self.w
+        w.flow.start(self.files)
+        w.run()
+        roto = copy.deepcopy(w.flow.outsiders)
+        lejos = {"path": "/medios/lejos.mov", "label": "lejos.mov", "reason": "r"}
+        w.flow.doc["import"]["outsiders"].append(lejos)
+        w.flow.doc["import"]["sync"].append({"path": "/medios/lejos.mov", "label": "lejos.mov", "status": "failed"})
+        again = {"operation": "episode", "sync": w.report(["a.wav", "b.wav"]), "outsiders": []}
+
+        def told(**more):
+            w.flow._note({**again, "before": [{"path": "a.wav"}], **more})
+            return w.flow.outsiders, [entry["path"] for entry in w.flow.doc["import"]["sync"]]
+
+        measured = [entry["path"] for entry in again["sync"]]
+        self.assertEqual(told(), ([*roto, lejos], [*measured, "/medios/lejos.mov"]))  # Su medida decide el consejo que se lee.
+        w.pictures.append("lejos.mov")
+        w.media(program=3600.0)
+        self.assertEqual(told(), (roto, measured))  # Se trajo a mano.
+        self.assertEqual(told(before=[]), ([], measured))  # Se eligió todo otra vez.
+
     def test_each_step_can_fail_and_be_retried_without_losing_the_others(self):
         for step in WORK:
             with self.subTest(step):
@@ -589,6 +620,32 @@ class FlowTests(unittest.TestCase):
         self.assertEqual(w.calls, ["pauses", "proposal", "review"])
         self.assertEqual(self.states()["cameras"], "skipped")
         self.assertEqual([e["step"] for e in w.finished], ["pauses", "proposal", "review"])
+
+    def test_the_tracks_of_an_imported_video_are_heard_before_transcribing(self):
+        """«＋ Importar» solo marca la primera. Con un archivo, o con todo ya en su sitio, no hay nada que sincronizar."""
+        for name, moved in (("un solo archivo", 0.0), ("ya sincronizados", 3.5)):
+            with self.subTest(name):
+                self.setUp()
+                w = self.w
+                w.sound, w.pictures, w.chosen = ["obs.mkv", "obs.mkv"], ["c.mov"] if moved else [], [0]
+                w.alone = {"path": "/medios/obs.mkv", "stream": 0}
+                w.media(moved=moved)
+                w.fail["hear"] = "Se desconectó el disco."
+                w.flow.start()
+                w.run()
+                self.assertEqual((w.flow.state["state"], w.flow.state["step"]), ("failed", "voices"))
+                w.fail.clear()
+                w.flow.retry()
+                w.run(until=lambda w=w: w.task is not None)
+                w.flow.cancel()
+                w.run()
+                self.assertEqual((w.flow.state["state"], w.chosen, w.transcripts), ("cancelled", [0], 0))
+                w.flow.resume()
+                w.run()
+                self.assertEqual(w.flow.state["state"], "done")
+                self.assertEqual([c for c in w.calls if c in ("import", "sync", "hear", "transcript")],
+                                 ["hear", "hear", "hear", "transcript"])
+                self.assertEqual([t["stream_index"] for t in w.layers.store.master["tracks"].values()], [0, 1])
 
     def test_a_session_without_the_transcript_is_noticed_and_done_again(self):
         w = self.w
@@ -807,6 +864,15 @@ class FlowTests(unittest.TestCase):
         w.flow.go_on()
         self.settle(lambda: not w.flow.running)
         self.assertEqual((w.flow.state["state"], w.asked["agent"]), ("done", "claude"))
+
+    def test_the_agent_just_chosen_is_the_one_announced_even_without_a_transcript_to_keep_it(self):
+        w = self.w
+        w.flow.start(self.files)
+        self.settle(lambda: not w.flow.running)
+        self.assertEqual(w.flow.agent, "codex")
+        with mock.patch.object(w.codex, "ready", return_value=False):  # Se quitó un micro: hay que volver a transcribir.
+            w.flow.picked = "claude"
+            self.assertEqual((w.flow.agent, w.flow.other), ("claude", "codex"))
 
     def test_the_last_agent_is_remembered_and_the_project_has_the_last_word(self):
         w = self.w
@@ -1800,6 +1866,23 @@ class FlowTests(unittest.TestCase):
                 w.turn()
                 if not why:
                     self.assertEqual((w.flow.state["state"], w.flow.again), ("done", False))
+                    w.flow.start()
+                    w.run()
+                    self.assertNotIn("proposal", w.calls)  # Solo se pide otra con su botón.
+                    self.assertIn("Sin propuesta de cortes de la IA. Si la pides, la transcripción se envía",
+                                  w.flow.message()[0])
+                    self.assertIn("ai", w.buttons())
+                    w.flow.use_ai()
+                    w.run()
+                    self.assertEqual((w.flow.state["state"], w.calls.count("proposal")), ("done", 1))
+                    self.assertNotIn("ai", w.buttons())
+                    w.hide("dismissed")
+                    w.turn()
+                    self.assertIn("ai", w.buttons())
+                    w.codex.review.current["status"], w.codex.review.pending = "approved", True  # ⌘Z.
+                    w.turn()
+                    self.assertNotIn("ai", w.buttons())
+                    self.check_clean()
                     continue
                 self.assertIn(f"Falta «Cortes». {why}. Lo anterior se conserva.", w.flow.message()[0])
                 self.assertEqual((w.buttons(), w.flow.again), (["skip", "resume"], True))

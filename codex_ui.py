@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import suppress
 import copy
 from datetime import datetime
 import gc
@@ -92,6 +93,20 @@ def elected(prefs, last):
     """El agente del proyecto o, si nadie lo eligió, el último que se usó en este Mac."""
     # Con un modelo elegido y sin agente, el proyecto es de cuando solo había Codex.
     return ai_agents.known(prefs.get("agent") or (ai_agents.DEFAULT if prefs.get("model") else last))
+
+
+def preferences(store, project):
+    """(dónde se guardan, el agente, el modelo y las opciones). Otra transcripción sigue con lo último del proyecto."""
+    path = settings(store)
+    saved = load(path, {})
+    if not project:
+        return path, saved
+    path = project.root / "AI" / (chat_origin(store) + ".json")
+    if not path.is_file():
+        rest = [p for p in path.parent.glob("*.json") if len(p.stem) == len(path.stem)]
+        with suppress(OSError, ValueError):  # Un archivo dañado de otra transcripción no impide trabajar con esta.
+            saved = read_json(max(rest, key=lambda p: p.stat().st_mtime)) if rest else saved
+    return path, load(path, saved)
 
 
 def new_chat_path(root):
@@ -281,12 +296,9 @@ class Studio:
         """Preferencias y carpeta de chats de la sesión abierta, con ventana o sin ella."""
         w = self.w
         self.store = w.layers.store
-        self.pref_path = settings(self.store)
-        self.prefs = load(self.pref_path, {})
+        self.pref_path, self.prefs = preferences(self.store, w.projects.current)
         if w.projects.current:
             root = w.projects.current.root / "AI"
-            self.pref_path = root / (chat_origin(self.store) + ".json")
-            self.prefs = load(self.pref_path, self.prefs)
             self.base = (root / self.prefs.get("chat_dir", "chats")).resolve()
             if not self.base.is_relative_to(root):
                 self.base = root / "chats"
@@ -608,7 +620,9 @@ class Studio:
         """(carpeta, {nombre: archivo}, el que estaba en uso) de un modo."""
         root = self.base / chat_origin(self.store) / mode.lower()
         paths = {"Nuevo": None}
-        for path in sorted(root.glob("chat-*.json"), reverse=True):
+        # Al volver a transcribir, lo hablado en el proyecto sigue siendo la conversación.
+        folders = self.base.glob("*/" + mode.lower()) if self.w.projects.current else [root]
+        for path in sorted((p for folder in folders for p in folder.glob("chat-*.json")), key=lambda p: p.name, reverse=True):
             if not path.is_symlink() and len(path.stem) == 29:
                 name = (
                     path.stem[11:13]
@@ -628,7 +642,7 @@ class Studio:
 
     def _turns(self, path, mode):
         chat = read_json(path)
-        if chat["source"] != chat_origin(self.store) or chat["mode"] != mode:
+        if chat["source"] != path.parent.parent.name or chat["mode"] != mode:
             raise ValueError("El chat no corresponde al proyecto.")
         return chat["turns"]
 
@@ -1295,7 +1309,7 @@ class Studio:
         try:
             if stamp(path) != pending["stamp"] or path.is_symlink():
                 raise ValueError("Cambió la conversación.")
-            atomic_write_json(path, {"source": chat_origin(self.store), "mode": mode, "turns": pending["turns"] + [turn]})
+            atomic_write_json(path, {"source": path.parent.parent.name, "mode": mode, "turns": pending["turns"] + [turn]})
             self.prefs.setdefault("active", {})[mode] = path.name
             atomic_write_json(self.pref_path, self.prefs)
             if self.win:

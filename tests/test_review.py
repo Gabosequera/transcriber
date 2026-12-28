@@ -1,6 +1,7 @@
 """La revisión sin ventana: ajustes del borrador, pedidos, planos y lista por revisar. Todo inventado."""
 
 import copy
+import os
 import threading
 import time
 import unittest
@@ -19,7 +20,9 @@ import automatico_ui
 import codex_podcast as podcast
 import codex_ui
 import editorial_angles
+import editorial_layers
 import editorial_trims as trims
+import episode_flow_ui
 import marcas
 import pause_analysis
 import premiere_json as cep
@@ -488,6 +491,58 @@ class AdjustTests(Workspace):
         self.open_version(gaps)
         self.assertEqual(self.review.touched(), {"w10-11": {"keep": True}})
 
+    def renumbered(self, first, by):
+        """La misma propuesta y la misma medición cuando las palabras desde `first` tienen otro número."""
+        moved = lambda n: n + by if n >= first else n
+        self.measured = copy.deepcopy(self.measured)
+        for pause in self.measured["pauses"]:
+            pause.update(after=moved(pause["after"]), before=moved(pause["before"]))
+        items = [item(moved(3), moved(5), "Inicio"), item(moved(24), moved(26), "Anécdota")]
+        return self.propose({**PROPOSAL, "items": items}, APPROVED)
+
+    def test_adjustments_follow_their_cut_when_the_words_are_counted_again(self):
+        self.propose()
+        self.review.set_keep("w24-26", True)
+        self.review.set_range("p10-11", 5.9, None)
+        self.review.set_keep("w3-5", True)
+        old = self.saved()
+        self.w.voices.change(["4"], "!false-positive")  # Dentro del primer corte, que deja de ser el mismo.
+        self.assertFalse(self.review.pending)
+        self.renumbered(5, -1)
+        self.assertEqual(self.review.touched(), {"w3-4": {"keep": True}, "w23-25": {"keep": True}, "p9-10": {"t_ini": 5.9}})
+        self.assertEqual((self.shown("w23-25")["kept"], self.shown("p9-10")["t_ini"], self.saved()), (True, 5.9, old))
+        self.reopen()
+        self.assertTrue(self.shown("w23-25")["kept"])
+        self.review.restore_piece("w3-4")
+        self.assertEqual(set(self.saved()), {"w23-25", "p9-10"})
+        self.w.layers.undo()
+        self.assertEqual(self.saved(), old)
+        self.w.layers.undo(redo=True)
+        self.assertTrue(self.review.accept(ask=False))
+        self.w.voices.change(["1"], "!false-positive")
+        self.renumbered(1, -1)
+        self.assertEqual(self.review.touched(), {}, "Ya se aplicaron.")
+
+    def test_adjustments_follow_their_cut_after_transcribing_again(self):
+        self.propose()
+        self.review.set_keep("w24-26", True)
+        self.review.set_keep("p20-21", False)
+        master = self.episode()
+        rows = master["tracks"]["A"]["words"]
+        for word in rows:
+            word["word_id"] = f"otra{word['word_id']}"
+        rows.insert(0, {**rows[0], "t_fin": 0.1, "word_id": "nueva", "text": "Hola"})
+        rows[1]["t_ini"] = 0.15
+        master["conversation"]["utterances"][0]["word_ids"] = [w["word_id"] for w in rows]
+        self.build(master)
+        self.renumbered(1, 1)
+        self.assertEqual(self.review.touched(), {"w25-27": {"keep": True}, "p21-22": {"keep": False}})
+        with patch("codex_review_ui.messagebox.askyesno", return_value=True) as question:
+            self.review.discard()
+            self.assertIn("2 ajustes tuyos", question.call_args.args[1])
+        self.propose({**PROPOSAL, "items": [item(25, 27)]}, APPROVED)
+        self.assertEqual(self.review.touched(), {}, "Se descartaron.")
+
     def test_a_project_version_from_before_applying_has_its_draft_pending_again(self):
         draft, _ = self.propose()
         self.review.set_keep("w24-26", True)
@@ -950,6 +1005,47 @@ class RequestTests(Workspace):
         self.pump()
         self.assertEqual((done.call_args.args[0]["status"], done.call_args.args[0]["parent"]), ("approved", draft["id"]))
 
+    def test_another_transcription_goes_to_the_agent_chosen_in_the_project(self):
+        """Al añadir o quitar un micro, volver a lo de fábrica enviaría el texto a otra empresa."""
+        w, flow = self.w, object.__new__(episode_flow_ui.Flow)
+        flow.w, master, chosen = w, w.layers.store.master, ("claude", "opus", "high", 7)
+        flow.picked = None
+        used = lambda: (*(found := flow._chosen())[:3], found[3].get("target_seconds"))
+        w.projects.current = SimpleNamespace(root=self.root / "proyecto", gone=False)
+        self.assertEqual((flow.agent, used()[0]), ("codex", "codex"))
+        first = self.root / "proyecto" / "AI" / ("0" * 64 + ".json")
+        atomic_write_json(first, {"agent": "codex", "target_seconds": 9})
+        os.utime(first, (1, 1))
+        self.propose(options={"target_seconds": 7})
+        self.assertEqual((flow.agent, used()), ("claude", chosen))
+        others = {"con otro micro": {**master, "project": {"name": "Otra"}},
+                  "sin transcribir": editorial_layers.media_context(w.info, self.cuts["media"])}
+        for name, other in others.items():
+            with self.subTest(name):
+                w.layers.store = LayerStore(self.root / name, other)
+                w.codex._attach()
+                self.assertEqual((flow.agent, w.codex.agent, used()), ("claude", "claude", chosen))
+        atomic_write_json(w.codex.pref_path, {"agent": "codex"})  # Lo que se elige con esta manda.
+        self.assertEqual(flow.agent, "codex")
+
+    def test_another_transcription_goes_on_with_the_same_chat(self):
+        w, master = self.w, self.w.layers.store.master
+        w.projects.current, w.info["path"] = SimpleNamespace(root=self.root / "proyecto", gone=False), "ensayo.wav"
+        for n in range(1, 4):
+            self.assertIsNone(self.propose(instruction=f"Encargo {n}")[1])
+            self.assertEqual([f"Encargo {i}" in self.ask.call_args_list[0].args[2] for i in range(1, 4)],
+                             [i <= n for i in range(1, 4)])
+            self.assertTrue(self.review.accept(ask=False))
+            self.ask.reset_mock()
+            w.layers.store = LayerStore(self.root / f"otra{n}", {**master, "project": {"name": f"Otra {n}"}})
+            w.codex._attach()
+            path, turns = w.codex._chat("Podcast")[1:3]
+            self.assertEqual([turn["feedback"] for turn in turns], [f"Encargo {i}" for i in range(1, n + 1)])
+        self.assertEqual([p.name for p in (self.root / "proyecto/AI/chats").rglob("chat-*.json")], [path.name])
+        w.projects.current = None  # Sin proyecto, cada medio tiene los suyos.
+        w.codex._attach()
+        self.assertEqual(w.codex._chat("Podcast")[1:3], (None, []))
+
     def test_a_request_from_outside_respects_what_is_being_typed(self):
         codex = self.w.codex
         codex._attach()
@@ -1270,6 +1366,23 @@ class ReviewListTests(Workspace):
         pause = self.measured["pauses"][1]
         self.cut_by_hand(pause["t_ini"] + 0.4, pause["t_fin"] - 0.4)
         self.assertEqual([i["id"] for i in rows.items() if i["type"] == "pause"], [])
+
+    def test_another_row_ends_the_loop_of_the_voice_heard_and_not_the_one_of_the_ruler(self):
+        self.propose()
+        rows, editor = self.w.review_list, self.w.editor
+        editor._play, editor._dibujar_timeline = Mock(), Mock()
+        editor._set_loop = lambda a, b: setattr(editor, "loop", (a, b))
+        voice, other = [i["id"] for i in rows.items() if i["type"] == "voice"][:2]
+        rows.go(voice)
+        self.assertTrue(self.w.voices.listen({"t_ini": 1.0, "t_fin": 2.0}))
+        rows.go(voice)
+        self.assertEqual(editor.loop, (1.0, 2.0))
+        rows.go(other)
+        self.assertIsNone(editor.loop)
+        self.w.voices.listen({"t_ini": 1.0, "t_fin": 2.0})
+        editor.loop = (5.0, 9.0)  # La fija la persona.
+        rows.go(voice)
+        self.assertEqual(editor.loop, (5.0, 9.0))
 
     def test_what_the_person_decides_stays_seen_and_another_proposal_does_not(self):
         self.propose()

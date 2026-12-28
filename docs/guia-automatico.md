@@ -93,6 +93,10 @@ una meta.
 Si se ha apartado algo, la franja lo cuenta: **1 archivo apartado**, **2 archivos apartados**… Pulsa ahí
 para ver cuáles son y por qué.
 
+**Si añades los micros después de transcribir solo con cámaras.** La cámara que daba la voz sigue contando como
+una voz más. Si los micros graban a las mismas personas, pulsa **Usar solo los micros** en la ventana **Sincronía
+del episodio**, que se abre al añadirlos, y después **Continuar**. Si no, cada frase saldrá dos veces.
+
 **Si el reloj de un micro se separa.** Dos grabadoras no cuentan el tiempo exactamente igual, y en una
 toma larga una acaba antes que la otra. Si se nota, la franja dice «… no va a la vez toda la toma» y
 **Ver sincronía** cuenta cuánto. Escucha el principio y el final. Si oyes eco, ajusta la velocidad de esa
@@ -137,7 +141,7 @@ La pregunta de las cámaras no bloquea la revisión. Con **Ahora no** queda pend
   avisa y lo detiene.
 - Al volver a abrir el proyecto, nada arranca solo. Pulsa **Continuar** y sigue donde quedó.
 - **Seguir sin IA** termina la preparación sin propuesta de cortes. Más tarde puedes pulsar
-  **Pedir a la IA**.
+  **Pedir a la IA**. El botón también sale si descartas la propuesta.
 - **✕** quita la franja y no borra nada. **Preparar episodio** la vuelve a mostrar.
 
 ### Si algo falla
@@ -309,7 +313,8 @@ estaban por decidir. Si cambias los cortes del episodio después de buscar, la v
 
 1. En **Formato**, elige **Del episodio** o **Vertical 9:16**. El vertical amplía cada cámara hasta
    llenar la pantalla del móvil. En Premiere puedes recolocar la imagen. La app recuerda el último que
-   elegiste en este Mac. La primera vez usa el del episodio.
+   elegiste en este Mac. La primera vez usa el del episodio. Vale para esta ventana: lo que exportes
+   desde **Salida** con un short abierto sale en el formato del episodio.
 2. Pulsa **Exportar … shorts a Premiere**. Salen todos menos los descartados, también los que siguen
    por decidir.
 
@@ -1211,8 +1216,8 @@ solo hace sonar la primera, así que fuera de la app se oiría a una sola person
 En **H.264 (para compartir)**, el sonido de una cámara solo entra si de él sale una voz transcrita, para que no se repita
 con eco la de los micros o la de otra cámara. Si en una cámara habla alguien más, marca **VOZ** en su pista y vuelve a
 procesar. Un audio suelto entra aunque no tenga **VOZ**, como una música. Si un archivo trae varias pistas con **VOZ**, las
-demás, como la mezcla de todas, quedan fuera. Solo entran las que traen otro sonido, como una música, si la app lo vio al
-preparar el episodio. Sin transcribir suenan todas las pistas.
+demás, como la mezcla de todas o el micro interno de la cámara, quedan fuera. Solo entran las que traen otro sonido, como
+una música, si la app lo vio al preparar el episodio. Sin transcribir suenan todas las pistas.
 
 La copia exacta conserva el códec, el contenedor y la calidad byte a byte, pero solo puede
 empezar en un fotograma clave: cada límite entre bloques se mueve al clave anterior y lo
@@ -1250,7 +1255,8 @@ Al terminar «Exportar con recortes» con un solo archivo, pulsa **Salida → Ab
 exportado** para importar el video y cargar su proyecto
 hijo (por huella del contenido; si el catálogo aún no lo conoce, por la ruta que escribió
 la exportación). Es el paso natural antes de pedir a la AI temas, recortes profundos o el
-montaje por temas sobre el video corto.
+montaje por temas sobre el video corto. En **H.264 (para compartir)** con varios micros no hay proyecto hijo:
+el botón abre el video en el reproductor del sistema y tu proyecto sigue abierto.
 
 En **Abrir medio antiguo**, la app busca el master por huella
 en la carpeta del medio y el conjunto vecino, y carga el plan y los recortes sin repetir
@@ -1302,7 +1308,7 @@ En modo Montaje valen las mismas herramientas y teclas que en los carriles:
 | Recortar al cabezal | `[` / `]` ajustan el borde. `Q` / `W` recortan el inicio o final y cierran el hueco de esa pista |
 | Empujar | ⌘← / ⌘→ mueven la selección un fotograma. Añade ⇧ para mover cinco. También funcionan ⌥← / ⌥→ y ⇧⌥← / ⇧⌥→ para uno y diez |
 | Deslizar contenido | ⌥⌘← / ⌥⌘→ desplazan el contenido dentro del clip un fotograma. Añade ⇧ para cinco. Los bordes quedan fijos. Hacia la izquierda se ve material posterior del original. Si falta material o hay una pista bloqueada, se conserva toda la selección |
-| Estados | `E` acepta, `X` desactiva (no se reproduce ni exporta, pero se conserva), `P` vuelve a propuesto |
+| Estados | `E` acepta, `X` desactiva (no se reproduce ni exporta, pero se conserva), `P` vuelve a propuesto. En un short, lo que desactivas se quita al cerrarlo, y **⌘Z** lo recupera |
 | Borrar | `Supr` o retroceso deja hueco. ⌥ + Retroceso o ⇧ + `Supr` cierra el hueco. **Edición → Cerrar huecos de pista** compacta la pista de destino |
 | Recorrer | `Tab` / `Shift` + `Tab` (siguiente/anterior por tiempo de secuencia); `↑` / `↓` van a los bordes de clip |
 | Ver el clip en la fuente | Doble click o `Ctrl` + `Shift` + `R`: vuelve a modo Fuente con el cabezal en el inicio del tramo |

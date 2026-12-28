@@ -168,11 +168,23 @@ class DraftReview:
         doc, scope = self.edits, self._scope(draft)
         others = dict(doc.get("others", {}))
         if doc.get("scope", scope) == scope and scope not in others:
-            return doc
+            away = doc.get("away")
+            if draft_edits.own(doc) or not away:
+                return doc
+            last = list(away)[-1]  # Se acaba de volver a transcribir. Lo que se guarde aquí ya no se trae otra vez.
+            left = {**away, last: {k: v for k, v in away[last].items() if k != "at"}}
+            return {**doc, "away": left, "edits": self._bring(away[last], draft)}
         if "scope" in doc:
             others[doc["scope"]] = doc["edits"]
-        own = {"scope": scope, "edits": others.pop(scope)} if scope in others else {"edits": {}}
-        return {**{k: v for k, v in doc.items() if k != "scope"}, "others": others, **own}
+        own = {"scope": scope, "edits": others.pop(scope)} if scope in others else {"edits": self._bring(doc, draft)}
+        return {**{k: v for k, v in doc.items() if k not in ("scope", "at")}, "others": others, **own}
+
+    def _bring(self, doc, draft):
+        """Al cambiar los números de las palabras, los ajustes que señalan los mismos segundos que esta propuesta."""
+        if not doc.get("edits") or draft.get("said") != self.studio.said:
+            return {}
+        gaps = [scope.endswith("-gaps") for scope in (doc.get("scope", ""), self._scope(draft))]
+        return draft_edits.renumbered(doc, self._places(draft)) if gaps[0] == gaps[1] else {}
 
     def edits_for(self, draft):
         """Los ajustes que valen para esta propuesta, los hiciera la persona en esta o en otra que tenga ese corte.
@@ -185,12 +197,16 @@ class DraftReview:
         doc = self.edits_for(self.current)
         return draft_edits.changes(self.current.get("edits") if doc is None else doc)
 
+    @property
+    def material(self):
+        if self._material[0] is not self.w.voices.master:
+            self._material = self.w.voices.master, edit.Material(self.w.voices.master)
+        return self._material[1]
+
     def _inspect(self, draft, edits):
-        w, master = self.w, self.w.voices.master
-        if self._material[0] is not master:
-            self._material = master, edit.Material(master)
+        w = self.w
         return podcast.inspect_draft(self.studio.current_master(), w.layers.all(), w.trims, draft, edits,
-                                     material=self._material[1], basis=self.studio.basis())
+                                     material=self.material, basis=self.studio.basis())
 
     def find(self, key):
         """El corte del borrador con esa clave, o la pausa medida si se conserva. None si no está."""
@@ -243,6 +259,8 @@ class DraftReview:
         doc = {**change(before), "scope": self._scope(draft)}
         if doc["edits"] == before["edits"]:
             return self.find(key)
+        at = {**doc.get("at", {}), **self._places(draft)}
+        doc["at"] = {k: at[k] for k in doc["edits"] if k in at}
         report = self._inspect(draft, doc)
         self._refuse(key, doc["edits"].get(key, {}), report)
         self._transact(label, [EDITS], lambda: self._save(doc))
@@ -934,6 +952,18 @@ class DraftReview:
         items = podcast.saved_result(draft)["items"] or ()
         return {f"w{i.get('first')}-{i.get('last')}" for i in items if isinstance(i, dict)} | {
             pause_analysis.key(p) for p in (draft.get("pauses") or {}).get("pauses", ())}
+
+    def _places(self, draft):
+        """{clave: los segundos de Fuente que señala} de todo lo que se puede ajustar en una versión."""
+        import pause_analysis
+
+        words, items = self.material.source, podcast.saved_result(draft)["items"] or ()
+        places = {pause_analysis.key(p): (p["t_ini"], p["t_fin"]) for p in (draft.get("pauses") or {}).get("pauses", ())}
+        for item in items:
+            first, last = (item.get(k) for k in ("first", "last")) if isinstance(item, dict) else (None, None)
+            if type(first) is type(last) is int and 1 <= first <= last <= len(words):
+                places[f"w{first}-{last}"] = words[first - 1]["t_ini"], words[last - 1]["t_fin"]
+        return {key: {"t_ini": a, "t_fin": b} for key, (a, b) in places.items()}
 
     def _discard(self, draft, lost):
         edits = self.edits_for(draft)
