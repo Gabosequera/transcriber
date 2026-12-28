@@ -221,6 +221,18 @@ class GateTests(unittest.TestCase):
             whole = np.interp(np.linspace(0, samples - 1, int(samples * 16000 / sr)), np.arange(samples), mono)
             np.testing.assert_array_equal(gate._to_16k(mono, sr), whole.astype(np.float32))
 
+    def test_an_ogg_of_minutes_does_not_close_the_app(self):
+        """libsndfile guarda en la pila lo que recibe: de una vez, violación de segmento. Por eso va en otro proceso."""
+        code = ("import sys, numpy as np, soundfile as sf, gate\n"
+                "audio, words, out = sys.argv[1:]\n"
+                "with sf.SoundFile(audio, 'w', 48000, 1) as voice:\n"
+                "    [voice.write(np.full(48000, .1)) for _ in range(120)]\n"
+                "gate.process(audio, words, out)\n"
+                "print(sf.info(out).duration)")
+        result = subprocess.run([sys.executable, "-c", code, self.root / "voz.ogg", self.words, self.root / "sale.ogg"],
+                                capture_output=True, text=True, cwd=Path(core.__file__).parent)
+        self.assertEqual((result.returncode, result.stdout.strip()), (0, "120.0"), result.stderr[-500:])
+
     def test_an_audio_it_cannot_read_is_explained(self):
         import gate
         audio = self.root / "voz.m4a"

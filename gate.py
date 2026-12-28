@@ -416,8 +416,10 @@ def process(audio, words_json, out, *, use_vad=False, breaths_json=None,
                     short_floor_db=short_floor_db, log_cb=log)
 
     log("Construyendo envolvente y aplicando…")
-    data *= _build_envelope(len(data), sr, gaps, attack, release)[:, None]
-    sf.write(str(out), data, sr, subtype=_subtype(audio, out, data.size))
+    env = _build_envelope(len(data), sr, gaps, attack, release)
+    with sf.SoundFile(str(out), "w", sr, data.shape[1], _subtype(audio, out, data.size)) as clean:
+        for i in range(0, len(data), 65536):  # Por tramos: de una vez, un OGG de un minuto cierra la app.
+            clean.write(data[i:i + 65536] * env[i:i + 65536, None])
 
     touched = [g for g in gaps if g["gain_db"] < -0.1]
     muted_total = sum(g["dur"] for g in touched)
