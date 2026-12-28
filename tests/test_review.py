@@ -1268,6 +1268,17 @@ class LaneTests(Workspace):
             self.assertIsNone(lane.selected)
             layers.detail.clear.assert_called()
 
+    def test_the_help_about_zones_shows_only_where_they_can_be_drawn(self):
+        layers, montage = self.w.layers, self.w.montage
+        layers.detail = bar = Mock(ZONES="Arrastra en Zonas IA")
+        montage.sync_detail = lambda: bar.clear()
+        for program, mode, store, expected in ((None, "source", layers.store, bar.ZONES), (Mock(), "source", layers.store, ""),
+                                               (None, "source", None, ""), (None, "montage", layers.store, None)):
+            self.w.editor.mapa_tiempo, montage.mode, layers.store = program, mode, store
+            bar.clear.reset_mock()
+            layers.leave()
+            bar.clear.assert_called_once_with(*(() if expected is None else (expected,)))
+
     def test_a_pause_that_stays_shorter_is_not_said_to_go(self):
         self.propose()
         badge = {key: self.review.lane._described(self.shown(key))[1]["state"] for key in ("w3-5", "p10-11")}

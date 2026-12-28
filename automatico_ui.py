@@ -828,6 +828,7 @@ class AutomaticWorkspace:
             except (ValueError, OSError) as error:
                 self._append_log(f"No se pudieron abrir las cámaras elegidas: {error}")
         self.editor.refrescar_layout()
+        self.layers.sync_detail()
         self.pipeline_title.configure(text=("Selecciona las pistas de voz" if info["pistas"]
                                            else "Añade audio para transcribir"))
         self._last_import_error = None

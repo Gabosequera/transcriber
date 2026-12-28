@@ -68,7 +68,7 @@ class LayerDetailBar:
               "disabled": ("DESACTIVADO", "#8b9790")}
     ORIGINS = {"silence": "#527cad", "ai": "#9471bd", "user": "#c58e43"}
     HINT = "doble click edita · E acepta · X activa/desactiva · Supr borra · click derecho: todo"
-    EMPTY = "Arrastra en Zonas IA para comentar  ·  Doble clic para editar  ·  Arrastra los bordes para ajustar"
+    ZONES = "Arrastra en Zonas IA para comentar  ·  Doble clic para editar  ·  Arrastra los bordes para ajustar"
 
     def __init__(self, parent, *, row, colors=None, column=0, padx=4, pady=(0, 4)):
         self.colors = {**self.COLORS, **(colors or {})}
@@ -84,6 +84,7 @@ class LayerDetailBar:
         self.canvas.bind("<Configure>", lambda e: self._draw())
         self._key = None
         self._current = None
+        self._help = ""
 
     def show(self, layer, item, *, selected=False):
         key = (layer["layer_id"], item["item_id"], item["state"], item["label"], item["comment"],
@@ -94,9 +95,10 @@ class LayerDetailBar:
             self._current = (layer, item, bool(selected))
             self._draw()
 
-    def clear(self):
-        if self._key is not None:
-            self._key = self._current = None
+    def clear(self, text=""):
+        """Sin nada elegido. `text` es la ayuda de lo que se puede hacer ahí."""
+        if self._key is not None or text != self._help:
+            self._key, self._current, self._help = None, None, text
             self._draw()
 
     def _draw(self):
@@ -109,7 +111,7 @@ class LayerDetailBar:
         cy = height / 2
         x = 12
         if self._current is None:
-            self._text(x, cy, self.EMPTY, self.f_text, colors["muted"], width - x - 12)
+            self._text(x, cy, self._help, self.f_text, colors["muted"], width - x - 12)
             return
         layer, item, selected = self._current
         color = self.ORIGINS.get(item.get("origin")) or layer.get("color") or colors["muted"]
@@ -1725,8 +1727,8 @@ class LayersController:
             except StopIteration:
                 item = None
             hovered = (layer, item) if item else None
-        if hovered is None:
-            self.detail.clear()
+        if hovered is None:  # En Con cortes no se edita, y sin medios no hay carril.
+            self.detail.clear(self.detail.ZONES if self.store and self.w.editor.mapa_tiempo is None else "")
             return
         layer, item = hovered
         self.detail.show(layer, item, selected=bool(
