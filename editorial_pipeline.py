@@ -22,6 +22,7 @@ import diarization
 import editorial_chunks
 import editorial_master
 import editorial_trims
+import media_sequence
 import medios
 import prosodia
 import voice_review
@@ -249,12 +250,16 @@ class _StepStore:
 
     def peek(self, step_id: str, *, params: dict, dependencies: list[str], outputs: list[str],
              reusable_if: Callable[[dict], bool] | None = None,
-             legacy_ids: tuple[str, ...] | list[str] = ()) -> dict | None:
-        """Manifest reutilizable del paso (sin ejecutar nada) o None. `legacy_ids`: nombres que
-        tuvo el mismo paso en versiones anteriores del pipeline; si uno sigue íntegro se adopta
-        bajo el nombre actual para no repetir inferencia ya hecha."""
+             legacy_ids: tuple[str, ...] | list[str] = (),
+             legacy_params: tuple[dict, ...] | list[dict] = ()) -> dict | None:
+        """Manifest reutilizable del paso (sin ejecutar nada) o None. `legacy_ids` y `legacy_params`:
+        nombres y parámetros que tuvo el mismo paso en versiones anteriores del pipeline; si uno sigue
+        íntegro se adopta con los actuales para no repetir inferencia ya hecha."""
         key = self._key(params, dependencies)
         previous = self.manifest(step_id)
+        if any(self._reusable(previous, self._key(former, dependencies), outputs) for former in legacy_params):
+            previous = {**previous, "key": key}  # `result_digest` no cambia: lo que depende de él sigue valiendo.
+            atomic_write_json(self._manifest_path(step_id), previous)
         candidates = [(step_id, previous)] + [(legacy, self.manifest(legacy)) for legacy in legacy_ids]
         for name, manifest in candidates:
             if self._reusable(manifest, key, outputs) and (reusable_if is None or reusable_if(manifest)):
@@ -295,12 +300,13 @@ class _StepStore:
             outputs: list[str], action: Callable[[Path, Callable[[float], None]], dict | None],
             validate: Callable[[Path], None] | None = None,
             reusable_if: Callable[[dict], bool] | None = None,
-            legacy_ids: tuple[str, ...] | list[str] = ()) -> dict:
+            legacy_ids: tuple[str, ...] | list[str] = (),
+            legacy_params: tuple[dict, ...] | list[dict] = ()) -> dict:
         if self.cancel is not None and self.cancel.is_set():
             raise PipelineCancelled("pipeline cancelado")
         key = self._key(params, dependencies)
         previous = self.peek(step_id, params=params, dependencies=dependencies, outputs=outputs,
-                             reusable_if=reusable_if, legacy_ids=legacy_ids)
+                             reusable_if=reusable_if, legacy_ids=legacy_ids, legacy_params=legacy_params)
         if previous is not None:
             _emit(self.event_cb, "step", step=step_id, label=label, status="reused")
             return previous
@@ -474,10 +480,17 @@ def _run(spec: dict, *, event_cb=None, cancel: threading.Event | None = None) ->
                                              log_cb=lambda message: _emit(event_cb, "log", message=message),
                                              progress_cb=progress)
 
+            # El nombre y la carpeta no cambian lo que se oye. Antes contaban: lo hecho entonces se reconoce
+            # con el nombre de ahora o con el que trajo el archivo.
+            sound = {key: value for key, value in media_track.items() if key not in ("titulo", "source_path")}
+            original, _ = info.get("_sources", {}).get(media_track.get("source_path"), (None, None))
+            names = [media_track.get("titulo"), *(row["label"] for row in media_sequence.tracks(original) if
+                     (row["kind"], row["stream"]) == ("audio", media_track["source_index"]))]
             store.run(f"extract_{identifier}", f"Extraer voz {identifier}",
-                      params={"track": media_track, "mono": True, "sample_rate": 16000}, dependencies=[],
-                      outputs=[relative], action=extract_action,
-                      validate=_validate_audio)
+                      params={"track": sound, "mono": True, "sample_rate": 16000}, dependencies=[],
+                      outputs=[relative], action=extract_action, validate=_validate_audio,
+                      legacy_params=[{"track": {**media_track, "titulo": name}, "mono": True, "sample_rate": 16000}
+                                     for name in names])
             completed()
 
         if focus:

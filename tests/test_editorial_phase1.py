@@ -462,6 +462,67 @@ class PipelineIntegrationTests(unittest.TestCase):
                 align.assert_called_once()
                 self.assertEqual(calls.transcribe, 0)
 
+    def test_a_new_name_or_folder_does_not_transcribe_again(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            source, project, calls = base / "Secuencia.tseq", base / "project", CounterCalls()
+            source.write_bytes(b"media")
+            sound = {"idx": 0, "codec": "pcm_s16le", "canales": 1, "sample_rate": 48000, "start_time": 0.0,
+                     "delta": 0.0, "duracion": 90.0, "titulo": ""}
+
+            def media(name, folder, delta=0.0):
+                file = f"/{folder}/Micro 1.wav"
+                row = {**sound, "titulo": name, "source_path": file, "source_index": 0,
+                       "source_fp": {"hash_muestreado": "uno"}, "offset": delta, "scale": 1.0, "delta": delta}
+                return {"path": str(source), "duracion": 90.0, "t0": 0.0, "video": None, "pistas": [row],
+                        "_sources": {file: ({"path": file, "video": None, "pistas": [sound]}, row["source_fp"])}}
+
+            def extract(_source, track, destination, **_kwargs):
+                calls.extract += 1
+                Path(destination).parent.mkdir(parents=True, exist_ok=True)
+                Path(destination).write_bytes(b"flac")
+
+            def transcribe(_audio, destination, **_kwargs):
+                calls.transcribe += 1
+                write_json(Path(destination) / "words.json", [{"word": "hola", "start": 1.0, "end": 1.4, "prob": 0.99}])
+                write_json(Path(destination) / "segments.json", [{"start": 1.0, "end": 1.4, "text": "hola"}])
+                return {}
+
+            def work(info):
+                """Cuántas veces se extrajo y se transcribió la pista."""
+                calls.extract = calls.transcribe = 0
+                with mock.patch("medios.inspeccionar", return_value=info):
+                    result = editorial_pipeline.run({
+                        "source": str(source), "project_dir": str(project), "project_name": "episodio",
+                        "tracks": [{"stream_index": 0, "label": info["pistas"][0]["titulo"]}],
+                        "steps": {"align": False, "laughter": False, "prosody": False}})
+                self.assertEqual(editorial_io.read_json(result["master"])["tracks"]["A"]["label"],
+                                 info["pistas"][0]["titulo"])
+                return calls.extract, calls.transcribe
+
+            def as_before(info):
+                """Deja el paso como lo guardaba la 0.6.0: con el nombre y la carpeta."""
+                path = project / "editorial/.work/manifests/extract_A.json"
+                key = editorial_io.digest_json({
+                    "pipeline": editorial_pipeline.PIPELINE_VERSION, "source": fingerprint, "dependencies": {},
+                    "params": {"track": info["pistas"][0], "mono": True, "sample_rate": 16000}})
+                write_json(path, {**editorial_io.read_json(path), "key": key})
+
+            fingerprint = {"hash_muestreado": "abc"}
+            with mock.patch("medios.fingerprint", return_value=fingerprint), \
+                    mock.patch("medios.extraer_pista", side_effect=extract), \
+                    mock.patch("medios.decodifica_ventanas", return_value=True), \
+                    mock.patch("core.transcribe", side_effect=transcribe), \
+                    mock.patch("editorial_pipeline._preflight", return_value=None):
+                self.assertEqual(work(media("Micro 1", "disco")), (1, 1))
+                self.assertEqual(work(media("Voz uno", "disco")), (0, 0), "otro nombre")
+                self.assertEqual(work(media("Voz uno", "copia")), (0, 0), "otra carpeta")
+                for before in ("Micro 1", "Voz uno"):
+                    as_before(media(before, "copia"))
+                    self.assertEqual(work(media("Voz uno", "copia")), (0, 0), f"de la 0.6.0, como «{before}»")
+                    self.assertEqual(work(media("Voz dos", "otra")), (0, 0), "y ya no vuelve a mirarlos")
+                self.assertEqual(work(media("Voz uno", "copia", delta=0.5)), (1, 1), "otro sitio sí cambia el sonido")
+
 
 class CounterCalls:
     extract = 0
