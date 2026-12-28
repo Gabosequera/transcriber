@@ -86,20 +86,20 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 ## Flujo opcional por archivos y exportación de video
 
 1. **Importar** el video y marcar como VOZ las pistas con voces (pueden compartir pista).
-2. **Procesar pistas de voz**: Whisper + alineación MMS + risa + intensidad/emoción, por
+2. **Procesar pistas**: Whisper + alineación MMS + risa + intensidad/emoción, por
    pista, con reanudación (no repite lo ya hecho).
 3. **Bloques por tema**: la AI lee `views/conversation.md` con la skill incluida y escribe
    `views/cuts.proposed.json`; la app lo valida, ajusta bordes y lo pinta en colores.
 4. **Revisar bloques**: títulos y límites, sin repetir análisis.
 5. **Analizar silencios**: quita del programa los huecos sin voz de ninguna pista. Se ven en el
    carril «recortes», se ajustan con el mouse y ⌘Z los deshace.
-6. **▾ → Revisión completa**: temas y subtemas, recortes de
+6. **IA → Pasar archivos a otra IA → Preparar pedido… → Revisión completa**: temas y subtemas, recortes de
    contenido que no aporta (nunca por humor fuerte ni lisuras), recortes profundos o el
    montaje por temas. Todo aparece en el timeline para revisar.
 7. **Exportar con recortes**: crea los videos sin los recortes activos, con todas las pistas de
    audio y precisión de fotograma. El original no se toca.
-8. **Volver a un proyecto**: importa el mismo video y abre su master; la identidad es por
-   contenido, no por ruta.
+8. **Volver a un proyecto**: ábrelo con ⌘O. Si trabajaste con un video suelto, sin proyecto, elígelo en
+   **Archivo → Abrir medio antiguo…**: la app encuentra su master por el contenido, no por la ruta.
 
 ## Documentación
 
