@@ -1373,7 +1373,7 @@ class SeenTests(Case):
     def test_each_state_says_what_happens_and_what_can_be_done(self):
         doc = self.begin(gates=["preparar"])
         doc["rounds"]["cortes"], doc["spent"]["calls"] = 2, 31
-        self.shows("Agente · Cortes · corrección 2 de 3 · Claude va a seguir · 31 de 90 consultas", "pause")
+        self.shows("Agente · Cortes · corrección 2 de 3 · Claude va a seguir", "pause")
         self.d.launch("propuesta", "h", {}, lambda _id: None)
         self.shows("Claude propone los cortes", "pause", "cancel")
         self.shows("Falta decir quién sale en cada cámara", "pause", "cancel", "cameras", waiting=True)
@@ -1396,6 +1396,28 @@ class SeenTests(Case):
         self.shows("Terminado", "hide", "undo", status="terminado", why="")
         doc["exports"]["episodio"] = {"path": "/x.xml"}
         self.shows("Exportado", "hide", "undo", "finder")
+
+    def test_the_limit_is_only_told_when_it_is_near(self):
+        doc = self.begin(gates=["preparar"])
+        for spent, said in ((0, ""), (71, ""), (72, " · quedan 18 consultas"), (89, " · queda 1 consulta"),
+                            (91, " · quedan 0 consultas")):
+            doc["spent"]["calls"] = spent
+            self.assertEqual(self.d.message()[0], "Agente · Cortes · Claude va a seguir" + said)
+        doc["spent"].update(calls=31, turns=1)
+        window = Window(self.d)
+        self.assertEqual(window._numbers(), "Claude · claude-opus-5-6[1m] · 31 consultas usadas (máximo 90) · 1 turno (máximo 60)")
+        doc["driver"] = "externo"
+        self.assertTrue(window._numbers().endswith("(máximo 90)"))
+
+    def test_the_report_is_read_without_its_marks(self):
+        self.begin()
+        path = self.d.folder / "informe.md"
+        path.write_text("Nadie ha escuchado.\n\n## Resumen\n\n- Corte #3\n", "utf-8")
+        window = Window(self.d)
+        window.page = "report"
+        window._write(path)
+        window.diary.insert.assert_called_once_with("1.0", "Nadie ha escuchado.\n\nResumen\n\n- Corte #3\n")
+        self.assertIn("## Resumen", path.read_text("utf-8"))
 
     def test_hiding_it_only_works_when_it_has_stopped(self):
         doc = self.begin()
@@ -1440,7 +1462,9 @@ class SeenTests(Case):
             ("app", "puerta", {"pass": True, "faults": []}, "Cortes: aprobado."),
             ("app", "aviso", {"kind": "propuesta", "result": "terminado", "text": "62 cortes"}, "62 cortes."),
             ("app", "turno", {"n": 5, "end": "red", "tokens": 9120, "agent": "claude", "model": "m"},
-             "Turno 5 de Claude · sin conexión · 9.120 tokens."),
+             "Turno 5 de Claude · sin conexión."),
+            ("app", "aviso", {"text": "12 pausas medidas. Falta que la persona diga quién sale en cada cámara"},
+             "12 pausas medidas. Falta que digas quién sale en cada cámara."),
             ("persona", "pregunta", {"answer": "ampliar"}, "Ampliaste el tope."),
             ("app", "salida", {"phase": "cortes", "items": 2}, "La app cierra cortes. 2 puntos para escuchar."),
             ("persona", "cambio", {"docs": ["trims"], "undone": True, "reopened": []}, "Se deshizo lo del agente."),

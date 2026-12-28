@@ -10,6 +10,7 @@ from __future__ import annotations
 import gc
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -51,6 +52,7 @@ PATIENCE, LATE, QUICK = 25, 10, 10  # s: lo que se espera a que Tk atienda, a qu
 HANDS = 10  # s que una orden espera a que la persona suelte el ratón o cierre una ventana.
 ALONE = 15 * 60  # s sin órdenes ni trabajos hasta que puede dirigir otro agente externo.
 MUTE = 30 * 60  # s sin señales de un trabajo antes de avisar.
+FEW = 0.2  # Parte del tope de consultas a partir de la que se dice cuántas quedan.
 WORKING = ("activo", "limite")
 REQUEST = "Prepara el episodio completo, saca los shorts y expórtalo todo para Premiere"
 PROGRAMS = {"claude": "Claude Code", "codex": "Codex"}
@@ -1286,11 +1288,14 @@ class Director:
             when = time.localtime(doc["limit"]["until"])
             day = "" if when[:3] == time.localtime()[:3] else time.strftime("el %d/%m ", when)
             return f"Agente · Límite de uso de {ia}. Sigue solo {day}a las {time.strftime('%H:%M', when)}", WARNING
-        phase, spent, caps = agent_run.phase(doc), doc["spent"], doc["caps"]
+        phase, cap = agent_run.phase(doc), doc["caps"]["calls"]
+        left = max(0, cap - doc["spent"]["calls"])
         parts = ["Agente", PHASES[phase]]
         if phase in agent_run.ROUNDS and doc["rounds"][phase]:
             parts.append(f"corrección {doc['rounds'][phase]} de {agent_run.ROUNDS[phase]}")
-        parts += [self.doing(ia), f"{spent['calls']} de {caps['calls']} consultas"]
+        parts.append(self.doing(ia))
+        if left <= cap * FEW:  # Antes no se dice: un tope contado paso a paso parece un avance.
+            parts.append(f"queda{'n' * (left != 1)} {count(left, 'consulta', 'consultas')}")
         if doc["waiting"]:
             parts.append("Falta decir quién sale en cada cámara")
         return " · ".join(parts), WARNING if self.mute else TEXT
@@ -1519,6 +1524,7 @@ MISSING = {  # Los códigos de `agent_gates.RULES`, dichos a la persona.
 }
 ENDS = {"cancelado": "detenido", "limite": "sin uso en la cuenta", "cuenta": "falta la cuenta", "red": "sin conexión",
         "caido": "se cortó", "sesion": "empieza otra conversación", "contexto": "empieza otra conversación"}
+TO_HER = "la persona diga quién", "digas quién"  # El aviso está escrito para el agente.
 ANSWERS = {"ampliar": "Ampliaste el tope.", "exportar": "Pediste exportar lo aplicado.", "parar": "Paraste el encargo."}
 
 
@@ -1534,12 +1540,11 @@ def phrase(row):
         faults = [MISSING.get(code, code) for code in data.get("faults", ())]
         return f"{name}: aprobado." if data["pass"] else f"Devuelta: {join(faults)}." if faults else ""
     if kind == "aviso":
-        return str(data.get("text", "")).rstrip(".") + "."
+        return str(data.get("text", "")).rstrip(".").replace(*TO_HER) + "."
     if kind == "turno":
         ia = ai_agents.NAMES.get(data.get("agent"), "Agente")
         end = ENDS.get(data["end"])
-        used = f"{data['tokens']:,}".replace(",", ".") + " tokens" if data.get("tokens") else ""
-        return f"Turno {data['n']} de {ia}" + "".join(f" · {part}" for part in (end, used) if part) + "."
+        return f"Turno {data['n']} de {ia}" + (f" · {end}" if end else "") + "."
     if kind == "pregunta":
         return ANSWERS.get(data.get("answer"), "Espera a que decidas.")
     if kind == "salida":
@@ -1899,11 +1904,10 @@ class Window(ctk.CTkToplevel):
         if not doc:
             return ""
         spent, caps = doc["spent"], doc["caps"]
-        parts = [f"{ai_agents.NAMES[doc['agent']['agent']]} · {doc['agent']['model']}"]
-        if doc["status"] != "activo":
-            parts.append(f"{spent['calls']} de {caps['calls']} consultas")
+        parts = [f"{ai_agents.NAMES[doc['agent']['agent']]} · {doc['agent']['model']}",
+                 f"{count(spent['calls'], 'consulta usada', 'consultas usadas')} (máximo {caps['calls']})"]
         if doc["driver"] == "propio":
-            parts.append(f"{spent['turns']} de {caps['turns']} turnos")
+            parts.append(f"{count(spent['turns'], 'turno', 'turnos')} (máximo {caps['turns']})")
         return " · ".join(parts)
 
     def _write(self, path):
@@ -1913,7 +1917,7 @@ class Window(ctk.CTkToplevel):
         box.delete("1.0", "end")
         if report:
             with suppress(OSError):
-                box.insert("1.0", path.read_text("utf-8"))
+                box.insert("1.0", re.sub(r"(?m)^#+ ", "", path.read_text("utf-8")))  # Las marcas de título son del archivo.
         elif path:
             for row in agent_run.tail(path.parent, 200):
                 if text := phrase(row):
