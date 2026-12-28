@@ -289,6 +289,13 @@ class LayersController:
         self.w.angles.edited()
         return result
 
+    def join(self, entry, doc, fn):
+        """Suma a una entrada recién registrada otro documento que cambia con ella: al deshacerla vuelven los dos."""
+        before = self._doc_snapshot(doc)
+        fn()
+        after = self._doc_snapshot(doc)
+        entry.before[doc], entry.after[doc], entry.expect[doc] = before, after, self._digest(after)
+
     def _record(self, label, before):
         after = {doc: self._doc_snapshot(doc) for doc in before}
         self.history.record(label, before, after, {doc: self._digest(value) for doc, value in after.items()})
@@ -1573,6 +1580,10 @@ class LayersController:
         if not self.store:
             return False
         editor = self.w.editor
+        # En el borrador y en lo que señala «Por revisar», E da por visto lo que hay sin cambiarlo.
+        if action in ("edit.accept", "edit.accept_next") and (
+                self.w.review_list.approve(then_next=action == "edit.accept_next")):
+            return True
         if self.draft.action(action):
             return True
         if action == "edit.undo":
