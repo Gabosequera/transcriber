@@ -44,7 +44,7 @@ def read(path):
 
 def reach(server, timeout):
     """Una conexión con la app, o None si está cerrada. El proceso solo no basta: el sistema reutiliza los números."""
-    if not server or not _alive(server["pid"]):
+    if not server or not alive(server["pid"]):
         return None
     address = urlsplit(server["url"])
     link = http.client.HTTPConnection(address.hostname, address.port, timeout=timeout)
@@ -55,13 +55,13 @@ def reach(server, timeout):
     return link
 
 
-def _alive(pid):
+def alive(pid):
     if os.name == "nt":
         return True  # Allí os.kill(pid, 0) no pregunta, interrumpe. Decide la conexión.
     try:
         os.kill(pid, 0)
-    except OSError:
-        return False
+    except OSError as error:
+        return isinstance(error, PermissionError)  # Existe, pero es de otro usuario.
     return True
 
 

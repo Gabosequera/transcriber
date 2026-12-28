@@ -82,7 +82,7 @@ Ninguna referencia es una posición en una lista: tras una corrección señalar�
 |---|---|
 | `invalido`, `no_existe` | Dice qué campo falla y qué vale |
 | `sin_proyecto` | No hay proyecto o transcripción, o falta un archivo elegido |
-| `sin_permiso` | «Pide a la persona que pulse Agente», «Dirige el agente de la app», «Dirige otro agente. Queda libre tras 15 min sin órdenes» o, del puente, «Pide a la persona que active Permitir agentes externos en Agente» |
+| `sin_permiso` | «Pide a la persona que pulse Agente», «Dirige el agente de la app», «Dirige otro agente. Queda libre tras 15 min sin órdenes» (y `siguiente` dice que basta con Pausar y Continuar) o, del puente, «Pide a la persona que active Permitir agentes externos en Agente» |
 | `ocupada` | Hay un trabajo en marcha. Dice cuál y de quién |
 | `persona_editando` | Arrastre, ventana o diálogo abierto. Solo M, T y E, y la app ya esperó 10 s |
 | `de_la_persona` | Lo decidió la persona. No se toca |
@@ -641,7 +641,7 @@ El razonamiento va como en `codex_local` [C]. Carpeta de trabajo de los dos: `ST
 
 **Una sola elección de IA** para el orquestador, los analistas, la propuesta, las correcciones y los shorts del encargo. De fábrica, Claude con `claude-opus-5-6` y razonamiento `high`, como los shorts [C: `shorts_director.DEFAULTS`]. Al empezar y al continuar se comprueba en el catálogo de la cuenta, sin gastar uso y en un hilo («Comprobando tu cuenta…»), porque leerlo lanza un programa y puede tardar 20 s o más. El proyecto y el encargo se crean cuando todo vale. Si la cuenta no ofrece el modelo, se dice y no se empieza. `agent.model` guarda el nombre que da `shorts_director.resolve_choice`: la cuenta puede ofrecer `claude-opus-5-6[1m]`, y `codex.propose` exige el nombre exacto [C, `lectura-E`]. Nada lo cambia en silencio: el diario anota modelo y agente de cada turno, y si el programa continúa con otro modelo por su cuenta, también.
 
-**Un solo escritor.** Entre externos, dirige el primero que da una orden T o E, hasta pasar 15 min sin órdenes ni trabajos. Antes de esa orden, sus lecturas no cuentan. Quién es y su última orden solo están en memoria, en `Director`. Un externo se identifica por el proceso que lanzó su puente, así que varias copias o un reinicio del puente son el mismo cliente. Con `exec`, el padre del puente es el programa que lo lanzó [C, `lectura-A`]; que la app de Claude lance todas las copias desde un mismo proceso es [S].
+**Un solo escritor.** Entre externos, dirige el primero que da una orden T o E, hasta pasar 15 min sin órdenes ni trabajos, cerrarse su programa o pulsar la persona **Continuar**. Antes de esa orden, sus lecturas no cuentan. Quién es y su última orden solo están en memoria, en `Director`. Un externo se identifica por el proceso que lanzó su puente, así que varias copias o un reinicio del puente son el mismo cliente. Con `exec`, el padre del puente es el programa que lo lanzó [C, `lectura-A`]; que la app de Claude lance todas las copias desde un mismo proceso es [S].
 
 ## 6. Interfaz
 

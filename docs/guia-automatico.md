@@ -410,6 +410,9 @@ pueden llevar un encargo entero.
    escribe «continúa».
 4. Cada vez que acabe un trabajo largo, el Mac te avisa. Haz lo mismo.
 
+Manda uno solo a la vez. Si cierras su programa y lo abres de nuevo, escribe «continúa» y sigue. Para que mande
+otro con el primero abierto, pulsa **Pausar** y **Continuar**.
+
 **Que siga el agente de la app** le quita el mando y continúa el mismo encargo. Al desmarcar el permiso se corta
 el acceso en el acto. El detalle de las herramientas está en el [contrato del agente](contrato-agente.md).
 

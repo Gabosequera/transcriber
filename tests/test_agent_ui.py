@@ -3,6 +3,7 @@
 import json
 import os
 import queue
+import subprocess
 import threading
 import time
 import unittest
@@ -252,8 +253,8 @@ class Case(unittest.TestCase):
         return [row["data"] for row in agent_run.tail(self.d.folder, 200) if row["type"] == kind]
 
 
-OUT = Client("fuera-1", "externo", "claude-code", None)
-ELSE = Client("fuera-2", "externo", "codex", None)
+OUT = Client(f"p-{os.getpid()}", "externo", "claude-code", None)  # Los dos programas están abiertos.
+ELSE = Client(f"p-{os.getppid()}", "externo", "codex", None)
 
 
 class StartTests(Case):
@@ -396,6 +397,27 @@ class PermissionTests(Case):
         self.d.leader = OUT, time.monotonic() - agent_ui.ALONE - 1  # El trabajo dura más de 15 min.
         self.d.tick()
         self.assertEqual(self.ask(ELSE, "pedir_propuesta")["error"], "sin_permiso")
+
+    def test_closing_who_directs_or_continuing_frees_the_pen(self):
+        self.d.allow(True)
+        self.begin(gates=["preparar"], driver="externo")
+        with subprocess.Popen(["/bin/cat"], stdin=subprocess.PIPE) as program:
+            gone = Client(f"p-{program.pid}", "externo", "claude-code", None)
+            self.assertTrue(self.ask(gone, "pedir_propuesta")["ok"])
+            self.d.tick()
+            refused = self.ask(OUT, "pedir_propuesta")
+            self.assertEqual(refused["error"], "sin_permiso")
+            self.assertIn("Continuar", refused["siguiente"])
+        self.d.tick()
+        self.assertIn("Esperando a que empiece tu agente", self.d.message()[0])
+        self.assertTrue(self.ask(OUT, "pedir_propuesta")["ok"])
+        # Con los dos abiertos, la persona lo decide pulsando Pausar y Continuar.
+        self.assertEqual(self.ask(ELSE, "pedir_propuesta")["error"], "sin_permiso")
+        self.d.pause()
+        self.d.resume()
+        self.quiet()
+        self.assertTrue(self.ask(ELSE, "pedir_propuesta")["ok"])
+        self.assertEqual(self.ask(OUT, "pedir_propuesta")["error"], "sin_permiso")
 
     def test_the_app_agent_takes_over_and_the_outsider_loses_the_pen(self):
         self.d.allow(True)

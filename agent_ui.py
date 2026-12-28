@@ -308,10 +308,8 @@ class Director:
         def go(exact):
             self._guard(self._person)
             agent_run.resume(self.doc, agent=exact, driver=driver)
-            self._undone = None
-            if self.doc["driver"] == "propio":
-                self.leader = None
-            else:
+            self._undone = self.leader = None  # Tras Continuar manda el primer externo que dé una orden.
+            if self.doc["driver"] == "externo":
                 notify(NOTES["externo"])
             self._told = "activo"
             self.save()
@@ -558,6 +556,8 @@ class Director:
             self._media()
             self._cameras()
             self._heard()
+        if self.leader and not mcp_bridge.alive(int(self.leader[0].id.removeprefix("p-"))):
+            self.leader = None  # Cerraron el programa que dirigía: puede mandar el que se abra ahora.
         if self.leader and any(doc["jobs"].values()):  # Los 15 min se cuentan desde que acaba su trabajo.
             self.leader = self.leader[0], time.monotonic()
         for slot in ("prep", "main"):
@@ -1012,7 +1012,8 @@ class Director:
             raise Refused("sin_permiso", "Dirige el agente de la app.", next="Puedes leer y mover la vista.")
         if self.leader and self.leader[0].id != client.id and time.monotonic() - self.leader[1] < ALONE:
             raise Refused("sin_permiso", "Dirige otro agente. Queda libre tras 15 min sin órdenes.",
-                          next="Puedes leer y mover la vista.")
+                          next="Puedes leer y mover la vista. Para dirigir tú ya, la persona tiene que pulsar Pausar y "
+                               "Continuar en Agente.")
         self.leader = client, time.monotonic()
 
     def _active(self):
