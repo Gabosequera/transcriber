@@ -419,6 +419,27 @@ class PermissionTests(Case):
         self.assertTrue(self.ask(ELSE, "pedir_propuesta")["ok"])
         self.assertEqual(self.ask(OUT, "pedir_propuesta")["error"], "sin_permiso")
 
+    def test_what_an_outsider_read_before_its_first_order_counts_from_then_on(self):
+        def read(client, name, _args):
+            if name == "leer_guion":
+                self.d.reads(client)["programa"] += ["línea 1", "línea 2"]
+            elif name == "leer_shorts":
+                self.d.reads(client)["shorts"]["short-001"] = "aa"
+
+        self.d.allow(True)
+        doc = self.begin(gates=["preparar"], driver="externo")
+        doc["read"]["programa"], self.d.tools.answer = ["línea 1"], read
+        for client in (OUT, ELSE):
+            self.ask(client, "leer_guion")
+        self.ask(OUT, "leer_shorts")
+        self.assertEqual(doc["read"], {"programa": ["línea 1"], "shorts": {}})
+        self.ask(OUT, "aprobar", {"fase": "cortes"})
+        self.assertEqual(doc["read"], {"programa": ["línea 1", "línea 2"], "shorts": {"short-001": "aa"}})
+        self.assertEqual(list(self.d.early), [ELSE.id])  # Quien no manda sigue sin marcar nada.
+        self.d.tools.words, self.w.voices.master = "w2", {"n": 2}  # Otras palabras: tampoco vale lo que leyó aparte.
+        self.d.tick()
+        self.assertEqual((doc["read"]["programa"], self.d.early), ([], {}))
+
     def test_the_app_agent_takes_over_and_the_outsider_loses_the_pen(self):
         self.d.allow(True)
         self.begin(gates=["preparar"], notices=True, driver="externo")

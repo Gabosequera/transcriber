@@ -48,7 +48,7 @@ class Director:
         self.w, self.folder, self.boot, self.milestones, self.rows = w, folder, "arranque", [], []
         self.doc, self.save, self.exits = None, Mock(), []
         self.tools = Tools(w, self)
-        self.touches = []
+        self.touches, self.early = [], {"programa": [], "shorts": {}}
         w.layers.history.listener = lambda act, entry: self.touches.append((act, entry))
 
     def begin(self, **order):
@@ -60,6 +60,9 @@ class Director:
 
     def directs(self, client):
         return client.id == BOSS.id
+
+    def reads(self, client):
+        return self.doc["read"] if self.directs(client) else self.early
 
     def log(self, who, kind, data):
         self.rows.append((who, kind, data))
@@ -288,6 +291,7 @@ class ReadTests(Case):
         self.run_tool("leer_guion", OTHER)
         self.assertEqual(self.doc["read"]["programa"], [])
         self.assertTrue(self.t.facts("cortes")["unread"])
+        self.assertIsNone(self.run_tool("leer_guion", OTHER, solo_sin_leer=True)["datos"]["palabras"])
         self.assertEqual(self.run_tool("leer_guion")["datos"]["sin_leer"], 0)
         self.assertEqual(self.t.facts("cortes")["unread"], [])
         self.assertIsNone(self.run_tool("leer_guion", solo_sin_leer=True)["datos"]["palabras"])

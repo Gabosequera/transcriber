@@ -128,6 +128,7 @@ class Director:
         self.turn = None  # El último turno lanzado, aunque sea de otro proyecto.
         self.leader = None  # (cliente externo que dirige, cuándo dio su última orden)
         self.guided = set()  # Externos que ya tienen las instrucciones.
+        self.early = {}  # {externo que aún no dirige: lo que ha leído}
         self.checking = None  # Lo que espera a la cuenta: (señal, agente, qué hacer después).
         self.want = None  # Lo que hay que hacer cuando el episodio esté abierto: (agente, quién dirige, acceso, desde).
         self.trouble = ""  # Por qué no se pudo empezar.
@@ -187,6 +188,7 @@ class Director:
         self.trouble = ""
         self.milestones, self._touches = [], []
         self._called.clear()
+        self.early.clear()
         self.refresh()
 
     def save(self):
@@ -213,6 +215,10 @@ class Director:
         if client.kind == "propio":
             return bool(doc and doc["turn"] and doc["turn"]["n"] == client.turn)
         return bool(doc and doc["driver"] == "externo" and self.leader and self.leader[0].id == client.id)
+
+    def reads(self, client):
+        """Dónde se apunta lo que lee. Lo de quien aún no dirige espera aparte y cuenta con su primera orden."""
+        return self.doc["read"] if self.directs(client) else self.early.setdefault(client.id, {"programa": [], "shorts": {}})
 
     # ---- lo que decide la persona ----
     def start(self, order, agent, *, driver="propio", folder=None, sign_in=False):
@@ -260,6 +266,7 @@ class Director:
         self._undone, self._told = None, "activo"
         self._touches.clear()
         self._called.clear()  # Sus trabajos vuelven a empezar por t-01.
+        self.early.clear()
         self.save()
         if driver == "externo":
             notify(NOTES["externo"])
@@ -622,6 +629,7 @@ class Director:
         if not known:
             return
         agent_run.forget(doc)
+        self.early.clear()
         if found["session"] != known["session"] and not doc["jobs"]["prep"]:
             agent_run.pause(doc, "Se abrió otra versión del episodio.")
             self._hush()
@@ -1015,6 +1023,10 @@ class Director:
                           next="Puedes leer y mover la vista. Para dirigir tú ya, la persona tiene que pulsar Pausar y "
                                "Continuar en Agente.")
         self.leader = client, time.monotonic()
+        if early := self.early.pop(client.id, None):
+            read = doc["read"]
+            read["programa"] += [key for key in early["programa"] if key not in read["programa"]]
+            read["shorts"].update(early["shorts"])
 
     def _active(self):
         doc = self.doc

@@ -670,7 +670,8 @@ class Tools:
         first, last = args.get("desde", 1), args.get("hasta", len(program.words))
         self._span(first, min(last, len(program.words)))
         counts, doc = version == "programa" and ed.mode != "nada", self.d.doc
-        read, wanted = set(doc["read"]["programa"]) if doc else set(), _fold(args.get("buscar", ""))
+        mine = self.d.reads(self.client)["programa"] if doc else []
+        read, wanted = {*mine, *doc["read"]["programa"]} if doc else set(), _fold(args.get("buscar", ""))
 
         def shown(line):
             return (line.last >= first and line.first <= last and not (args["solo_sin_leer"] and line.key in read)
@@ -685,8 +686,8 @@ class Tools:
 
         page, reply = self._page(rows, args, build, shown=shown)
         # Antes de que haya propuesta el programa es el episodio entero. Leerlo no revisa ningún corte.
-        if counts and self.d.directs(self.client):
-            doc["read"]["programa"] += [key for key in dict.fromkeys(line.key for line in page) if key not in read]
+        if counts and doc:
+            mine += [key for key in dict.fromkeys(line.key for line in page) if key not in mine]
         return reply
 
     def _span(self, first, last):
@@ -904,8 +905,8 @@ class Tools:
                 texts.append(word["text"].strip())
             texts.append(" ‖")
         doc = self.d.doc
-        if doc and self.d.directs(self.client):
-            doc["read"]["shorts"][row.ref] = row.key
+        if doc:
+            self.d.reads(self.client)["shorts"][row.ref] = row.key
         return self._reply(
             {"ref": row.ref, "tramos": [{"primera": a, "ultima": b, "camara": None if part.get("camera") is None else
                                          part["camera"] + 1} for (a, b), part in zip(row.spans, row.short["segments"])],
