@@ -119,6 +119,7 @@ class Studio:
         self.auto = False
         self.store = None
         self.drafts = {}
+        self.entries, self.typed = {}, ""  # `typed`: la duración mínima que ya consta.
         self.live = None
         self.pace = None
         self.sent = 0.0  # Cuándo empezó el último envío de la ventana.
@@ -233,6 +234,10 @@ class Studio:
             return
         if not self.busy:
             self.remember_draft()
+        if self.catalog and self.choice().get("model") not in (None, *self.catalog):
+            self.keep_model()  # La cuenta ya no lo ofrece y la ventana ha enseñado cuál ocupa su sitio.
+        self.keep_minimum()
+        self.entries = {}
         self.cancel_sign_in()
         self.review.hide(resume=not reset)
         if not reset:
@@ -389,9 +394,9 @@ class Studio:
         self.mode.grid(row=1, column=0, sticky="ew", padx=20, pady=5)
         models = self.models = row(2)
         label(models, "Modelo").pack(side="left")
-        self.model = menu(models, [LOADING], self.set_model, 192)
+        self.model = menu(models, [LOADING], self.pick_model, 192)
         label(models, "Razonamiento").pack(side="left", padx=(6, 0))
-        self.effort = menu(models, ["Auto"], None, 137)
+        self.effort = menu(models, ["Auto"], self.keep_model, 137)
         # Ocupa el lugar de los modelos mientras no haya cuenta. También se ve desde Borradores.
         self.access = row(2)
         self.access_text = label(self.access, "")
@@ -479,6 +484,7 @@ class Studio:
 
     def select(self, mode):
         self.review.hide()
+        self.keep_minimum()
         self.mode.set(mode)
         self.versions.pack_forget()
         if mode == "Podcast":
@@ -498,9 +504,9 @@ class Studio:
             self.entries[key] = entry
 
         if mode == "Podcast":
-            target = self.w.trims.get("target_seconds") or self.prefs.get("target_seconds")
-            val = "" if not target else format_time(target).removeprefix("00:").removesuffix(".000")
-            field("Mín. min:seg", "target_seconds", val)
+            target = self.prefs.get("target_seconds") or self.w.trims.get("target_seconds")
+            self.typed = "" if not target else format_time(target).removeprefix("00:").removesuffix(".000")
+            field("Mín. min:seg", "target_seconds", self.typed)
             self.pass_name = ctk.CTkOptionMenu(line, values=list(edit.PASSES), width=142,
                                                 dynamic_resizing=False, fg_color=CARD)
             self.pass_name.pack(side="left", padx=(0, 10))
@@ -724,17 +730,20 @@ class Studio:
                 self.base = Path(choice).resolve() / ".transcriptor" / "codex"
             self.list_chats()
 
+    def _minimum(self):
+        value = self.entries["target_seconds"].get().strip().replace(",", ".")
+        try:
+            t = parse_time(value) if ":" in value else float(value) * 60
+            if not 0 < t <= self.store.master["media"]["duration"]:
+                raise ValueError()
+        except ValueError:
+            raise ValueError("Indica el mínimo en min:seg dentro de la duración de la fuente.") from None
+        return t
+
     def options(self):
         mode = self.mode.get()
         if mode == "Podcast":
-            value = self.entries["target_seconds"].get().strip().replace(",", ".")
-            try:
-                t = parse_time(value) if ":" in value else float(value) * 60
-                if not 0 < t <= self.store.master["media"]["duration"]:
-                    raise ValueError()
-            except ValueError:
-                raise ValueError("Indica el mínimo en min:seg dentro de la duración de la fuente.") from None
-            opts = {"target_seconds": t, "editorial_pass": self.pass_name.get()}
+            opts = {"target_seconds": self._minimum(), "editorial_pass": self.pass_name.get()}
             if self.pace:
                 opts["pauses"] = next((k for k, v in PACES.items() if v == self.pace.get()), "")
             if self.region_only.get():
@@ -913,6 +922,30 @@ class Studio:
         saved = self.choice()
         previous = saved.get("effort") if model == saved.get("model") else None
         self.effort.set(previous if previous in levels else levels[0])
+
+    def pick_model(self, model):
+        self.set_model(model)
+        self.keep_model()
+
+    def keep_model(self, _level=None):
+        """Lo elegido en la ventana vale sin enviar nada: «Preparar episodio» pide los cortes con ello."""
+        if self.model.get() in self.catalog:
+            self.choice().update(model=self.model.get(), effort=self.effort.get())
+            self._keep()
+
+    def keep_minimum(self):
+        """También la duración mínima, si se ha escrito otra y cabe en el episodio."""
+        entry = self.entries.get("target_seconds")
+        if entry and entry.get() != self.typed:
+            with suppress(ValueError):
+                self.prefs["target_seconds"], self.typed = self._minimum(), entry.get()
+                self._keep()
+
+    def _keep(self):
+        try:
+            atomic_write_json(self.pref_path, self.prefs)
+        except OSError:
+            self.status("No se pudo guardar lo elegido. Se usará en esta ventana.", True)
 
     def current_master(self):
         # When a project folder is moved, use the verified active sequence for CEP
@@ -1277,6 +1310,7 @@ class Studio:
         saved = tuple(draft["chat_stamp"]) if draft["chat_stamp"] else None
         same = path and path.name == draft["chat"] and now == saved
         report = "Duración final · " + format_time(podcast.duration(doc)).removeprefix("00:")
+        self.prefs["target_seconds"] = doc["target_seconds"]  # Aplicar una versión anterior vuelve a la suya.
         if self.win and self.mode.get() == "Podcast":
             target = self.entries["target_seconds"]
             target.delete(0, "end")

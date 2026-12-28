@@ -981,6 +981,47 @@ class RequestTests(Workspace):
         self.assertTrue(self.w.voices.listen({"t_ini": piece["t_fin"], "t_fin": piece["t_fin"] + 1}))
         self.assertAlmostEqual(editor._play.call_args.kwargs["desde"], joint, places=3)
 
+    def test_what_is_chosen_in_the_window_counts_without_sending_it(self):
+        w, codex, flow = self.w, self.w.codex, object.__new__(episode_flow_ui.Flow)
+        flow.w, w.info["path"], root = w, "ensayo.wav", self.root / "proyecto"
+        root.mkdir()
+        w.projects.current = SimpleNamespace(root=root, gone=False)
+        used = lambda: (*(found := flow._chosen())[:3], found[3].get("target_seconds"))
+        self.assertIsNone(self.propose(options={"target_seconds": 9})[1])
+        codex.catalogs = {"claude": {"opus": ["high"], "haiku": ["medium", "low"]}}
+
+        class Menu(Mock):
+            """Un menú o un campo con lo que se ve en él."""
+
+            def set(self, value):
+                self.get = lambda: value
+
+        def window(typed):
+            codex._attach()
+            codex.win, codex.model, codex.effort, codex.draft_key = Mock(), Menu(), Menu(), None
+            codex.entries, codex.typed = {"target_seconds": Menu()}, "00:09"
+            codex.entries["target_seconds"].set(typed)
+            codex.model.set("opus")
+            codex.set_model("opus")
+
+        with patch("codex_ui.destroy_view"):
+            window("0:07")
+            codex.model.set("haiku")
+            codex.pick_model("haiku")
+            codex.effort.set("low")
+            codex.keep_model("low")
+            codex.close()
+            self.assertEqual((codex.win, used()), (None, ("claude", "haiku", "low", 7)))
+            window("0:99")  # No es una duración. Solo mirar no elige nada.
+            codex.close()
+            self.assertEqual(used(), ("claude", "haiku", "low", 7))
+            del codex.catalogs["claude"]["haiku"]  # «Elige otro modelo en IA → Podcast», y ya sale otro elegido.
+            window("0:07")
+            codex.close()
+            self.assertEqual(used(), ("claude", "opus", "high", 7))
+        self.assertTrue(self.review.accept(ask=False))
+        self.assertEqual(used()[3], 9)
+
     def test_every_ending_calls_once(self):
         self.assertEqual(self.propose(ValueError("Sin red.")), (None, "Sin red."))
         full = OSError(28, "No space left on device", "/x/chat.json")

@@ -1076,6 +1076,7 @@ class FlowTests(unittest.TestCase):
         self.assertEqual(again([]), 2160)
         self.prefs["target_seconds"] = 1500  # Una mínima elegida se respeta aunque ya no quepa.
         self.assertEqual(again([cut(100, 2600)]), 1500)
+        self.assertEqual(again([], applied=1800), 1500)  # Y si se eligió después de aplicar otra.
         self.check_clean()
 
     def prepared(self):

@@ -1150,6 +1150,8 @@ class Flow:
 
     def _do_proposal(self):
         w, pace = self.w, self.doc["options"]["pace"]
+        if w.codex.win:
+            w.codex.keep_minimum()  # Lo escrito en la ventana cuenta aunque siga abierta.
         agent, model, effort, prefs = self._chosen()
         catalog = w.codex.catalogs.get(agent)
         if not catalog:
@@ -1185,8 +1187,8 @@ class Flow:
         from codex_editor import preserve
 
         cuts, total = self.w.trims, float(self.w.layers.store.master["media"]["duration"])
-        minimum = flow.chosen(total, self.doc["least"], self.doc["options"]["target_seconds"], cuts.get("target_seconds"),
-                              prefs.get("target_seconds"))
+        minimum = flow.chosen(total, self.doc["least"], self.doc["options"]["target_seconds"],
+                              prefs.get("target_seconds"), cuts.get("target_seconds"))
         if not minimum:
             own = enabled_intervals({**cuts, "cuts": [cut for cut in cuts["cuts"] if preserve(cut, options)]})
             minimum = self.doc["least"] = flow.least(total - removed_seconds(own, 0, total))
