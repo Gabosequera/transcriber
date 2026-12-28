@@ -1413,6 +1413,8 @@ class FlowTests(unittest.TestCase):
             w.flow.reveal()
         self.assertEqual(w.buttons(), ready[1])  # Se puede exportar otra vez.
         exported("Episodio.xml")
+        with mock.patch.object(episode_flow_ui.Flow, "question", {"asked": True}):  # Con todos, ✕ no cabe a 1020 px.
+            self.assertEqual(w.buttons(), ["cameras", "finder"])
         (self.root / "Episodio.xml").touch()
         with mock.patch("dialogs.subprocess.Popen") as opened:
             w.flow.reveal()

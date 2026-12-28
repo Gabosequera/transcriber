@@ -1845,7 +1845,8 @@ class Strip:
             "apply": not owner.count and owner.unapplied > 0,
             "export": owner.concluded and not owner.delivered,
             "finder": bool(owner.delivered),
-            "shorts": owner.concluded,
+            # A 1020 px no caben con «Mostrar en Finder», y sin saber quién sale en cada cámara los shorts pueden esperar.
+            "shorts": owner.concluded and not (owner.delivered and owner.question),
             "cancel": owner.running,
             "hide": not owner.running,
         }
