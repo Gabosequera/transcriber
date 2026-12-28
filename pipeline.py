@@ -358,6 +358,15 @@ def _guardar_estado(ctx: _Ctx):
                       json.dumps(ctx.state, ensure_ascii=False, indent=1))
 
 
+def _hecho(ctx: _Ctx, paso_id: str, final: str) -> Path | None:
+    """El archivo que dejó un paso listo. Lleva el nombre que tenía el video al hacerlo: si después
+    se renombró, el paso se reutiliza y el archivo sigue llamándose igual."""
+    if not _dep_lista(ctx, paso_id):
+        return None
+    alias = (ctx.manifest(paso_id) or {}).get("alias") or {}
+    return next((ctx.alias(n) for n in alias.values() if n.endswith(final)), None)
+
+
 # ================================================================== commit / reuse core --
 def _commit_paso(ctx: _Ctx, paso: dict, staging: Path, artefactos: dict, extra: dict,
                  t0: float, unidades: float, clave_modelo: str):
@@ -939,8 +948,7 @@ def _run_vision(lane):
         import hardware
         import vision
         man = ctx.manifest("motion")
-        motion = json.loads((ctx.work / man["generacion"] /
-                             f"{ctx.fuente.stem}.motion.json").read_text(encoding="utf-8"))
+        motion = _leer_json(ctx.work / man["generacion"] / next(iter(man["artefactos"])))
         if lane not in motion.get("lanes", {}):
             raise RuntimeError(f"el scan de movimiento no incluyó la lane {lane} "
                                "(¿rect sin confirmar?) — re-corré con el rect confirmado")
@@ -1013,18 +1021,16 @@ def _run_consolidar(ctx, staging, log, prog):
     nombre = _nombre_master(ctx)
     voz = str(ctx.pista_voz()) if _dep_lista(ctx, "extraer_voz") else None
     juego = str(ctx.pista_juego()) if _dep_lista(ctx, "fondo") else None
-    cara_ref = str(ctx.outdir / ctx.fuente.name) if _dep_lista(ctx, "cara") else None
+    cara = _hecho(ctx, "cara", ".cara.json")
+    cara_ref = str(cara.with_suffix("").with_suffix(ctx.fuente.suffix)) if cara else None   # como si fuera el video
     layout = {"rects": ctx.spec.get("rects"), "pistas": ctx.spec.get("roles"),
               "timeline": {"t0": ctx.info.get("t0"),
                            "offsets": {r: (ctx.manifest(f"extraer_{r}") or {})
                                        .get("extra", {}).get("extraccion")
                                        for r in ("voz", "juego")}}}
     snap = getattr(ctx, "marcas", None)
-    stem = ctx.fuente.stem
-    vis_j = (str(ctx.alias(f"{stem}.vision-juego.json"))
-             if _dep_lista(ctx, "vision_juego") else None)
-    vis_c = (str(ctx.alias(f"{stem}.vision-camara.json"))
-             if _dep_lista(ctx, "vision_camara") else None)
+    vis_j = _hecho(ctx, "vision_juego", ".vision-juego.json")
+    vis_c = _hecho(ctx, "vision_camara", ".vision-camara.json")
     consolidar_mod.consolidar(str(staging / nombre), voz=voz, fondo=juego, cara=cara_ref,
                               media=str(ctx.fuente), layout=layout,
                               marcas=str(snap["snapshot"]) if snap else None,
@@ -1037,9 +1043,10 @@ def _paso_consolidar():
         nombre = _nombre_master(ctx)
         return {f"{nombre}.master.json": f"{nombre}.master.json"}
     return {
-        # version 4 (2026-07-21): header.fuentes.media (identidad del medio, tab «Marcar»)
-        # (v3 2026-07-17: visión VLM; v2 2026-07-16: autor.marcas) — solo consolidar+vistas
-        "id": "consolidar", "etiqueta": "Consolidar master.json", "version": 4,
+        # version 5: la cara y la visión de un video renombrado, que antes faltaban sin decirlo
+        # (v4 2026-07-21: header.fuentes.media, identidad del medio para la tab «Marcar»;
+        # v3 2026-07-17: visión VLM; v2 2026-07-16: autor.marcas) — solo consolidar+vistas
+        "id": "consolidar", "etiqueta": "Consolidar master.json", "version": 5,
         "requiere": ["publicar_metadata_voz", "fondo", "cara", "transcribir_voz",
                      "vision_juego", "vision_camara"],
         "requiere_alguna": True,

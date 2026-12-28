@@ -416,6 +416,62 @@ class PackageTests(unittest.TestCase):
             pipeline._derivados_cuerpo(ctx, "log")
 
 
+@unittest.skipUnless(shutil.which("ffmpeg") and find_spec("numpy"), "FFmpeg")
+class RenamedVideoTests(unittest.TestCase):
+    def setUp(self):
+        import marcas
+        import vision
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        for target, name, value in (
+                (pipeline, "LOGS_DIR", self.root / "logs"), (pipeline, "HISTORY_FILE", self.root / "historial.json"),
+                (marcas, "STORE_DIR", self.root / "marcas"), (pipeline, "_disp_cara", lambda ctx: (True, "")),
+                (pipeline, "_disp_vision", lambda ctx: (True, "")), (cara, "analizar_video", self.face),
+                (vision, "analizar_lane", self.look), (pipeline.medios, "archivo_estable", lambda path: True)):
+            replaced = patch.object(target, name, value)
+            replaced.start()
+            self.addCleanup(replaced.stop)
+        self.online = True
+        self.video = self.root / "uno.mkv"
+        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=320x180:r=8:d=2", "-pix_fmt",
+                        "yuv420p", str(self.video)], check=True)
+
+    def face(self, video, *, outdir, **_options):
+        moment = {"t_ini": 0, "t_fin": 1}
+        for name in ("cara", "cara.detalle", "facecam"):
+            (Path(outdir) / f"{Path(video).stem}.{name}.json").write_text(
+                json.dumps({"header": {}, "streams": {"presencia": [moment]}}), encoding="utf-8")
+        return {}
+
+    def look(self, *_args, **_options):
+        if not self.online:
+            raise RuntimeError("sin conexión")
+        return {"chunks": [{"id": "vj0001", "t_ini": 0, "t_fin": 2, "respuesta": {"descripcion": "Un menú"}}],
+                "stats": {"chunks": 1, "fallos": 0}}
+
+    def streams(self, report):
+        return sorted(json.loads(Path(report["outputs"]["master"]).read_text(encoding="utf-8"))["streams"])
+
+    def test_what_was_already_analysed_reaches_the_new_master(self):
+        whole = {"norm": [0, 0, 1, 1], "confirmado": True}
+        spec = {"outdir": str(self.root / "metadata"), "roles": {}, "rects": {"juego": whole, "camara": whole},
+                "config": {"vision": {"juego": True}}}
+        self.online = False  # La visión se queda para otro día.
+        report = pipeline.correr({**spec, "fuente": str(self.video)})
+        self.assertEqual(self.streams(report), ["video.cara.presencia"])
+        self.online = True
+        both = ["video.cara.presencia", "video.juego.vlm"]
+        for name, again in (("dos.mkv", ["vision_juego", "consolidar", "vistas"]),
+                            ("tres.mkv", ["consolidar", "vistas"])):
+            self.video = self.video.rename(self.root / name)
+            report = pipeline.correr({**spec, "fuente": str(self.video)})
+            self.assertEqual([step["id"] for step in report["pasos"] if step["status"] == "ok"], again)
+            self.assertEqual(self.streams(report), both)
+        self.video = self.video.rename(self.root / "cuatro.mkv")
+        self.assertEqual(self.streams(pipeline.actualizar_derivados(spec["outdir"], fuente=self.video)), both)
+
+
 @unittest.skipUnless(shutil.which("ffmpeg"), "FFmpeg")
 class FaceRegionTests(unittest.TestCase):
     def test_the_detector_sees_the_region_that_was_drawn(self):
