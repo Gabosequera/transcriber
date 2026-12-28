@@ -304,8 +304,9 @@ class AutomaticWorkspace:
         self.editor.clip_timing = self.timing
         self.editor.on_tracks_ready = self.sources.finish
         self.editor.on_track_layout = self.sources.rail
-        from workspace_controls import install_inspector_shortcut, install_scroll
+        from workspace_controls import install_inspector_shortcut, install_scroll, install_window_keys
         install_inspector_shortcut(self)
+        install_window_keys(self)
         install_scroll(self)
         self._pump_timer = self.f.after(100, self._pump)
 

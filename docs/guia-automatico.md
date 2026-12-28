@@ -1766,6 +1766,7 @@ Pulsa K para consultar el fotograma preciso o L para avanzar de nuevo.
 | `Shift` + `C` | Centrar el cabezal |
 | `F` | Seguir al cabezal durante la reproducción (sí/no) |
 | ⌘4 | Mostrar u ocultar el inspector |
+| ⌘W | Cerrar la ventana que está delante de la principal |
 | ⇧⌘M | Cambiar entre Original y Con cortes |
 | `Shift` + `T` | Saltar recortes al reproducir en Fuente |
 | Botón derecho en la regla (arriba) | Rango a repetir: arrastrar lo define; click = entrada; `Ctrl` + click = salida (sobrescriben la que había); `Shift` + click o `Shift` + arrastre lo quita. Los dos puntos se arrastran con el mouse; al llegar a la salida la reproducción vuelve a la entrada (reinicia la sesión, ≈1 s en un VOD HEVC). También en el menú ⋮: «Repetir: entrada / salida / quitar», sin tecla asignada por defecto |

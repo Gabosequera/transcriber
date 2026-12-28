@@ -62,6 +62,28 @@ def install_inspector_shortcut(w):
     top.bind("<KeyPress>", handle, add=True)
 
 
+def install_window_keys(w):
+    """⌘W cierra la ventana de delante igual que su botón rojo. La que ya atiende esa tecla lo hace antes."""
+    top = w.f.winfo_toplevel()
+
+    def close(event):
+        try:
+            win, busy = event.widget.winfo_toplevel(), top.grab_current()
+            if win is top or not win.winfo_viewable() or (busy and busy.winfo_toplevel() is not win):
+                return
+            command = win.protocol("WM_DELETE_WINDOW")
+        except (AttributeError, KeyError, tk.TclError):  # Ya la cerró su propia tecla.
+            return
+        if command:
+            win.tk.call(command)
+        else:
+            win.destroy()
+        return "break"
+
+    for keys in ("<Command-w>", "<Command-W>") if w.editor.aqua else ("<Control-w>",):
+        top.bind_all(keys, close, add=True)
+
+
 def install_menus(app, w):
     bar = tk.Menu(app, tearoff=False)
 

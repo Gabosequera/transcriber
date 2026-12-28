@@ -69,7 +69,7 @@ class PromptTests(unittest.TestCase):
                 asked.append(title)
                 return Mock(ask=lambda: text and read(text))
 
-            with patch("project_ui.Prompt", prompt):
+            with patch("project_ui.Prompt", prompt), patch("customtkinter.CTkInputDialog", side_effect=AssertionError):
                 EditorMedios._ir_a_tiempo(editor)
             self.assertEqual([call.args[0] for call in editor._mover_playhead.call_args_list], [expected] if text else [])
         self.assertEqual(asked, ["Ir a tiempo"] * 3)
