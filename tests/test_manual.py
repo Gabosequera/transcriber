@@ -285,5 +285,19 @@ class OutputFolderTests(unittest.TestCase):
         self.assertEqual([p.parent.name for p in strong], ["metadata", "dos"])
 
 
+class PackageTests(unittest.TestCase):
+    def test_what_was_done_on_another_device_is_still_valid(self):
+        with tempfile.TemporaryDirectory() as folder:
+            done = {}
+            ctx = SimpleNamespace(fp={}, work=Path(folder), outdir=Path(folder), manifest=done.get)
+            step = {"id": "voz", "params": lambda ctx: ctx.params}
+            done["voz"] = {"version": 1, "params_hash": pipeline._json_hash({"modelo": "tiny", "device": "auto"}),
+                           "entradas_hash": pipeline._entradas_hash(ctx, step), "artefactos": {}, "generacion": "1"}
+            for params, answer in (({"modelo": "tiny", "device": "cpu"}, None),
+                                   ({"modelo": "base", "device": "auto"}, "parámetros distintos al spec persistido")):
+                ctx.params = params
+                self.assertEqual(pipeline._reuso_derivados(ctx, step), answer)
+
+
 if __name__ == "__main__":
     unittest.main()

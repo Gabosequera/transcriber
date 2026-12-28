@@ -1505,7 +1505,7 @@ def _reuso_derivados(ctx: _Ctx, paso: dict) -> str | None:
         return "sin manifest"
     if m.get("version") != paso.get("version", 1):
         return "la versión del paso cambió"
-    if m.get("params_hash") != _params_hash(ctx, paso):
+    if not _params_iguales(ctx, paso, m.get("params_hash")):
         return "parámetros distintos al spec persistido"
     if m.get("entradas_hash") != _entradas_hash(ctx, paso):
         return "sus entradas cambiaron"
