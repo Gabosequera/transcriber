@@ -1086,7 +1086,10 @@ class Sources:
         win.title("Pistas de la secuencia")
         win.geometry("900x460")
         win.minsize(860, 340)
+        win.transient(self.w.f.winfo_toplevel())  # Stays in front, since its clips are dragged on the timeline.
         win.protocol("WM_DELETE_WINDOW", self.close)
+        for keys in ("<Escape>", *(("<Command-w>", "<Command-W>") if self.w.editor.aqua else ("<Control-w>",))):
+            win.bind(keys, lambda _e: self.close())
         bar = ctk.CTkFrame(win, fg_color="transparent")
         bar.pack(fill="x", padx=15, pady=14)
         ctk.CTkLabel(bar, text="Pistas de la secuencia", font=ctk.CTkFont(size=17, weight="bold")).pack(
@@ -1200,7 +1203,7 @@ class Sources:
                 command=lambda k=kind: self.reserve(k),
             ).pack(side="left", padx=(8, 0))
         ctk.CTkButton(foot, text="Listo", width=90, command=self.close).pack(side="right")
-        win.after(120, win.lift)
+        win.after(120, lambda: win.lift() if self.dialog is win else None)
 
     def toggle(self, index, flag):
         w = self.w

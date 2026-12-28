@@ -1303,6 +1303,8 @@ class ShortsWindow(ctk.CTkToplevel):
         for key in ("z", "Z"):
             self.bind(f"<{'Command' if aqua else 'Control'}-{key}>",
                       lambda event: self._key(event, lambda: self._undo(bool(event.state & 1))))
+        for key in ("<Command-w>", "<Command-W>") if aqua else ("<Control-w>",):  # También mientras se escribe.
+            self.bind(key, lambda _e: self.s.close())
 
     def _key(self, event, act):
         """Mientras se escribe, las teclas son del texto, y Esc solo sale de él."""

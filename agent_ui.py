@@ -19,7 +19,7 @@ import uuid
 from concurrent.futures import Future, InvalidStateError
 from contextlib import suppress
 from pathlib import Path
-from tkinter import filedialog, messagebox
+from tkinter import Entry, Text, filedialog, messagebox
 from typing import NamedTuple
 
 import customtkinter as ctk
@@ -1594,7 +1594,9 @@ class Window(ctk.CTkToplevel):
         self.minsize(700, 560)
         self.transient(parent)
         self.protocol("WM_DELETE_WINDOW", self.withdraw)
-        self.bind("<Escape>", lambda _e: self.withdraw())
+        self.bind("<Escape>", self._escape)
+        for keys in ("<Command-w>", "<Command-W>") if w.editor.aqua else ("<Control-w>",):
+            self.bind(keys, lambda _e: self.withdraw())
         self.grid_columnconfigure(0, weight=1)
         self.grid_rowconfigure(1, weight=1)
         head = ctk.CTkFrame(self, fg_color="transparent")
@@ -1744,6 +1746,14 @@ class Window(ctk.CTkToplevel):
         self._fresh = True
         self.message.configure(text=text, text_color=WARNING)
         grid_when(self.message, bool(text), **self.message.place_at)
+
+    def _escape(self, _event):
+        """Mientras se escribe, Esc solo sale del texto."""
+        focus = self.focus_get()
+        if isinstance(focus, (Text, Entry)) and str(focus.cget("state")) != "disabled":
+            self.focus_set()
+        else:
+            self.withdraw()
 
     def _pick_files(self):
         files = filedialog.askopenfilenames(

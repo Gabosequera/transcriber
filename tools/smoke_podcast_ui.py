@@ -73,6 +73,22 @@ def prepare(w, root, ready):
         "note": "Error antiguo sin localizar.", "result": result,
     })
     assert w.projects.save()
+    windows_close(w, ready)
+
+
+def windows_close(w, ready):
+    """Micrófonos y Pistas van delante de la principal y se cierran con el teclado."""
+    top = w.f.winfo_toplevel()
+    for part, attribute, show in ((w.mics, "win", w.mics.open), (w.sources, "dialog", w.sources.manage)):
+        for keys in ("<Escape>", "<Command-w>" if w.editor.aqua else "<Control-w>"):
+            show()
+            win = getattr(part, attribute)
+            ready(win.winfo_ismapped)
+            assert win.wm_transient() == str(top)
+            win.focus_force()
+            win.update()
+            win.event_generate(keys)
+            assert getattr(part, attribute) is None and not win.winfo_exists(), keys
 
 
 def fits(win, *controls):
