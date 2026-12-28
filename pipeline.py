@@ -1212,6 +1212,20 @@ def salida_para(fuente, fp: dict | None) -> Path:
     return base / Path(fuente).name
 
 
+def _traer_lo_hecho(ctx: _Ctx):
+    """Hasta la 0.7.0 todos los videos de una carpeta se extraían en `metadata/`. Lo ya hecho de este
+    pasa a la suya, sin copiarlo: si no, se repetiría entero, con Whisper y la visión que se paga."""
+    antes = ctx.outdir.parent / ".pipeline-work" / ctx.work.name
+    if (antes.is_dir() and not ctx.work.exists() and video_de(ctx.outdir.parent, ctx.fuente, ctx.fp)
+            and _LockWorkspace(antes).libre()):
+        try:
+            ctx.work.parent.mkdir(exist_ok=True)
+            os.replace(antes, ctx.work)
+        except OSError:
+            return
+        ctx.log(f"Este video ya se había extraído en «{ctx.outdir.parent.name}»: se aprovecha lo hecho.")
+
+
 def correr(spec: dict, event_cb=None, cancel=None) -> dict:
     """Corre el pipeline. `spec`: {fuente, outdir, roles{voz,juego,...}, rects{juego,camara},
     config{transcripcion,voz,fondo,cara,master}}. `event_cb(dict)` recibe eventos
@@ -1233,6 +1247,7 @@ def correr(spec: dict, event_cb=None, cancel=None) -> dict:
         ctx.log("⚠ Poco espacio libre en el destino — el run puede fallar a mitad.")
     source_id = ctx.fp["hash_muestreado"][:12]
     ctx.work = ctx.outdir / ".pipeline-work" / source_id
+    _traer_lo_hecho(ctx)
 
     lock = _LockWorkspace(ctx.work)
     motivo_lock = lock.adquirir()

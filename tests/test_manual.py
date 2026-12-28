@@ -376,6 +376,25 @@ class OutputFolderTests(unittest.TestCase):
         (self.root / "metadata" / "pipeline.state.json").write_text("{", encoding="utf-8")
         self.assertEqual(self.folder("uno.mkv", "1"), "metadata")
 
+    def test_what_an_earlier_version_did_in_the_shared_folder_is_not_repeated(self):
+        """Hasta la 0.7.0 los dos videos se extraían en metadata/, y el estado era del último."""
+        shared = self.root / "metadata"
+        for owner, busy, moved in (("uno.mkv", False, False), ("dos.mkv", True, False), ("dos.mkv", False, True)):
+            with self.subTest(owner=owner, busy=busy):
+                self.extracted(shared, owner, owner)
+                done = shared / ".pipeline-work" / "1" / "manifests" / "voz.json"
+                done.parent.mkdir(parents=True, exist_ok=True)
+                done.write_text("{}", encoding="utf-8")
+                if busy:
+                    (shared / ".pipeline-work" / "1" / "lock").write_text(str(os.getpid()), encoding="utf-8")
+                own = shared / "uno"
+                own.mkdir(exist_ok=True)
+                ctx = SimpleNamespace(outdir=own, work=own / ".pipeline-work" / "1", fuente=self.root / "uno.mkv",
+                                      fp={"hash_muestreado": "1"}, log=Mock())
+                pipeline._traer_lo_hecho(ctx)
+                (shared / ".pipeline-work" / "1" / "lock").unlink(missing_ok=True)
+                self.assertEqual((done.exists(), (ctx.work / "manifests" / "voz.json").exists()), (not moved, moved))
+
     @UI
     def test_marcar_finds_the_master_in_either_folder(self):
         import marcar
