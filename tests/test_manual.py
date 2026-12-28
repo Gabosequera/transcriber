@@ -172,6 +172,55 @@ class GateTests(unittest.TestCase):
         for samples, best in ((9e8, "FLOAT"), (1.2e9, "PCM_24"), (1.5e9, None)):
             self.assertEqual(gate._subtype(self.root / "FLOAT.wav", out, samples), best)
 
+    def test_what_is_not_a_gap_does_not_change_a_single_bit(self):
+        import numpy as np
+        import soundfile as sf
+
+        import gate
+        audio, out = self.root / "voz.wav", self.root / "sale.wav"
+        for subtype in ("PCM_16", "PCM_24", "PCM_32", "FLOAT"):
+            sf.write(audio, np.sin(np.arange(16000) * .05) * .9, 8000, subtype=subtype)
+            gate.process(audio, self.words, out)
+            kind = "float32" if subtype == "FLOAT" else "int32"
+            before, after = (sf.read(path, dtype=kind)[0] for path in (audio, out))
+            self.assertTrue(np.array_equal(before[800:3200], after[800:3200]), subtype)
+            self.assertLess(np.abs(after[8000:12000]).max(), np.abs(before[8000:12000]).max() * .06)
+
+    def test_a_long_recording_fits_in_memory(self):
+        """Con un micro de dos horas, «Avanzado» llegaba a 6,6 GB y «VAD» a 14."""
+        import tracemalloc
+
+        import numpy as np
+        import soundfile as sf
+
+        import gate
+        audio, samples = self.root / "voz.wav", 48000 * 60
+        sf.write(audio, np.random.default_rng(1).uniform(-.5, .5, samples), 48000, subtype="PCM_24")
+        self.words.write_text(json.dumps([{"word": f"w{i}", "start": i, "end": i + .2} for i in range(60)]),
+                              encoding="utf-8")
+        mono = sf.read(audio, dtype="float32")[0]
+
+        def peak(run):
+            tracemalloc.start()
+            try:
+                run()
+                return tracemalloc.get_traced_memory()[1] / mono.nbytes
+            finally:
+                tracemalloc.stop()
+
+        self.assertLess(peak(lambda: gate.analyze(audio, self.words)), 2.5)
+        self.assertLess(peak(lambda: gate.process(audio, self.words, self.root / "sale.wav")), 2.5)
+        self.assertLess(peak(lambda: gate._to_16k(mono, 48000)), 1)
+
+    def test_the_voice_detector_hears_the_same_in_pieces(self):
+        import numpy as np
+
+        import gate
+        for sr, samples in ((48000, 700001), (44100, 400000), (8000, 90000), (48000, 5), (48000, 2)):
+            mono = np.random.default_rng(samples).uniform(-1, 1, samples).astype(np.float32)
+            whole = np.interp(np.linspace(0, samples - 1, int(samples * 16000 / sr)), np.arange(samples), mono)
+            np.testing.assert_array_equal(gate._to_16k(mono, sr), whole.astype(np.float32))
+
     def test_an_audio_it_cannot_read_is_explained(self):
         import gate
         audio = self.root / "voz.m4a"

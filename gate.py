@@ -215,6 +215,19 @@ def _merge_gaps(gaps):
 
 
 # --------------------------------------------------------- gaps: modo VAD ------
+def _to_16k(mono, sr):
+    """Remuestreo lineal, suficiente para el VAD. Por tramos: de una vez, np.interp necesita
+    los índices de toda la grabación a 64 bits, y con dos horas pasa de 10 GB."""
+    n = int(len(mono) * 16000 / sr)
+    step = (len(mono) - 1) / max(1, n - 1)
+    out = np.empty(n, dtype=np.float32)
+    for i in range(0, n, 65536):
+        at = np.arange(i, min(n, i + 65536)) * step
+        first, last = int(at[0]), min(len(mono), int(at[-1]) + 2)
+        out[i:i + len(at)] = np.interp(at, np.arange(first, last), mono[first:last])
+    return out
+
+
 def vad_speech_gaps(data, sr, words, total, margin=0.04):
     """Silero VAD validado contra las palabras de whisper. Devuelve (gaps, dropped)."""
     import torch
@@ -222,11 +235,9 @@ def vad_speech_gaps(data, sr, words, total, margin=0.04):
     import hardware
 
     hardware.apply_torch_threads()   # hilos según config global (Silero corre en CPU: es diminuto)
-    mono = data.mean(axis=1).astype(np.float32)
-    if sr != 16000:  # resample lineal → suficiente para el VAD
-        n16 = int(len(mono) * 16000 / sr)
-        mono = np.interp(np.linspace(0, len(mono) - 1, n16),
-                         np.arange(len(mono)), mono).astype(np.float32)
+    mono = data.mean(axis=1).astype(np.float32, copy=False)
+    if sr != 16000:
+        mono = _to_16k(mono, sr)
     wav = torch.from_numpy(mono)
 
     model = load_silero_vad()
@@ -268,10 +279,9 @@ def vad_speech_gaps(data, sr, words, total, margin=0.04):
 # --------------------------------------------------------- energía por hueco ---
 def _gap_energy(data, sr, gaps):
     """RMS del audio original en cada hueco → marca cuáles tienen sonido audible."""
-    mono = data.mean(axis=1)
     for g in gaps:
-        i0, i1 = int(g["start"] * sr), min(int(g["end"] * sr), len(mono))
-        chunk = mono[i0:i1]
+        i0, i1 = int(g["start"] * sr), min(int(g["end"] * sr), len(data))
+        chunk = data[i0:i1].mean(axis=1)
         if len(chunk) == 0:
             g["rms_db"] = -120.0; g["audible"] = False; continue
         rms = float(np.sqrt(np.mean(chunk ** 2)))
@@ -346,7 +356,9 @@ def _compute(data, sr, words, total, *, use_vad, pre, post, min_gap,
 
 def _read(audio):
     try:
-        return sf.read(str(audio), always_2d=True)
+        # En 32 bits caben enteros los de 24 y los de coma flotante, con la mitad de memoria que en 64.
+        whole = sf.info(str(audio)).subtype == "PCM_32"
+        return sf.read(str(audio), always_2d=True, dtype="float64" if whole else "float32")
     except RuntimeError as error:
         raise RuntimeError(f"No se puede leer «{audio.name}». Limpiar audio admite WAV, AIFF, FLAC, MP3 y OGG: "
                            "si es de otro tipo, conviértelo a WAV.") from error
@@ -404,8 +416,8 @@ def process(audio, words_json, out, *, use_vad=False, breaths_json=None,
                     short_floor_db=short_floor_db, log_cb=log)
 
     log("Construyendo envolvente y aplicando…")
-    env = _build_envelope(len(data), sr, gaps, attack, release)
-    sf.write(str(out), data * env[:, None], sr, subtype=_subtype(audio, out, data.size))
+    data *= _build_envelope(len(data), sr, gaps, attack, release)[:, None]
+    sf.write(str(out), data, sr, subtype=_subtype(audio, out, data.size))
 
     touched = [g for g in gaps if g["gain_db"] < -0.1]
     muted_total = sum(g["dur"] for g in touched)
