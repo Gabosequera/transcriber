@@ -56,6 +56,22 @@ class ChordTests(unittest.TestCase):
         self.assertEqual(keymap.chord_from_event("Left", altgr, "win32"), "Ctrl+Alt+Left")
         self.assertEqual(keymap.chord_from_event("bracketright", altgr, "linux"), "Ctrl+bracketright")
 
+    def test_brackets_and_backslash_work_on_a_spanish_mac_keyboard(self):
+        """Ahí solo se escriben con ⌥ o con ⇧. Con ⌘ sigue siendo otro acorde."""
+        km, shift, option, command = keymap.Keymap(), keymap.STATE_SHIFT, 0x10, 0x8
+        for keysym, action in (("bracketleft", "edit.trim_start"), ("bracketright", "edit.trim_end"),
+                               ("backslash", "view.toggle_fit"), ("[", "edit.trim_start"), ("\\", "view.toggle_fit")):
+            for state in (0, option, shift, option | shift, option | 0x2):
+                with self.subTest(keysym=keysym, state=state):
+                    self.assertEqual(km.resolve(keymap.chord_from_event(keysym, state, "darwin")), action)
+        self.assertEqual(keymap.chord_from_event("bracketleft", option | command, "darwin"), "Ctrl+Alt+bracketleft")
+        self.assertEqual(keymap.chord_from_event("bracketleft", shift | command, "darwin"), "Ctrl+Shift+bracketleft")
+        self.assertEqual(keymap.chord_from_event("bracketleft", shift, "linux"), "Shift+bracketleft")
+        with patch.object(keymap.sys, "platform", "darwin"):  # Quien se lo arregló a mano no lo pierde.
+            mine = keymap.Keymap({"edit.trim_start": ["Alt+bracketleft"], "edit.split": ["Alt+backslash", "Ctrl+Alt+["]})
+        self.assertEqual((mine.resolve("bracketleft"), mine.as_overrides()),
+                         ("edit.trim_start", {"edit.split": ["backslash", "Ctrl+Alt+bracketleft"]}))
+
 
 class KeymapTests(unittest.TestCase):
     def test_defaults_resolve_and_cover_the_current_keys_one_to_one(self):

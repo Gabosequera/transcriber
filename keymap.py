@@ -11,7 +11,7 @@ Módulo PURO (sin Tk en la lógica; testeable en CI Linux):
     letras se resuelven por `keysym.lower()` para que Shift+letra funcione igual con
     CapsLock. En Windows, AltGr (Ctrl+Alt) con un carácter que no es letra ni dígito
     es el modo normal de escribir `[`, `]` o `@` en teclados latinos: se trata como
-    tecla sin modificadores.
+    tecla sin modificadores. En el Mac pasa lo mismo con `[`, `]` y la barra invertida, que llegan con ⌥ o ⇧.
   · `Keymap.load()`: defaults + `keymap.json` en `app_paths.CONFIG_DIR` (por máquina).
     Ids desconocidos se ignoran con aviso; conflictos (un acorde en dos acciones) se
     reportan y gana el primero en orden de registro. `resolve(chord)` es un lookup de
@@ -142,6 +142,12 @@ def format_chord(mods, key: str) -> str:
 
 def normalize_chord(text: str) -> str:
     return format_chord(*parse_chord(text))
+
+
+def _typed(mods, key, platform):
+    """En los teclados latinos de Mac, `[`, `]` y `\\` solo se escriben con ⌥ o ⇧: ahí no son parte del atajo."""
+    written = platform == "darwin" and key in ("bracketleft", "bracketright", "backslash") and "Ctrl" not in mods
+    return frozenset() if written else mods
 
 
 # ---- inventario (diseño §3; el orden de registro decide los conflictos) ----
@@ -292,7 +298,7 @@ def chord_from_event(keysym: str, state: int, platform: str | None = None) -> st
         mods.add("Alt")
     if shift:
         mods.add("Shift")
-    return format_chord(mods, key)
+    return format_chord(_typed(mods, key, platform), key)
 
 
 # ---- keymap ----
@@ -318,7 +324,8 @@ class Keymap:
             clean = []
             for chord in chords:
                 try:
-                    clean.append(normalize_chord(chord))
+                    mods, key = parse_chord(chord)
+                    clean.append(format_chord(_typed(mods, key, sys.platform), key))  # «⌥[» guardado antes sigue valiendo
                 except ValueError as error:
                     self.warnings.append(f"{identifier}: {error}")
             if tuple(clean) != ACTIONS[identifier].defaults:
