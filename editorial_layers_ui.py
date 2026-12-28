@@ -25,7 +25,8 @@ def _font(size, **options):
     return font
 
 
-SHOWN = {"Cortes sugeridos (AI)": "Cortes de la IA", "Cortes profundos (AI)": "Cortes profundos de la IA"}
+SHOWN = {"Cortes sugeridos (AI)": "Cortes de la IA", "Cortes profundos (AI)": "Cortes profundos de la IA",
+         "Marcas del autor": "Zonas IA"}
 
 
 def lane_title(layer):
@@ -127,7 +128,7 @@ class LayerDetailBar:
                  fill=colors["raised"], outline=badge_color)
         canvas.create_text(x + badge_width / 2, cy, text=badge, fill=badge_color, font=self.f_badge)
         x += badge_width + 10
-        origin = {"silence": "silencio", "ai": "AI", "user": "tuyo"}.get(item.get("origin"))
+        origin = {"silence": "silencio", "ai": "IA", "user": "tuyo"}.get(item.get("origin"))
         if origin:
             x = self._text(x, cy, origin, self.f_small, self.ORIGINS[item["origin"]], width * .1) + 10
         x = self._text(x, cy, layers.ranges_summary(item["ranges"]), self.f_text,
@@ -144,7 +145,7 @@ class LayerDetailBar:
         if comment:
             self._text(x, cy, comment, self.f_text, colors["text_soft"], right - x)
         else:
-            self._text(x, cy, "sin comentario para la AI", self.f_italic, colors["muted"], right - x)
+            self._text(x, cy, "sin comentario para la IA", self.f_italic, colors["muted"], right - x)
 
     def _text(self, x, cy, text, font, fill, max_width):
         text = layers.elide(font.measure, text, max_width)
@@ -1250,18 +1251,18 @@ class LayersController:
         self._after_write()
 
     def new_lane_dialog(self):
-        """«Añadir capa»: selector de tipo (Recortes / Pedidos para la AI)."""
+        """«Añadir capa»: selector de tipo (Recortes / Pedidos para la IA)."""
         if not self.store:
             return True
         win = ctk.CTkToplevel(self.w.f)
         win.title("Añadir capa")
         win.geometry("420x250")
         win.transient(self.w.f.winfo_toplevel())
-        kind = ctk.CTkSegmentedButton(win, values=["Recortes", "Pedidos para la AI"])
+        kind = ctk.CTkSegmentedButton(win, values=["Recortes", "Pedidos para la IA"])
         kind.set("Recortes")
         kind.pack(fill="x", padx=15, pady=(15, 6))
         ctk.CTkLabel(win, text="Recortes: dibujar una caja crea un corte que cuenta para la exportación. "
-                               "Pedidos para la AI: cada caja abre el pedido para la AI.",
+                               "Pedidos para la IA: cada caja abre el pedido para la IA.",
                      wraplength=380, justify="left", text_color="gray60").pack(padx=15, anchor="w")
         name = ctk.CTkEntry(win, placeholder_text="Nombre de la capa")
         name.pack(fill="x", padx=15, pady=(8, 4))
@@ -1793,7 +1794,7 @@ class LayersController:
                 item = item_hit[0]
                 hovered = (self.find(hit[0]["nombre"])[0], item)
                 x = max(5, min(e.x, canvas.winfo_width() - 260))
-                origin = {"silence": "silencio", "ai": "AI", "user": "tuyo"}.get(item.get("origin"))
+                origin = {"silence": "silencio", "ai": "IA", "user": "tuyo"}.get(item.get("origin"))
                 text = canvas.create_text(x + 5, max(2, e.y - 55), text=(
                     item['label'] + ' · ' + item['state'] + (' · ' + origin if origin else '')
                     + '\n' + item['comment'])[:400],
@@ -2001,7 +2002,7 @@ class LayersController:
         parts = sorted(item["ranges"], key=lambda r: r.get("order", 0)) if shorts else item["ranges"]
         shown = [f"{r['t_ini']:.3f} - {r['t_fin']:.3f}" for r in parts]
         ranges.insert("1.0", "\n".join(shown))
-        ctk.CTkLabel(win, text="Comentario / pedido específico para la AI").pack(anchor="w", padx=15)
+        ctk.CTkLabel(win, text="Comentario / pedido específico para la IA").pack(anchor="w", padx=15)
         comment = ctk.CTkTextbox(win, height=100)
         comment.pack(fill="x", padx=15)
         comment.insert("1.0", item["comment"])
@@ -2083,7 +2084,7 @@ class LayersController:
             current[:] = self.all()
             listing.delete(0, "end")
             for layer in current:
-                kind = {"recortes": "recortes", "topics": "temas", "ai": "AI", "user": "pedidos"}.get(layer["kind"], layer["kind"])
+                kind = {"recortes": "recortes", "topics": "temas", "ai": "IA", "user": "pedidos"}.get(layer["kind"], layer["kind"])
                 listing.insert("end", f"{lane_title(layer)} · {kind} · {len(layer['items'])} items · {layer['layer_id']}")
             if select in [l["layer_id"] for l in current]:
                 index = [l["layer_id"] for l in current].index(select)

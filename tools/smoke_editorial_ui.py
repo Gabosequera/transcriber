@@ -1032,7 +1032,7 @@ def run_smoke(args, root):
         # detalle y tooltip muestran el origen
         controller.hover(NS(x=x_of((ai_cut["t_ini"] + ai_cut["t_fin"]) / 2), y=lane_y("trims:ai"), state=0))
         tips = [ed.tl.itemcget(i, "text") for i in ed.tl.find_withtag("layer-tooltip") if ed.tl.type(i) == "text"]
-        assert tips and "AI" in tips[0], tips
+        assert tips and "IA" in tips[0], tips
         controller.leave()
         # añadir un carril de recortes encima del seleccionado; una caja crea un corte sin diálogo
         controller.select([("trims:main", workspace.trims["cuts"][0]["cut_id"], 0)])

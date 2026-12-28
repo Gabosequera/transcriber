@@ -190,9 +190,9 @@ class ShownNameTests(unittest.TestCase):
         editorial_trims.add_lane(document, **editorial_trims.DEEP_LANE)
         for lane in ("main", "ai", "ai-deep"):
             editorial_trims.add_cut(document, 1, 2, origin="ai", lane=lane)
-        view = {l["layer_id"]: l for l in layers.adapters(master_fixture(), trims=document)}
+        view = {l["layer_id"]: l for l in layers.adapters(master_fixture(), trims=document, marks=[])}
         self.assertEqual({key: lane_title(layer) for key, layer in view.items()},
-                         {"trims:main": "Recortes", "trims:ai": "Cortes de la IA", "trims:ai-deep": "Cortes profundos de la IA"})
+                         {"autor": "Zonas IA", "trims:main": "Recortes", "trims:ai": "Cortes de la IA", "trims:ai-deep": "Cortes profundos de la IA"})
         self.assertEqual(view["trims:ai"]["name"], "Cortes sugeridos (AI)")
         self.assertEqual(lane_title({"name": "Mis cortes"}), "Mis cortes")
 

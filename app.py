@@ -598,7 +598,7 @@ class App(ctk.CTk):
         self.cpu_thr = ctk.CTkSlider(self.cpu_thr_frame, from_=1, to=max(1, n_log),
                                      number_of_steps=max(1, n_log - 1), command=self._on_cpu_thr)
         self.cpu_thr.grid(row=1, column=0, sticky="ew", pady=(0, 2))
-        ctk.CTkLabel(cf, text="Menos hilos = más liviano si quieres usar la PC para otra cosa mientras procesa.",
+        ctk.CTkLabel(cf, text="Menos hilos = más liviano si quieres usar el equipo para otra cosa mientras procesa.",
                      text_color="gray55", font=ctk.CTkFont(size=11), justify="left",
                      anchor="w", wraplength=640).grid(row=3, column=0, sticky="w", padx=12, pady=(0, 10))
 
@@ -647,7 +647,7 @@ class App(ctk.CTk):
                                                     command=self._on_whisper_model)
         self.whisper_model_menu.set(hardware.whisper_model())
         self.whisper_model_menu.grid(row=1, column=1, sticky="w", padx=(10, 12), pady=4)
-        ctk.CTkLabel(wf, text="Lo usan Transcribir, Automático y el wizard al arrancar. large-v3-turbo: "
+        ctk.CTkLabel(wf, text="Lo usan al arrancar Transcribir, Automático y Extraer metadata. large-v3-turbo: "
                      "calidad de large a mucha más velocidad (recomendado). Sugerido según el hardware "
                      f"detectado: {hardware.hardware_whisper_suggestion()}.",
                      text_color="gray55", font=ctk.CTkFont(size=11), justify="left",
@@ -912,7 +912,7 @@ class App(ctk.CTk):
 
     def _save_hf_token(self):
         hardware.set_(huggingface_token=self.hf_token_entry.get().strip())
-        self._settings_flash("Token de Hugging Face guardado en esta PC.")
+        self._settings_flash("Token de Hugging Face guardado en este equipo.")
 
     def _free_memory(self):
         if jobs.busy():                              # no descargar modelos en medio de un job

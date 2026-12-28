@@ -52,7 +52,7 @@ class ChunkReviewDialog(ctk.CTkToplevel):
         header = ctk.CTkFrame(self, fg_color="transparent")
         header.grid(row=0, column=0, sticky="ew", padx=18, pady=(16, 8))
         header.grid_columnconfigure(0, weight=1)
-        ctk.CTkLabel(header, text="Chunks macro", text_color=TEXT,
+        ctk.CTkLabel(header, text="Bloques", text_color=TEXT,
                      font=ctk.CTkFont(size=20, weight="bold")).grid(row=0, column=0, sticky="w")
         ctk.CTkLabel(header, text="Los límites son continuos y cubren toda la timeline.",
                      text_color=MUTED).grid(row=1, column=0, sticky="w")

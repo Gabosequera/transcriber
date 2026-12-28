@@ -1631,7 +1631,7 @@ se muestran como **Temas** y **Subtemas** (carriles por nivel de la misma capa).
 
 - **Añadir capa** (⇧⌘N) ofrece dos tipos. *Recortes*
   (dibujar una caja crea un corte que cuenta para la exportación, sin diálogo) o
-  *Pedidos para la AI* (cada caja abre el pedido con el cursor ya en el texto). La capa
+  *Pedidos para la IA* (cada caja abre el pedido con el cursor ya en el texto). La capa
   nueva se coloca encima del carril seleccionado (sin selección, arriba de los recortes).
 - **Organizar carriles** también renombra, recolorea, sube o baja (▲ ▼) y borra
   carriles. La ventana se cierra con Esc o ⌘W. Al borrar un carril de recortes tuyo la app pregunta si mover sus cortes a
@@ -1774,7 +1774,7 @@ Pulsa K para consultar el fotograma preciso o L para avanzar de nuevo.
 | Rueda, arrastre con botón central | Desplazarse |
 | `Shift` + `Z` | Ver todo |
 | `\` | Alternar vista completa y zoom anterior |
-| `M`, `I`/`O`, `X`, `Supr` en el carril de marcas | Marcas del autor (ver la guía del modo Manual) |
+| `M`, `I`/`O`, `X`, `Supr` en el carril **Zonas IA** | Marcas sueltas y zonas (ver «Marcas del autor» en la guía del modo Manual) |
 | Carril «recortes» | Ver la tabla de §3 |
 
 Edición sobre el item seleccionado (todo se guarda al momento y se puede deshacer):
