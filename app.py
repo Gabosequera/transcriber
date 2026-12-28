@@ -463,11 +463,16 @@ class App(ctk.CTk):
             set_cfg(cfg)
 
     def _save_preset(self, section, get_cfg, menu):
-        name = ctk.CTkInputDialog(text="Nombre del preset:", title="Guardar preset").get_input()
-        if not name or not name.strip():
-            return
-        name = name.strip()
-        if name == NO_PRESET:
+        from project_ui import Prompt
+
+        def named(text):
+            if text.strip() in ("", NO_PRESET):
+                raise ValueError("Escribe un nombre.")
+            return text.strip()
+
+        name = Prompt(self, "Guardar preset", "Guardar preset", "Ponle un nombre para volver a usar estos ajustes.",
+                      read=named).ask()
+        if name is None:
             return
         presets.put(section, name, get_cfg())
         menu.configure(values=[NO_PRESET] + presets.names(section))

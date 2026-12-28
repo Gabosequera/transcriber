@@ -667,7 +667,7 @@ def run_smoke(args, root):
         ed.ejecutar("nav.prev_silence"); assert ed.t_play == 0 or ed.t_play in silences.times
         ed._ir_a_tiempo("+2"); assert abs(ed.t_play - 2) < 1e-6 or ed.t_play == silences.times[0] + 2
         ed._ir_a_tiempo("0:03"); assert ed.t_play == 3
-        ed._ir_a_tiempo("nada"); assert ed.t_play == 3 and "inválido" in ed.lbl_status.cget("text")
+        ed._ir_a_tiempo("nada"); assert ed.t_play == 3 and "Escribe un tiempo" in ed.lbl_status.cget("text")
         cut = workspace.trims["cuts"][0]
         controller.selected = ("trims:main", cut["cut_id"], 0)
         ed.ejecutar("nav.sel_end"); assert abs(ed.t_play - min(cut["t_fin"], workspace.info["duracion"] - .05)) < 1e-6

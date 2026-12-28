@@ -10,6 +10,7 @@
 """
 from __future__ import annotations
 
+import math
 from bisect import bisect_left, bisect_right
 
 from editorial_io import parse_time
@@ -65,8 +66,9 @@ def silence_times(trims) -> list[float]:
 def parse_goto(text: str, current: float, duration: float) -> float:
     """Tiempo destino de «Ir a tiempo»: absoluto («1:23:45.6», «83.5», «5025») o
     relativo al playhead («+30», «-10», «+1:30»). Se acota a [0, duración]."""
+    wanted = "Escribe un tiempo, como 1:23:45,6, 5025, +30 o -10."
     if not isinstance(text, str) or not text.strip():
-        raise ValueError("escribe un tiempo: 1:23:45.6, 5025, +30 o -10")
+        raise ValueError(wanted)
     text = text.strip().replace(",", ".")
     sign = 0
     if text[0] in "+-":
@@ -74,10 +76,10 @@ def parse_goto(text: str, current: float, duration: float) -> float:
         text = text[1:].strip()
     try:
         seconds = parse_time(text)
-    except ValueError as error:
-        raise ValueError(f"tiempo inválido: {error}") from None
-    if seconds < 0:
-        raise ValueError("el tiempo no puede ser negativo")
+    except ValueError:
+        seconds = -1.0
+    if not 0 <= seconds < math.inf:
+        raise ValueError(wanted)
     target = float(current) + sign * seconds if sign else seconds
     return max(0.0, min(float(duration), target))
 

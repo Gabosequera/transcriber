@@ -2,9 +2,12 @@
 
 import tkinter as tk
 import unittest
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 import customtkinter as ctk
 
+from editor_medios import EditorMedios
 from project_ui import Prompt
 from timeline_sync import seconds
 
@@ -55,6 +58,21 @@ class PromptTests(unittest.TestCase):
                 self.assertTrue(prompt.bind("<Escape>") and prompt.bind("<Return>"))
                 prompt.pick(None)
             self.assertEqual((prompt.choice, prompt.winfo_exists()), (None, 0), name)
+
+    def test_go_to_a_time_uses_it_and_moves_the_playhead(self):
+        editor, asked = SimpleNamespace(f=Mock(), tl=Mock(), t_play=100.0, _dur=lambda: 5000.0, _mover_playhead=Mock(),
+                                        status=Mock()), []
+        for text, expected in (("+30", 130.0), ("1:02,5", 62.5), (None, None)):
+            editor._mover_playhead.reset_mock()
+
+            def prompt(parent, title, *_, read, text=text):
+                asked.append(title)
+                return Mock(ask=lambda: text and read(text))
+
+            with patch("project_ui.Prompt", prompt):
+                EditorMedios._ir_a_tiempo(editor)
+            self.assertEqual([call.args[0] for call in editor._mover_playhead.call_args_list], [expected] if text else [])
+        self.assertEqual(asked, ["Ir a tiempo"] * 3)
 
 
 if __name__ == "__main__":

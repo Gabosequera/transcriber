@@ -1465,17 +1465,19 @@ class EditorMedios:
         """Ctrl+G: diálogo «1:23:45.6», «5025», «+30», «-10» (o `texto` directo)."""
         import editorial_nav
         if texto is None:
-            dialog = ctk.CTkInputDialog(text="Ir a tiempo: 1:23:45.6 · 5025 · +30 · -10",
-                                        title="Ir a tiempo")
-            texto = dialog.get_input()
+            from project_ui import Prompt
+            t = Prompt(self.f.winfo_toplevel(), "Ir a tiempo", "Ir a tiempo",
+                       "Un tiempo, como 1:23:45,6 o 5025, o un salto desde aquí, como +30 o -10.",
+                       read=lambda texto: editorial_nav.parse_goto(texto, self.t_play, self._dur())).ask()
             self.tl.focus_set()
-        if texto is None:
-            return
-        try:
-            t = editorial_nav.parse_goto(texto, self.t_play, self._dur())
-        except ValueError as error:
-            self.status(f"⚠ {error}")
-            return
+            if t is None:
+                return
+        else:
+            try:
+                t = editorial_nav.parse_goto(texto, self.t_play, self._dur())
+            except ValueError as error:
+                self.status(f"⚠ {error}")
+                return
         self._mover_playhead(t)
 
     # ---- bordes de las marcas (fallback cuando el dueño no tiene carriles) ----

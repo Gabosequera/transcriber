@@ -59,8 +59,8 @@ class GotoTests(unittest.TestCase):
         self.assertEqual(nav.parse_goto("-500", 100, 10000), 0)
         self.assertEqual(nav.parse_goto("99999", 100, 10000), 10000)
         self.assertEqual(nav.parse_goto("12,5", 0, 100), 12.5)
-        for bad in ("", "abc", "1:99", "--5", "+"):
-            with self.subTest(bad=bad), self.assertRaises(ValueError):
+        for bad in ("", "abc", "1:99", "--5", "+", "nan"):
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "^Escribe un tiempo, como"):
                 nav.parse_goto(bad, 0, 100)
         self.assertAlmostEqual(nav.frame_step(30), 1 / 30)
         self.assertAlmostEqual(nav.frame_step(None), 1 / 30)
