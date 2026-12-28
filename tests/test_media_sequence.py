@@ -4,10 +4,13 @@ import io
 import json
 import shutil
 import subprocess
+import sys
 import tempfile
+import threading
 import unittest
 import wave
 from pathlib import Path
+from unittest import mock
 
 import media_sequence as sequence
 import medios
@@ -71,6 +74,33 @@ class SequenceTests(unittest.TestCase):
         out = self.root / "extracted.flac"
         medios.extraer_pista(path, info["pistas"][1], out, mono=True, sample_rate=8000)
         self.assertEqual(medios.inspeccionar(out)["duracion"], 2)
+
+    def test_a_damaged_recording_does_not_stall_its_extraction(self):
+        """FFmpeg complains about every unreadable piece, and that can be more than a pipe holds."""
+        info = medios.inspeccionar(self.a)
+        launch, started, result = medios._popen, [], []
+        noisy = "import sys; sys.stderr.write('ilegible\\n' * 50000); print('out_time_us=1'); sys.exit(1)"
+
+        def ffmpeg(command, **options):
+            started.append(launch([sys.executable, "-c", noisy], **options))
+            return started[-1]
+
+        def extract():
+            try:
+                medios.extraer_pista(self.a, info["pistas"][0], self.root / "damaged.flac")
+            except RuntimeError as error:
+                result.append(str(error))
+
+        with mock.patch.object(medios, "_popen", ffmpeg):
+            worker = threading.Thread(target=extract, daemon=True)
+            worker.start()
+            worker.join(20)
+        stuck = worker.is_alive()
+        if stuck:
+            started[0].kill()
+            worker.join(5)
+        self.assertFalse(stuck)
+        self.assertRegex(result[0], "ffmpeg falló.*«Mic A.wav».*ilegible")
 
     def test_the_mix_keeps_its_clock_before_and_after_a_late_microphone(self):
         rows = sequence.collect([self.a, self.b])
