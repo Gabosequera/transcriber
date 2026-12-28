@@ -1046,6 +1046,8 @@ class MontageController:
         if touched:
             verb = {"disabled": "desactivar", "accepted": "aceptar", "proposed": "activar"}[state]
             self.transact(f"{verb} {len(touched)} clip(s)", lambda: self.save(new_doc))
+            if state == "disabled" and self.lent:  # Un short solo guarda lo que se reproduce.
+                self.w.editor.status("Fuera del short. Al cerrarlo ya no estará · Deshacer lo recupera")
         return True
 
     def _trim_to_playhead(self, edge):

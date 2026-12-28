@@ -352,6 +352,29 @@ class DocumentTests(test_review.Workspace):
                 layers.undo()
                 self.assertEqual(rows(), before)
 
+    def test_a_clip_turned_off_in_a_short_says_it_will_not_be_there(self):
+        w = self.w
+        w.shorts.show("short-001")
+        first = w.montage.doc["clips"][0]
+        w.montage.save(editorial_montaje.split(w.montage.doc, first["clip_id"], 4.0)[0])
+        clips = lambda: [(c["source_ini"], c["source_fin"], c["state"]) for c in w.montage.doc["clips"]]
+        whole = clips()
+        w.montage.select([w.montage.doc["clips"][1]["clip_id"]])
+        w.montage.action("edit.toggle")
+        self.assertEqual((clips()[1][2], self.said), ("disabled", "Fuera del short. Al cerrarlo ya no estará · Deshacer lo recupera"))
+        w.shorts.leave()
+        w.shorts.show("short-001")
+        self.assertEqual(clips(), whole[:1])
+        w.layers.undo()
+        self.assertEqual(clips(), whole)
+        w.shorts.leave()
+        w.montage.add_range(2.0, 6.0)
+        w.set_mode("montage")
+        w.montage.select([w.montage.own["clips"][0]["clip_id"]])
+        w.editor.said.clear()
+        w.montage.action("edit.toggle")
+        self.assertNotIn("Fuera del short", " ".join(w.editor.said))
+
     def test_an_edit_that_cannot_be_saved_leaves_no_trace(self):
         self.propose()
         self.review.set_keep("w24-26", True)

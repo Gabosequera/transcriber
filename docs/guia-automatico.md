@@ -1186,7 +1186,7 @@ En modo Montaje valen las mismas herramientas y teclas que en los carriles:
 | Recortar al cabezal | `[` / `]` ajustan el borde. `Q` / `W` recortan el inicio o final y cierran el hueco de esa pista |
 | Empujar | ⌘← / ⌘→ mueven la selección un fotograma. Añade ⇧ para mover cinco. También funcionan ⌥← / ⌥→ y ⇧⌥← / ⇧⌥→ para uno y diez |
 | Deslizar contenido | ⌥⌘← / ⌥⌘→ desplazan el contenido dentro del clip un fotograma. Añade ⇧ para cinco. Los bordes quedan fijos. Hacia la izquierda se ve material posterior del original. Si falta material o hay una pista bloqueada, se conserva toda la selección |
-| Estados | `E` acepta, `X` desactiva (no se reproduce ni exporta, pero se conserva), `P` vuelve a propuesto |
+| Estados | `E` acepta, `X` desactiva (no se reproduce ni exporta, pero se conserva), `P` vuelve a propuesto. En un short, lo que desactivas se quita al cerrarlo, y **⌘Z** lo recupera |
 | Borrar | `Supr` o retroceso deja hueco. ⌥ + Retroceso o ⇧ + `Supr` cierra el hueco. **Edición → Cerrar huecos de pista** compacta la pista de destino |
 | Recorrer | `Tab` / `Shift` + `Tab` (siguiente/anterior por tiempo de secuencia); `↑` / `↓` van a los bordes de clip |
 | Ver el clip en la fuente | Doble click o `Ctrl` + `Shift` + `R`: vuelve a modo Fuente con el playhead en el inicio del tramo |
