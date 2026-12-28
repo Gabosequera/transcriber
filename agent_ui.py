@@ -327,6 +327,7 @@ class Director:
         agent_run.answer(self.doc, id)
         self._told = self.doc["status"]
         self.save()
+        self._call_back()
         if id != "camaras":
             self.log("persona", "pregunta", {"answer": id})
         self.refresh()
@@ -575,6 +576,8 @@ class Director:
         act = agent_run.step(doc, {"turn": self.turning, "outside": self._outside(free)}, time.time())
         if act or doc["status"] != status:
             self.save()
+            if status == "limite":
+                self._call_back()
         if act:
             {"turno": self._open, "salida": self.exit, "cerrar": self._wind_up, "pregunta": self._ask_person,
              "parar": lambda why: self._hush()}[act[0]](*act[1:])
@@ -645,6 +648,8 @@ class Director:
         elif asked and not waiting:  # Era sobre otras voces: el agente vuelve a mirarlas.
             doc.update(status="activo", question=None)
             self._told, self._dirty = "activo", True
+        if asked and not waiting:
+            self._call_back()
         if doc["waiting"] != waiting:
             doc["waiting"], self._dirty = waiting, True
 
@@ -714,7 +719,12 @@ class Director:
             self._hush()
         self.save()  # Antes que el diario: si falla el disco, la puerta y el aviso ya están puestos.
         self.log("app", "aviso", {"kind": job["kind"], "result": end["result"], "text": end["text"]})
-        if doc["driver"] == "externo" and doc["status"] == "activo" and not self._waiting:
+        self._call_back()
+
+    def _call_back(self):
+        """Un agente de fuera ya puede seguir. Si no está esperando aquí, solo la persona puede hacer que vuelva."""
+        doc = self.doc
+        if doc["driver"] == "externo" and doc["status"] == "activo" and not (doc["closing"] or self._waiting):
             notify(NOTES["externo"])
 
     def _exempt(self):
@@ -1032,9 +1042,10 @@ class Director:
         doc = self.doc
         if doc["status"] == "activo":
             return
-        why = {"pregunta": "El encargo espera una respuesta de la persona.",
-               "limite": "Se agotó el uso de la cuenta. El encargo sigue solo cuando se renueve."}.get(
-            doc["status"], f"El encargo está en pausa. {plain(doc['why'])}".strip())
+        if doc["status"] == "limite":
+            raise Refused("pausado", "Se agotó el uso de la cuenta.", next="Termina tu turno. La app avisa cuando se pueda seguir.")
+        why = ("El encargo espera una respuesta de la persona." if doc["status"] == "pregunta" else
+               f"El encargo está en pausa. {plain(doc['why'])}".strip())
         raise Refused("pausado", why, next="Termina tu turno. La persona tiene que contestar o pulsar Continuar en Agente.")
 
     def _run(self, client, name, kind, args):
@@ -1300,7 +1311,8 @@ class Director:
         if status == "limite":
             when = time.localtime(doc["limit"]["until"])
             day = "" if when[:3] == time.localtime()[:3] else time.strftime("el %d/%m ", when)
-            return f"Agente · Límite de uso de {ia}. Sigue solo {day}a las {time.strftime('%H:%M', when)}", WARNING
+            then = "Podrá seguir" if doc["driver"] == "externo" else "Sigue solo"
+            return f"Agente · Límite de uso de {ia}. {then} {day}a las {time.strftime('%H:%M', when)}", WARNING
         phase, cap = agent_run.phase(doc), doc["caps"]["calls"]
         left = max(0, cap - doc["spent"]["calls"])
         parts = ["Agente", PHASES[phase]]

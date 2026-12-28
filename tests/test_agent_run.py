@@ -620,6 +620,7 @@ class StepTests(Case):
         self.now += 1800
         self.assertIsNone(self.step(doc))
         self.assertEqual(doc["status"], "activo", "También sale del límite.")
+        self.assertEqual(self.owed(doc), ["encargo", "analisis", "limite"], "Y se le dice.")
 
 
 class GateTests(Case):

@@ -716,6 +716,36 @@ class WaitTests(Case):
         self.d.tick()
         self.assertEqual(self.said, [agent_ui.NOTES["externo"]])
 
+    def test_the_person_is_told_when_the_order_can_go_on(self):
+        """Tras el límite de uso, un tope ampliado o las cámaras, el agente de fuera no se entera solo."""
+        doc, calls = self.d.doc, [agent_ui.NOTES["externo"]]
+        for waiting, said in ((0, calls), (1, [])):  # A quien espera le llega el aviso.
+            with self.subTest(waiting=waiting):
+                self.d._waiting = waiting
+                doc.update(status="limite", limit={"until": time.time() + 60, "tries": 1})
+                self.d.tick()
+                self.said.clear()
+                self.assertIn("Podrá seguir", self.d.message()[0])
+                doc["limit"]["until"] = time.time()
+                self.d.tick()
+                self.d.tick()
+                self.assertEqual((doc["status"], self.kinds()[-1], self.said), ("activo", "limite", said))
+                agent_run._ask(doc, "tope", "calls")
+                self.said.clear()
+                self.d.answer("ampliar")
+                self.assertEqual((self.kinds()[-1], self.said), ("respuesta", said))
+                doc.update(status="pregunta", waiting=True, question={"kind": "camaras", "text": "", "options": []})
+                self.w.flow.assigned = True
+                self.said.clear()
+                self.d.tick()
+                self.assertEqual((doc["status"], self.said), ("activo", said))
+        self.d._waiting = 0
+        for answer in ("exportar", "parar"):  # Ahí ya no hace falta el agente.
+            agent_run._ask(doc, "tope", "calls")
+            self.said.clear()
+            self.d.answer(answer)
+            self.assertEqual(self.said, [])
+
     def test_while_the_person_decides_it_keeps_waiting(self):
         self.d.pause()
         self.assertEqual(self.wait(9, 0.05)["datos"], {"estado": "sigue_en_curso"})

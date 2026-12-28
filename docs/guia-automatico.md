@@ -374,6 +374,7 @@ trabaja, el Mac no se duerme solo. Si te necesita, se para o acaba, te avisa con
 | «quedan 15 consultas» | Nada. Cada encargo tiene un tope, para que no gaste sin medida |
 | «El encargo ha usado 90 de 90 consultas» | **Ampliar** le deja seguir, **Exportar lo aplicado** termina con lo que hay y **Parar** lo detiene |
 | «Límite de uso de… Sigue solo a las…» | Espera, o pulsa **Seguir con** el otro agente |
+| «Límite de uso de… Podrá seguir a las…» | Lo dirige un agente externo. A esa hora el Mac te avisa para que vuelvas a él |
 | «El trabajo lleva 30 min sin dar señales» | Pulsa **Cancelar trabajo** si crees que se ha quedado colgado |
 
 ### Pausar y seguir
@@ -408,7 +409,7 @@ pueden llevar un encargo entero.
 2. Copia la orden de tu programa y pégala donde dice su fila. La app no la ejecuta. Solo hace falta una vez.
 3. Para que lleve el episodio, crea el encargo con **Otro agente** en **Dirige**. Después vuelve a tu agente y
    escribe «continúa».
-4. Cada vez que acabe un trabajo largo, el Mac te avisa. Haz lo mismo.
+4. Cada vez que acabe un trabajo largo, se renueve el uso o contestes una pregunta, el Mac te avisa. Haz lo mismo.
 
 Manda uno solo a la vez. Si cierras su programa y lo abres de nuevo, escribe «continúa» y sigue. Para que mande
 otro con el primero abierto, pulsa **Pausar** y **Continuar**.

@@ -415,6 +415,8 @@ def step(doc, facts, now):
     """Lo siguiente que hace la app, ya escrito en el encargo. Se guarda y después se actúa. None es esperar."""
     if doc["status"] == "limite" and now >= doc["limit"]["until"]:
         doc["status"] = "activo"
+        if doc["driver"] == "externo":  # Al de la app se le abre otro turno. A uno de fuera hay que decírselo.
+            notice(doc, "limite", "terminado", "Pasó la espera por el límite de uso: se puede volver a probar", "estado")
     if doc["status"] != "activo" or facts["turn"] or facts["outside"] or doc["jobs"]["main"]:
         return None
     if doc["closing"]:
