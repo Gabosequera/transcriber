@@ -65,11 +65,11 @@ class InspectorTests(unittest.TestCase):
         self.assertFalse(replace(self.ready, trims_loaded=False).codex)
         self.assertFalse(replace(self.ready, conversation=False).markdown)
 
-    def export(self, state, *, pending=False, lent=None):
+    def export(self, state, *, pending=False, lent=None, vertical=False):
         """Lo que se lee en Salida y si «Exportar con recortes» está encendido, sin ventana."""
         view = object.__new__(ExportView)
         w = view.w = MagicMock(exchange_buttons={}, angles=SimpleNamespace(active=False))
-        w.codex.review.pending, w.montage.lent = pending, lent
+        w.codex.review.pending, w.montage.lent, w.shorts.vertical = pending, lent, vertical
         w.montage.doc = {"keep_gaps": lent is None}
         w._export_format.return_value = "h264"
         view._view, view._render_format = None, MagicMock()
@@ -137,6 +137,10 @@ class InspectorTests(unittest.TestCase):
         sequence, _, clips, _ = self.export(shown, lent=SimpleNamespace(title="Una idea"))
         self.assertIn("Short «Una idea» · Clips activos", sequence)
         self.assertEqual(clips, "Un archivo con el short, sin huecos.")
+        for lent in (SimpleNamespace(title="Una idea"), None):
+            for vertical in (True, False):
+                self.assertEqual("el vertical se exporta desde la ventana de shorts"
+                                 in self.export(shown, lent=lent, vertical=vertical)[0], bool(lent) and vertical)
 
     def test_the_shorts_button_opens_their_window(self):
         w, made = MagicMock(), {}

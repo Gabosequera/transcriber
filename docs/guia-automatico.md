@@ -288,7 +288,8 @@ estaban por decidir. Si cambias los cortes del episodio después de buscar, la v
 ### Exportar los shorts
 
 1. En **Formato**, elige **Del episodio** o **Vertical 9:16**. El vertical amplía cada cámara hasta
-   llenar la pantalla del móvil. En Premiere puedes recolocar la imagen.
+   llenar la pantalla del móvil. En Premiere puedes recolocar la imagen. Vale para esta ventana: lo que
+   exportes desde **Salida** con un short abierto sale en el formato del episodio.
 2. Pulsa **Exportar … shorts a Premiere**. Salen todos menos los descartados, también los que siguen
    por decidir.
 

@@ -160,7 +160,9 @@ class ExportView:
         """What the timeline will hold. The camera director also calls it, because it changes the answer."""
         if self._view:
             shots = " Cada cámara sale activada en sus planos." if self.w.angles.active else ""
-            _set_text(self.sequence, f"{self._view}.{shots} Se vinculan los medios originales.")
+            shape = (" Sale en el formato del episodio: el vertical se exporta desde la ventana de shorts."
+                     if self.w.montage.lent and self.w.shorts.vertical else "")
+            _set_text(self.sequence, f"{self._view}.{shape}{shots} Se vinculan los medios originales.")
 
     def _render_format(self, state: Availability):
         w = self.w
