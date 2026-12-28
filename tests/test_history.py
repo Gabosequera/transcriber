@@ -335,6 +335,23 @@ class DocumentTests(test_review.Workspace):
         cut, = self.w.trims["cuts"]
         self.assertEqual((cut["t_ini"], cut["t_fin"], self.said), (5, 9, "Movido +3.00 s · Deshacer lo recupera"))
 
+    def test_drawing_over_a_cut_that_is_off_cuts_only_what_is_drawn(self):
+        layers = self.w.layers
+        for kept, cut, box, after in (((2, 4), (6, 8), (3, 7), [(2, 4, False), (3, 8, True)]),
+                                      ((6, 8), (2, 4), (3, 7), [(2, 7, True), (6, 8, False)]),
+                                      ((2, 8), (10, 12), (3, 7), [(2, 8, False), (3, 7, True), (10, 12, True)])):
+            with self.subTest(kept=kept, box=box):
+                document = editorial_trims.new_document(self.cuts["media"], self.total)
+                editorial_trims.add_cut(document, *kept, enabled=False)
+                editorial_trims.add_cut(document, *cut)
+                self.w.codex.write_cuts(document)
+                rows = lambda: [(c["t_ini"], c["t_fin"], c["enabled"]) for c in self.w.trims["cuts"]]
+                before = rows()
+                layers.apply_box("trims:main", *box)
+                self.assertEqual(rows(), after)
+                layers.undo()
+                self.assertEqual(rows(), before)
+
     def test_an_edit_that_cannot_be_saved_leaves_no_trace(self):
         self.propose()
         self.review.set_keep("w24-26", True)
