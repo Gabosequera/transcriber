@@ -308,7 +308,7 @@ class LiveWindow:
         cfg = self.config()
         VMix(cfg["address"])  # Parse only. Saving a map never contacts the studio.
         director, selected = mapping.make_director(cfg)
-        threshold = float(cfg["threshold"]) if self.devices[self.source.get()] is None else -38
+        threshold = mapping.decimal(cfg["threshold"], "Umbral XML") if self.devices[self.source.get()] is None else -38
         if not -100 <= threshold <= 0:
             raise ValueError("Usa un umbral entre −100 y 0 dB.")
         return cfg, director, selected, threshold

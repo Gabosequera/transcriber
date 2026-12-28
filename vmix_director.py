@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from http.client import HTTPConnection
+from http.client import HTTPConnection, HTTPException
 from urllib.parse import urlencode, urlparse
 import math
 import queue
@@ -137,12 +137,18 @@ class VMix:
             if len(body) >= 4 * 1024 * 1024:
                 raise ValueError("Respuesta de vMix demasiado grande.")
             return body
+        except (OSError, HTTPException) as error:
+            raise ValueError("Sin conexión con vMix. Revisa la dirección, el puerto y que Web Controller esté "
+                             "activado en ese PC.") from error
         finally:
             conn.close()
 
     def read(self):
-        xml = ET.fromstring(self._request())
-        if xml.tag != "vmix":
+        try:
+            xml = ET.fromstring(self._request())
+        except ET.ParseError:
+            xml = None
+        if xml is None or xml.tag != "vmix":
             raise ValueError("No se recibió el estado XML de vMix.")
         return {int(i.attrib["number"]): i.attrib for i in xml.findall("./inputs/input")}, int(
             xml.findtext("active", "0")

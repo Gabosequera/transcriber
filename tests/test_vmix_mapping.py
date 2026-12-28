@@ -3,6 +3,7 @@
 import json
 import threading
 import unittest
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from unittest.mock import patch
 
 import vmix_director as vm
@@ -128,6 +129,31 @@ class CameraTests(unittest.TestCase):
                 cfg = studio()
                 cfg["shared"][0] = dict(camera=camera, members=members)
                 mapping.make_director(cfg)
+
+    def test_a_time_that_is_not_a_number_names_its_field(self):
+        for key, name in (("confirm", "Confirmar"), ("hold", "Plano mín"), ("quiet", "Silencio")):
+            for value in ("", "dos"):
+                with self.subTest(key=key, value=value), \
+                        self.assertRaisesRegex(ValueError, f"{name}.*Escribe un número"):
+                    mapping.make_director({**studio(), key: value})
+
+    def test_a_studio_that_does_not_answer_says_what_to_check(self):
+        class Web(BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b"<p>Otra cosa")
+
+            def log_message(self, *args):
+                pass
+
+        with HTTPServer(("127.0.0.1", 0), Web) as server:
+            threading.Thread(target=server.handle_request, daemon=True).start()
+            api = vm.VMix(f"127.0.0.1:{server.server_port}")
+            with self.assertRaisesRegex(ValueError, "estado XML de vMix"):
+                api.read()
+        with self.assertRaisesRegex(ValueError, "Sin conexión con vMix.*Web Controller"):
+            api.read()
 
     def test_monitor_and_explicitly_armed_mock(self):
         for armed in [False, True]:

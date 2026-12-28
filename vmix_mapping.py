@@ -44,6 +44,13 @@ def _number(value, field):
     raise ValueError(f"{field} · Usa un número de entrada desde 1.")
 
 
+def decimal(value, field):
+    try:
+        return float(value)
+    except ValueError:
+        raise ValueError(f"{field} · Escribe un número.") from None
+
+
 def make_director(cfg):
     mics = cfg["mics"]
     selected = {}
@@ -69,8 +76,8 @@ def make_director(cfg):
         if len(enabled) >= 2:
             shared.append(SharedShot(camera, frozenset(selected[k].channel for k in enabled)))
     director = Director(
-        list(selected.values()), wide, float(cfg["confirm"]), float(cfg["hold"]), float(cfg["quiet"]),
-        shared=shared,
+        list(selected.values()), wide, decimal(cfg["confirm"], "Confirmar"), decimal(cfg["hold"], "Plano mín."),
+        decimal(cfg["quiet"], "Silencio"), shared=shared,
     )
     return director, list(selected)
 
