@@ -181,6 +181,28 @@ class GateTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "«voz.m4a».*conviértelo a WAV"):
                 run()
 
+    @UI
+    def test_the_list_of_gaps_is_written_at_once(self):
+        """Línea a línea, los cientos de huecos de un episodio paraban la ventana más de un segundo."""
+        import numpy as np
+        import soundfile as sf
+
+        import app
+        import gate
+        audio = self.root / "voz.wav"
+        sf.write(audio, np.zeros(8000 * 30), 8000)
+        self.words.write_text(json.dumps([{"word": f"w{i}", "start": i, "end": i + .2} for i in range(30)]),
+                              encoding="utf-8")
+        said, w = [], SimpleNamespace(g_status=Label())
+        w._glog = said.append
+        gaps, total = gate.analyze(audio, self.words)
+        app.App._gate_analyzed(w, gaps, total)
+        report = gate.process(audio, self.words, self.root / "sale.wav", log_cb=said.append)
+        self.assertEqual((len(gaps), report["touched"]), (30, 30))
+        self.assertLess(len(said), 10)
+        for text in (said[0], said[-1]):
+            self.assertEqual(sum("dB" in line and "→" in line for line in text.splitlines()), 30)
+
 
 @unittest.skipUnless(os.name == "posix" and os.getuid(), "permisos")
 class LockedFolderTests(unittest.TestCase):

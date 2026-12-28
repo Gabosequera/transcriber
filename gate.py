@@ -411,12 +411,13 @@ def process(audio, words_json, out, *, use_vad=False, breaths_json=None,
     muted_total = sum(g["dur"] for g in touched)
     modo = ("quirúrgico (Respiro-en × whisper)" if breaths is not None
             else "VAD (Silero × whisper)" if use_vad else "word-based")
-    log(f"Duración: {total:.2f}s (sin cambios) · modo {modo} · huecos tratados: "
-        f"{len(touched)}/{len(gaps)} · floor {floor_db:.0f}dB · release {release*1000:.0f}ms")
+    lines = [f"Duración: {total:.2f}s (sin cambios) · modo {modo} · huecos tratados: "
+             f"{len(touched)}/{len(gaps)} · floor {floor_db:.0f}dB · release {release*1000:.0f}ms"]
     for g in touched:
         aud = " ♪audible" if g.get("audible") else ""
-        log(f"  [{g['start']:7.2f}s → {g['end']:7.2f}s] {g['gain_db']:+.0f}dB{aud} "
-            f"…{g['despues_de']} | {g['antes_de']}…")
+        lines.append(f"  [{g['start']:7.2f}s → {g['end']:7.2f}s] {g['gain_db']:+.0f}dB{aud} "
+                     f"…{g['despues_de']} | {g['antes_de']}…")
+    log("\n".join(lines))  # De una vez: cada aviso es una escritura en la ventana.
 
     return {"out": str(out), "duration": total, "gaps": gaps, "touched": len(touched),
             "muted_total": muted_total, "use_vad": use_vad,

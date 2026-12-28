@@ -1418,14 +1418,14 @@ class App(ctk.CTk):
     def _gate_analyzed(self, gaps, total):
         touched = [g for g in gaps if g["gain_db"] < -0.1]
         self.g_status.configure(text=f"Análisis: {len(gaps)} huecos · {len(touched)} se tocarían")
-        self._glog("─" * 44)
-        self._glog(f"Análisis · {len(gaps)} huecos, {len(touched)} se tocarían (audio {total:.1f}s)"
-                   "   [♪ = con sonido audible]:")
+        lines = ["─" * 44, f"Análisis · {len(gaps)} huecos, {len(touched)} se tocarían (audio {total:.1f}s)"
+                 "   [♪ = con sonido audible]:"]
         for g in gaps:
             mark = "▸" if g["gain_db"] < -0.1 else " "
             aud = "♪" if g.get("audible") else " "
-            self._glog(f" {mark}{aud}[{g['start']:6.2f}→{g['end']:6.2f}] {g['dur']:.2f}s {g['tipo']:5s} "
-                       f"{g['gain_db']:+.0f}dB  …{g['despues_de']} | {g['antes_de']}…")
+            lines.append(f" {mark}{aud}[{g['start']:6.2f}→{g['end']:6.2f}] {g['dur']:.2f}s {g['tipo']:5s} "
+                         f"{g['gain_db']:+.0f}dB  …{g['despues_de']} | {g['antes_de']}…")
+        self._glog("\n".join(lines))  # De una vez: línea a línea, los de un episodio paran la ventana.
 
     def _g_start(self):
         if self.gate_worker and self.gate_worker.is_alive():
