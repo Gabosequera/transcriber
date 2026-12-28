@@ -69,6 +69,9 @@ def smoke(root):
                                   ("Marcar", marcar.ed, marcar._pick_video)):
             show(tab)
             load(editor, pick, videos[0])
+            if tab == "Marcar":
+                update(lambda: "Sin master" in marcar.lbl_aviso.cget("text"))
+                assert marcar.lbl_aviso.winfo_reqwidth() <= marcar.lbl_aviso.winfo_width(), "Aviso cortado"
             assert editor.fr_transporte.winfo_height() < 60, (tab, editor.fr_transporte.winfo_height())
             assert editor.canvas.winfo_height() > 120, (tab, editor.canvas.winfo_height())
             empty = [w for w in frames(app) if not w.winfo_children() and min(w.winfo_width(), w.winfo_height()) > 150]

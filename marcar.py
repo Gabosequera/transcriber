@@ -278,6 +278,9 @@ class TabMarcar:
                                       text_color="#e8b34b", wraplength=380,
                                       font=ctk.CTkFont(size=11))
         self.lbl_aviso.grid(row=2, column=0, sticky="ew", padx=10, pady=(0, 6))
+        # El panel mide 320 en la ventana pequeña: con un ancho fijo se corta el final de cada línea.
+        der.bind("<Configure>", lambda e: self.lbl_aviso.configure(wraplength=max(
+            200, int(e.width / ctk.ScalingTracker.get_widget_scaling(der)) - 24)), add=True)
 
         self.pw.add(izq, minsize=700, stretch="always")
         self.pw.add(der, minsize=320, stretch="never")
