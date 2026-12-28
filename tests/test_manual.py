@@ -297,6 +297,22 @@ class LockedFolderTests(unittest.TestCase):
             core.transcribe(self.locked / "voz.wav", self.locked)
         whisper.assert_not_called()
 
+    @UI
+    def test_breaths_are_not_searched_for_nothing_nor_need_the_folder_of_the_audio(self):
+        import app
+        w = SimpleNamespace(msgs=queue.Queue())
+        w._mode_kwargs = lambda *args: app.App._mode_kwargs(w, *args)
+        found = [{"start": 1, "end": 2}]
+        with patch.object(app.detect_breaths, "detect", return_value=found) as detect, \
+                patch.object(app.models, "free_if_tight"), \
+                patch.object(app.gate, "process", side_effect=lambda *_args, breaths_json, **_options:
+                             json.loads(Path(breaths_json).read_text(encoding="utf-8"))):
+            for out, said, searched in ((self.locked, "g_error", 0), (self.locked.parent, "g_done", 1)):
+                app.App._work_gate(w, audio=str(self.locked / "voz.wav"), words_json="", out=str(out / "limpio.wav"),
+                                   mode=app.GM_SURG)
+                self.assertEqual((list(w.msgs.queue)[-1][0], detect.call_count), (said, searched))
+        self.assertEqual(list(w.msgs.queue)[-1][1], found)
+
     def test_the_wizard_says_the_same(self):
         with self.assertRaisesRegex(RuntimeError, "carpeta «tarjeta».*Elige otra carpeta"):
             pipeline.correr({"fuente": str(self.locked / "video.mkv"), "outdir": str(self.locked / "metadata")})

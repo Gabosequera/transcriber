@@ -25,6 +25,7 @@ app_paths.ensure_persistent_dirs()
 import json
 import queue
 import sys
+import tempfile
 import threading
 import time
 import traceback
@@ -79,7 +80,7 @@ import jobs
 import medios  # antes de abrir Tk: quita el `fork` de los procesos que se lanzan en el Mac
 import models
 import presets
-from editorial_io import explain
+from editorial_io import explain, require_writable
 
 CRASH_LOG = app_paths.LOGS_DIR / "crash.log"
 
@@ -1343,8 +1344,14 @@ class App(ctk.CTk):
             log(f"Detectando respiraciones (threshold={threshold:.3f}, mín {min_length*10}ms)…")
             breaths = detect_breaths.detect(audio, threshold=threshold, min_length=min_length, log_cb=log)
             bp = Path(audio).with_suffix(".breaths.json")
-            bp.write_text(json.dumps(breaths, ensure_ascii=False, indent=2), encoding="utf-8")
-            log(f"{len(breaths)} respiración(es) candidatas → {bp.name}")
+            text = json.dumps(breaths, ensure_ascii=False, indent=2)
+            try:
+                bp.write_text(text, encoding="utf-8")
+                log(f"{len(breaths)} respiración(es) candidatas → {bp.name}")
+            except OSError:                # el audio está en una tarjeta o un disco de solo lectura
+                bp = Path(tempfile.gettempdir()) / bp.name
+                bp.write_text(text, encoding="utf-8")
+                log(f"{len(breaths)} respiración(es) candidatas")
             return {"breaths_json": str(bp)}
         return {}
 
@@ -1470,6 +1477,7 @@ class App(ctk.CTk):
     def _work_gate(self, *, audio, words_json, out, mode, threshold=0.064, min_length=20, **kw):
         try:
             log = lambda m: self.msgs.put(("g_log", m))
+            require_writable(Path(out).parent)     # antes de buscar respiraciones, que tarda
             with jobs.heavy(log):
                 models.free_if_tight(log=log)
                 kw.update(self._mode_kwargs(mode, audio, log, threshold, min_length))
