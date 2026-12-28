@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 import subprocess
 import tempfile
@@ -384,6 +385,7 @@ def own_voices(path, stream, cancel=None):
         level = 10 * np.log10(uniform_filter1d(10 ** (level / 10), 15, axis=1))  # Half a second.
         usual = level - np.percentile(level, 99, axis=1, keepdims=True)
         speaks, loud = maximum_filter1d(voice, 15, axis=1) > 0.5, (level > -55) & (usual > -12)
+        low, high = np.percentile(np.maximum(level, -70), (10, 95), axis=1)
 
         def alone(idx, others):
             """Somebody speaks there while the others have no voice, or a distant one."""
@@ -406,12 +408,30 @@ def own_voices(path, stream, cancel=None):
                     alike.append(np.max(np.correlate(two, one, "valid") / np.sqrt(power + 1e-12)))
             return min(alike, default=0.0)
 
+        def distant(idx):
+            """The microphone of the camera itself, next to these: what they say, with the sound of the room, and nobody
+            else. Its samples are not alike, but its syllables always come with the same delay."""
+            clear, lags, room = np.flatnonzero(speaks[idx] & loud[idx]), [], RATE // 2
+            near = maximum_filter1d(np.any([speaks[v] & loud[v] for v in voices], axis=0), 15)
+            if (len(clear) < RATE / HOP or np.mean(near[clear]) < 0.98
+                    or high[idx] - low[idx] > min(high[v] - low[v] for v in voices)):
+                return False
+            for at in clear[:: math.ceil(len(clear) / 16)]:
+                start, voice = max(room, at * HOP - RATE), max(voices, key=lambda v: level[v, at])
+                one = sounds[idx][start : start + 2 * RATE]
+                two = sounds[voice][start - room : start + 2 * RATE + room]
+                if len(two) == len(one) + 2 * room:
+                    lags.append(_peak(two, one))
+            sure = [lag for lag, clarity in lags if clarity > 7]
+            return bool(sure) and np.count_nonzero(abs(np.array(sure) - np.median(sure)) < 0.014 * RATE) > len(lags) / 2
+
         voices = [stream]
         for idx in range(count):
             if idx not in voices and max(inside(idx, other) for other in voices) < SHARED and alone(idx, voices):
                 voices = [other for other in voices if inside(other, idx) < SHARED] + [idx]
         return sorted(voices), [idx for idx in range(count) if idx not in voices and (
-            max(inside(idx, other) for other in voices) > SHARED or min(inside(other, idx) for other in voices) > SHARED)]
+            max(inside(idx, other) for other in voices) > SHARED or min(inside(other, idx) for other in voices) > SHARED
+            or distant(idx))]
 
 
 def align_tracks(rows, camera=0, *, fixed=(), only=None, keep_origin=False, report=None,

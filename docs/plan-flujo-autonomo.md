@@ -515,9 +515,9 @@ Qué debe quedar:
 - **La versión que la persona elige en Borradores es la que vuelve al abrir el proyecto**, esté abierta, descartada o aplicada la más reciente.
   Queda anotada en el borrador (`ahead`: cuál era entonces la más reciente). Solo manda sobre ella una propuesta posterior, otra elección o ⌘Z.
 - **Un video con una persona en cada pista se transcribe entero.** `voice_sync.own_voices(path, stream)` devuelve las pistas que traen a alguien y las
-  que solo repiten. `lead_voice(rows, path, *streams, repeats=())` marca **VOZ** en las primeras y guarda `repeats` en las demás, que
-  «para compartir» usa para no sumar la mezcla y sus pistas. Lo que entró por «＋ Importar» se compara al empezar «Voces», sin mover nada
-  (`Sources.unheard`, `hear` y `heard`), salvo que alguien ya eligiera otras pistas.
+  que solo repiten: una mezcla, o un micro que oye lo mismo desde lejos. `lead_voice(rows, path, *streams, repeats=())` marca **VOZ** en las
+  primeras y guarda `repeats` en las demás, que «para compartir» usa para no sumar la mezcla y sus pistas. Lo que entró por «＋ Importar» se
+  compara al empezar «Voces», sin mover nada (`Sources.unheard`, `hear` y `heard`), salvo que alguien ya eligiera otras pistas.
 - **El nombre de un micro y la carpeta de los originales no cuentan para repetir un paso.** Lo hecho con la 0.6.0 se reconoce.
 - **Dos micros con el mismo nombre** se distinguen al importarlos por la carpeta (`tell_apart`).
 - **Un micro que se apaga más de un minuto antes que los demás** lleva `stops` en su entrada de la sincronía. Se avisa y no detiene el episodio.

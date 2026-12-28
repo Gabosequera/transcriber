@@ -490,12 +490,18 @@ class ImportTests(EpisodeCase):
         self.assertNotIn("a mano", entries["Rota"]["lines"][1])
 
     def test_a_video_with_one_person_in_each_track_gives_all_their_voices(self):
-        """OBS or a camera with two microphones. A mix already has everybody, and two microphones of one camera too."""
+        """OBS or a camera with two microphones. A mix already has everybody, and two microphones of one camera too.
+        The one that the camera has inside only repeats them from afar, unless somebody has no other."""
         a, b = scene(self.rng, 30)
         hiss = lambda level=8: self.rng.standard_normal(len(a)) * level
         music = np.sin(np.arange(len(a)) * 0.2) * 900
         game = hiss(900)
         room = lambda one, two: one * a + two * b + 0.4 * delayed(a + b, self.rng.integers(5, 40)) + hiss(60)
+        walls = np.exp(-np.arange(1600) / 260) * self.rng.standard_normal(1600)
+        afar = lambda sound: 0.03 * np.convolve(delayed(sound, 6), walls)[: len(a)] + hiss(20)
+        lapels = (a + 0.12 * delayed(b, 4) + hiss(), b + 0.12 * delayed(a, 4) + hiss())
+        c = np.where(np.arange(len(a)) > 26 * RATE, a + b, 0)  # Somebody without a microphone speaks at the end.
+        others = [sound * (c == 0) + 0.2 * delayed(c, 5) for sound in lapels]
 
         class Speech:  # These people only make noise, so any sound that is not steady counts as speech.
             def __init__(self, count):
@@ -508,7 +514,9 @@ class ImportTests(EpisodeCase):
                  "mezcla con un juego": ((a + b + game, a, b + game), "V=="), "juego": ((a + hiss(), b + game), "VV"),
                  "mezcla después": ((a + hiss(), b + hiss(), a + b), "VV="), "micro y mezcla": ((a, a + b), "=V"),
                  "música": ((a + hiss(), b + hiss(), music), "VV+"), "cámara": ((room(0.5, 0.4), room(0.4, 0.5)), "V="),
-                 "solapas": ((a + 0.12 * delayed(b, 4) + hiss(), b + 0.12 * delayed(a, 4) + hiss()), "VV"),
+                 "solapas": (lapels, "VV"), "solapas y cámara": ((*lapels, afar(a + b)), "VV="),
+                 "solapa y cámara": ((a + hiss(), afar(a)), "V="), "alguien sin micro": ((*others, afar(a + b)), "VV+"),
+                 "cámara delante": ((3 * afar(a + b), *lapels), "V++"),  # The clear ones are never taken for the echo.
                  "dos veces": ((a + hiss(), a + hiss()), "V="), "sin conectar": ((a + hiss(), hiss(2)), "V+")}
         for name, (sounds, expected) in cases.items():
             with self.subTest(name), mock.patch("voice_focus.Speech", Speech):

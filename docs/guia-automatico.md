@@ -1098,8 +1098,8 @@ solo hace sonar la primera, así que fuera de la app se oiría a una sola person
 En **H.264 (para compartir)**, el sonido de una cámara solo entra si de él sale una voz transcrita, para que no se repita
 con eco la de los micros o la de otra cámara. Si en una cámara habla alguien más, marca **VOZ** en su pista y vuelve a
 procesar. Un audio suelto entra aunque no tenga **VOZ**, como una música. Si un archivo trae varias pistas con **VOZ**, las
-demás, como la mezcla de todas, quedan fuera. Solo entran las que traen otro sonido, como una música, si la app lo vio al
-preparar el episodio. Sin transcribir suenan todas las pistas.
+demás, como la mezcla de todas o el micro interno de la cámara, quedan fuera. Solo entran las que traen otro sonido, como
+una música, si la app lo vio al preparar el episodio. Sin transcribir suenan todas las pistas.
 
 La copia exacta conserva el códec, el contenedor y la calidad byte a byte, pero solo puede
 empezar en un fotograma clave: cada límite entre bloques se mueve al clave anterior y lo
