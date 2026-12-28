@@ -457,12 +457,23 @@ class ShortsTests(unittest.TestCase):
         self.s.request({"agent": "claude"}, LIMITS, "", True, origin="agente")
         self.w.pump()
         self.assertEqual((self.s.vertical, hardware.load()["shorts_vertical"]), (True, False))
-        # Elegir sin shorts ni búsqueda solo cambia lo recordado, y así vale en las dos ventanas.
+        # Lo que pidió se va con su búsqueda: sin shorts manda otra vez lo que eligió la persona, en las dos ventanas.
         self.w.layers.undo()
-        self.s.saved = None
-        self.s.choose_vertical(False)
+        self.assertFalse(self.s.vertical)
         hardware.set_(shorts_vertical=True)
         self.assertTrue(self.s.vertical)
+        self.w.layers.undo(redo=True)
+        self.s.set_vertical(False)
+        self.assertEqual((self.s.vertical, hardware.load()["shorts_vertical"]), (False, True))
+        # Si se cancela sin nada que continuar, tampoco deja rastro.
+        self.w.layers.undo()
+        self.w.layers.undo()
+        self.agent.answers["explore"] = Mock(side_effect=InterruptedError)
+        hardware.set_(shorts_vertical=False)
+        self.s.request({"agent": "claude"}, LIMITS, "", True, origin="agente")
+        self.assertTrue(self.s.vertical, "Mientras se busca, el formato es el pedido.")
+        self.w.pump()
+        self.assertEqual((self.s.last["result"], self.s.saved, self.s.vertical), ("cancelled", None, False))
 
     def test_an_identifier_never_points_to_another_short(self):
         def broken(_):

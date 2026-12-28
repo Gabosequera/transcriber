@@ -247,7 +247,6 @@ class Shorts:
         self.dismissed = False  # La persona ya lo leyó.
         self.choice, self.picks = dict(director.DEFAULTS), {}
         self.limits, self.instruction = dict(shorts.LIMITS), ""
-        self._vertical = None  # El formato pedido en este proyecto. Sin él manda el último que eligió la persona.
         self._built = None  # Clips con los que se abrió el short en el timeline.
         self._back = False  # «Con cortes» estaba puesto al abrirlo.
 
@@ -289,7 +288,7 @@ class Shorts:
             request = self.saved["choice"] if self.saved else source["request"]
             if request.get("agent") in ai_agents.TRANSPORTS:
                 self.choice = self._picked({k: request[k] for k in director.DEFAULTS if request.get(k)})
-            self.limits, self._vertical = dict(source["limits"]), bool(source["vertical"])
+            self.limits = dict(source["limits"])
             self.instruction = self.saved["instruction"] if self.saved else source["request"].get("instruction", "")
         self._changed()
 
@@ -312,10 +311,15 @@ class Shorts:
 
     @property
     def vertical(self):
-        """9:16 o el formato del episodio. Es del documento, y sin shorts todavía, lo elegido para cuando los haya."""
-        if self.document:
-            return self.document["vertical"]
-        return bool(hardware.load()["shorts_vertical"]) if self._vertical is None else self._vertical
+        """9:16 o el formato del episodio: el de sus shorts, el de la búsqueda en marcha o a medias, o el último que eligió
+        la persona. Lo que pidió un agente se va con su búsqueda."""
+        source = self.document or self._asked
+        return bool(source["vertical"] if source else hardware.load()["shorts_vertical"])
+
+    @property
+    def _asked(self):
+        """Lo que se pidió en la búsqueda en marcha o a medias, o None."""
+        return self.job.get("saved") if self.job else self.saved
 
     @property
     def draft(self):
@@ -430,20 +434,14 @@ class Shorts:
             self._commit("formato " + ("vertical" if vertical else "del episodio"),
                          dict(copy.deepcopy(self.document), vertical=bool(vertical)))
             return
-        self._vertical = bool(vertical)
-        run = self.job["saved"] if self.job else self.saved
-        if run:
-            run["vertical"] = self._vertical  # Al continuarla otro día se recuerda.
+        if self._asked:
+            self._asked["vertical"] = bool(vertical)  # Al continuarla otro día se recuerda.
         self.refresh()
 
     def choose_vertical(self, vertical):
         """El formato que elige la persona. Se recuerda en este Mac para los próximos episodios y para la ventana Agente."""
         hardware.set_(shorts_vertical=bool(vertical))
-        if self.document or self.job or self.saved:
-            self.set_vertical(vertical)
-        else:
-            self._vertical = None
-            self.refresh()
+        self.set_vertical(vertical)
 
     def update(self):
         """Pasa los shorts a los cortes de ahora. Devuelve los que han cambiado, que quedan avisados."""
@@ -664,7 +662,7 @@ class Shorts:
         if origin == "persona":
             self._adopt(choice)
             self.limits, self.instruction = dict(limits), instruction
-        if vertical != self.vertical or not self.document:  # Lo que se elija después para otro episodio no lo cambia.
+        if self.document and vertical != self.vertical:
             self.set_vertical(vertical)
         job = self._begin(SEARCH, saved=saved, path=path, origin=origin)
 
@@ -822,8 +820,9 @@ class Shorts:
 
     def _found(self, job, document):
         saved = job["saved"]
-        document = carry(dict(document, vertical=self.vertical), self.document, saved["previous"])
-        self._commit("buscar", document)
+        vertical = (self.document or saved)["vertical"]
+        document = carry(dict(document, vertical=vertical), self.document, saved["previous"])
+        self._commit(FOUND, document)
         self.saved = saved if document["notice"] and saved["checkpoint"] else None
         if not self.saved:
             job["path"].unlink(missing_ok=True)
