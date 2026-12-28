@@ -624,12 +624,13 @@ class App(ctk.CTk):
                                             command=self._on_llama_dev, dynamic_resizing=False)
         self.llama_menu.grid(row=0, column=1, sticky="e", padx=(10, 0), pady=2)
         self._llama_dev_map = {"Automática (recomendada)": "auto"}
-        ctk.CTkLabel(gf, text="El modelo de descripción corre por Vulkan → puede usar CUALQUIER GPU, "
-                     "incluida la integrada (iGPU). 'Automática': si el modelo ENTERO entra en una GPU "
-                     "dedicada, va todo ahí (lo más rápido); si no, solo el encoder va a la GPU con más "
-                     "memoria libre y el texto se genera en CPU.", text_color="gray55",
-                     font=ctk.CTkFont(size=11), justify="left", anchor="w", wraplength=640).grid(
-            row=5, column=0, sticky="w", padx=12, pady=(0, 10))
+        self.llama_note = ctk.CTkLabel(
+            gf, text="El modelo de descripción corre por Vulkan → puede usar CUALQUIER GPU, "
+            "incluida la integrada (iGPU). 'Automática': si el modelo ENTERO entra en una GPU "
+            "dedicada, va todo ahí (lo más rápido); si no, solo el encoder va a la GPU con más "
+            "memoria libre y el texto se genera en CPU.", text_color="gray55",
+            font=ctk.CTkFont(size=11), justify="left", anchor="w", wraplength=640)
+        self.llama_note.grid(row=5, column=0, sticky="w", padx=12, pady=(0, 10))
 
         # ---- Whisper: modelo por defecto ----
         wf = ctk.CTkFrame(wrap); wf.grid(row=5, column=0, sticky="ew", **pad)
@@ -836,6 +837,7 @@ class App(ctk.CTk):
         devs = data.get("devs") or []
         if devs:
             self.llama_row.grid()
+            self.llama_note.grid()
             kind_by_name = {gg["name"]: gg["kind"] for gg in gpus_all}
             options = ["Automática (recomendada)"]
             self._llama_dev_map = {"Automática (recomendada)": "auto"}
@@ -853,6 +855,7 @@ class App(ctk.CTk):
                                      options[0]))
         else:
             self.llama_row.grid_remove()
+            self.llama_note.grid_remove()      # explica un selector que no está
 
         self._show_cpu_thr()
         if save:

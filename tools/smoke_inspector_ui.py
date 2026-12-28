@@ -106,6 +106,7 @@ def smoke():
         assert app.mode_switch.get() == ""
         update(lambda: len(app._hw_rows.winfo_children()) > 1)  # Ya se sabe qué equipo es.
         assert hardware._CONFIG.read_text(encoding="utf-8") == saved and not app.settings_status.cget("text")
+        assert app.llama_note.winfo_manager() == app.llama_row.winfo_manager(), "Se explica un selector que no está"
         # El aviso de cualquier botón se ve sin bajar al final, y en el Mac la tarjeta GPU no lleva un hueco vacío.
         app._free_memory()
         update()
