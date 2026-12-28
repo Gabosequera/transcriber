@@ -470,7 +470,7 @@ class App(ctk.CTk):
     def _delete_preset(self, section, menu):
         name = menu.get()
         if name == NO_PRESET:
-            messagebox.showinfo("Eliminar preset", "Elegí un preset primero.")
+            messagebox.showinfo("Eliminar preset", "Elige un preset primero.")
             return
         # triple confirmación
         if not messagebox.askyesno("Eliminar preset (1/3)", f"¿Eliminar el preset «{name}»?"):
@@ -478,7 +478,7 @@ class App(ctk.CTk):
         if not messagebox.askyesno("Confirmar (2/3)", "Esto no se puede deshacer. ¿Seguro?"):
             return
         if not messagebox.askokcancel("Última confirmación (3/3)",
-                                      f"Se borrará «{name}» definitivamente. ¿Confirmás?"):
+                                      f"Se borrará «{name}» definitivamente. ¿Confirmas?"):
             return
         presets.delete(section, name)
         menu.configure(values=[NO_PRESET] + presets.names(section))
@@ -583,7 +583,7 @@ class App(ctk.CTk):
         self.cpu_thr = ctk.CTkSlider(self.cpu_thr_frame, from_=1, to=max(1, n_log),
                                      number_of_steps=max(1, n_log - 1), command=self._on_cpu_thr)
         self.cpu_thr.grid(row=1, column=0, sticky="ew", pady=(0, 2))
-        ctk.CTkLabel(cf, text="Menos hilos = más liviano si querés usar la PC para otra cosa mientras procesa.",
+        ctk.CTkLabel(cf, text="Menos hilos = más liviano si quieres usar la PC para otra cosa mientras procesa.",
                      text_color="gray55", font=ctk.CTkFont(size=11), justify="left",
                      anchor="w", wraplength=640).grid(row=3, column=0, sticky="w", padx=12, pady=(0, 10))
 
@@ -1023,7 +1023,7 @@ class App(ctk.CTk):
             self.dev_status.configure(text=f"CPU  (int8){extra}")
 
     def _pick_audio(self):
-        f = dialogs.open_file("Elegí un audio", AUDIO_FILTERS, remember="tx_audio")
+        f = dialogs.open_file("Elige un audio", AUDIO_FILTERS, remember="tx_audio")
         if f:
             self.audio_entry.delete(0, "end"); self.audio_entry.insert(0, f)
             if not self.out_entry.get().strip():
@@ -1064,7 +1064,7 @@ class App(ctk.CTk):
             return
         path = self.audio_entry.get().strip()
         if not path or not Path(path).exists():
-            self._txlog("⚠ Elegí un archivo de audio válido primero."); return
+            self._txlog("⚠ Elige un archivo de audio válido primero."); return
         out = self.out_entry.get().strip() or str(Path(path).parent)
         args = dict(
             audio=path, outdir=out, model_name=self.model_menu.get(),
@@ -1331,7 +1331,7 @@ class App(ctk.CTk):
     def _g_check(self):
         audio = self.g_audio.get().strip(); words = self.g_words.get().strip()
         if not audio or not Path(audio).exists():
-            self._glog("⚠ Elegí un audio válido."); return None
+            self._glog("⚠ Elige un audio válido."); return None
         if not words or not Path(words).exists():
             self._glog("⚠ Falta el words.json (transcribí el audio primero en la otra pestaña)."); return None
         return audio, words

@@ -319,7 +319,7 @@ class EditorMedios:
                                                 command=self._marca_decision)
         self.seg_marca.grid(row=0, column=1, padx=(0, 10))
         self.e_prompt = ctk.CTkEntry(self.f_marca,
-                                     placeholder_text="Prompt para la AI (opcional): "
+                                     placeholder_text="Pedido para la IA (opcional): "
                                                       "«de aquí a aquí quiero que…»")
         self.e_prompt.grid(row=0, column=2, sticky="ew", padx=(0, 10))
         self.e_prompt.bind("<Return>", lambda e: (self._marca_prompt(), self.tl.focus_set()))
@@ -589,12 +589,12 @@ class EditorMedios:
             if hechas < len(pistas):
                 cur = next((p["idx"] for p in pistas if p["idx"] not in self._envs), None)
                 frac = self._env_prog.get(cur, 0.0)
-                txt = f"⏳ waveforms {hechas}/{len(pistas)} · pista {cur + 1}: {frac:.0%}"
+                txt = f"⏳ Dibujando el sonido {hechas}/{len(pistas)} · pista {cur + 1}: {100 * frac:.0f} %"
                 if len(pistas) - hechas > 1:
                     txt += " · resto esperando"
                 estado.append(txt)
             elif self._wave_s is not None:
-                estado.append(f"✓ waveforms completas en {self._wave_s:.0f}s")
+                estado.append("✓ Medios listos")
         if estado:
             partes.append("   ".join(estado))
         self.lbl_status.configure(text="\n".join(partes))
@@ -1446,11 +1446,11 @@ class EditorMedios:
         self._dibujar_timeline()
 
     def _toggle_seguir(self):
-        """Seguir al playhead (F): alterna el auto-scroll por saltos de página durante
+        """Seguir al cabezal (F): alterna el auto-scroll por saltos de página durante
         la reproducción; la navegación manual siempre mantiene el playhead a la vista."""
         self.nav.browsing = False
         self._seguir = not self._seguir
-        self.status("Seguir al playhead: " + ("sí" if self._seguir else "no"))
+        self.status("Seguir al cabezal: " + ("sí" if self._seguir else "no"))
 
     def _paso_fotograma(self, n: int):
         """±n fotogramas (1/fps del medio) por `_set_playhead` (caché exacta)."""
@@ -2981,7 +2981,7 @@ class EditorMedios:
                 elif k == "envfin":
                     if m[1] == self._gen and self._carga_t0:
                         self._wave_s = time.monotonic() - self._carga_t0
-                        self._refrescar_status()       # «waveforms completas» (r1.16)
+                        self._refrescar_status()       # «Medios listos» (r1.16)
                 elif k == "fcache":
                     _, tok, tg, w, img = m
                     if tok == (self._gen, self._preview_epoch):
