@@ -373,12 +373,21 @@ class Shorts:
 
     def _restore(self, snapshot):
         """Deshacer y rehacer, por el mismo camino que guarda. None es que no había shorts."""
+        def ids(document):
+            return {s["short_id"] for s in (document or {}).get("shorts", ())}
+
+        # Los shorts solo llegan con una búsqueda: si deshacer se lleva alguno, lo deshecho es la búsqueda.
+        unsearched = self.w.layers.undoing and not ids(self.document) <= ids(snapshot)
         if snapshot is None:
             self.path.unlink(missing_ok=True)
             self.document = None
         else:
             self._save(snapshot)
+        if self.window and not self.w.layers.undoing:
+            self.window.say("")  # Rehacer deja sin sentido lo que se dijo al deshacer.
         self._changed()
+        if unsearched and self.window:  # En lugar de decir que el short abierto se ha cerrado.
+            self.window.say("Se ha deshecho la búsqueda de shorts. ⇧⌘Z la recupera.")
         if str(self.w.pipeline_title.cget("text")).startswith("Shorts · "):  # Si no, arriba ya se cuenta otra cosa.
             self.w.pipeline_title.configure(text="Shorts · " + self._standing(), text_color=MUTED)
 

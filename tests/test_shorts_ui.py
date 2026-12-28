@@ -34,12 +34,13 @@ class Layers:
 
     def __init__(self, store):
         self.store, self.documents, self.done, self.undone = store, {}, [], []
-        self.history, self.origins = HistoryStack(), []
+        self.history, self.origins, self.undoing = HistoryStack(), [], False
 
     def register(self, name, read, restore):
         self.documents[name] = read, restore
 
     def transact(self, label, names, run):
+        self.undoing = False
         read = self.documents[names[0]][0]
         before = copy.deepcopy(read())
         run()
@@ -48,7 +49,7 @@ class Layers:
 
     def undo(self, redo=False):
         source, target = (self.undone, self.done) if redo else (self.done, self.undone)
-        entry = source.pop()
+        entry, self.undoing = source.pop(), not redo
         target.append(entry)
         self.documents["shorts"][1](copy.deepcopy(entry[2 if redo else 1]))
 
@@ -495,6 +496,32 @@ class ShortsTests(unittest.TestCase):
         self.assertIsNone(self.s.opened)
         self.assertIn("ya no está", self.s.window.say.call_args[0][0])
         self.assertFalse(set(before) & {s["short_id"] for s in self.s.document["shorts"]})
+
+    def test_undoing_the_search_is_not_told_as_a_loss(self):
+        window = self.s.window = MagicMock()
+        lost, undone = "ya no está y se ha cerrado", "Se ha deshecho la búsqueda de shorts. ⇧⌘Z la recupera."
+        self.search()
+        self.s.show(self.s.document["shorts"][0]["short_id"])
+        self.w.layers.undo()
+        self.assertEqual((self.s.opened, window.say.call_args.args[0]), (None, undone))
+        self.w.layers.undo(redo=True)
+        window.say.assert_called_with("")  # Recuperada, ya no se explica cómo recuperarla.
+        window.say.reset_mock()
+        # Deshacer una decisión no se lleva ningún short.
+        first = self.s.document["shorts"][0]["short_id"]
+        self.s.set_state(first, "accepted")
+        self.w.layers.undo()
+        window.say.assert_not_called()
+        # Otra búsqueda reemplaza el short abierto, y rehacerla también: eso sí se dice.
+        self.s.show(first)
+        self.agent.ideas = [idea((401 + i * 100, 470 + i * 100)) for i in range(4)]
+        self.search(again=True)
+        self.assertIn(lost, window.say.call_args.args[0])
+        self.w.layers.undo()
+        self.assertEqual(window.say.call_args.args[0], undone)
+        self.s.show(first)
+        self.w.layers.undo(redo=True)
+        self.assertIn(lost, window.say.call_args.args[0])
 
     def test_another_project_never_receives_the_result(self):
         self.s.request(limits=LIMITS)
