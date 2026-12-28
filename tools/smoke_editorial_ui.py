@@ -115,7 +115,7 @@ def run_smoke(args, root):
                 for action in workspace.exchange_buttons.values():
                     visible_on_page(action)
         assert workspace._run_options() == options
-        assert workspace.run_button.winfo_ismapped() and workspace.run_button.cget("text") == "Reanudar"
+        assert workspace.run_button.winfo_ismapped() and workspace.run_button.cget("text") == "Volver a transcribir…"
         if hasattr(workspace, "layers"):
             spin(lambda: workspace.layers.store is not None)
             import editorial_layers as layers

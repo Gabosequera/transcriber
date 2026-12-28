@@ -10,11 +10,12 @@ from .components import (
     Disclosure,
     button,
     check,
+    enabled,
     grid_when,
     heading,
+    lead,
     menu,
     note,
-    primary_enabled,
 )
 from .theme import BODY, GAP, INSET, MUTED, TEXT
 
@@ -141,8 +142,11 @@ class AudioView:
             padx=INSET,
             pady=12,
         )
-        action = "Reanudar" if processed else "Procesar pistas"
+        done = w.transcribed
+        action = {"done": "Volver a transcribir…", "partial": "Reanudar", None: "Procesar pistas"}[done]
         if w.run_button.cget("text") != action:
             w.run_button.configure(text=action)
         valid = selected and (not focused or len(selected) >= 2)
-        primary_enabled(w.run_button, bool(w.info and valid and not child and not w.processing))
+        ready = bool(w.info and valid and not child and not w.processing)
+        enabled(w.run_button, ready)
+        lead(w.run_button, ready and done != "done")  # Hecho ya, repetirlo no es el paso siguiente.

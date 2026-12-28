@@ -161,48 +161,33 @@ class ChunkReviewDialog(ctk.CTkToplevel):
 
 
 class ResumeDialog(ctk.CTkToplevel):
-    """Al reanudar con trabajo previo en la carpeta: ¿retomar lo ya extraído o reescribir todo?"""
+    """Ya hay algo transcrito: `resume` aprovecha lo que vale, `rebuild` empieza de cero y None no hace nada."""
 
-    def __init__(self, parent, done: list[dict]):
+    def __init__(self, parent, complete):
         super().__init__(parent)
         self.choice = None
-        self.title("Trabajo anterior encontrado")
+        heading, text, resume, rebuild = (
+            ("El episodio ya está transcrito",
+             "Puedes repetir solo lo que haya cambiado o transcribirlo todo otra vez.",
+             "Solo lo que cambió", "Todo otra vez") if complete else
+            ("La transcripción se quedó a medias", "Puedes seguir donde se quedó o empezar de cero.",
+             "Seguir", "Empezar de cero"))
+        self.title("Transcripción")
         self.resizable(False, False)
         self.configure(fg_color=BG)
-        self.grid_columnconfigure(0, weight=1)
-        ctk.CTkLabel(self, text="Esta carpeta ya tiene pasos completados", text_color=TEXT,
-                     font=ctk.CTkFont(size=16, weight="bold"), anchor="w").grid(
-                         row=0, column=0, sticky="w", padx=20, pady=(18, 4))
-        ctk.CTkLabel(self, text=("Se puede retomar usando la metadata ya extraída (solo se "
-                                 "ejecuta lo que falta o lo que cambió), o borrar ese avance y "
-                                 "empezar desde cero."),
-                     text_color=MUTED, wraplength=440, justify="left", anchor="w").grid(
-                         row=1, column=0, sticky="w", padx=20, pady=(0, 10))
-        box = ctk.CTkFrame(self, fg_color=SURFACE, corner_radius=8, border_width=1,
-                           border_color=BORDER)
-        box.grid(row=2, column=0, sticky="ew", padx=20)
-        box.grid_columnconfigure(0, weight=1)
-        shown = done[:10]
-        lines = [f"✓ {item['label']}" for item in shown]
-        if len(done) > len(shown):
-            lines.append(f"… y {len(done) - len(shown)} más")
-        ctk.CTkLabel(box, text="\n".join(lines), text_color="#c6cec9", justify="left",
-                     anchor="w", font=ctk.CTkFont(size=12)).grid(
-                         row=0, column=0, sticky="w", padx=14, pady=10)
+        ctk.CTkLabel(self, text=heading, text_color=TEXT, font=ctk.CTkFont(size=16, weight="bold"),
+                     anchor="w").pack(fill="x", padx=20, pady=(18, 4))
+        ctk.CTkLabel(self, text=text, text_color=MUTED, wraplength=500, justify="left",
+                     anchor="w").pack(fill="x", padx=20)
         buttons = ctk.CTkFrame(self, fg_color="transparent")
-        buttons.grid(row=3, column=0, sticky="ew", padx=20, pady=(14, 18))
-        buttons.grid_columnconfigure((0, 1, 2), weight=1)
-        ctk.CTkButton(buttons, text="Retomar con lo ya hecho", height=34, fg_color=ACCENT,
-                      hover_color=ACCENT_HOVER, command=lambda: self._pick("resume")).grid(
-                          row=0, column=0, sticky="ew", padx=(0, 4))
-        ctk.CTkButton(buttons, text="Empezar de cero (reescribir)", height=34,
-                      fg_color="#7a3b3b", hover_color="#8f4646",
-                      command=lambda: self._pick("rebuild")).grid(
-                          row=0, column=1, sticky="ew", padx=4)
-        ctk.CTkButton(buttons, text="Cancelar", height=34, fg_color=SURFACE_RAISED,
-                      hover_color="#2a322d", command=lambda: self._pick(None)).grid(
-                          row=0, column=2, sticky="ew", padx=(4, 0))
+        buttons.pack(fill="x", padx=20, pady=(14, 18))
+        for label, choice, color, hover in ((resume, "resume", ACCENT, ACCENT_HOVER),
+                                            (rebuild, "rebuild", "#7a3b3b", "#8f4646"),
+                                            ("Cancelar", None, SURFACE_RAISED, BORDER)):
+            ctk.CTkButton(buttons, text=label, height=34, width=160, fg_color=color, hover_color=hover,
+                          command=lambda c=choice: self._pick(c)).pack(side="left", padx=(0, 8))
         self.protocol("WM_DELETE_WINDOW", lambda: self._pick(None))
+        self.bind("<Escape>", lambda _e: self._pick(None))
         self.transient(parent.winfo_toplevel())
 
     def _pick(self, choice):
@@ -882,12 +867,25 @@ class AutomaticWorkspace:
                 self._pick_output()
                 if not getattr(self, "_legacy_chosen", False):
                     return
-            done = editorial_pipeline.completed_work(self._session_dir()) if self._session_dir() else []
-            choice = ResumeDialog(self.f, done).ask() if done else "resume"
+            done = self._session_dir() and editorial_pipeline.completed_work(self._session_dir())
+            complete = self.transcribed == "done"
+            choice = ResumeDialog(self.f, complete).ask() if done or complete else "resume"
             if choice:
                 self.process(rebuild=choice == "rebuild")
         except ValueError as error:
             messagebox.showwarning("Procesar pistas", str(error))
+
+    @property
+    def transcribed(self):
+        """`done` si todos los micros VOZ tienen palabras, `partial` si se quedó a medias o falta alguno, None si no se
+        ha empezado."""
+        if self.result:
+            tracks = self.layers.store.master.get("tracks", {}) if self.layers.store else {}
+            ready = {track["stream_index"] for track in tracks.values()}  # Vacío mientras se abre la transcripción.
+            return "done" if not ready or {t["stream_index"] for t in self._selected_tracks()} <= ready else "partial"
+        root = self.info and self._session_dir()
+        started = root and any((Path(root) / "editorial" / ".work" / "manifests").glob("*.json"))
+        return "partial" if started and not self._master_path() else None
 
     def _voices_to_process(self) -> list[dict]:
         if not self.info:
