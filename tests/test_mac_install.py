@@ -49,6 +49,14 @@ class MacInstallTests(unittest.TestCase):
                 prepare()
                 self.assertEqual(self.open().stdout, "instala\nabre\n")
 
+    def test_a_folder_that_cannot_be_written_is_explained(self):
+        self.installed()
+        self.addCleanup(self.root.chmod, 0o755)
+        self.root.chmod(0o555)
+        said = self.open()
+        self.assertEqual((said.returncode, said.stderr), (1, ""))
+        self.assertRegex(said.stdout, "^Transcriptor no puede escribir en su carpeta.*\n$")
+
     @unittest.skipUnless(shutil.which("ffplay", path=f"/opt/homebrew/bin:/usr/local/bin:{os.environ['PATH']}")
                          and os.uname().machine == "arm64", "requiere FFmpeg y Apple Silicon")
     def test_the_installer_says_it_has_not_finished_until_it_has(self):
