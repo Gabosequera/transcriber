@@ -98,6 +98,7 @@ class Workspace:
                                               hush=mock.Mock())
         self.inspector = types.SimpleNamespace(visible=True, active="Audio", toggle=mock.Mock(), select=mock.Mock())
         self.shorts = types.SimpleNamespace(open=mock.Mock())
+        self.montage, self.set_mode = types.SimpleNamespace(mode="source"), mock.Mock()
         self.mics = types.SimpleNamespace(embeddings=True)
         self.run_button = types.SimpleNamespace(configure=lambda command: setattr(self, "press_process", command))
         self._process_tracks = lambda: self.process()
@@ -1384,6 +1385,10 @@ class FlowTests(unittest.TestCase):
         w.flow.export()
         w.inspector.toggle.assert_called_once_with()
         w.inspector.select.assert_called_with("Salida")
+        w.set_mode.assert_not_called()
+        w.montage.mode = "montage"  # Salida exporta lo que se ve, y un montaje no es el episodio.
+        w.flow.export()
+        w.set_mode.assert_called_once_with("source")
 
         def exported(name, program=True):
             w.flow.observe({"tipo": "timeline_done", "path": self.root / name, "program": program, "missing": []})

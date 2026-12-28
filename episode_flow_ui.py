@@ -1597,6 +1597,8 @@ class Flow:
     def export(self):
         """El botón «Exportar…»: enseña Salida, donde se elige el formato."""
         inspector = self.w.inspector
+        if self.w.montage.mode == "montage":  # Salida exporta lo que se ve, y aquí toca el episodio.
+            self.w.set_mode("source")
         if not inspector.visible:
             inspector.toggle()
         inspector.select("Salida")

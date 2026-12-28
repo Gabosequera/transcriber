@@ -1760,11 +1760,13 @@ def otra_propuesta(s):
     s.comprueba(text.startswith("Todo revisado. Ya puedes exportar el episodio y sacar los shorts"), "La franja tras aplicar",
                 "«Todo revisado. Ya puedes exportar…»", f"«{text}»")
     s.exige(s.ofrece("export") and s.ofrece("shorts"), "Tras aplicar, la franja no ofrece «Exportar…» y «Shorts…».")
-    s.pulsa(w.inspector_button)  # Con el panel cerrado también lleva a Salida.
+    s.pulsa(w.inspector_button)  # Con el panel cerrado también lleva a Salida, y con Montaje a la vista, al episodio.
+    w.set_mode("montage")
     s.gira(0.2)
     s.pulsa(w.flow.strip.actions["export"])
     s.gira(0.2)
     s.comprueba(not s.oculto(w.exchange_buttons[".xml"]), "«Exportar…» enseña los formatos de Salida")
+    s.igual((w.montage.mode, str(w.exchange_buttons[".xml"].cget("state"))), ("source", "normal"), "Lo que «Exportar…» deja listo")
     s.igual(suyo(s)["zonas"], s.state["suyo"]["zonas"], "Zonas y notas tras aplicar")
     s.comprueba(w.projects.save(), "El proyecto se guarda")
     s.cerrar()
