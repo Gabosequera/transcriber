@@ -858,6 +858,12 @@ def _run(spec: dict, *, event_cb=None, cancel: threading.Event | None = None) ->
             for message in (*voice_review.follow(root, master_path, base_master, info),
                             *editorial_trims.follow(root, master_path, base_master)):
                 _emit(event_cb, "log", message=message)
+            # Antes que el master: con él publicado y la corrida fallida, nadie lo abriría.
+            state = {"schema": "editorial-run/1", "status": "ok",
+                     "source": str(resolved["source"]), "root": str(root),
+                     "master": str(master_path), "chunk_planner": "external",
+                     "completed_at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+            atomic_write_json(root / "run.json", state)
             atomic_write_json(master_path, base_master)
             if plan:
                 editorial_chunks.apply_plan(root, master_path, plan)
@@ -865,11 +871,6 @@ def _run(spec: dict, *, event_cb=None, cancel: threading.Event | None = None) ->
                 # Un plan viejo no debe aparecer sobre metadata de otra corrida.
                 for name in ("chunks.json", "chunks.md"):
                     (root / "views" / name).unlink(missing_ok=True)
-            state = {"schema": "editorial-run/1", "status": "ok",
-                     "source": str(resolved["source"]), "root": str(root),
-                     "master": str(master_path), "chunk_planner": "external",
-                     "completed_at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
-            atomic_write_json(root / "run.json", state)
             _emit(event_cb, "overall", fraction=1.0)
             _emit(event_cb, "done", result=state)
             return state

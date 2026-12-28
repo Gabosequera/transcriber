@@ -405,6 +405,17 @@ class PipelineIntegrationTests(unittest.TestCase):
                 pending = project / "editorial/tracks/A"
                 self.assertTrue((pending / "words.whisper.json").exists())
                 self.assertTrue((pending / "utterances.whisper.json").exists())
+                write = editorial_pipeline.atomic_write_json
+
+                def full(path, value):
+                    if Path(path).name == "run.json":
+                        raise OSError(errno.ENOSPC, "disco lleno")
+                    return write(path, value)
+
+                with mock.patch("editorial_pipeline.atomic_write_json", full), self.assertRaises(OSError):
+                    editorial_pipeline.run(external_spec)
+                # La app no abre lo que falló. Un master ahí le haría esperar algo que no llega.
+                self.assertEqual(list((project / "editorial").glob("*.editorial.master.json")), [])
                 metadata_only = editorial_pipeline.run(external_spec)
                 self.assertEqual(calls.chunker, 0)
                 self.assertEqual(editorial_io.read_json(metadata_only["master"])["chunks"], [])
