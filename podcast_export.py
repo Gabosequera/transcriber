@@ -600,9 +600,9 @@ def _check_new(destination):
     except (OSError, ValueError, KeyError, TypeError):
         names = []
     missing = next((name for name in names if not (destination / name).is_file()), None)
-    if missing:  # Alguien se llevó el video.
+    if missing:  # Alguien se llevó el video. El nombre va antes que la ruta: en la barra de estado puede no caber entera.
         raise FileExistsError(f"Esto ya se exportó, pero {missing} no está en su carpeta. Para exportarlo otra vez, "
-                              f"borra {destination}")
+                              f"borra la carpeta {destination.name}, que está en {destination.parent}")
     raise AlreadyExported(destination)
 
 

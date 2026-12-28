@@ -154,7 +154,7 @@ class PodcastExportTests(unittest.TestCase):
                 podcast_export.export_plan(master_path, plan, source, root / "salidas")
             self.assertEqual(found.exception.path, output)
             (output / "002.mp4").rename(root / "llevado.mp4")
-            with self.assertRaisesRegex(FileExistsError, "002.mp4 no está en su carpeta.*borra ") as found:
+            with self.assertRaisesRegex(FileExistsError, "002.mp4 no está en su carpeta.*borra la carpeta " + output.name) as found:
                 podcast_export.export_plan(master_path, plan, source, root / "salidas")
             self.assertNotIsInstance(found.exception, podcast_export.AlreadyExported)
             cancel = threading.Event()
