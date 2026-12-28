@@ -632,7 +632,8 @@ def directo(s):
     s.responde("askopenfilenames", tuple(files))
     s.responde("askdirectory", str(s.folder))
     s.pulsa(w.prepare_button)
-    preparar(s, contestar=True)
+    with espera(s) as look:
+        preparar(s, contestar=True, mira=look)
     s.igual([name for name, _ in s.dialogs], ["askopenfilenames", "askdirectory"], "Diálogos desde el botón hasta el final")
 
     asked = s.state.get("preguntas", 0)
@@ -663,7 +664,37 @@ def directo(s):
     s.cerrar()
 
 
-def preparar(s, *, contestar=False, hasta=None, limite=None):
+@contextlib.contextmanager
+def espera(s):
+    """Lo que se lee mientras se prepara: qué hace, con el nombre del micro, y un solo avance con su «Cancelar»."""
+    w, said, twice = s.w, set(), set()
+    strip, refresh = w.flow.strip, w.flow.strip.refresh
+
+    def told():  # Un trabajo corto puede pasar entre dos miradas a la pantalla.
+        refresh()
+        if w.flow.running:
+            said.add(w.flow.message()[0].partition(" · ")[0])
+
+    def look():
+        if w.flow.running:
+            twice.update(name for name, control in (("título", w.pipeline_title), ("porcentaje", w.activity.percent),
+                                                    ("Cancelar", w.activity.cancel))
+                         if control.winfo_ismapped() and control.cget("text"))
+
+    strip.refresh = told
+    try:
+        yield look
+    finally:
+        strip.refresh = refresh
+    wanted = {f"{does} Micro {who}" for who in "AB" for does in (
+        "Preparando el sonido de", "Transcribiendo", "Ajustando las palabras de", "Midiendo la intensidad de", "Buscando risas en")}
+    s.igual(sorted(wanted - said), [], "Lo que la franja no llegó a contar")
+    s.igual([text for text in said if re.search(r"Whisper|MMS|Arousal|Risa", text)], [], "Nombres internos en la franja")
+    s.igual(sorted(twice), [], "Lo que la cabecera repite mientras se ve la franja")
+    s.comprueba(w.pipeline_title.winfo_ismapped() and w.pipeline_title.cget("text"), "El título de la cabecera vuelve al terminar")
+
+
+def preparar(s, *, contestar=False, hasta=None, limite=None, mira=None):
     """Sigue «Preparar episodio» hasta el final, contestando la pregunta de las cámaras si sale."""
     w, seen, start = s.w, {"step": None, "at": time.monotonic()}, time.monotonic()
 
@@ -674,6 +705,8 @@ def preparar(s, *, contestar=False, hasta=None, limite=None):
             if seen["step"]:
                 s.tiempo(f"paso «{seen['step']}»", now - seen["at"])
             seen.update(step=step, at=now)
+        if mira:
+            mira()
 
     def ended():
         if hasta and hasta():

@@ -1754,6 +1754,7 @@ class Strip:
         ctk.CTkFrame(frame, width=6, height=1, fg_color="transparent").grid(row=0, column=self.last)
         self._clicked = -1.0
         self._drawn = None  # Lo último que se pintó. Cada segundo se mira y casi nunca cambia.
+        self._alone = False  # La franja, o la del agente, es la única que enseña el avance y «Cancelar».
         self._said = None  # (aviso, cómo estaba el flujo al darlo, hasta cuándo se ve)
         frame.bind("<Configure>", lambda _e: self._fit())
 
@@ -1829,6 +1830,11 @@ class Strip:
         grid_when(self.frame, shown, row=1, column=0, sticky="ew", padx=12, pady=(0, 6))
         if fresh:
             self._fit()
+        # Mientras se espera a la cuenta puede haber otro trabajo, como exportar. Ese se sigue y se cancela arriba.
+        alone = bool(owner.running and (shown or owner.covered) and not (owner.account and owner.w.processing))
+        if alone != self._alone:
+            self._alone = alone
+            owner.w.activity.hush(alone)
 
     def titles(self, visible):
         """Los nombres que dependen de lo que hay."""

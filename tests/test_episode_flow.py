@@ -1386,6 +1386,30 @@ class FlowTests(unittest.TestCase):
         strip.refresh()
         self.assertEqual(strip._drawn[1]["review"], "done")
 
+    def test_there_is_only_one_progress_and_one_cancel(self):
+        w = self.w
+        strip, hush = w.strip(), w.activity.hush
+        w.process()  # A mano, sin el flujo, manda la cabecera.
+        w.turn()
+        strip.refresh()
+        hush.assert_not_called()
+        w.flow.start(self.files)
+        w.run(until=lambda: w.codex.busy)
+        strip.refresh()
+        self.assertEqual(hush.mock_calls, [mock.call(True)])  # Se dice una vez, no cada segundo.
+        w.flow.covered = True  # La franja del agente enseña lo mismo.
+        strip.refresh()
+        hush.assert_called_once()
+        w.run()
+        self.assertEqual(hush.mock_calls, [mock.call(True), mock.call(False)])
+        # Un trabajo aparte mientras se espera a la cuenta se sigue y se cancela arriba.
+        hush.reset_mock()
+        w.flow.running, w.flow.account = True, "a1"
+        strip.refresh()
+        w.processing = True
+        strip.refresh()
+        self.assertEqual(hush.mock_calls, [mock.call(True), mock.call(False)])
+
     def test_after_stopping_the_ai_the_header_ends_well(self):
         w = self.w
         w.fail["proposal"] = "Sin conexión."
