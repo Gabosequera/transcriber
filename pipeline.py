@@ -1177,6 +1177,25 @@ def estado_previo(outdir) -> dict | None:
         return None
 
 
+def video_de(outdir, fuente, fp: dict | None) -> str:
+    """Nombre del OTRO video que tiene ahí lo extraído, o "" si la carpeta está libre o es de este.
+    Es de este por contenido (aunque se haya movido) o por ruta (se volvió a exportar encima)."""
+    previa = ((estado_previo(outdir) or {}).get("fuente") or {})
+    if not previa.get("path") or Path(previa["path"]) == Path(fuente) \
+            or (fp and previa.get("hash_muestreado") == fp["hash_muestreado"]):
+        return ""
+    return Path(previa["path"]).name
+
+
+def salida_para(fuente, fp: dict | None) -> Path:
+    """`metadata/` junto al video. Si ya guarda lo de otro, `metadata/<video>/`: nunca se mezclan."""
+    base = Path(fuente).parent / "metadata"
+    for carpeta in (base, base / Path(fuente).stem):
+        if not video_de(carpeta, fuente, fp):
+            return carpeta
+    return base / Path(fuente).name
+
+
 def correr(spec: dict, event_cb=None, cancel=None) -> dict:
     """Corre el pipeline. `spec`: {fuente, outdir, roles{voz,juego,...}, rects{juego,camara},
     config{transcripcion,voz,fondo,cara,master}}. `event_cb(dict)` recibe eventos

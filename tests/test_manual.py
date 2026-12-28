@@ -239,5 +239,51 @@ class CloseTests(unittest.TestCase):
             self.assertEqual((ask.called, destroy.called), (asked, closed))
 
 
+class OutputFolderTests(unittest.TestCase):
+    """OBS deja todos los videos en la misma carpeta: lo extraído de uno no reemplaza lo de otro."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+
+    def extracted(self, folder, video, content):
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "pipeline.state.json").write_text(json.dumps(
+            {"status": "ok", "fuente": {"path": str(self.root / video), "hash_muestreado": content}}), encoding="utf-8")
+
+    def folder(self, video, content):
+        return pipeline.salida_para(self.root / video, {"hash_muestreado": content}).relative_to(self.root).as_posix()
+
+    def test_each_video_gets_its_own_folder(self):
+        self.assertEqual(self.folder("uno.mkv", "1"), "metadata")
+        self.extracted(self.root / "metadata", "uno.mkv", "1")
+        self.assertEqual(self.folder("uno.mkv", "1"), "metadata")
+        self.assertEqual(self.folder("uno.mkv", "exportado otra vez"), "metadata")
+        self.assertEqual(self.folder("renombrado.mkv", "1"), "metadata")
+        self.assertEqual(self.folder("dos.mkv", "2"), "metadata/dos")
+        self.extracted(self.root / "metadata" / "dos", "dos.mkv", "2")
+        self.assertEqual(self.folder("dos.mkv", "2"), "metadata/dos")
+        self.assertEqual(self.folder("dos.mp4", "3"), "metadata/dos.mp4")
+        self.assertEqual(pipeline.video_de(self.root / "metadata", self.root / "dos.mkv", None), "uno.mkv")
+
+    def test_a_folder_without_a_state_is_free(self):
+        (self.root / "metadata").mkdir()
+        self.assertEqual(self.folder("uno.mkv", "1"), "metadata")
+        (self.root / "metadata" / "pipeline.state.json").write_text("{", encoding="utf-8")
+        self.assertEqual(self.folder("uno.mkv", "1"), "metadata")
+
+    @UI
+    def test_marcar_finds_the_master_in_either_folder(self):
+        import marcar
+        for place in ("metadata", "metadata/dos"):
+            path = self.root / place / "dos.master.json"
+            path.parent.mkdir(exist_ok=True)
+            path.write_text(json.dumps({"header": {"media": {"hash_muestreado": "2"}}}), encoding="utf-8")
+        with patch.object(marcar, "_identidad_media", return_value=True):
+            strong, _ = marcar.buscar_masters(self.root / "dos.mkv", {"hash_muestreado": "2"}, 10)
+        self.assertEqual([p.parent.name for p in strong], ["metadata", "dos"])
+
+
 if __name__ == "__main__":
     unittest.main()

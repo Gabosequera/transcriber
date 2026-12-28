@@ -1,5 +1,6 @@
 """La ventana de Manual con la app de verdad y un video inventado. Sin modelos ni datos de nadie."""
 
+import json
 import os
 import subprocess
 import sys
@@ -17,6 +18,8 @@ def smoke(root):
 
     import dialogs
     import guion
+    import pipeline
+    import wizard_extraer
     from app import App
 
     videos = [root / "uno.mkv", root / "dos.mkv"]
@@ -100,15 +103,51 @@ def smoke(root):
         marcar._tk_text.insert("end", "\nY adiós")
         app.update()
 
+    def folders():
+        """Cada video se extrae en su carpeta, y en la de otro solo si la persona lo confirma."""
+        runs = []
+
+        def extract(spec, **_options):
+            runs.append(Path(spec["outdir"]).relative_to(root).as_posix())
+            Path(spec["outdir"]).mkdir(parents=True, exist_ok=True)
+            (Path(spec["outdir"]) / "pipeline.state.json").write_text(json.dumps(
+                {"status": "ok", "fuente": {"path": spec["fuente"], **wizard.fp}}), encoding="utf-8")
+            return {"status": "ok", "pasos": [], "outputs": {"outdir": spec["outdir"], "log": ""}}
+
+        def run(video, folder="", answer=None):
+            wizard._mostrar_paso(0)
+            load(wizard.ed, wizard._pick_video, video)
+            wizard._mostrar_paso(2)
+            if folder:
+                wizard.e_outdir.insert(0, str(root / folder))
+                wizard._chequear_reanudar()
+            asked = wizard.lbl_reanudar.cget("text")
+            with patch.object(pipeline, "correr", extract), \
+                    patch.object(wizard_extraer.messagebox, "askyesno", return_value=answer) as ask:
+                wizard.btn_correr.invoke()
+                update(lambda: not (wizard.worker and wizard.worker.is_alive()))
+            assert ask.called == (answer is not None) == ("lo extraído de" in asked), asked
+
+        show("Extraer metadata")
+        for video in (*videos, videos[0]):
+            run(video)
+        assert runs == ["metadata", "metadata/dos", "metadata"], runs
+        run(videos[1], "metadata", answer=False)
+        assert len(runs) == 3
+        wizard.e_outdir.delete(0, "end")
+        run(videos[1], "metadata", answer=True)
+        assert runs[3:] == ["metadata"]
+
     try:
         update()
         room()
+        folders()
         script()
     finally:
         app._cerrar()
     assert "Y adiós" in guion.sidecar_path(videos[0]).read_text(encoding="utf-8")
     assert not failures, failures
-    print("MANUAL OK · sitio para el video y guion guardado")
+    print("MANUAL OK · sitio para el video, carpetas de salida y guion guardado")
 
 
 if __name__ == "__main__":

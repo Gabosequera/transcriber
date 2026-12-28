@@ -21,6 +21,7 @@ import queue
 import sys
 import threading
 from pathlib import Path
+from tkinter import messagebox
 
 import customtkinter as ctk
 
@@ -69,6 +70,7 @@ class WizardExtraer:
         self._rec_nombres: dict[int, str] = {}
         self.worker: threading.Thread | None = None
         self.cancel: threading.Event | None = None
+        self._outdir_auto = ""                 # la última carpeta propuesta, si no la eligió la persona
         self._drag = None                      # gesto activo sobre los rects del preview
         self._consola_buf: list[str] = []
 
@@ -202,6 +204,8 @@ class WizardExtraer:
     def _cargar_video(self, path):
         self.chk_conf.deselect()
         self._conf_rects()
+        if self.e_outdir.get().strip() == self._outdir_auto:    # la propuesta era para el video anterior
+            self.e_outdir.delete(0, "end")
         self.ed.cargar(path)
 
     def _on_video_cargado(self, info, fp):
@@ -816,9 +820,7 @@ class WizardExtraer:
 
     def _outdir_default(self) -> str:
         v = self.e_video.get().strip()
-        if v:
-            return str(Path(v).parent / "metadata")
-        return ""
+        return str(pipeline.salida_para(v, self.fp)) if v else ""
 
     def _chequear_reanudar(self):
         out = self.e_outdir.get().strip() or self._outdir_default()
@@ -826,7 +828,11 @@ class WizardExtraer:
             self.lbl_reanudar.configure(text="")
             return
         est = pipeline.estado_previo(out)
-        if est and est.get("status") in ("running", "cancelled", "failed_parcial"):
+        otro = pipeline.video_de(out, self.info["path"], self.fp) if self.info else ""
+        if otro:
+            self.lbl_reanudar.configure(
+                text=f"⚠ Esa carpeta tiene lo extraído de «{otro}». Elige otra para conservarlo.")
+        elif est and est.get("status") in ("running", "cancelled", "failed_parcial"):
             self.lbl_reanudar.configure(
                 text=f"↻ Hay una corrida anterior ({est.get('status')}) en esa carpeta — "
                      "al correr se RETOMA desde lo ya calculado (o marcá «Re-hacer todo»).")
@@ -860,7 +866,14 @@ class WizardExtraer:
         if not self.info:
             self._log3("⚠ Volvé al paso 1 y elegí un video.")
             return
-        outdir = self.e_outdir.get().strip() or self._outdir_default()
+        outdir = self.e_outdir.get().strip()
+        if not outdir:
+            outdir = self._outdir_auto = self._outdir_default()
+        otro = pipeline.video_de(outdir, self.info["path"], self.fp)
+        if otro and not messagebox.askyesno(
+                "Extraer metadata", f"Esa carpeta tiene lo extraído de «{otro}». Si sigues, se reemplaza.\n\n"
+                "¿Extraer ahí de todos modos?", default="no"):
+            return
         self.e_outdir.delete(0, "end"); self.e_outdir.insert(0, outdir)
         self.cancel = threading.Event()
         self.btn_correr.configure(text="⏹ Cancelar")

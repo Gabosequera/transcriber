@@ -88,10 +88,10 @@ def _match_legacy(master: dict, video: Path, dur: float) -> bool:
 
 def buscar_masters(video, fp: dict, dur: float) -> tuple[list[Path], list[Path]]:
     """(fuertes, legacy): candidatos *.master.json en la carpeta del video y sus
-    subcarpetas de PRIMER nivel (cubre el default metadata/ del pipeline)."""
+    subcarpetas de PRIMER nivel, más metadata/<video>/ (los dos destinos que propone el pipeline)."""
     video = Path(video)
-    cands = sorted(video.parent.glob("*.master.json")) \
-        + sorted(video.parent.glob("*/*.master.json"))
+    cands = [p for patron in ("*", "*/*", "metadata/*/*")
+             for p in sorted(video.parent.glob(f"{patron}.master.json"))]
     fuertes, legacy = [], []
     for p in cands:
         try:

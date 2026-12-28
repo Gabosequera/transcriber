@@ -162,7 +162,8 @@ Reemplaza a las viejas pestañas Metadata, Audio de fondo, Cara y Master.
   instrucciones a Ava; diálogo, sonidos y descripción del audio del juego; cara y
   calibración de mirada; nombre del master) con presets globales del wizard.
 - **Paso 3 · Salida.** Carpeta de salida y ejecución de todo el pipeline con barra total,
-  barra del paso actual y consola. **Reanudable:** si se corta (crash, cancelar, apagón),
+  barra del paso actual y consola. Si no eliges carpeta, usa `metadata/`, junto al video. Si ahí
+  está lo extraído de otro video, usa `metadata/<video>/`. **Reanudable:** si se corta (crash, cancelar, apagón),
   al volver retoma desde lo ya calculado sin pisar nada bueno; lo que no se pudo correr se
   reporta con su motivo. Logs en `logs/` (últimos cinco intentos).
 
