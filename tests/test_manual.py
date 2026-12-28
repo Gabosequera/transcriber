@@ -9,7 +9,7 @@ import unittest
 from importlib.util import find_spec
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import core
 import pipeline
@@ -221,6 +221,22 @@ class LanguageTests(unittest.TestCase):
     def test_the_codes_are_those_of_whisper(self):
         from faster_whisper.tokenizer import _LANGUAGE_CODES
         self.assertEqual(core.LANGUAGES, set(_LANGUAGE_CODES))
+
+
+@UI
+class CloseTests(unittest.TestCase):
+    def test_closing_asks_before_leaving_a_transcription_halfway(self):
+        import app
+        running, ended = SimpleNamespace(is_alive=lambda: True), SimpleNamespace(is_alive=lambda: False)
+        for worker, gate_worker, answer, asked, closed in (
+                (None, None, None, False, True), (ended, ended, None, False, True),
+                (running, None, False, True, False), (None, running, True, True, True)):
+            destroy = Mock()
+            w = SimpleNamespace(worker=worker, gate_worker=gate_worker, destroy=destroy, wizard=None, marcar=None,
+                                automatico=SimpleNamespace(projects=SimpleNamespace(current=None), cerrar=lambda: None))
+            with patch.object(app.messagebox, "askyesno", return_value=answer) as ask:
+                app.App._cerrar(w)
+            self.assertEqual((ask.called, destroy.called), (asked, closed))
 
 
 if __name__ == "__main__":

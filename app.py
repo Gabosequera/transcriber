@@ -382,6 +382,12 @@ class App(ctk.CTk):
     def _cerrar(self):
         """Cierre limpio: corta la audición de wizard Y Marcar, y pide cancelar un run
         activo (el estado queda committeado — se retoma al reabrir)."""
+        jobs_here = (self.worker, "una transcripción"), (self.gate_worker, "una limpieza de audio")
+        busy = next((text for worker, text in jobs_here if worker and worker.is_alive()), None)
+        if busy and not messagebox.askyesno(
+                "Cerrar", f"En Manual hay {busy} en marcha. Si cierras, habrá que empezarla otra vez.\n\n¿Cerrar?",
+                default="no"):
+            return
         projects = self.automatico.projects
         if (projects.current and not self.automatico.sources.loading and not projects.pending
                 and not projects.flush(leave="Cerrar sin guardar")):
