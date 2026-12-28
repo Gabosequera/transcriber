@@ -11,8 +11,8 @@ from .components import (
     enabled,
     grid_when,
     heading,
+    lead,
     note,
-    primary_enabled,
 )
 from .theme import GAP, INSET
 
@@ -58,7 +58,7 @@ class AIView:
             tip="Ver los cortes, corregir un aviso o aplicar la propuesta guardada.",
         )
 
-        self.files = Disclosure(page, "Trabajar con otro agente")
+        self.files = Disclosure(page, "Pasar archivos a otra IA")
         self.files.grid(row=7, column=0, sticky="ew", padx=INSET, pady=(4, 12))
         body = self.files.body
         w.timeline_ai_button = button(
@@ -110,11 +110,14 @@ class AIView:
         label = "Ver actividad" if watching else "Abrir conversación"
         if w.ai_button.cget("text") != label:
             w.ai_button.configure(text=label)
-        primary_enabled(w.ai_button, state.codex or watching)
+        enabled(w.ai_button, state.codex or watching)
+        lead(w.ai_button, watching)
         *modes, shorts = w.direct_buttons
         for btn in (*modes, w.zone_button):
             enabled(btn, state.codex)
-        enabled(shorts, state.processed and state.trims_loaded)  # También durante una búsqueda, para seguirla.
+        ready = state.processed and state.trims_loaded  # También durante una búsqueda, para seguirla.
+        enabled(shorts, ready)
+        lead(shorts, ready and not watching)
         enabled(w.agent_button, state.review)
         enabled(w.timeline_ai_button, state.markdown)
         for control in (self.options, self.copy, w.montage_minutes):

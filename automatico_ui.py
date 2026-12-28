@@ -653,7 +653,7 @@ class AutomaticWorkspace:
             text = state["text"]
             self._cycle_state = state
         if master and self.result and self._cycle_state.get("stage") in ("none", "zones_done"):
-            text = "Podcast y Shorts permiten exportar propuestas a Premiere desde la conversación."
+            text = "Podcast permite exportar su propuesta a Premiere desde la conversación."
         if text != self._cycle_text:
             self._cycle_text = text
             self.cycle_label.configure(text=text, text_color=WARNING if "viejo" in text else MUTED)
