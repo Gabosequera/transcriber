@@ -70,6 +70,7 @@ tramos, consulta [Zonas IA](docs/guia-automatico.md#zonas-ia).
 ## Instalar y ejecutar
 
 - **Mac con Apple Silicon** · Abre **Transcriptor.command**. El primer inicio prepara el entorno.
+  Si macOS lo bloquea, [ábrelo desde Ajustes del Sistema](INSTALL-MACOS.md#si-macos-no-la-abre).
   Consulta la [guía de macOS](INSTALL-MACOS.md) para ver requisitos y pruebas.
 - **Windows**: descarga `transcriptor-installer-vX.Y.Z.zip` de la última release, extrae en
   una carpeta permanente, ejecuta `setup-windows.bat` una vez y abre la app con `run.bat`.

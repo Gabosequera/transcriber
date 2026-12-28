@@ -16,6 +16,18 @@ para revisar la instalación. Usa Terminal nativo y deja la ventana abierta dura
   No sustituye el Python del sistema. Torch y torchaudio se fijan en 2.8 para MMS.
   No uses el archivo Linux de dependencias con CUDA en este entorno.
 
+## Si macOS no la abre
+
+**Transcriptor.command** no lleva la firma de Apple. Si bajaste el ZIP con el navegador, la primera vez macOS avisa de
+que no ha podido verificarlo y no lo abre.
+
+1. Cierra el aviso sin mover nada a la papelera.
+2. Abre **Ajustes del Sistema → Privacidad y seguridad**, baja hasta **Seguridad** y pulsa **Abrir igualmente**. En
+   el español de Latinoamérica es **Abrir de todos modos**.
+3. Confírmalo con tu contraseña o con Touch ID.
+
+macOS puede volver a pedirlo con cada ZIP que descargues.
+
 ## Actualizar
 
 1. Cierra la app y descomprime el ZIP nuevo.
