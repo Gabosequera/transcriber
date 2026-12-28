@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import re
 from bisect import bisect_left
 from pathlib import Path
 
@@ -155,8 +156,25 @@ def spoken(master):
     return WordIndex(sorted(rows, key=lambda w: w["t_ini"]))
 
 
-def _phrase(rows):
-    return " ".join(w["text"].strip() for w in rows)
+def whole(rows):
+    """Las palabras como se escriben. Whisper da en varios trozos «2.400», «3,5 %» o una web, y aquí van juntos.
+
+    Son para leer. Los cortes y la IA siguen usando `words`, donde cada trozo tiene su número y sus tiempos."""
+    result, last = [], {}  # La última palabra de cada voz.
+    for w in rows:
+        voice, text = w.get("speaker_id") or w.get("track_id"), w["text"].strip()
+        before = last.get(voice)
+        # Las transcripciones de antes no dicen qué va pegado, pero tras una cifra no hay duda.
+        if before and (w.get("glued") or before["text"][-1:].isdigit() and re.match(r"[.,:]\d|%", text)):
+            before.update(text=before["text"] + text, t_fin=max(before["t_fin"], w["t_fin"]))
+        else:
+            last[voice] = dict(w, text=text)
+            result.append(last[voice])
+    return result
+
+
+def phrase(rows):
+    return " ".join(w["text"] for w in whole(rows))
 
 
 def podcast(master, document, target, *, allow_empty=False):
@@ -188,8 +206,8 @@ def podcast(master, document, target, *, allow_empty=False):
         _check(a, b, total)
         rows = source.inside(a, b)
         left_rows, right_rows = kept.borders(a, b)
-        left = _phrase(left_rows) or "Inicio"
-        right = _phrase(right_rows) or "Final"
+        left = phrase(left_rows) or "Inicio"
+        right = phrase(right_rows) or "Final"
         cuts.append(
             dict(
                 id=c["cut_id"],
@@ -227,8 +245,8 @@ def captions(groups):
     for i, (part, rows) in enumerate(groups, 1):
         own = {}  # El bloque abierto de cada voz. Si se pisan, cada una sigue en el suyo.
         mine = []
-        for row in rows:
-            a, b, text = row["t_ini"], row["t_fin"], row["text"].strip()
+        for row in whole(rows):
+            a, b, text = row["t_ini"], row["t_fin"], row["text"]
             if b <= a or any(ch in text for ch in "<>\n\r") or not row.get("word_id"):
                 raise ValueError("Palabra inválida para subtítulos. Revisa la alineación.")
             voice = row.get("speaker_id") or row.get("track_id")
@@ -403,7 +421,7 @@ def shorts(master, layer, limits, *, allow_empty=False):
                 title=title,
                 reason=item.get("comment", ""),
                 reorder_reason=reorder,
-                hook_quote=_phrase(groups[0][1][:14]),
+                hook_quote=phrase(groups[0][1][:14]),
                 segments=parts,
                 captions=captions([(part, rows) for part, rows in zip(parts, heard(said, [
                     (p["start"], p["end"]) for p in parts]))]),
@@ -476,7 +494,7 @@ def shorts_from(master, document):
             id=short["short_id"], revision="v" + str(document.get("revision") or 1), title=title,
             reason=short.get("reason") or "",
             reorder_reason=(short.get("reorder_reason") or "Orden elegido en el timeline.") if spans != sorted(spans) else None,
-            hook_quote=_phrase([w for b in caption["blocks"] for w in b["words"]][:14]),
+            hook_quote=" ".join([w["text"] for b in caption["blocks"] for w in b["words"]][:14]),
             segments=parts, captions=caption if caption["blocks"] else None))
     if not 1 <= len(clips) <= 100:
         raise ValueError("Selecciona entre 1 y 100 shorts activos.")

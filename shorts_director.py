@@ -204,7 +204,7 @@ def _plain(text):
 
 def _literal(hook, rows):
     """Las palabras del gancho tal y como se dicen al principio. Si no están, las que de verdad abren la pieza."""
-    wanted = [t for t in map(_plain, hook.split()) if t]
+    wanted, rows = [t for t in map(_plain, hook.split()) if t], cep.whole(rows)
     said = [_plain(w["text"]) for w in rows[:len(wanted) + 12]]
     found = next((i for i in range(len(said) - len(wanted) + 1) if wanted and said[i:i + len(wanted)] == wanted), None)
     rows = rows[:12] if found is None else rows[found:found + len(wanted)]

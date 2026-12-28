@@ -82,7 +82,7 @@ def _phrases(words):
             count = 0
         else:
             row.end = max(row.end, b)
-            row.text += " " + text
+            row.text += ("" if w.get("glued") else " ") + text
             row.uncertain |= uncertain
         previous[tid] = row, w["ref"], count + 1
 

@@ -246,7 +246,7 @@ def assign_speakers(words: list[dict], segments: list[dict], document: dict,
         phrase["end"] = max(phrase["end"], word["end"])
         phrase["words"].append(word)
         phrase["word_indices"].append(index)
-        phrase["text"] = " ".join(item["word"] for item in phrase["words"]).strip()
+        phrase["text"] = (phrase["text"] + ("" if word.get("glued") else " ") + word["word"]).strip()
     for index, segment in enumerate(segments):
         if index not in populated_segments and segment.get("text", "").strip():
             split.append({**segment, "speaker_id": None, "words": [], "word_indices": []})

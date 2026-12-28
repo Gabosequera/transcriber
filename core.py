@@ -15,6 +15,7 @@ import glob
 import json
 import os
 import site
+import string
 import subprocess
 import time
 from pathlib import Path
@@ -253,8 +254,11 @@ def run_whisper(audio, *, model_name, lang, device=None, log_cb=None, progress_c
         if cancel is not None and cancel.is_set():
             return None
         seg_words = [{"word": w.word.strip(), "start": round(w.start, 3),
-                      "end": round(w.end, 3), "prob": round(w.probability, 3)}
-                     for w in (seg.words or [])]
+                      "end": round(w.end, 3), "prob": round(w.probability, 3),
+                      # «2.400», «www.mi-web.com» o «Coca-Cola» llegan en varios trozos. El que sigue a otro
+                      # empieza por su signo y sin espacio.
+                      **({"glued": True} if i and w.word.startswith(tuple(string.punctuation)) else {})}
+                     for i, w in enumerate(seg.words or [])]
         segments.append({"id": seg.id, "start": round(seg.start, 3),
                          "end": round(seg.end, 3), "text": seg.text.strip(),
                          "words": seg_words})

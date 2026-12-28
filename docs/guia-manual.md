@@ -46,7 +46,7 @@ Community-1, configura Hugging Face en **Ajustes → Diarización local** (ver l
 el hablante. También se genera `<nombre>.diarization.json`, y SRT/cues indican el hablante.
 
 - `<nombre>.words.json` — cada palabra con `start`/`end` en segundos: la fuente de verdad
-  para sincronizar.
+  para sincronizar. «2.400» o una web vienen en varias: `"glued": true` marca la que va pegada a la anterior.
 - `<nombre>.segments.json` — frases con timestamps.
 - `<nombre>.srt` — subtítulos.
 - `<nombre>.cues.md` — guion legible con `[mm:ss.d]` para anotar dónde entra cada gráfica.

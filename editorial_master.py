@@ -89,6 +89,7 @@ def _canonical_track(track: dict, position: int) -> dict:
             "t_ini": round(start, 3),
             "t_fin": round(end, 3),
             "text": (source.get("word") or source.get("text") or "").strip(),
+            **({"glued": True} if source.get("glued") else {}),
             "asr_prob": source.get("prob", source.get("asr_prob")),
             "alignment_source": source.get("alignment_source"),
             **{key: source.get(key) for key in (

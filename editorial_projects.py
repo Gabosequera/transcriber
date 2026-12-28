@@ -8,6 +8,7 @@ from pathlib import Path
 import editorial_chunks
 import editorial_master
 import medios
+import premiere_json as cep
 from editorial_io import atomic_write_json, finite_time, make_folder, read_json, validate_range
 
 
@@ -127,7 +128,7 @@ def derive_master(parent, child_info, child_fp, segments, *, name, parent_path=N
             if not selected:
                 continue
             utterance.update(word_ids=[w["word_id"] for w in selected],
-                             text=" ".join(w["text"] for w in selected),
+                             text=cep.phrase(selected),
                              t_ini=min(w["t_ini"] for w in selected),
                              t_fin=max(w["t_fin"] for w in selected))
             for key in ("overlap_group", "duplicate_group", "duplicate_secondary"):

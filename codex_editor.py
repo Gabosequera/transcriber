@@ -393,7 +393,7 @@ def removal(source, item, index, gone=None):
 
 
 def _quote(rows):
-    text = " ".join(w["text"].strip() for w in rows)
+    text = cep.phrase(rows)
     return f"«{text}»" if len(text) <= 60 else f"«{text[:60].rsplit(' ', 1)[0]}…»"
 
 

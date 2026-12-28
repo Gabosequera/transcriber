@@ -41,6 +41,22 @@ class AssignmentTests(unittest.TestCase):
                          [(w["start"], w["end"]) for w in raw])
         self.assertNotIn("speaker_id", raw[0])
 
+    def test_a_figure_in_several_pieces_is_written_together(self):
+        pieces = [{"word": w, "start": 2 + i / 5, "end": 2.2 + i / 5, "prob": 0.9, **({"glued": True} if w[0] in ".," else {})}
+                  for i, w in enumerate(("cobraba", "2", ".400", ",50"))]
+        words, segments = diarization.assign_speakers(pieces, [{"start": 2, "end": 3, "text": "cobraba 2.400,50"}], sample_document())
+        self.assertEqual([s["text"] for s in segments], ["cobraba 2.400,50"])
+        with tempfile.TemporaryDirectory() as root:
+            track = {"track_id": "A", "stream_index": 0, "label": "Ana",
+                     "words_path": atomic_write_json(Path(root, "words.json"), words),
+                     "utterances_path": atomic_write_json(Path(root, "segments.json"), segments)}
+            master = editorial_master.build_master(media={"path": "audio.wav", "duracion": 4}, tracks=[track],
+                                                   project_name="cifras", fingerprint={}, transcription={})
+        self.assertEqual([w.get("glued") for w in master["tracks"]["A"]["words"]], [None, None, True, True])
+        child = editorial_projects.derive_master(master, {"path": "clip.wav", "duracion": 2, "t0": 0, "pistas": [{"idx": 0, "delta": 0}]},
+                                                 {}, [(1, 3)], name="clip")
+        self.assertEqual(child["conversation"]["utterances"][0]["text"], "cobraba 2.400,50")
+
     def test_unmatched_word_stays_unknown_instead_of_inventing_speaker(self):
         words, segments = diarization.assign_speakers(
             [{"word": "fuera", "start": 10, "end": 11}], [], sample_document())

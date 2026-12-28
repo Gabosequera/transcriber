@@ -442,7 +442,7 @@ def clean_words(tracks, masks):
                     dict(id=len(utterances), speaker_id="MIC", start=w["start"], text="", word_indices=[])
                 )
             row = utterances[-1]
-            row.update(end=w["end"], text=(row["text"] + " " + w["word"]).strip())
+            row.update(end=w["end"], text=(row["text"] + ("" if w.get("glued") else " ") + w["word"]).strip())
             row["word_indices"].append(len(remaining))
             remaining.append(
                 dict(w, speaker_id="MIC", speaker_assignment="microphone", bleed_risk=round(risk, 3))

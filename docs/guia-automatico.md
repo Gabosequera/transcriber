@@ -332,7 +332,8 @@ la nueva va a una carpeta `Versión 2` y la anterior no se toca.
 ### Los subtítulos
 
 - El XML no lleva los subtítulos dentro. Van en los archivos `.json`, palabra por palabra y con los
-  tiempos del short ya montado.
+  tiempos del short ya montado. Una cifra como «2.400», una web o «Coca-Cola» cuentan como una sola palabra. En los
+  episodios transcritos con una versión anterior solo se juntan las cifras.
 - Cada bloque es de una sola voz. Si dos personas hablan a la vez o se contestan con palabras sueltas muy
   seguidas, un bloque puede salir algo más tarde para que dé tiempo a leerlo y no se mezclen las frases.
   También puede salir antes de que acabe la frase en curso: un «claro» o un «sí» de otra persona se enseña

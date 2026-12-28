@@ -9,6 +9,7 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 import numpy as np
@@ -50,6 +51,25 @@ emit("log", "último aviso")
 finish(ok=True, value={"segments": [{"id": 1, "start": 1.0, "end": 1.5, "text": device, "words": [word]}],
                        "duration": 2.0, "language": "es", "language_probability": 1.0, "device": device})
 '''
+
+
+class WordTests(unittest.TestCase):
+    def heard(self, *spoken):
+        """Lo que guarda `run_whisper` si faster-whisper da estas palabras en una frase."""
+        words = [SimpleNamespace(word=w, start=i, end=i + 1, probability=.9) for i, w in enumerate(spoken)]
+        segment = SimpleNamespace(id=1, start=0, end=len(words), text="".join(spoken), words=words)
+        info = SimpleNamespace(duration=len(words), language="es", language_probability=1)
+        model = mock.Mock(return_value=mock.Mock(transcribe=lambda *a, **k: (iter([segment]), info)))
+        with mock.patch.dict("sys.modules", faster_whisper=mock.Mock(WhisperModel=model)):
+            return core.run_whisper("voz.wav", model_name="falso", lang="es", device="cpu")["segments"][0]["words"]
+
+    def test_the_pieces_of_a_written_word_are_marked_and_keep_their_times(self):
+        words = self.heard(" Cobraba", " 2", ".400", " euros,", " un", " 3", ",5", "%.", " info", "@mi", "-web", ".com")
+        self.assertEqual([w["word"] for w in words if w.get("glued")], [".400", ",5", "%.", "@mi", "-web", ".com"])
+        self.assertEqual([(w["start"], w["end"]) for w in words], [(i, i + 1) for i in range(12)])
+        # Un guion de diálogo o unos grados bajo cero llevan su espacio, y en japonés ninguna palabra lo lleva.
+        for spoken in ((" Sí.", " -Hola.", " -5", " (risas)"), ("元", "気", "で")):
+            self.assertFalse([w for w in self.heard(*spoken) if "glued" in w])
 
 
 class EngineChoiceTests(unittest.TestCase):

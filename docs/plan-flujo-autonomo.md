@@ -211,6 +211,9 @@ Archivos: `editorial_shorts.py` y `shorts_director.py` (nuevos), `premiere_json.
 - `shorts_director.check_choice(catalog, choice) -> (ok, mensaje)`. Si la cuenta no tiene el modelo, lo dice.
 - `premiere_json.spoken(master)`: las palabras para subtitular, por micro y en el orden en que se dijeron, con los tiempos
   corregidos. Los índices de `words(master)` no cambian.
+- `premiere_json.whole(rows)`: las palabras como se escriben. Whisper da en varios trozos una cifra con punto o coma, una web
+  o una palabra con guion. `core.run_whisper` marca con `glued` el que va pegado al anterior y cada uno conserva su número y
+  sus tiempos en `words(master)`, porque los cortes dependen de ellos. Solo se juntan en los subtítulos y en lo que se lee.
 - `premiere_json.short_captions(master, short, program, *, index=None) -> dict`, esquema `shorts-captions/1`. `index` es
   `spoken(master)`, para no repetirlo en cada short. Cada bloque es de una sola voz. `start` y `end` de cada palabra son
   el segundo de Fuente que suena mientras se ve, y no la hora en que se dijo: en un solape puede salir algo más tarde.

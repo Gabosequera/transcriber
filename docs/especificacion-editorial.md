@@ -312,6 +312,9 @@ Ejemplo conceptual de palabra:
 }
 ```
 
+Whisper da en varias palabras lo que se escribe junto con un signo en medio, como «2.400» o una web. La que va pegada a
+la anterior lleva `"glued": true`.
+
 ## 8. Vistas para Codex
 
 Codex no debe abrir de entrada un JSON enorme. El master genera vistas deterministas:

@@ -7,6 +7,7 @@ from collections import Counter
 from itertools import groupby
 from pathlib import Path
 
+import premiere_json as cep
 from editorial_io import atomic_write_json, digest_json, explain, make_folder, read_json
 from editorial_master import _overlap_groups, excluded_words
 
@@ -230,7 +231,7 @@ class Review:
                 turns.append(u)
             for i, part in enumerate(groups):
                 who = part["voice"]
-                part["text"] = " ".join(self.words[wid]["text"].strip() for wid in part["word_ids"])
+                part["text"] = cep.phrase(self.words[wid] for wid in part["word_ids"])
                 rows[tid].append(part)
                 if altered and who != REJECT:
                     uid = u["utterance_id"] if not i else f"{u['utterance_id']}-r{i}"
@@ -370,7 +371,7 @@ def carry(old, new, before, after):
                 continue
             missing = [rows[i][3] for i in run if not target or twins[i] is None]
             lost.append({"track": label, "t": missing[0]["t_ini"], "t_fin": missing[-1]["t_fin"],
-                         "voice": old.labels[given], "text": " ".join(w["text"].strip() for w in missing)})
+                         "voice": old.labels[given], "text": cep.phrase(missing)})
     return {**edits, **runs}, sorted(lost, key=lambda r: r["t"])
 
 

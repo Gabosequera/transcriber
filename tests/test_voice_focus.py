@@ -198,4 +198,7 @@ class AudioTests(unittest.TestCase):
         clean, audit = clean_words(tracks, masks)
         self.assertEqual([len(clean[k][0]) for k in "AB"], [2, 1])
         self.assertEqual(clean["B"][1][0]["word_indices"], [0])
+        figure = [dict(start=0.2, end=0.4, word="2"), dict(start=0.4, end=0.6, word=".400", glued=True), dict(start=0.6, end=0.8, word="euros")]
+        clean, _ = clean_words({"A": (figure, [dict(end=1.3)])}, masks)
+        self.assertEqual(clean["A"][1][0]["text"], "2.400 euros")
         self.assertEqual(audit[0]["primary_track"], "A")

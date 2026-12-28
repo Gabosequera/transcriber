@@ -238,17 +238,19 @@ class CaptionTests(unittest.TestCase):
         self.assertEqual([t for t, _ in self.said(result)], [f"voz{i}" for i in range(16)])
 
     def talk(self, *rows):
-        """[(micro, texto, inicio, fin)] en el orden en que lo dijo cada voz."""
+        """[(micro, texto, inicio, fin)] en el orden en que lo dijo cada voz. Un «+» delante lo pega a lo anterior."""
         for track in self.master["tracks"].values():
             track["words"] = []
         for i, (tid, text, a, b) in enumerate(rows):
             self.master["tracks"][tid]["words"].append(
-                {"word_id": f"{tid}-{i:03d}", "track_id": tid, "speaker_id": f"{tid}-1", "text": text, "t_ini": a, "t_fin": b})
+                {"word_id": f"{tid}-{i:03d}", "track_id": tid, "speaker_id": f"{tid}-1", "text": text.lstrip("+"),
+                 "t_ini": a, "t_fin": b, **({"glued": True} if text.startswith("+") else {})})
         doc = document(short((10, 20, "A")))
         result = cep.short_captions(self.master, doc["shorts"][0], doc["program"])
         for block, after in zip(result["blocks"], [*result["blocks"][1:], None]):
             words, end = block["words"], after["start"] if after else result["duration_seconds"]
             self.assertEqual(len({w["speaker_id"] for w in words}), 1, block["text"])
+            self.assertEqual(block["text"], " ".join(w["text"] for w in words), "El panel lo compara.")
             self.assertGreaterEqual(round(end - block["start"], 3), cep.READ, block["text"])
             self.assertAlmostEqual(block["start"], words[0]["short_start"])
             self.assertLessEqual(block["speech_end"], end + 0.001)
@@ -305,6 +307,27 @@ class CaptionTests(unittest.TestCase):
     def test_a_flash_joins_its_neighbour(self):
         self.assertEqual(self.talk(("A", "No,", 11, 11.2), ("A", "no,", 11.2, 11.4), ("A", "para", 11.4, 11.6), ("A", "nada.", 11.6, 12)),
                          [("A", "No, no, para nada.")])
+
+    def test_a_figure_or_a_web_is_read_as_one_word(self):
+        web = [("B", "www", 14, 14.6), ("B", "+.el", 15.2, 15.5), ("B", "+-horno", 15.5, 16), ("B", "+.com.", 16.7, 17.4)]
+        said = self.talk(("A", "Cobraba", 11, 11.4), ("A", "2", 11.4, 11.5), ("A", "+.400", 11.5, 12.2), ("A", "euros.", 12.2, 12.6),
+                         ("B", "Mira", 13.6, 13.9), *web[:2], ("A", "Vale.", 15.3, 15.5), *web[2:])
+        self.assertEqual(sorted(said), [("A", "Cobraba 2.400 euros."), ("A", "Vale."), ("B", "Mira www.el-horno.com.")])
+        figure = self.blocks[0]["words"][1]
+        self.assertEqual((figure["word_id"], figure["start"], figure["end"]), ("A-001", 11.4, 12.2))
+        # Los cortes y la IA siguen contando los trozos, cada uno con sus tiempos.
+        self.assertEqual([w["t_fin"] for w in cep.words(self.master) if w["track_id"] == "B"], [13.9, 14.6, 15.5, 16, 17.4])
+
+    def test_a_figure_from_an_older_transcription_is_read_as_one_word_too(self):
+        self.assertEqual(self.talk(("A", "Un", 11, 11.2), ("A", "3", 11.2, 11.4), ("A", ",5", 11.4, 11.8), ("A", "%", 11.8, 12.2)),
+                         [("A", "Un 3,5%")])
+        self.assertEqual(self.talk(("A", "a", 11, 11.2), ("A", "-5", 11.2, 11.6), ("A", "dijo", 11.6, 11.8), ("A", ".50", 11.8, 12.2)),
+                         [("A", "a -5 dijo .50")])
+        # El corte se lleva el principio de la cifra: lo que se oye del resto no se pega a otra palabra.
+        self.talk(("A", "Eran", 11, 11.4), ("A", "2", 11.4, 12), ("A", ".400", 12.1, 12.6))
+        doc = document(short((10, 20, "A")), cuts=[(11.4, 12.05)])
+        result = cep.short_captions(self.master, doc["shorts"][0], doc["program"])
+        self.assertEqual([w["text"] for b in result["blocks"] for w in b["words"]], ["Eran", ".400"])
 
     def test_a_short_with_only_laughter_has_no_captions(self):
         self.assertEqual(self.captions((90.41, 90.49, "Risa"))["blocks"], [])
