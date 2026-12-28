@@ -414,6 +414,31 @@ class LoanTests(unittest.TestCase):
             self.shorts = {**self.shorts, key: doc}
         return run
 
+    def test_an_empty_montage_says_what_it_is_for(self):
+        from editorial_montaje_ui import EMPTY, EMPTY_NARROW
+
+        self.assertIn("pulsa Con cortes", EMPTY)
+        canvas, lane = Mock(), 40
+        self.ed.video_height, self.ed._t2x = 46, lambda t, g: g[0] + t * g[1] / 100
+
+        def drawn(width=600):
+            canvas.reset_mock()
+            self.m.draw("V1", canvas, (0, width), 0)
+            return [call.kwargs for call in canvas.create_text.call_args_list if call.kwargs["text"] in (EMPTY, EMPTY_NARROW)]
+
+        self.assertEqual(drawn(), [])
+        self.w.set_mode("source")
+        self.w.set_mode("montage")
+        self.assertIn("la regla mide la secuencia", self.ed.status.call_args.args[0])
+        self.m.save({**self.m.doc, "clips": []})
+        self.w.set_mode("source")
+        self.w.set_mode("montage")
+        self.assertEqual(self.ed.status.call_args.args[0], EMPTY)
+        for width, said in ((600, EMPTY), (390, EMPTY_NARROW)):     # con el panel abierto a 1020 px quedan 390
+            text, = drawn(width)
+            self.assertEqual(text["text"], said)
+            self.assertLessEqual(lane + text["width"], width, "Se parte antes de salirse del carril.")
+
     def open(self, key="S1"):
         self.m.open_document(self.shorts[key], key=key, title="Short " + key[1:], save=self.save(key), history="shorts")
 
