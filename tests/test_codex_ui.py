@@ -1,0 +1,46 @@
+"""La conversación sin ventana: qué agente trabaja en el proyecto y qué se dice al aplicar. Todo inventado."""
+
+from unittest.mock import Mock, patch
+
+import test_review
+
+import codex_ui
+from editorial_io import read_json
+
+
+class AgentTests(test_review.Workspace):
+    def chosen(self):
+        """Lo que se lee al abrir el proyecto otra vez."""
+        return read_json(codex_ui.settings(self.w.layers.store)).get("agent")
+
+    def test_the_agent_is_chosen_with_the_window_closed(self):
+        studio = self.w.codex
+        for agent in ("codex", "claude", "codex"):  # El primero ya era ese, pero nadie lo había elegido.
+            studio.use(agent)
+            self.assertEqual((studio.agent, self.chosen()), (agent, agent))
+
+    def test_and_with_the_window_open(self):
+        studio = self.w.codex
+        studio._attach()
+        parts = {name: Mock() for name in ("agents", "guide_status", "connected", "connect", "cancel_sign_in")}
+        with patch.multiple(studio, win=Mock(), create=True, **parts):
+            studio.use("claude")
+            studio.use("claude")
+            parts["agents"].set.assert_called_once_with("Claude")
+            parts["connected"].assert_called_once_with()
+            studio.use("codex")
+            parts["connect"].assert_called_once_with()  # De esa cuenta aún no se conoce ningún modelo.
+        self.assertEqual(self.chosen(), "codex")
+
+    def test_it_is_not_changed_when_it_cannot_be(self):
+        studio = self.w.codex
+        studio.use("codex")
+        with self.assertRaisesRegex(ValueError, "Elige Codex o Claude"):
+            studio.use("otro")
+        studio.busy = True
+        with self.assertRaisesRegex(ValueError, "Espera"):
+            studio.use("claude")
+        studio.busy = False
+        with patch.object(self.w.layers, "store", None), self.assertRaisesRegex(ValueError, "Primero procesa"):
+            studio.use("claude")
+        self.assertEqual((studio.agent, self.chosen()), ("codex", "codex"))

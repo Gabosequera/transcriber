@@ -798,23 +798,44 @@ class Studio:
         )
 
     def set_agent(self, name):
-        """Cambiar de agente conserva el chat, el borrador abierto y las opciones del modo."""
+        """El conmutador de la ventana."""
         agent = next(key for key, value in ai_agents.NAMES.items() if value == name)
         if agent == self.agent or self.busy:
             return
-        self.cancel_sign_in()
-        self.auto = False
-        self.agent = self.prefs["agent"] = agent
-        self.guide_status()
-        if self.catalog:
-            self.connected()
-        else:
-            self.connect()
-        self.review.renamed()
         try:
-            atomic_write_json(self.pref_path, self.prefs)
+            self.use(agent)
         except OSError:
             self.status("No se pudo guardar el agente elegido. Se usará en esta ventana.", True)
+
+    def use(self, agent):
+        """Elige el agente del proyecto, con la ventana abierta o cerrada, y lo guarda. Lanza ValueError si no se puede
+        y OSError si no se guardó.
+
+        Conserva el chat, el borrador abierto y las opciones del modo."""
+        if agent not in ai_agents.TRANSPORTS:
+            raise ValueError("Elige Codex o Claude.")
+        if self.busy:
+            raise ValueError("Espera a que termine el trabajo en curso.")
+        if not self.ready():
+            raise ValueError("Primero procesa las pistas de voz o abre un proyecto.")
+        if not self.win:
+            self._attach()
+        elif self.store is not self.w.layers.store:
+            raise ValueError("Vuelve a abrir la conversación.")
+        changed = agent != self.agent
+        if self.win and changed:
+            self.cancel_sign_in()
+        self.agent = self.prefs["agent"] = agent  # Se anota aunque ya fuera ese: puede que nadie lo hubiera elegido.
+        if self.win and changed:
+            self.auto = False
+            self.agents.set(self.agent_name)
+            self.guide_status()
+            if self.catalog:
+                self.connected()
+            else:
+                self.connect()
+            self.review.renamed()
+        atomic_write_json(self.pref_path, self.prefs)
 
     def connect(self, *, cancel=None):
         """Con `cancel`, antes de pedir los modelos espera a que apruebes el acceso en el navegador."""
