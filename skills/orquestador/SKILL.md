@@ -151,6 +151,7 @@ Corto y sin adornos, para alguien que va a abrir Premiere:
 - Qué episodio queda, en tres frases, y por dónde empieza y acaba.
 - Lo más importante que se quitó y por qué. Lo que dudaste en quitar y se quedó.
 - Las reservas, y los puntos para escuchar, ordenados por lo que más daño haría.
+- Los micros que la preparación dejó fuera de su sitio, sin ir a la vez o sin sonido, si los hubo.
 - Qué shorts salen, cuál pondrías primero y por qué hay menos de los pedidos, si es así.
 
 No digas que lo has comprobado si solo lo supones.

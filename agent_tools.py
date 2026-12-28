@@ -1436,6 +1436,9 @@ class Tools:
                 return {"result": "fallido", "text": "No se midieron las pausas de lo que hay ahora", "read": "estado"}
             text = (f"{_many(len(silences['pauses']), 'pausa medida', 'pausas medidas')}" if silences else
                     "El episodio está transcrito")
+            text += "".join(f". {_many(len(found), 'micro', 'micros')} {what}" for found, what in (
+                (flow.apart, "fuera de su sitio"), (flow.drifting, "sin ir a la vez toda la toma"),
+                (flow.silent, "sin sonido antes del final")) if found)
             if flow.question:
                 text += ". Falta que la persona diga quién sale en cada cámara"
             return {"text": text, "read": "leer_pausas" if silences else "leer_guion"}

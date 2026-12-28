@@ -244,7 +244,7 @@ leer_voces    {"dudas":[{"ref":"voice:…","tipo":"dudosa|a_la_vez","voz":"voz_a
 |---|---|---|
 | `encargo` | La persona empieza o pulsa Continuar | `estado` |
 | `transcripcion` | **Whisper terminó y la transcripción ya se puede leer** | `leer_guion` |
-| `preparacion` | Pausas medidas y cámaras deducidas, o el paso que falló | `leer_pausas` |
+| `preparacion` | Pausas medidas, cuántos micros están fuera de su sitio, no van a la vez o se quedan sin sonido, y cámaras deducidas, o el paso que falló | `leer_pausas` |
 | `analisis` | **Acabaron los agentes analistas** | `leer_analisis` |
 | `propuesta`, `correccion`, `rectificacion`, `continuidad` | Hay borrador nuevo, o por qué no | `leer_cortes` |
 | `shorts` | Acabó la búsqueda | `leer_shorts` |

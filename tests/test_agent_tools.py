@@ -96,7 +96,7 @@ class Case(test_review.Workspace):
         w.projects = SimpleNamespace(current=None, flush=Mock(), pending=None, ready=lambda: True, exports=lambda name: self.root / "Exports" / name,
                                      write_timeline=self.write_timeline)
         w.flow = SimpleNamespace(running=False, opening=False, question=None, assigned=True, doc=None, remembered="codex",
-                                 start=Mock(), cancel=Mock())
+                                 start=Mock(), cancel=Mock(), apart=[], drifting=[], silent=[])
         w.activity.request_cancel = lambda: w.cancel.set()
         w._append_log = lambda text: w.log.append(text)
         document = w.angles.ensure()
@@ -510,6 +510,13 @@ class OrderTests(Case):
         self.t._pauses = None, None
         self.w.flow.assigned = False
         self.assertFalse(self.run_tool("preparar")["repetida"], "Falta preguntar por las cámaras.")
+
+    def test_what_the_sync_found_in_the_microphones_reaches_the_agent(self):
+        self.prepared()
+        self.w.flow.apart, self.w.flow.silent = [{"label": "Micro de Ana"}], [{}, {}]
+        text = self.wait(self.run_tool("preparar"), "prep")["text"]
+        self.assertIn("1 micro fuera de su sitio. 2 micros sin sonido antes del final", text)
+        self.assertNotIn("Ana", text)
 
     def test_flow_measures_again_what_it_gave_as_done(self):
         self.prepared()
