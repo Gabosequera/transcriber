@@ -153,6 +153,7 @@ La franja dice qué ha pasado. Lo anterior se conserva siempre.
 | «… no ha terminado» | Lee el motivo y pulsa **Reintentar**. Solo se repite ese paso |
 | «Detenido en…» | Pulsa **Continuar** |
 | «No se encuentra…» un archivo, también al reproducir | Conecta su disco o elige los archivos otra vez |
+| «FFmpeg falta o no funciona» | Escribe en Terminal la orden que da el mensaje y pulsa **Reintentar** |
 | «No se pudo abrir la transcripción» | Pulsa **Procesar pistas** en la pestaña **Audio**. Lo hecho no se repite |
 | «La última propuesta ya no encaja con el episodio» | Ha cambiado lo que se dice. Pulsa **Pedir otra propuesta** |
 | «No se pudo guardar el proyecto» o «No se encuentra la carpeta del proyecto» | Mira [Si no se puede guardar](#si-no-se-puede-guardar) |

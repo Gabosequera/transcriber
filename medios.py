@@ -314,6 +314,24 @@ def desde(path, t: float, decimales: int = 3) -> list[str]:
     return ["-ss", f"{t - margen:.{decimales}f}", *(["-itsoffset", f"{-margen:.{decimales}f}"] if margen else [])]
 
 
+def _sin_ffmpeg() -> hardware.UserError | None:
+    """El error que toca si FFmpeg falta o no arranca, como tras actualizar Homebrew. None si funciona."""
+    orden = "reinstall"
+    try:
+        if not subprocess.run(["ffprobe", "-version"], capture_output=True, timeout=30, **_flags()).returncode:
+            return None
+    except FileNotFoundError:
+        orden = "install"
+    except OSError as error:
+        if error.errno in (errno.EAGAIN, errno.EMFILE, errno.ENFILE, errno.ENOMEM):
+            return None                        # el que no puede más es el equipo
+    except subprocess.TimeoutExpired:
+        return None
+    arreglo = f"Escribe «brew {orden} ffmpeg» en Terminal" if sys.platform == "darwin" else "Vuelve a instalarlo"
+    return hardware.UserError(f"FFmpeg falta o no funciona, y sin él no se abre ningún archivo. {arreglo} "
+                              "e inténtalo otra vez.")
+
+
 def inspeccionar(path) -> dict:
     """ffprobe completo de la fuente. Devuelve un dict canónico:
       {path, size, mtime_ns, duracion, t0, video: {width, height, rotacion, fps, codec},
@@ -326,12 +344,16 @@ def inspeccionar(path) -> dict:
     if path.suffix.lower() == ".tseq":
         import media_sequence
         return media_sequence.inspect(path)
-    r = subprocess.run(
-        ["ffprobe", "-v", "error", "-print_format", "json", "-show_format",
-         "-show_streams", str(path)],
-        capture_output=True, text=True, encoding="utf-8", errors="replace", **_flags())
-    if r.returncode != 0:
-        raise RuntimeError(f"ffprobe no pudo leer el archivo: {(r.stderr or '').strip()[:300]}")
+    try:
+        r = subprocess.run(
+            ["ffprobe", "-v", "error", "-print_format", "json", "-show_format",
+             "-show_streams", str(path)],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", **_flags())
+    except OSError as error:
+        raise _sin_ffmpeg() or error
+    if r.returncode != 0:                      # 1 es que no entiende el archivo
+        raise (r.returncode != 1 and _sin_ffmpeg()) or RuntimeError(
+            f"ffprobe no pudo leer el archivo: {(r.stderr or '').strip()[:300]}")
     data = json.loads(r.stdout or "{}")
     fmt = data.get("format", {})
     streams = data.get("streams", [])

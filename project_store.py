@@ -525,6 +525,7 @@ class Project:
 
     def _changed(self, data, doc):
         """Saved paths whose file is no longer the same. `doc` says where each one is now."""
+        import hardware
         import medios
 
         known, limit = data.get("sources", {}), data["fingerprint"].get("mtime_ns")
@@ -533,6 +534,8 @@ class Project:
         for path, now in places.items():
             try:
                 found = medios.fingerprint(now)
+            except hardware.UserError:  # Sin FFmpeg no se puede saber si el archivo ha cambiado.
+                raise
             except (OSError, RuntimeError, ValueError):
                 changed.append(path)
                 continue

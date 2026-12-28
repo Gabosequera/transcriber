@@ -350,6 +350,7 @@ def collect(paths, existing=(), kind=None, cancel=None, *, guides=True, rejected
 
     Next to a loose recording, the sound of a camera is only a guide and brings no track.
     `rejected`, if given, receives the files that cannot be used instead of stopping at the first."""
+    import hardware
     import medios
 
     result, batch = copy.deepcopy(list(existing)), []
@@ -363,6 +364,8 @@ def collect(paths, existing=(), kind=None, cancel=None, *, guides=True, rejected
             source = medios.inspeccionar(path)
             if source["duracion"] <= 0 or not any(not kind or r["kind"] == kind for r in tracks(source)):
                 raise ValueError(f"{path.name} no contiene una pista de {kind or 'audio o video'} válida.")
+        except hardware.UserError:  # No es cosa del archivo: ninguno se podría leer.
+            raise
         except (RuntimeError, OSError, ValueError) as error:
             if rejected is None:
                 raise

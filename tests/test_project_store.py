@@ -437,6 +437,25 @@ os._exit(0)
         with self.assertRaisesRegex(ValueError, "A.wav, B.wav"):
             self.project.prepare(state)
 
+    @unittest.skipUnless(shutil.which("ffprobe") and os.name == "posix", "ffprobe")
+    def test_without_ffmpeg_no_original_takes_the_blame(self):
+        a = self.sound("A.wav", b"\x01\x00")
+        state, tools = self.episode(a), self.root / "herramientas"
+        tools.mkdir()
+        for program in (None, "kill -ABRT $$", "exit 127"):  # No está, le falta una biblioteca, no se puede lanzar.
+            if program:
+                (tools / "ffprobe").write_text(f"#!/bin/sh\n{program}\n")
+                (tools / "ffprobe").chmod(0o755)
+            with self.subTest(program), patch.dict(os.environ, PATH=str(tools)):
+                with self.assertRaisesRegex(RuntimeError, "^FFmpeg falta o no funciona"):
+                    self.project.prepare(state)
+                with self.assertRaisesRegex(RuntimeError, "^FFmpeg falta o no funciona"):
+                    seq.collect([a], rejected=[])
+        a.write_bytes(b"RIFF")  # Con FFmpeg, el problema sí es del archivo.
+        rejected = []
+        self.assertEqual(seq.collect([a], rejected=rejected), [])
+        self.assertEqual([row["label"] for row in rejected], ["A"])
+
     @unittest.skipUnless(shutil.which("ffprobe"), "ffprobe")
     def test_an_older_project_is_not_changed_just_by_opening_it(self):
         state = self.episode(self.sound("A.wav", b"\x01\x00"), known=False)
