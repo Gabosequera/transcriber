@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import math
+import tempfile
 from pathlib import Path
 from tkinter import filedialog, messagebox
 
@@ -451,6 +452,41 @@ class Sources:
         state.update(sync=report, outsiders=outsiders, ignored=[path.name for path in ignored],
                      program=round(max(ends), 6))
         return rows
+
+    def unheard(self):
+        """The track to compare with the others of its video before transcribing. None if somebody already did."""
+        placed = "sequence" in (self.w.info or {}) and not self.cameras.available
+        return seq.unheard(self.snapshot()) if placed else None
+
+    def hear(self, row):
+        """Worker. (tracks of that video that hear everybody between them, tracks that only repeat them)."""
+        from voice_sync import audible, own_voices
+
+        cancel = self.w.cancel
+        with tempfile.TemporaryDirectory(prefix="transcriptor-audio-") as tmp:
+            try:
+                stream = audible(row["path"], Path(tmp, "sound"), None, cancel)[2]
+            except ValueError:  # Silence does not stop an episode.
+                return [row["stream"]], []
+        return own_voices(row["path"], stream, cancel)
+
+    def heard(self, row, streams, repeats):
+        """Mark those voices where they are. The other clocks and the edits of the session stay."""
+        w, rows = self.w, self.snapshot()
+        here = {r["stream"] for r in rows if r["kind"] == "audio" and r["path"] == row["path"]}
+        streams = [s for s in streams if s in here] or [row["stream"]]  # Somebody may have removed a track.
+        if len(streams) > 1:
+            w._append_log(f"{row['label']} · Hay voces distintas en {len(streams)} de las pistas de su video. "
+                          "Se transcriben todas.")
+        seq.mark_voices(rows, row["path"], *streams, repeats=repeats)
+        w.mics.embeddings = self.voiceprint(rows, w.mics.embeddings)
+        w.info["sequence"]["tracks"] = rows
+        for r, t in zip((r for r in rows if r["kind"] == "audio"), w.track_widgets):
+            (t["selected"].select if r["voice"] else t["selected"].deselect)()
+            if r.get("focus"):
+                w.mics.enabled.add(t["idx"])
+        w.mics.refresh()
+        self.save()
 
     def voiceprint(self, added, wanted):
         """Comparing microphones uses a voice model. Without it they are still compared by their sound."""

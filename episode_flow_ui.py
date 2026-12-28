@@ -995,7 +995,25 @@ class Flow:
             for path, name in self.adrift.items() if name not in event["skipped"]]})
 
     # ---- transcribir ----
+    def _listen(self, row):
+        """«＋ Importar» solo marca la primera pista de un video. Mira si en las demás habla alguien más."""
+        w, job = self.w, self._launched()
+
+        def work():
+            w.events.put({"tipo": "flow:voices", "id": job, "row": row, "found": w.sources.hear(row)})
+
+        gc.collect()
+        w._background(work, label="voices")
+        w.pipeline_title.configure(text="Escuchando las pistas del video…")
+
+    def _listened(self, event):
+        self.w.sources.heard(event["row"], *event["found"])
+        self._again()
+
     def _do_transcript(self):
+        if row := self.w.sources.unheard():
+            self._listen(row)
+            return
         self.keys = {"voices": self._voices_key(), "transcript": self._transcript_key()}
         self._launched()
         self.w.process()
@@ -1321,12 +1339,13 @@ class Flow:
     def event(self, event):
         """Los eventos `flow:`. Los de un trabajo anterior solo liberan la app."""
         kind = event["tipo"]
-        if kind in ("flow:pauses", "flow:cameras"):
+        done = {"flow:voices": self._listened, "flow:pauses": self._measured, "flow:cameras": self._deduced}.get(kind)
+        if done:
             self.w._background_done()
         if kind == "flow:models" and event["id"] == self.account:
             self._guard(self._connected, event)
-        elif kind in ("flow:pauses", "flow:cameras") and event["id"] == self.job:
-            self._guard(self._measured if kind == "flow:pauses" else self._deduced, event)
+        elif done and event["id"] == self.job:
+            self._guard(done, event)
 
     def observe(self, event):
         """Lo que la app anuncia de sus trabajos. Sirve para seguir los que lanzó el flujo."""

@@ -81,21 +81,47 @@ def without_guides(rows):
     return [r for r in rows if r["kind"] == "video" or r["path"] in mics] if mics else rows
 
 
-def lead_voice(rows, path, *streams, repeats=()):
-    """Without microphones, the sound of one camera is the voice, along every file of its take.
+def take(rows, path):
+    """The files of a camera whose recorder split them, or only this one."""
+    groups = ({rows[i]["path"] for i in group} for group in cameras(rows))
+    return next((files for files in groups if path in files), {path})
+
+
+def unheard(rows):
+    """The only voice, if it is the first track of a video and nobody has looked at what the others have.
+
+    Importing marks just that one. A choice of the editor and a comparison leave another mark."""
+    sound = [r for r in rows if r["kind"] == "audio"]
+    voices = [r for r in sound if r.get("voice")]
+    if len(voices) != 1 or voices[0]["stream"]:
+        return None
+    files = take(rows, voices[0]["path"])
+    known = ["repeats" in r or bool(r.get("focus")) for r in sound if r["path"] in files]
+    return voices[0] if len(known) > 1 and not any(known) else None
+
+
+def mark_voices(rows, path, *streams, repeats=()):
+    """The sound of one camera is the voice, along every file of its take.
 
     With one person in each of its `streams`, they are compared like loose microphones. The tracks of `repeats` only
-    have what those already say, and the rest of the camera has another sound, such as music.
-    The episode starts with it. More than one voice was a choice of the editor and stays."""
-    files = {rows[i]["path"] for i in cameras(rows)[camera_index(rows, path)]}
-    sound = [r for r in rows if r["kind"] == "audio"]
-    if sum(bool(r.get("voice")) for r in sound) < 2:
-        for row in sound:
+    have what those already say, and the rest of the camera has another sound, such as music."""
+    files = take(rows, path)
+    for row in rows:
+        if row["kind"] == "audio":
             row["voice"] = row["path"] in files and row["stream"] in streams
             if row["voice"] and len(streams) > 1:
                 row["focus"] = True
             elif row["path"] in files and not row["voice"]:
                 row["repeats"] = row["stream"] in repeats
+
+
+def lead_voice(rows, path, *streams, repeats=()):
+    """Without microphones, one camera has the voices and the episode starts with it.
+
+    More than one voice was a choice of the editor and stays."""
+    if sum(bool(r.get("voice")) for r in rows if r["kind"] == "audio") < 2:
+        mark_voices(rows, path, *streams, repeats=repeats)
+    files = take(rows, path)
     start = min(timing(r)[0] for r in rows if r["path"] in files)
     for row in rows:
         retime(row, timing(row)[0] - start, timing(row)[1])

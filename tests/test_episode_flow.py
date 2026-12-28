@@ -90,7 +90,9 @@ class Workspace:
         self.mics = types.SimpleNamespace(embeddings=True)
         self.run_button = types.SimpleNamespace(configure=lambda command: setattr(self, "press_process", command))
         self._process_tracks = lambda: self.process()
+        self.alone = None  # La pista que marcó «＋ Importar» en un video con otras que nadie ha mirado.
         self.sources = types.SimpleNamespace(import_episode=self.import_episode, on_ready=None, loading=False,
+                                             unheard=lambda: self.alone, hear=self.hear, heard=self.mark,
                                              cameras=types.SimpleNamespace(available=False, show=mock.Mock()))
         self.layers = types.SimpleNamespace(store=None)
         self.voices = types.SimpleNamespace(master=None)
@@ -227,6 +229,14 @@ class Workspace:
         self._background(work, label="sync")
         self.sources.loading = True
         return True
+
+    def hear(self, row):
+        self.calls.append("hear")
+        self._problem("hear")
+        return [0, 1], []
+
+    def mark(self, row, streams, repeats):
+        self.alone, self.chosen = None, streams
 
     def process(self):
         def work():
@@ -563,6 +573,32 @@ class FlowTests(unittest.TestCase):
         self.assertEqual(w.calls, ["pauses", "proposal", "review"])
         self.assertEqual(self.states()["cameras"], "skipped")
         self.assertEqual([e["step"] for e in w.finished], ["pauses", "proposal", "review"])
+
+    def test_the_tracks_of_an_imported_video_are_heard_before_transcribing(self):
+        """«＋ Importar» solo marca la primera. Con un archivo, o con todo ya en su sitio, no hay nada que sincronizar."""
+        for name, moved in (("un solo archivo", 0.0), ("ya sincronizados", 3.5)):
+            with self.subTest(name):
+                self.setUp()
+                w = self.w
+                w.sound, w.pictures, w.chosen = ["obs.mkv", "obs.mkv"], ["c.mov"] if moved else [], [0]
+                w.alone = {"path": "/medios/obs.mkv", "stream": 0}
+                w.media(moved=moved)
+                w.fail["hear"] = "Se desconectó el disco."
+                w.flow.start()
+                w.run()
+                self.assertEqual((w.flow.state["state"], w.flow.state["step"]), ("failed", "voices"))
+                w.fail.clear()
+                w.flow.retry()
+                w.run(until=lambda w=w: w.task is not None)
+                w.flow.cancel()
+                w.run()
+                self.assertEqual((w.flow.state["state"], w.chosen, w.transcripts), ("cancelled", [0], 0))
+                w.flow.resume()
+                w.run()
+                self.assertEqual(w.flow.state["state"], "done")
+                self.assertEqual([c for c in w.calls if c in ("import", "sync", "hear", "transcript")],
+                                 ["hear", "hear", "hear", "transcript"])
+                self.assertEqual([t["stream_index"] for t in w.layers.store.master["tracks"].values()], [0, 1])
 
     def test_a_session_without_the_transcript_is_noticed_and_done_again(self):
         w = self.w

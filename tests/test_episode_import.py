@@ -524,6 +524,69 @@ class ImportTests(EpisodeCase):
                 self.assertEqual("".join("V" if r["voice"] else "=" if r.get("repeats") else "+" for r in rows), expected)
                 self.assertEqual([bool(r.get("focus")) for r in rows], [r["voice"] and expected.count("V") > 1 for r in rows])
 
+    def test_the_other_tracks_of_an_imported_video_are_heard_where_they_are(self):
+        """Importing marks only the first one. What somebody marked, compared or moved stays."""
+        a, b = scene(self.rng, 30)
+        root = self.folder()
+        sounds = [self.sound(name, data, 0, 30, root) for name, data in (("0", a), ("1", b), ("2", a + b))]
+        inputs = [x for sound in sounds for x in ("-i", str(sound))]
+        for name, maps in (("Charla", (1, 2)), ("Mezcla", (3, 1, 2)), ("Muda", (1,))):
+            subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=red:size=64x48:rate=25:duration=30", *inputs,
+                            "-map", "0", *(x for i in maps for x in ("-map", str(i))), "-c:v", "mpeg4", "-c:a", "pcm_s16le",
+                            str(root / f"{name}.mkv")], check=True, **medios.flags_subprocess())
+
+        class Speech:  # These people only make noise.
+            def __init__(self, count):
+                pass
+
+            def step(self, frame):
+                return (frame.std(axis=1) > 0.005).astype(float)
+
+        class Box:
+            def __init__(self, on):
+                self.on = on
+
+            def get(self):
+                return self.on
+
+            select, deselect = (lambda self: setattr(self, "on", True)), (lambda self: setattr(self, "on", False))
+
+        def boxes(*marked):
+            for i, t in enumerate(self.w.track_widgets):
+                t["selected"] = Box(i in marked)
+
+        def voices():
+            rows = [r for r in sequence.read(self.w.info["path"])["tracks"] if r["kind"] == "audio"]
+            return "".join("V" if r["voice"] else "=" if r.get("repeats") else "-" for r in rows)
+
+        for name, expected in (("Charla", "VV"), ("Mezcla", "V==")):
+            with self.subTest(name), mock.patch("voice_focus.Speech", Speech):
+                self.w.info = self.w.projects.current = None
+                self.new()
+                self.sources.add([str(root / f"{name}.mkv")])
+                self.drain()
+                rows, path = self.w.info["sequence"]["tracks"], self.w.info["path"]
+                self.assertEqual([r["voice"] for r in rows if r["kind"] == "audio"], [True] + [False] * (len(expected) - 1))
+                for row in rows:
+                    sequence.retime(row, 4.5, 1.0)  # Somebody moved it.
+                boxes(1)
+                self.assertIsNone(self.sources.unheard())  # Another choice.
+                boxes(0)
+                lead = self.sources.unheard()
+                self.assertEqual(lead["stream"], 0)
+                self.sources.heard(lead, *self.sources.hear(lead))
+                self.assertEqual((voices(), self.w.info["path"]), (expected, path))
+                self.assertEqual({sequence.timing(r) for r in self.w.info["sequence"]["tracks"]}, {(4.5, 1.0)})
+                self.assertEqual(self.w.mics.enabled, {0, 1} if name == "Charla" else set())
+                boxes(0)
+                self.assertIsNone(self.sources.unheard())  # Unmarking one of them afterwards is a choice too.
+        self.w.info = self.w.projects.current = None
+        self.new()
+        self.sources.add([str(root / "Muda.mkv")])
+        self.drain()
+        boxes(0)
+        self.assertIsNone(self.sources.unheard())  # Nothing to compare it with.
+
     def test_cameras_imported_first_stop_being_voices(self):
         self.new()
         self.sources.add([str(self.wide)])
