@@ -239,10 +239,16 @@ class SkillTests(unittest.TestCase):
         self.assertRegex(head, r"\A---\nname: orquestador\ndescription: .+\Z")
         self.assertLess(len(body), 17_000)  # Cabe en una página de lectura con lo que la acompaña.
 
+    def test_it_says_that_the_person_rules_and_where_to_read_it(self):
+        """Los analistas y quien propone no reciben la petición: solo el que dirige puede hacerla cumplir."""
+        rule = next(line for line in self.text.splitlines() if "`peticion`" in line)
+        for word in ("manda", "PIDE", "`estado`", "`pedir_propuesta`", "`pedir_shorts`", "antes de aprobar"):
+            self.assertIn(word, rule)
+
     def test_it_only_names_tools_that_exist(self):
         from mcp_catalog import TOOLS
         words = {"numerada", "original", "programa", "episodio", "pausas", "transcripcion", "bien", "mal", "rebatido",
-                 "cursor", "siguiente", "de_la_persona"}
+                 "cursor", "siguiente", "de_la_persona", "peticion"}
         named = set(re.findall(r"`([a-z_]+)`", self.text))
         self.assertEqual(named - words - set(TOOLS), set())
 
