@@ -1194,6 +1194,20 @@ class ExitTests(Case):
         self.assertEqual(self.doc["gates"]["cortes"]["reserves"], [
             {"ref": "w24-26", "reason": "No hay forma de arreglarlo.", "title": "Reserva del agente", "first": 24, "last": 26}])
 
+    def test_it_says_which_faults_admit_a_reserve_and_with_what_ref(self):
+        """El que no señala a nadie se reserva con su código. Sin saberlo, el encargo se quedaba parado ahí."""
+        self.applied()
+
+        def missing(**args):
+            rows = self.refused("faltan_criterios", "aprobar", fase="camaras", resumen="x", **args).missing
+            return {row["codigo"]: row["mensaje"] for row in rows}
+
+        with patch.object(agent_tools.agent_gates, "SEEN", 1.01):
+            self.assertNotIn("reserva", missing()["no_se_ve"])  # Con rondas se corrige.
+            self.spend("camaras")
+            self.assertIn("Admite reserva con `no_se_ve` como `ref`.", missing()["no_se_ve"])
+            self.run_tool("aprobar", fase="camaras", resumen="x", reservas=[{"ref": "no_se_ve", "motivo": "No hay otro plano."}])
+
     def test_exporting_what_is_applied(self):
         self.applied()
         self.doc["gates"].pop("cortes")

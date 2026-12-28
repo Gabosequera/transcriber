@@ -136,7 +136,7 @@ Después de corregir, vuelve a leer: las referencias cambian y un arreglo puede 
 - Aprueba cuando lo hayas leído todo y no quede nada que un oyente notaría. Que tú lo habrías montado de otra manera no es un defecto.
 - Si una corrección no arregla el sitio, no pruebes una variante más: devuelve lo grabado. Una conversación entera y algo lenta siempre es mejor que una rota.
 - Si `aprobar` responde que falta algo, haz justo eso. Repetir la orden no cambia nada.
-- Una reserva solo se admite cuando ya no quedan rondas. Dice qué falla, dónde y qué hay que escuchar. No sirve para lo que no has leído.
+- Una reserva solo se admite cuando ya no quedan rondas. Entonces `aprobar` dice qué fallos la admiten y con qué `ref`. Dice qué falla, dónde y qué hay que escuchar. No sirve para lo que no has leído.
 
 ## Lo que no puedes saber
 

@@ -804,7 +804,7 @@ codex_podcast       Request(…, findings=None, answer=None)
 | `nota`, `pocos` | shorts | sí | sí |
 | `archivo`, `no_coincide`, `otro_contenido` | exportar | no | sí |
 
-`reserves` es `[{"ref":"…","reason":"…"}]`. Solo vale con `spent` o `exited`; antes, `check` la ignora. A cada fallo que la admite se le quitan las referencias reservadas y desaparece si no le queda ninguna. El que no tiene referencias se cubre con su código como `ref`.
+`reserves` es `[{"ref":"…","reason":"…"}]`. Solo vale con `spent` o `exited`; antes, `check` la ignora. A cada fallo que la admite se le quitan las referencias reservadas y desaparece si no le queda ninguna. El que no tiene referencias se cubre con su código como `ref`. Desde entonces, el `mensaje` de cada fallo que admite reserva lo dice, y con qué `ref`.
 
 `facts` de `check`. Los valores son los de la app, en inglés, y `judgements` solo trae los vivos. Lo de la persona no aparece, salvo sus shorts. `base` común: `"judgements":{"w200-267":{"verdict":"bien"}},"spent":false,"exited":false`.
 

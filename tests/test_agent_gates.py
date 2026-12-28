@@ -248,7 +248,7 @@ class SkillTests(unittest.TestCase):
     def test_it_only_names_tools_that_exist(self):
         from mcp_catalog import TOOLS
         words = {"numerada", "original", "programa", "episodio", "pausas", "transcripcion", "bien", "mal", "rebatido",
-                 "cursor", "siguiente", "de_la_persona", "peticion"}
+                 "cursor", "siguiente", "de_la_persona", "peticion", "ref"}
         named = set(re.findall(r"`([a-z_]+)`", self.text))
         self.assertEqual(named - words - set(TOOLS), set())
 

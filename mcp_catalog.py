@@ -147,7 +147,9 @@ TOOLS = _tools(
     ("aprobar", "Pide cerrar una fase. La app comprueba la puerta y, si no pasa, `faltan` dice qué queda. Las "
      "`reservas` solo valen con las rondas gastadas.", _object(
          ("fase", "resumen"), fase=_one("cortes", "pausas", "camaras", "shorts"), resumen=_TEXT,
-         reservas=_list(_object(("ref", "motivo"), ref=_TEXT, motivo=_TEXT), 0, default=[])), "E"),
+         reservas=_list(_object(("ref", "motivo"), motivo=_TEXT, ref={
+             **_TEXT, "description": "Una de `refs` del fallo en `faltan` o, si no trae ninguna, su `codigo`."}), 0,
+                        default=[])), "E"),
     ("resolver_propuesta", "Aplica la propuesta al timeline o la descarta. Para aplicar, los cortes y las pausas "
      "tienen que estar aprobados. Descartar una tuya gasta una ronda.",
      _object(("accion", "motivo"), accion=_one("aplicar", "descartar"), motivo=_TEXT), "E"),

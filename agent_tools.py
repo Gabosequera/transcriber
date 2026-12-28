@@ -1849,14 +1849,18 @@ class Tools:
             raise Refused("invalido", "El encargo no pide shorts.", next="Lee `estado`.")
         if phase == "camaras" and self.w.angles.available:
             self._directed()  # Mientras falte la respuesta de la persona no se gasta ninguna ronda.
-        faults = agent_gates.check(phase, self.facts(phase), [
+        facts = self.facts(phase)
+        faults = agent_gates.check(phase, facts, [
             {"ref": row["ref"], "reason": row["motivo"]} for row in args["reservas"]])
         self.d.log("app", "puerta", {"gate": phase, "pass": not faults, "faults": [f.code for f in faults]})
         if faults:
             grave = sum(len(f.refs) or 1 for f in faults if f.grave)
             agent_run.failed(doc, phase, grave)
             spent = agent_run.spent(doc, phase)
-            missing = [_lack(f.code, f.refs, f.message) for f in faults]
+            late = facts["spent"] or facts["exited"]
+            missing = [_lack(f.code, f.refs, f.message + (
+                " Admite reserva." if f.refs else f" Admite reserva con `{f.code}` como `ref`.") * (late and f.waivable))
+                       for f in faults]
             then = "Arregla lo que falta y vuelve a aprobar."
             if spent:
                 then = ("No quedan rondas. Pon reservas a lo que las admite y termina tu turno: la app resuelve lo grave."
