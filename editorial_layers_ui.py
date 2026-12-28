@@ -1509,6 +1509,9 @@ class LayersController:
         """Tab / Shift+Tab: item anterior/siguiente dentro del carril seleccionado
         (o el carril bajo el último click); el cabezal va a su inicio."""
         lid = self.selected[0] if self.selected else None
+        if self.draft.stops() and (lid is None or not self.find(lid)[0]["items"]):
+            self.draft.step(direction)  # Mientras se revisa un borrador, lo que se recorre es él.
+            return True
         if lid is None:
             lid = next((l["layer_id"] for l in self.all() if l["items"]), None)
         if lid is None:

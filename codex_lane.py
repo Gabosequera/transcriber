@@ -447,10 +447,19 @@ class DraftLane:
         a, b = (t, row["t_fin"]) if name == "t_ini" else (row["t_ini"], t)
         self._run(lambda: self.review.set_range(self.selected, a, b), "Corte ajustado")
 
+    def stops(self):
+        """Lo que recorren Tab y ⇧Tab: los cortes, y no las pausas que se quedan."""
+        return [r for r in self._rows if r["key"] and _state(r) != "still"]
+
     def step(self, direction):
-        rows = [r for r in self._rows if r["key"] and _state(r) != "still"]
+        rows = self.stops()
         now = next((i for i, r in enumerate(rows) if r["key"] == self.selected), None)
-        i = 0 if now is None else now + direction
+        if now is not None:
+            i = now + direction
+        else:  # Sin ninguno elegido, el que está bajo el cabezal o el más cercano en esa dirección.
+            t, last = self.editor.source_time(), len(rows) - 1
+            i = (next((i for i, r in enumerate(rows) if r["t_fin"] > t), last) if direction > 0 else
+                 next((i for i in range(last, -1, -1) if rows[i]["t_ini"] <= t), 0))
         if not 0 <= i < len(rows):
             self.editor.status("No hay más cortes en el borrador")
             return

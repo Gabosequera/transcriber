@@ -1224,6 +1224,26 @@ class LaneTests(Workspace):
         gesture("release", self.event(piece["t_ini"] - 1), G, 10)
         self.assertEqual(self.saved(), {})
 
+    def test_tab_enters_the_draft_with_nothing_chosen(self):
+        """Al entrar a revisar y después de Esc no hay nada elegido."""
+        self.propose()
+        lane, layers, editor = self.review.lane, self.w.layers, self.w.editor
+        keys = [row["key"] for row in lane.stops()]
+        near = self.shown(keys[2])
+        for t, action, expected in ((0, "next", keys[0]), (0, "prev", keys[0]), (near["t_ini"], "next", keys[2]),
+                                    (near["t_fin"] + 0.01, "next", keys[3]), (near["t_fin"] + 0.01, "prev", keys[2]),
+                                    (self.total, "next", keys[-1]), (self.total, "prev", keys[-1])):
+            for lane_clicked in (None, "autor"):  # También después de pulsar un carril vacío.
+                with self.subTest(t=t, action=action, lane=lane_clicked):
+                    layers.clear_selection(lane_clicked)
+                    editor.t_play = t
+                    self.assertTrue(layers.action("edit.item_" + action))
+                    self.assertEqual((lane.selected, editor.t_play), (expected, self.shown(expected)["t_ini"]))
+        layers.action("edit.deselect")
+        self.assertIsNone(lane.selected)
+        layers.action("edit.item_next")
+        self.assertEqual(lane.selected, keys[-1])
+
     def test_what_is_chosen_in_the_lane_is_chosen_in_the_list(self):
         """Los botones del panel actúan sobre lo que se acaba de pulsar."""
         self.propose()
