@@ -544,7 +544,8 @@ class TrimExportTests(unittest.TestCase):
 
     def test_next_to_microphones_a_camera_without_a_voice_is_not_heard(self):
         """Un proyecto de una versión anterior, o con las cámaras importadas antes, conserva su sonido como pista. Una
-        música suelta sin VOZ sí suena. Y si un archivo trae los micros y su mezcla, la mezcla no los repite."""
+        música suelta sin VOZ sí suena. Y si un archivo trae los micros y su mezcla, la mezcla no los repite. Si al
+        importarlo se vio que una pista no repite a nadie, suena."""
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
 
@@ -558,13 +559,18 @@ class TrimExportTests(unittest.TestCase):
                                 "-c:v", "mpeg4", "-c:a", "pcm_s16le", str(root / name)], check=True,
                                **medios.flags_subprocess())
             both = ["cámara.mov", "micro.wav", "música.wav"]
-            for files, voices, expected in ((both, (1,), [False, True, True]), (both, (0, 1), [True, True, True]),
-                                            (["obs.mkv"], (1, 2), [False, True, True]),
-                                            (["obs.mkv"], (1,), [True, True, True])):  # Quizá nadie ha elegido aún.
-                with self.subTest(files, voices=voices):
+            for out, (files, voices, repeats, expected) in enumerate((
+                    (both, (1,), {}, [False, True, True]), (both, (0, 1), {}, [True, True, True]),
+                    (["obs.mkv"], (1, 2), {}, [False, True, True]),
+                    (["obs.mkv"], (1, 2), {0: False}, [True, True, True]),
+                    (["obs.mkv"], (1,), {}, [True, True, True]))):  # Quizá nadie ha elegido aún.
+                with self.subTest(files, voices=voices, repeats=repeats):
                     rows = []
                     for name in files:
                         rows = media_sequence.collect([root / name], rows)
+                    sounds = [row for row in rows if row["kind"] == "audio"]
+                    for i, known in repeats.items():
+                        sounds[i]["repeats"] = known
                     source = editorial_io.atomic_write_json(root / "S.tseq", {
                         "schema": media_sequence.SCHEMA, "tracks": rows, "camera": 0})
                     info = medios.inspeccionar(source)
@@ -575,7 +581,7 @@ class TrimExportTests(unittest.TestCase):
                         "tracks": {f"V{i}": {"stream_index": i, "words": [], "utterances": []} for i in voices}})
                     montage, _ = editorial_montaje.add_clip(
                         editorial_montaje.new_document(info["sequence_fp"], info["duracion"]), 0.1, 0.9)
-                    file = podcast_export.export_montage(master, montage, source, root / "out", fmt="share") / "montaje.mp4"
+                    file = podcast_export.export_montage(master, montage, source, root / str(out), fmt="share") / "montaje.mp4"
                     raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(file), "-map", "0:a", "-ac", "1", "-ar",
                                           "8000", "-f", "f32le", "-"], capture_output=True, check=True,
                                          **medios.flags_subprocess()).stdout

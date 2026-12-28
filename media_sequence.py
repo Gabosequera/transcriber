@@ -81,15 +81,21 @@ def without_guides(rows):
     return [r for r in rows if r["kind"] == "video" or r["path"] in mics] if mics else rows
 
 
-def lead_voice(rows, path, stream):
+def lead_voice(rows, path, *streams, repeats=()):
     """Without microphones, the sound of one camera is the voice, along every file of its take.
 
+    With one person in each of its `streams`, they are compared like loose microphones. The tracks of `repeats` only
+    have what those already say, and the rest of the camera has another sound, such as music.
     The episode starts with it. More than one voice was a choice of the editor and stays."""
     files = {rows[i]["path"] for i in cameras(rows)[camera_index(rows, path)]}
     sound = [r for r in rows if r["kind"] == "audio"]
     if sum(bool(r.get("voice")) for r in sound) < 2:
         for row in sound:
-            row["voice"] = row["path"] in files and row["stream"] == stream
+            row["voice"] = row["path"] in files and row["stream"] in streams
+            if row["voice"] and len(streams) > 1:
+                row["focus"] = True
+            elif row["path"] in files and not row["voice"]:
+                row["repeats"] = row["stream"] in repeats
     start = min(timing(r)[0] for r in rows if r["path"] in files)
     for row in rows:
         retime(row, timing(row)[0] - start, timing(row)[1])

@@ -74,6 +74,7 @@ una meta.
 |---|---|
 | **Micros sueltos** | Entran todos y son las voces del episodio |
 | **Cámaras** | Entra su imagen. Con micros sueltos, su sonido solo sirve para sincronizar. Sin ellos, la voz sale de la cámara que mejor se oye |
+| **Video con varias pistas de sonido**, como los de OBS, y sin micros sueltos | Si trae a una persona en cada pista, se transcriben todas. Si una ya las lleva juntas, como la mezcla, solo esa |
 | **Cámara partida en varios archivos** | Se une en una sola pista |
 | **Micro partido en varios archivos** | Cada parte se coloca con una cámara que grabara a la vez. Sigue siendo una pista aparte |
 | **Copia exacta de otro archivo** | Se aparta |
@@ -1093,7 +1094,8 @@ solo hace sonar la primera, así que fuera de la app se oiría a una sola person
 En **H.264 (para compartir)**, el sonido de una cámara solo entra si de él sale una voz transcrita, para que no se repita
 con eco la de los micros o la de otra cámara. Si en una cámara habla alguien más, marca **VOZ** en su pista y vuelve a
 procesar. Un audio suelto entra aunque no tenga **VOZ**, como una música. Si un archivo trae varias pistas con **VOZ**, las
-demás, como la mezcla de todas, quedan fuera. Sin transcribir suenan todas las pistas.
+demás, como la mezcla de todas, quedan fuera. Solo entran las que traen otro sonido, como una música, si la app lo vio al
+preparar el episodio. Sin transcribir suenan todas las pistas.
 
 La copia exacta conserva el códec, el contenedor y la calidad byte a byte, pero solo puede
 empezar en un fotograma clave: cada límite entre bloques se mueve al clave anterior y lo

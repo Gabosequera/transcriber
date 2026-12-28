@@ -457,6 +457,41 @@ class ImportTests(EpisodeCase):
         self.assertIn("a mano", entries["Ajeno"]["lines"][1])
         self.assertNotIn("a mano", entries["Rota"]["lines"][1])
 
+    def test_a_video_with_one_person_in_each_track_gives_all_their_voices(self):
+        """OBS or a camera with two microphones. A mix already has everybody, and two microphones of one camera too."""
+        a, b = scene(self.rng, 30)
+        hiss = lambda level=8: self.rng.standard_normal(len(a)) * level
+        music = np.sin(np.arange(len(a)) * 0.2) * 900
+        game = hiss(900)
+        room = lambda one, two: one * a + two * b + 0.4 * delayed(a + b, self.rng.integers(5, 40)) + hiss(60)
+
+        class Speech:  # These people only make noise, so any sound that is not steady counts as speech.
+            def __init__(self, count):
+                pass
+
+            def step(self, frame):
+                return np.maximum(0, frame.std(axis=1) > 0.005) * (abs(frame).max(axis=1) > 2 * frame.std(axis=1))
+
+        cases = {"por persona": ((a + hiss(), b + hiss()), "VV"), "mezcla antes": ((a + b, a, b), "V=="),
+                 "mezcla con un juego": ((a + b + game, a, b + game), "V=="), "juego": ((a + hiss(), b + game), "VV"),
+                 "mezcla después": ((a + hiss(), b + hiss(), a + b), "VV="), "micro y mezcla": ((a, a + b), "=V"),
+                 "música": ((a + hiss(), b + hiss(), music), "VV+"), "cámara": ((room(0.5, 0.4), room(0.4, 0.5)), "V="),
+                 "solapas": ((a + 0.12 * delayed(b, 4) + hiss(), b + 0.12 * delayed(a, 4) + hiss()), "VV"),
+                 "dos veces": ((a + hiss(), a + hiss()), "V="), "sin conectar": ((a + hiss(), hiss(2)), "V+")}
+        for name, (sounds, expected) in cases.items():
+            with self.subTest(name), mock.patch("voice_focus.Speech", Speech):
+                root = self.folder()
+                inputs = [x for i, data in enumerate(sounds) for x in ("-i", str(self.sound(str(i), data, 0, 30, root)))]
+                subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=red:size=64x48:rate=25:duration=30",
+                                *inputs, *(x for i in range(len(sounds) + 1) for x in ("-map", str(i))), "-c:v", "mpeg4",
+                                "-c:a", "pcm_s16le", str(root / "Episodio.mkv")], check=True, **medios.flags_subprocess())
+                self.w.info = self.w.projects.current = None
+                self.assertTrue(self.sources.import_episode([str(root / "Episodio.mkv")]))
+                self.drain()
+                rows = [r for r in sequence.read(self.w.info["path"])["tracks"] if r["kind"] == "audio"]
+                self.assertEqual("".join("V" if r["voice"] else "=" if r.get("repeats") else "+" for r in rows), expected)
+                self.assertEqual([bool(r.get("focus")) for r in rows], [r["voice"] and expected.count("V") > 1 for r in rows])
+
     def test_cameras_imported_first_stop_being_voices(self):
         self.new()
         self.sources.add([str(self.wide)])
