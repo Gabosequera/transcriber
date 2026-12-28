@@ -14,6 +14,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+import cara
 import core
 import hardware
 import pipeline
@@ -308,8 +309,6 @@ class FaceRegionTests(unittest.TestCase):
     def test_the_detector_sees_the_region_that_was_drawn(self):
         """El ratón deja casi siempre un ancho o un alto impar."""
         import numpy as np
-
-        import cara
         frames = []
         detector = SimpleNamespace(detect_for_video=lambda image, _ms: frames.append(image.copy()))
         mediapipe = SimpleNamespace(Image=lambda image_format, data: data, ImageFormat=SimpleNamespace(SRGB=None))
@@ -350,7 +349,6 @@ class ReasonTests(unittest.TestCase):
                          (False, "el archivo no tiene imagen"))
 
     def test_the_face_model_says_that_it_was_not_downloaded(self):
-        import cara
         with tempfile.TemporaryDirectory() as folder, patch.object(cara, "MODEL_PATH", Path(folder) / "cara.task"), \
                 patch("urllib.request.urlretrieve", side_effect=OSError("nodename nor servname provided")), \
                 self.assertRaisesRegex(hardware.UserError, "No se pudo descargar el modelo de cara"):
@@ -376,6 +374,24 @@ class CommandLineTests(unittest.TestCase):
             path.write_text(json.dumps(document), encoding="utf-8")
             with self.assertRaisesRegex(RuntimeError, "cortar_clip.py, que no viene con la app"):
                 edl.render(path, "video.mkv", Path(folder) / "corte.mp4")
+
+    @unittest.skipUnless(shutil.which("ffmpeg"), "FFmpeg")
+    def test_a_wrong_file_is_said_in_one_line(self):
+        with tempfile.TemporaryDirectory() as folder:
+            sound, broken, missing = (str(Path(folder) / name) for name in ("voz.wav", "cortado.json", "no.json"))
+            subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=d=1", sound], check=True)
+            Path(broken).write_text('{"streams": {', encoding="utf-8")
+            for command, said in (
+                    (("cara.py", "--video", sound), "«voz.wav» no tiene imagen"),
+                    (("cara.py", "--video", broken), "No se pudo leer «cortado.json»"),
+                    (("vistas.py", "generar", missing), "No se encuentra «no.json»"),
+                    (("vistas.py", "generar", broken), "JSON está dañado"),
+                    (("ava.py", missing), "No se encuentra «no.json»"),
+                    (("edl.py", "validar", broken, "--master", missing, "--words", missing), "JSON está dañado")):
+                run = subprocess.run([sys.executable, *command], cwd=Path(cara.__file__).parent, capture_output=True,
+                                     encoding="utf-8", env={**os.environ, "PYTHONIOENCODING": "utf-8"})
+                self.assertEqual((run.returncode, len(run.stderr.splitlines())), (1, 1), run.stderr)
+                self.assertIn(said, run.stderr)
 
 
 if __name__ == "__main__":

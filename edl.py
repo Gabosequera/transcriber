@@ -593,10 +593,12 @@ if __name__ == "__main__":
     c.add_argument("--master", required=True); c.add_argument("--words", required=True)
     c.add_argument("--outdir", default=None)
     a = ap.parse_args()
-    if a.cmd == "validar":
-        rep = validar(a.edl, a.master, a.words)
-        sys.exit(1 if rep["errores"] else 0)
-    elif a.cmd == "render":
-        print("→", render(a.edl, a.fuente, a.salida, a.pistas))
-    else:
-        cut_view(a.edl, a.master, a.words, a.outdir)
+    from editorial_io import plain_errors
+    with plain_errors():
+        if a.cmd == "validar":
+            rep = validar(a.edl, a.master, a.words)
+            sys.exit(1 if rep["errores"] else 0)
+        elif a.cmd == "render":
+            print("→", render(a.edl, a.fuente, a.salida, a.pistas))
+        else:
+            cut_view(a.edl, a.master, a.words, a.outdir)

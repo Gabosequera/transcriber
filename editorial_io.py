@@ -12,9 +12,11 @@ import math
 import os
 import re
 import shutil
+import sys
 import tempfile
 import time
 import unicodedata
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -90,6 +92,17 @@ def explain(error: BaseException) -> str:
         return str(error)
     path = Path(os.fsdecode(error.filename or ""))
     return reason.format(name=path.name, folder=(path if path.is_dir() else path.parent).name)
+
+
+@contextmanager
+def plain_errors():
+    """En la línea de comandos, un archivo que falta o está dañado se dice en una frase, sin el rastro de Python."""
+    try:
+        yield
+    except json.JSONDecodeError as error:
+        sys.exit(f"✗ Ese JSON está dañado o incompleto (línea {error.lineno}).")
+    except (OSError, RuntimeError) as error:
+        sys.exit(f"✗ {explain(error)}")
 
 
 _projects: dict[Path, tuple[int, str]] = {}  # Carpeta de cada proyecto abierto: su inodo y su manifiesto.

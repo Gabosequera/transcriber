@@ -846,7 +846,10 @@ def _ffprobe_dur(video) -> float:
     r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration",
                         "-of", "csv=p=0", str(video)], capture_output=True, text=True,
                        timeout=30, **_run_flags())
-    return float(r.stdout.strip())
+    try:
+        return float(r.stdout.strip())
+    except ValueError:
+        raise RuntimeError(f"No se pudo leer «{Path(video).name}». Comprueba que existe y que es un video.") from None
 
 
 def _leer_frame(video, t: float):
@@ -856,6 +859,8 @@ def _leer_frame(video, t: float):
     r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0",
                         "-show_entries", "stream=width,height", "-of", "csv=p=0", str(video)],
                        capture_output=True, text=True, timeout=30, **_run_flags())
+    if not r.stdout.strip():
+        raise RuntimeError(f"«{Path(video).name}» no tiene imagen.")
     w, h = (int(x) for x in r.stdout.strip().split(",")[:2])
     p = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{t:.2f}", "-i", str(video),
                         "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
@@ -1451,11 +1456,14 @@ if __name__ == "__main__":
     ap.add_argument("--sin-emociones", action="store_true",
                     help="no correr EmotiEffLib aunque esté instalado")
     a = ap.parse_args()
+    from editorial_io import plain_errors
     if a.frame:
-        print(json.dumps(analizar_imagen(a.frame, emociones=not a.sin_emociones),
-                         ensure_ascii=False, indent=1))
+        with plain_errors():
+            print(json.dumps(analizar_imagen(a.frame, emociones=not a.sin_emociones),
+                             ensure_ascii=False, indent=1))
     elif a.video:
-        analizar_video(a.video, outdir=a.outdir, log_cb=print, emociones=not a.sin_emociones)
+        with plain_errors():
+            analizar_video(a.video, outdir=a.outdir, log_cb=print, emociones=not a.sin_emociones)
     elif a.live:
         live(cam=a.cam, emociones=not a.sin_emociones)
     else:

@@ -705,9 +705,11 @@ if __name__ == "__main__":
     d.add_argument("--rango", nargs=2, type=float, metavar=("T0", "T1"))
     d.add_argument("--seed", default=None)
     a = ap.parse_args()
-    if a.cmd == "generar":
-        generar(a.master, a.outdir, log_cb=print)
-    else:
-        if not a.rango and not a.seed:
-            ap.error("dossier necesita --rango T0 T1 o --seed sig-###")
-        print(dossier(a.master, *(a.rango or (None, None)), seed=a.seed))
+    if a.cmd == "dossier" and not a.rango and not a.seed:
+        ap.error("dossier necesita --rango T0 T1 o --seed sig-###")
+    from editorial_io import plain_errors
+    with plain_errors():
+        if a.cmd == "generar":
+            generar(a.master, a.outdir, log_cb=print)
+        else:
+            print(dossier(a.master, *(a.rango or (None, None)), seed=a.seed))

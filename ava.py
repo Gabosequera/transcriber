@@ -169,5 +169,7 @@ if __name__ == "__main__":
     ap.add_argument("--fin-gap", type=float, default=FIN_GAP,
                     help=f"silencio que cierra la instrucción, s (default {FIN_GAP})")
     a = ap.parse_args()
-    r = run(a.words_json, a.out, fin_gap=a.fin_gap, log_cb=print)
+    from editorial_io import plain_errors
+    with plain_errors():
+        r = run(a.words_json, a.out, fin_gap=a.fin_gap, log_cb=print)
     print(json.dumps(r["events"], ensure_ascii=False, indent=1))
