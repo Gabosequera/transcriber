@@ -1,6 +1,7 @@
 """La revisión sin ventana: ajustes del borrador, pedidos, planos y lista por revisar. Todo inventado."""
 
 import copy
+import os
 import threading
 import time
 import unittest
@@ -19,7 +20,9 @@ import automatico_ui
 import codex_podcast as podcast
 import codex_ui
 import editorial_angles
+import editorial_layers
 import editorial_trims as trims
+import episode_flow_ui
 import marcas
 import pause_analysis
 import premiere_json as cep
@@ -943,6 +946,28 @@ class RequestTests(Workspace):
         self.w.codex.recheck(draft, done)
         self.pump()
         self.assertEqual((done.call_args.args[0]["status"], done.call_args.args[0]["parent"]), ("approved", draft["id"]))
+
+    def test_another_transcription_goes_to_the_agent_chosen_in_the_project(self):
+        """Al añadir o quitar un micro, volver a lo de fábrica enviaría el texto a otra empresa."""
+        w, flow = self.w, object.__new__(episode_flow_ui.Flow)
+        flow.w, master, chosen = w, w.layers.store.master, ("claude", "opus", "high", 7)
+        used = lambda: (*(found := flow._chosen())[:3], found[3].get("target_seconds"))
+        w.projects.current = SimpleNamespace(root=self.root / "proyecto", gone=False)
+        self.assertEqual((flow.agent, used()[0]), ("codex", "codex"))
+        first = self.root / "proyecto" / "AI" / ("0" * 64 + ".json")
+        atomic_write_json(first, {"agent": "codex", "target_seconds": 9})
+        os.utime(first, (1, 1))
+        self.propose(options={"target_seconds": 7})
+        self.assertEqual((flow.agent, used()), ("claude", chosen))
+        others = {"con otro micro": {**master, "project": {"name": "Otra"}},
+                  "sin transcribir": editorial_layers.media_context(w.info, self.cuts["media"])}
+        for name, other in others.items():
+            with self.subTest(name):
+                w.layers.store = LayerStore(self.root / name, other)
+                w.codex._attach()
+                self.assertEqual((flow.agent, w.codex.agent, used()), ("claude", "claude", chosen))
+        atomic_write_json(w.codex.pref_path, {"agent": "codex"})  # Lo que se elige con esta manda.
+        self.assertEqual(flow.agent, "codex")
 
     def test_a_request_from_outside_respects_what_is_being_typed(self):
         codex = self.w.codex

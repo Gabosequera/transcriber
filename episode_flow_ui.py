@@ -1117,17 +1117,16 @@ class Flow:
             if studio.catalog:
                 return agent, studio.model.get(), studio.effort.get(), prefs
         else:
-            prefs = codex_ui.load(codex_ui.settings(store), {})
-            prefs = codex_ui.load(w.projects.current.root / "AI" / (codex_ui.chat_origin(store) + ".json"), prefs)
+            prefs = codex_ui.preferences(store, w.projects.current)[1]
             agent = ai_agents.known(prefs.get("agent"))
         saved = prefs if agent == ai_agents.DEFAULT else prefs.get("agents", {}).get(agent, {})
         return agent, saved.get("model"), saved.get("effort"), prefs
 
     @property
     def agent(self):
-        """Quién recibirá la transcripción. Antes de transcribir, el agente de siempre."""
+        """Quién recibirá la transcripción. Si nadie lo ha elegido en este proyecto, el agente de siempre."""
         try:
-            return self._chosen()[0] if self.w.codex.ready() else ai_agents.DEFAULT
+            return self._chosen()[0] if self.w.layers.store and self.w.projects.current else ai_agents.DEFAULT
         except (OSError, ValueError):
             return ai_agents.DEFAULT
 

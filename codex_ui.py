@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import suppress
 import copy
 from datetime import datetime
 import gc
@@ -84,6 +85,20 @@ def settings(store):
 
 def load(path, default):
     return read_json(path) if path.is_file() else default
+
+
+def preferences(store, project):
+    """(dónde se guardan, el agente, el modelo y las opciones). Otra transcripción sigue con lo último del proyecto."""
+    path = settings(store)
+    saved = load(path, {})
+    if not project:
+        return path, saved
+    path = project.root / "AI" / (chat_origin(store) + ".json")
+    if not path.is_file():
+        rest = [p for p in path.parent.glob("*.json") if len(p.stem) == len(path.stem)]
+        with suppress(OSError, ValueError):  # Un archivo dañado de otra transcripción no impide trabajar con esta.
+            saved = read_json(max(rest, key=lambda p: p.stat().st_mtime)) if rest else saved
+    return path, load(path, saved)
 
 
 def new_chat_path(root):
@@ -273,12 +288,9 @@ class Studio:
         """Preferencias y carpeta de chats de la sesión abierta, con ventana o sin ella."""
         w = self.w
         self.store = w.layers.store
-        self.pref_path = settings(self.store)
-        self.prefs = load(self.pref_path, {})
+        self.pref_path, self.prefs = preferences(self.store, w.projects.current)
         if w.projects.current:
             root = w.projects.current.root / "AI"
-            self.pref_path = root / (chat_origin(self.store) + ".json")
-            self.prefs = load(self.pref_path, self.prefs)
             self.base = (root / self.prefs.get("chat_dir", "chats")).resolve()
             if not self.base.is_relative_to(root):
                 self.base = root / "chats"
