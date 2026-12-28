@@ -517,6 +517,9 @@ class ImportTests(EpisodeCase):
                  "solapas": (lapels, "VV"), "solapas y cámara": ((*lapels, afar(a + b)), "VV="),
                  "solapa y cámara": ((a + hiss(), afar(a)), "V="), "alguien sin micro": ((*others, afar(a + b)), "VV+"),
                  "cámara delante": ((3 * afar(a + b), *lapels), "V++"),  # The clear ones are never taken for the echo.
+                 "cables que se cuelan": ((a + 0.03 * b + hiss(2), b + 0.03 * a + hiss(2)), "VV"),
+                 "pista de seguridad": ((a + hiss(), 0.08 * a + hiss(2)), "V="),
+                 "seguridad delante": ((0.08 * a + hiss(2), a + hiss()), "V="),
                  "dos veces": ((a + hiss(), a + hiss()), "V="), "sin conectar": ((a + hiss(), hiss(2)), "V+")}
         for name, (sounds, expected) in cases.items():
             with self.subTest(name), mock.patch("voice_focus.Speech", Speech):

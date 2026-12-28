@@ -23,6 +23,7 @@ PROCESSED = -10.0  # dB. The same, nine of every ten times, if the recorder equa
 STEADY = 0.75  # Part of a mix that its tracks explain with the same gain all along. Even if compressed, 0.88.
 CLOSE = 0.01  # The same part, between two recordings that are explained equally well.
 APART = 10.0  # dB. From here, a track hears another person from afar. Two microphones of a camera differ in 6.
+LEAK = 20.0  # dB. So faint, it leaked from another cable. A safety track is as faint, but all along.
 SHARED = 0.25  # Correlation of a voice with a mix where a game is as loud. Two microphones of a camera, 0.17.
 GONE = 60  # s. A microphone that stops this long before the others did not stop with the recording.
 
@@ -400,6 +401,9 @@ def own_voices(path, stream, cancel=None):
             for at in np.argsort(np.where(loud[idx], level[other] - level[idx], np.inf))[: np.count_nonzero(loud[idx])]:
                 if len(places) < 8 and all(abs(at - place) > 15 for place in places):
                     places.append(int(at))
+            if places and min(level[idx, places[0]] - level[other, places[0]],
+                              usual[idx, places[0]] - usual[other, places[0]]) > LEAK:
+                return 0.0
             for start in (max(edge, place * HOP - length // 2) for place in places):
                 one = np.diff(sounds[idx][start : start + length])
                 two = np.diff(sounds[other][start - edge : start + length + edge])
