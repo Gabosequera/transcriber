@@ -103,6 +103,12 @@ def smoke():
         app.tk.eval("::tk::mac::ShowPreferences") if sys.platform == "darwin" else app._abrir_ajustes()
         update(lambda: app.settings_page and app.settings_page.winfo_ismapped())
         assert app.mode_switch.get() == ""
+        # El aviso de cualquier botón se ve sin bajar al final, y en el Mac la tarjeta GPU no lleva un hueco vacío.
+        app._free_memory()
+        update()
+        top, status = app.winfo_rooty(), app.settings_status
+        assert status.cget("text") and top <= status.winfo_rooty() < top + app.winfo_height()
+        assert app._gpu_list.winfo_children() or app._gpu_list.winfo_height() < 20
         for mode, page in (("Automático", w.f), ("Manual", app.tabs)):
             app.mode_switch._buttons_dict[mode].invoke()
             update(page.winfo_ismapped)

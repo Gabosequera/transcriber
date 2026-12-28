@@ -532,9 +532,13 @@ class App(ctk.CTk):
         head.grid_columnconfigure(0, weight=1)
         ctk.CTkLabel(head, text="Ajustes",
                      font=ctk.CTkFont(size=20, weight="bold")).grid(row=0, column=0, sticky="w")
+        # En la cabecera, que no se desplaza: el botón que avisa puede estar en cualquier sitio de la página.
+        self.settings_status = ctk.CTkLabel(head, text="", text_color="#2fa572",
+                                            font=ctk.CTkFont(size=12))
+        self.settings_status.grid(row=0, column=1, sticky="e", padx=(8, 12))
         ctk.CTkButton(head, text="Volver", width=84, fg_color="#242b27",
                       hover_color="#303833", command=self._volver_de_ajustes).grid(
-            row=0, column=1, sticky="e")
+            row=0, column=2, sticky="e")
         body = ctk.CTkFrame(page, fg_color="transparent")
         body.grid(row=1, column=0, sticky="nsew", padx=18, pady=(0, 12))
         self._build_settings(body)
@@ -599,7 +603,7 @@ class App(ctk.CTk):
         ctk.CTkLabel(gf, text="GPU", font=ctk.CTkFont(size=14, weight="bold")).grid(
             row=0, column=0, sticky="w", padx=12, pady=(10, 2))
         # lista de GPUs detectadas (dedicada + integrada)
-        self._gpu_list = ctk.CTkFrame(gf, fg_color="transparent")
+        self._gpu_list = ctk.CTkFrame(gf, fg_color="transparent", height=0)
         self._gpu_list.grid(row=1, column=0, sticky="ew", padx=12, pady=(0, 6))
         self._gpu_list.grid_columnconfigure(0, weight=1)
         # carril CUDA (whisper + torch)
@@ -687,11 +691,6 @@ class App(ctk.CTk):
             webbrowser.open("https://huggingface.co/pyannote/speaker-diarization-community-1")
         ctk.CTkButton(hf, text="Abrir condiciones del modelo", command=open_model).grid(
             row=3, column=0, columnspan=2, sticky="w", padx=12, pady=(0, 10))
-
-        # ---- estado guardado ----
-        self.settings_status = ctk.CTkLabel(wrap, text="", text_color="#2fa572",
-                                            font=ctk.CTkFont(size=12))
-        self.settings_status.grid(row=9, column=0, sticky="w", padx=10, pady=(0, 8))
 
         # cargar valores actuales + poblar detección
         cfg = hardware.load()
