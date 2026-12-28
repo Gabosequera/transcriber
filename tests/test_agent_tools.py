@@ -746,6 +746,18 @@ class DecisionTests(Case):
         self.assertEqual([row["pause"] for row in self.person()], [None, agent_tools.UNDONE])
         self.refused("de_la_persona", "editar_cortes", cambios=[{"accion": "crear", "primera": 31, "ultima": 34, "motivo": "Otra vez."}])
 
+    def test_an_untouched_pace_brings_back_the_pauses_already_cut(self):
+        pauses = lambda: [c for c in self.w.trims["cuts"] if c["enabled"] and c.get("pause")]
+        self.proposed()
+        self.w.codex.review.accept()
+        self.assertTrue(pauses())
+        self.doc = self.d.begin(pace="none", target_seconds=self.t.total)
+        self.proposed({"summary": "Nada.", "items": [], "pauses": []}, APPROVED)
+        options = self.w.codex.review.current["turn"]["options"]
+        self.assertEqual((options["pauses"], options["target_seconds"]), ("none", round(self.t.total, 3)))
+        self.w.codex.review.accept()
+        self.assertEqual(pauses(), [])
+
     def test_the_cuts_of_the_agent_do_not_lower_the_minimum(self):
         self.applied()
         self.doc["order"]["target_seconds"] = asked = round(self.t._edition().program.seconds - 1, 3)

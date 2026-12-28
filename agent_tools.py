@@ -1004,7 +1004,7 @@ class Tools:
         doc, flow, cuts = self.d.doc, self.w.flow.doc, self.w.trims
         # Los de `editar_cortes` tampoco son de una propuesta, pero son del agente: no bajan lo que ella pidió.
         made = [name for name in doc["made"]["recortes"] if name not in doc["person"].get("recortes", ())] if doc else ()
-        rules = {"editorial_pass": "General", "pauses": self._pace() != "none"}
+        rules = {"editorial_pass": "General", "pauses": self._pace()}
         own = trims.merge_intervals((c["t_ini"], c["t_fin"]) for c in cuts["cuts"]
                                     if c["enabled"] and c["cut_id"] not in made and edit.preserve(c, rules))
         left = self.total - sum(b - a for a, b in own)
@@ -1121,7 +1121,7 @@ class Tools:
         spends = self._round("cortes") if doc["draft"] and alive else None
         self._afford(2)
         found = [{k: v for k, v in row.items() if k != "ref"} for row in reading["findings"]] + self._approved()
-        options = {"editorial_pass": "General", "target_seconds": self.minimum()}
+        options = {"editorial_pass": "General", "pauses": pace, "target_seconds": self.minimum()}
         return self._draft_order("propuesta", lambda done, choice: self.w.codex.propose(
             options, **choice, pauses=measured, findings=found, instruction=args["instruccion"], on_done=done,
             origin="agente"), round=spends)
