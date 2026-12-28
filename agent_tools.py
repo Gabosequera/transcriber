@@ -2106,6 +2106,9 @@ class Tools:
                     raise Refused("invalido", f"Las cámaras van de 1 a {cameras}.")
                 segment["camera"] = row["camara"] - 1
             found.append(segment)
+        spans = sorted((row["primera"], row["ultima"]) for row in rows)
+        if any(last >= first for (_, last), (first, _) in zip(spans, spans[1:])):
+            raise Refused("invalido", "Dos tramos repiten las mismas palabras.", next="Cada palabra va en un solo tramo.")
         return found
 
     def _actualizar_shorts(self, args):

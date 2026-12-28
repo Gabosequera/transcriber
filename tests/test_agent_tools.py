@@ -939,6 +939,9 @@ class ShortTests(Case):
         self.assertEqual(self.w.shorts.document["shorts"][0]["segments"][0]["camera"], 1)
         self.refused("tope", "editar_short", id="short-001", tramos=[{"primera": 6, "ultima": 12}], motivo="x")
         self.refused("invalido", "editar_short", id="short-002", tramos=[{"primera": 3, "ultima": 12}], motivo="x")
+        twice = [{"primera": 9, "ultima": 12}, {"primera": 6, "ultima": 9}]
+        self.assertIn("repiten", self.refused("invalido", "editar_short", id="short-002", tramos=twice, motivo="x").message)
+        self.assertNotIn("short-002", self.doc["adjusted"])
 
     def test_the_ones_of_the_person_are_hers(self):
         document = editorial_shorts.new_document(self.cuts["media"], self.total, trims.enabled_intervals(self.w.trims),

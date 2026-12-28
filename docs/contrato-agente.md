@@ -222,7 +222,7 @@ leer_voces    {"dudas":[{"ref":"voice:…","tipo":"dudosa|a_la_vez","voz":"voz_a
 | `corregir_voz(primera, ultima, voz)` | `voices.change`. Solo cambia de quién es. No invalida el borrador [C: `Studio.basis`], pero sí la medición de pausas [C: `pause_analysis.fingerprint`]: hacerlo antes de la propuesta y llamar otra vez a `preparar` |
 | `ajustar_camaras(ritmo?:"tranquilo"|"normal"|"agil", activo?, motivo)` | `angles.change` |
 | `corregir_plano(primera, ultima, camara:entero o null, motivo)` | `angles.fix`. `null` devuelve el tramo al director automático |
-| `editar_short(id, estado?:"aceptado"|"descartado", tramos?:[{primera, ultima, camara?}], motivo)` | `shorts.set_state`, `set_segments`. La app convierte palabras en segundos. Dos ajustes de tramos por short como máximo |
+| `editar_short(id, estado?:"aceptado"|"descartado", tramos?:[{primera, ultima, camara?}], motivo)` | `shorts.set_state`, `set_segments`. La app convierte palabras en segundos. Ninguna palabra puede ir en dos tramos. Dos ajustes de tramos por short como máximo |
 | `actualizar_shorts()` | `shorts.update()`. Pasa los shorts a los cortes de ahora sin gastar consultas |
 | `terminar(informe)` | Cierra el encargo si todas las puertas pasan y los archivos existen |
 
