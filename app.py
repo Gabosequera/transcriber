@@ -854,19 +854,21 @@ class App(ctk.CTk):
         else:
             self.llama_row.grid_remove()
 
-        self._on_cpu_max()
+        self._show_cpu_thr()
         if save:
             self._settings_flash("Hardware redetectado.")
 
-    def _on_cpu_max(self):
+    def _show_cpu_thr(self):
         """Muestra/oculta el slider de hilos según el checkbox de 'usar todos'."""
-        use_max = bool(self.cpu_max.get())
-        if use_max:
+        if self.cpu_max.get():
             self.cpu_thr_frame.grid_remove()
         else:
             self.cpu_thr_frame.grid()
         self._refresh_cpu_thr_lbl()
-        hardware.set_(cpu_max=use_max, cpu_threads=int(self.cpu_thr.get()))
+
+    def _on_cpu_max(self):
+        self._show_cpu_thr()
+        hardware.set_(cpu_max=bool(self.cpu_max.get()), cpu_threads=int(self.cpu_thr.get()))
         self._settings_flash()
 
     def _on_cpu_thr(self, _v=None):

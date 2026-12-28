@@ -379,11 +379,16 @@ def load() -> dict:
 
 
 def save(cfg: dict) -> None:
-    """Persiste la config (solo las claves conocidas) y actualiza la cache."""
+    """Persiste la config y actualiza la cache. Lo que otros guardan en el mismo archivo, como la calibración de
+    mirada de cara.py, se conserva."""
     global _cache
     c = dict(_DEFAULTS)
     c.update({k: cfg[k] for k in _DEFAULTS if k in cfg})
     _cache = c
+    try:
+        c = {**json.loads(_CONFIG.read_text(encoding="utf-8")), **c}
+    except (OSError, ValueError, TypeError):   # aún no existe o no se entiende
+        pass
     try:
         _CONFIG.write_text(json.dumps(c, indent=2), encoding="utf-8")
     except Exception:

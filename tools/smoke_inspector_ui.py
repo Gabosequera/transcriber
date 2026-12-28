@@ -100,9 +100,12 @@ def smoke():
     def settings():
         """Ajustes se construye al abrirlo, no marca ninguna vista y se sale por cualquiera de las dos o por «Volver»."""
         assert app.settings_page is None
+        saved = hardware._CONFIG.read_text(encoding="utf-8")
         app.tk.eval("::tk::mac::ShowPreferences") if sys.platform == "darwin" else app._abrir_ajustes()
         update(lambda: app.settings_page and app.settings_page.winfo_ismapped())
         assert app.mode_switch.get() == ""
+        update(lambda: len(app._hw_rows.winfo_children()) > 1)  # Ya se sabe qué equipo es.
+        assert hardware._CONFIG.read_text(encoding="utf-8") == saved and not app.settings_status.cget("text")
         # El aviso de cualquier botón se ve sin bajar al final, y en el Mac la tarjeta GPU no lleva un hueco vacío.
         app._free_memory()
         update()
