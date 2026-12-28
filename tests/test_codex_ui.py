@@ -4,6 +4,7 @@ from unittest.mock import Mock, patch
 
 import test_review
 
+import codex_podcast as podcast
 import codex_ui
 from editorial_io import read_json
 
@@ -44,3 +45,17 @@ class AgentTests(test_review.Workspace):
         with patch.object(self.w.layers, "store", None), self.assertRaisesRegex(ValueError, "Primero procesa"):
             studio.use("claude")
         self.assertEqual((studio.agent, self.chosen()), ("codex", "codex"))
+
+
+class AppliedTests(test_review.Workspace):
+    def test_applying_says_how_long_the_episode_is_and_the_chat_keeps_its_line(self):
+        self.propose()
+        self.review.accept(ask=False)
+        length = podcast.duration(self.w.trims)
+        lasts = f"0:{int(length):02d}"
+        self.assertEqual(self.w.pipeline_title.configure.call_args.kwargs["text"], f"Cortes aplicados · {lasts}")
+        self.assertIn(f"Cortes aplicados · el episodio dura {lasts}. Míralo en Con cortes. ⌘Z lo deshace.", self.w.log)
+        chat, = self.w.codex.base.rglob("chat-*.json")
+        turn, = read_json(chat)["turns"]
+        self.assertEqual(turn["agent"], "claude")
+        self.assertRegex(turn["summary"], rf"\nDuración final · 00:{int(length):02d}\.\d{{3}}$")

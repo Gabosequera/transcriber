@@ -164,8 +164,10 @@ def claude_answers(studio, ready, ask):
 def recover(w, root, ready, ask):
     from test_codex_revision import change, reply
 
+    import codex_podcast
     import codex_review_ui as ui
     import editorial_io
+    import editorial_layers
     import editorial_trims
     import project_store
     import voice_review
@@ -305,6 +307,9 @@ def recover(w, root, ready, ask):
         assert not active()
         review.accept_btn.invoke()
         assert confirm.call_count == 2 and len(active()) == 61
+    lasts = editorial_layers.clock(int(codex_podcast.duration(w.trims)))[:-2]
+    assert w.pipeline_title.cget("text") == f"Cortes aplicados · {lasts}"
+    assert f"el episodio dura {lasts}. Míralo en Con cortes. ⌘Z lo deshace." in studio.message.cget("text")
     output = root / "prueba.cuts.json"
     with patch("codex_ui.filedialog.asksaveasfilename", return_value=str(output)):
         studio.export_btn.invoke()
