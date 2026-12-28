@@ -2,7 +2,8 @@
 
 Si ya tienes **Transcriptor.app** en Aplicaciones, ábrela desde allí. Para una
 instalación desde el repositorio, abre **Transcriptor.command** desde Finder. La primera vez, el lanzador ejecuta
-**setup-macos.command** si falta el entorno. También puedes ejecutar ese instalador
+**setup-macos.command**. Si se corta, por ejemplo al perder la conexión, abre otra vez
+**Transcriptor.command** y seguirá con lo que falte. También puedes ejecutar ese instalador
 para revisar la instalación. Usa Terminal nativo y deja la ventana abierta durante el uso.
 
 ## Requisitos

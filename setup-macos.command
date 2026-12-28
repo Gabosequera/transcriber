@@ -1,5 +1,5 @@
 #!/bin/bash
-set -euo pipefail
+set -Eeuo pipefail
 cd "$(dirname "$0")"
 export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
 if [[ $(uname -sm) != "Darwin arm64" ]]; then
@@ -9,7 +9,9 @@ fi
 for tool in python3 ffmpeg ffprobe ffplay; do
     command -v "$tool" >/dev/null || { echo "Falta $tool. Instala Python y FFmpeg con Homebrew (brew install python ffmpeg)."; exit 1; }
 done
+trap 'echo "La instalación no ha terminado. Comprueba la conexión a internet y vuelve a abrir Transcriptor.command para seguir."' ERR
 mkdir -p .bootstrap models/sherpa
+touch .bootstrap/a-medias  # Mientras exista, Transcriptor.command vuelve a este instalador.
 if [[ ! -x .bootstrap/bin/uv ]]; then
     python3 -m venv .bootstrap
     .bootstrap/bin/python -m pip install uv
@@ -46,4 +48,5 @@ component() {
 component omine-me/LaughterSegmentation a525292d26f744e14624e3a2f1fb5e3c7858d7b3 7edd1485499968e16d0603763309a7f63d2b6d2e4734c44a8cd4c6ce2be3f248 train/model.py
 component ydqmkkx/Respiro-en 70e01c60c2f582c41092730680f2894ab24d6467 6dccbdb32feb8b8fa2b07d71904eedbe7267dbec951c958ef79df066a2658116 modules.py
 .venv/bin/python -c 'import customtkinter, faster_whisper, sherpa_onnx; from torchaudio.pipelines import MMS_FA; from torchaudio.functional import forced_align'
+rm .bootstrap/a-medias
 echo "Listo. Abre Transcriptor.command."
