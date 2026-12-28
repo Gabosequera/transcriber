@@ -261,11 +261,15 @@ class Documento:
         try:
             _parsear(self.texto, self.ns)
         except SentinelasRotos as e:
-            self.roto = e
-            self.backup = self._backup()
-            self.avisos.append(f"⚠ sentinelas dañados ({e}) — sincronización DETENIDA; "
-                               f"copia de seguridad en {self.backup.name if self.backup else '—'}. "
-                               "Usá «Reparar».")
+            self._romper(e)
+
+    def _romper(self, e: SentinelasRotos):
+        """Detiene la sincronización hasta «Reparar»: el guion se enseña y se guarda tal cual."""
+        self.roto = e
+        self.backup = self._backup()
+        self.avisos.append(f"⚠ sentinelas dañados ({e}) — sincronización DETENIDA; "
+                           f"copia de seguridad en {self.backup.name if self.backup else '—'}. "
+                           "Usá «Reparar».")
 
     def _shas_disco(self) -> dict[str, str | None]:
         out = {}
@@ -307,7 +311,11 @@ class Documento:
         if marcas_sha256 is not None:
             self.marcas_sha256 = marcas_sha256
         avisos = []
-        slices = _parsear(self.texto, self.ns)
+        try:
+            slices = _parsear(self.texto, self.ns)
+        except SentinelasRotos as e:           # p. ej. al pegar una copia de un bloque de marca
+            self._romper(e)
+            raise
         vivos = {m["id"]: m for m in reg.marcas}
 
         # 1) huérfanos → texto libre IN SITU con nota (bloqueante 2 de r2/r3)

@@ -500,6 +500,22 @@ class GuionTests(unittest.TestCase):
         self.tab._guardar_a_mano()
         self.assertEqual(self.leave(), (True, False))
 
+    def test_a_pasted_copy_of_a_mark_does_not_empty_the_script(self):
+        """Dos bloques de la misma marca detienen la sincronización: el texto sigue entero hasta «Reparar»."""
+        import guion
+        doc = self.tab.doc
+        marks = SimpleNamespace(revision=1, marcas=[{"id": "m0001", "tipo": "punto", "t": 1, "prompt": "acelera"}])
+        doc.sincronizar(marks)
+        doc.texto += "\n" + doc.texto.replace("Lo de siempre", "Lo pegado")
+        with self.assertRaises(guion.SentinelasRotos):
+            doc.sincronizar(marks)
+        self.assertEqual("".join(text for _, text in doc.slices_render()), doc.texto)
+        self.assertIn("«Reparar»", doc.avisos[-1])
+        doc.reparar(marks)
+        for text in ("Lo de siempre", "Lo pegado", "acelera"):
+            self.assertIn(text, doc.texto)
+        self.assertEqual(doc.texto.count(":marca:m0001 sha"), 1)
+
 
 class PackageTests(unittest.TestCase):
     def test_what_was_done_on_another_device_is_still_valid(self):

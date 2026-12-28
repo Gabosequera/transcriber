@@ -825,6 +825,7 @@ class TabMarcar:
                 return
             except guion_mod.SentinelasRotos:
                 self._refrescar_guion()
+                self._guardar_guion()          # lo que se ve incluye lo último escrito
                 return
             except Exception as e:
                 self._aviso(f"✗ guion: {e}")
