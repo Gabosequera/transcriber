@@ -264,7 +264,8 @@ class Workspace:
         self.asked = dict(options, agent=agent, model=model, effort=effort, measured=pauses)
         self._ask("proposal", on_done, options)
 
-    def recheck(self, draft, on_done):
+    def recheck(self, draft, on_done, **chosen):
+        self.asked = chosen
         self._ask("recheck", on_done, draft["turn"]["options"])
 
     # ---- el bucle ----
@@ -1006,9 +1007,13 @@ class FlowTests(unittest.TestCase):
         w.task = lambda: w.events.put({"tipo": "answer", "answer": (draft, None), "done": self.last_done(w)})
         w.run()
         self.assertEqual(w.flow.state["state"], "failed")
+        self.prefs["agent"] = "claude"  # Sin uso en una cuenta, se elige la otra en IA → Podcast.
+        w.codex.catalogs["claude"] = {"opus": ["medium"]}
+        self.assertIn("se envía a Claude", w.flow.message()[0])
         w.flow.retry()
         w.run()
         self.assertEqual((w.flow.state["state"], w.calls.count("recheck"), w.calls.count("proposal")), ("done", 1, 0))
+        self.assertEqual(w.asked, {"agent": "claude", "model": "opus", "effort": "medium"})
         # Sin IA, la franja no niega los cortes que ya hay.
         w.codex.review.current = draft
         w.flow.doc["steps"]["proposal"].update(state="skipped")

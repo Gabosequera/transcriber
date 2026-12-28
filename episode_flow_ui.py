@@ -1168,7 +1168,8 @@ class Flow:
 
         draft = w.codex.review.current
         if self.cuts == "unread" and draft["turn"]["options"].get("pauses", "none") == pace:
-            w.codex.recheck(draft, done)  # Los cortes ya están pagados. Solo falta leer la continuidad.
+            # Los cortes ya están pagados. Solo falta leer la continuidad.
+            w.codex.recheck(draft, done, agent=agent, model=model, effort=effort)
             return
         options = {"editorial_pass": "General"}
         if pace != "none":

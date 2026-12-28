@@ -285,7 +285,7 @@ pruebas.
 
 - `w.codex.propose(options, *, agent, model, effort, pauses=None, instruction="", on_done)`: pide una propuesta
   sin abrir la ventana, por el mismo camino que `send`. `on_done(draft | None, error | None)` en Tk.
-  `w.codex.recheck(draft, on_done)` repite solo la revisión de continuidad.
+  `w.codex.recheck(draft, on_done, agent=, model=, effort=)` repite solo la revisión de continuidad.
 - `w.codex.review.proposal`: el documento de cortes con el borrador y los ajustes, o `None`.
   `w.codex.review.report`: el `PodcastPlan` vigente. `set_range(key, a, b)`, `set_keep(key, keep)`,
   `restore_piece(key)`: ajustan una pieza, con historial (`draft`). `accept(ask=True) -> bool`.

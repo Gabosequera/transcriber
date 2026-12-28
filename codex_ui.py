@@ -962,9 +962,9 @@ class Studio:
             "Podcast", self._podcast_options(options, pauses), agent=agent, model=model, effort=effort,
             feedback=instruction.strip(), pauses=pauses, on_done=on_done))
 
-    def recheck(self, draft, on_done):
-        """Repite solo la revisión de continuidad, con el agente que hizo esa versión."""
-        self._order(on_done, lambda: self._continue(draft, on_done, RECHECK, recheck=True))
+    def recheck(self, draft, on_done, **chosen):
+        """Repite solo la revisión de continuidad. Sin `agent`, `model` y `effort` va a quien hizo esa versión."""
+        self._order(on_done, lambda: self._continue(draft, on_done, RECHECK, chosen=chosen, recheck=True))
 
     def revise(self, draft, feedback, on_done):
         """Pide una corrección con texto. El agente puede tocar cualquier recorte, menos lo que ajustó el usuario."""
@@ -984,8 +984,8 @@ class Studio:
         except (OSError, ValueError) as error:
             self.w.events.put({"tipo": "codex_done", "refused": on_done, "error": explain(error)})
 
-    def _continue(self, draft, on_done, request, **repair):
-        turn = draft["turn"]
+    def _continue(self, draft, on_done, request, *, chosen=None, **repair):
+        turn = {**draft["turn"], **(chosen or {})}
         self._launch(
             "Podcast", turn["options"], agent=ai_agents.known(turn.get("agent")), model=turn["model"],
             effort=turn["effort"], feedback=request, guided=turn.get("guide"), on_done=on_done,

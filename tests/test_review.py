@@ -993,11 +993,16 @@ class RequestTests(Workspace):
         draft, error = self.propose(copy.deepcopy(PROPOSAL), cancel)
         self.assertEqual((draft["status"], "cancelada" in error, self.review.pending), ("failed", True, True))
 
-        done = Mock()
-        self.ask.side_effect = [APPROVED]
-        self.w.codex.recheck(draft, done)
-        self.pump()
-        self.assertEqual((done.call_args.args[0]["status"], done.call_args.args[0]["parent"]), ("approved", draft["id"]))
+        for chosen in ({}, {"agent": "codex", "model": "gpt", "effort": "low"}):  # Sin elegir otro, el que la hizo.
+            done = Mock()
+            self.ask.side_effect = [APPROVED]
+            self.w.codex.catalogs["codex"] = {"gpt": ["low"]}
+            self.w.codex.recheck(draft, done, **chosen)
+            self.pump()
+            after = done.call_args.args[0]
+            self.assertEqual((after["status"], after["parent"]), ("approved", draft["id"]))
+            self.assertEqual({k: after["turn"][k] for k in CHOICE}, chosen or CHOICE)
+            self.assertEqual(self.ask.call_args.args[0], after["turn"]["agent"])
 
     def test_another_transcription_goes_to_the_agent_chosen_in_the_project(self):
         """Al añadir o quitar un micro, volver a lo de fábrica enviaría el texto a otra empresa."""
