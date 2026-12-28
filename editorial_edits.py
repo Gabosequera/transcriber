@@ -23,7 +23,7 @@ def split_range(part: dict, t: float, *, min_len: float = FRAME) -> tuple[dict, 
     a, b = float(part["t_ini"]), float(part["t_fin"])
     t = float(t)
     if not (a + min_len <= t <= b - min_len):
-        raise ValueError("el playhead debe estar dentro del tramo (al menos un fotograma "
+        raise ValueError("el cabezal debe estar dentro del tramo (al menos un fotograma "
                          "a cada lado)")
     return {**part, "t_ini": a, "t_fin": round(t, 3)}, {**part, "t_ini": round(t, 3), "t_fin": b}
 
@@ -101,7 +101,7 @@ def split_layer_item(layer: dict, item_id: str, t: float, *, segment: int | None
         raise ValueError("el item ya no existe")
     index = range_at(item["ranges"], t, preferred=segment)
     if index is None:
-        raise ValueError("el playhead no está dentro de un tramo del item")
+        raise ValueError("el cabezal no está dentro de un tramo del item")
     left, right = split_range(item["ranges"][index], t, min_len=min_len)
     item["ranges"][index] = left
     item["edited"] = True

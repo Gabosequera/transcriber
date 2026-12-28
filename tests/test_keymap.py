@@ -108,6 +108,10 @@ class KeymapTests(unittest.TestCase):
             self.assertIn(action.group, keymap.GROUPS)
             self.assertTrue(action.label)
 
+    def test_the_names_of_the_actions_speak_of_the_same_things_as_the_app(self):
+        for action in keymap.ACTIONS.values():
+            self.assertNotIn("playhead", action.label)
+
     def test_partial_overrides_conflicts_and_unknown_ids(self):
         km = keymap.Keymap({"edit.split": ["Ctrl+H", "u"], "nav.next_edge": [],
                             "transport.pause": ["space"], "no.such": ["Q"], "view.fit": "Z"})

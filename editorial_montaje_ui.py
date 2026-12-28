@@ -583,7 +583,7 @@ class MontageController:
             self.clear_selection()
             self._redraw()
             self.sync_detail()
-            return False                        # el editor mueve el playhead
+            return False                        # el editor mueve el cabezal
         clip, mode = hit
         cid = clip["clip_id"]
         if shift:
@@ -967,7 +967,7 @@ class MontageController:
         if clip is None:
             piece = self.map().to_source(t) if self.doc else None
             if piece is None:
-                raise ValueError("el playhead no está sobre un clip")
+                raise ValueError("el cabezal no está sobre un clip")
             clip = montaje.clip_by_id(self.doc, piece["clip_id"])
         self._split_at(clip, t)
 
@@ -1143,7 +1143,7 @@ class MontageController:
                               ("Editar etiqueta y motivo", "edit.edit"),
                               ("Aceptar", "edit.accept"), ("Activar", "edit.activate"),
                               ("Desactivar (no se reproduce ni exporta)", "edit.toggle"),
-                              ("Dividir en el playhead", "edit.split"),
+                              ("Dividir en el cabezal", "edit.split"),
                               ("Subir de pista", "montage.move_up"), ("Bajar de pista", "montage.move_down"),
                               ("Borrar dejando hueco", "edit.delete"),
                               ("Borrar y cerrar hueco", "montage.ripple_delete")):

@@ -3,6 +3,7 @@ import copy
 import json
 import tempfile
 import unittest
+from importlib.util import find_spec
 from pathlib import Path
 
 import editorial_layers as layers
@@ -178,6 +179,22 @@ class MultiLayerResponseTests(unittest.TestCase):
             self.assertTrue(layers.LayerStore(tmp, master).layers["ai-momentos"]["deleted"])
             with self.assertRaises(ValueError):
                 layers.validate_layer({**momentos, "kind": "robot"}, master)
+
+
+@unittest.skipUnless(find_spec("customtkinter"), "Requiere la interfaz")
+class ShownNameTests(unittest.TestCase):
+    def test_the_lanes_of_the_factory_read_better_and_the_file_keeps_its_name(self):
+        from editorial_layers_ui import lane_title
+
+        document = editorial_trims.new_document(FINGERPRINT, 60.0)
+        editorial_trims.add_lane(document, **editorial_trims.DEEP_LANE)
+        for lane in ("main", "ai", "ai-deep"):
+            editorial_trims.add_cut(document, 1, 2, origin="ai", lane=lane)
+        view = {l["layer_id"]: l for l in layers.adapters(master_fixture(), trims=document)}
+        self.assertEqual({key: lane_title(layer) for key, layer in view.items()},
+                         {"trims:main": "Recortes", "trims:ai": "Cortes de la IA", "trims:ai-deep": "Cortes profundos de la IA"})
+        self.assertEqual(view["trims:ai"]["name"], "Cortes sugeridos (AI)")
+        self.assertEqual(lane_title({"name": "Mis cortes"}), "Mis cortes")
 
 
 class EditorialRequestTests(unittest.TestCase):
