@@ -178,6 +178,20 @@ class InspectorTests(unittest.TestCase):
             self.assertEqual(state(done, (0,)), "partial")  # Un micro marcado después.
             self.assertEqual(state(done, ()), "done")  # La transcripción aún se está abriendo.
 
+    def test_after_transcribing_by_hand_it_says_what_preparing_does_not_do(self):
+        def said(*rows, doc=None, working=False, project=True, **sequence):
+            return automatico_ui.after_words(SimpleNamespace(
+                flow=SimpleNamespace(doc=doc), agent=SimpleNamespace(working=working),
+                projects=SimpleNamespace(current=project), info={"sequence": {"tracks": list(rows), **sequence}}))
+
+        voice, camera = {"kind": "audio", "path": "/x/a.wav"}, {"kind": "video", "path": "/x/c.mov"}
+        self.assertIn("pulsa Sincronizar", said(voice, camera))  # Preparar da por bueno el sitio de lo transcrito.
+        for rows, sequence in (((voice,), {}), ((voice, {**camera, "offset": -3.4}), {}), ((voice, camera), {"program": 90}),
+                               ((voice, {**voice, "path": "/x/b.wav"}), {})):
+            self.assertEqual(said(*rows, **sequence), " Para proponer los cortes, pulsa Preparar episodio.")
+        for state in ({"doc": {}}, {"working": True}, {"project": None}):  # Ese botón no es lo que toca.
+            self.assertEqual(said(voice, camera, **state), "")
+
     def test_the_empty_monitor_tells_what_is_going_on(self):
         def heading(processing=False, working=False):
             return automatico_ui.AutomaticWorkspace._welcome(SimpleNamespace(

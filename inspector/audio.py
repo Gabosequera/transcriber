@@ -101,7 +101,7 @@ class AudioView:
             "Procesar pistas",
             w._process_tracks,
             primary=True,
-            tip="Procesa las pistas VOZ. Al reanudar puedes reutilizar el análisis válido.",
+            tip="Transcribe las pistas VOZ. Si ya hay algo hecho, puedes aprovecharlo.",
         )
         self.processed = False
 

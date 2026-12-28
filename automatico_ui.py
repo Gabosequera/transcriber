@@ -20,6 +20,7 @@ import editorial_layers
 import editorial_pipeline
 import editorial_trims
 import hardware
+import media_sequence
 import medios
 import podcast_export
 import timeline_ai
@@ -215,6 +216,17 @@ def read_master(path):
 def unprepared(w):
     """«Preparar episodio» es lo que toca. Un medio antiguo no está en un proyecto, y el agente lo pide por su cuenta."""
     return w.flow.doc is None and not w.agent.working and bool(w.projects.current or not w.info)
+
+
+def after_words(w):
+    """Qué toca tras transcribir a mano. «Preparar episodio» ya no mueve lo transcrito, y las cámaras tampoco."""
+    if not unprepared(w):
+        return ""
+    rows = media_sequence.tracks(w.info)
+    loose = ("program" not in w.info.get("sequence", {}) and len({row["path"] for row in rows}) > 1
+             and any(row["kind"] == "video" for row in rows) and all(media_sequence.timing(row) == (0, 1) for row in rows))
+    return ((" Si las cámaras no van a la vez, pulsa Sincronizar." if loose else "")
+            + " Para proponer los cortes, pulsa Preparar episodio.")
 
 
 class AutomaticWorkspace:
@@ -481,8 +493,6 @@ class AutomaticWorkspace:
         self.angles.edited()
 
     def _availability(self, summary):
-        import media_sequence
-
         tracks = (self.info or {}).get("sequence", {}).get("tracks", [])
         store = self.layers.store
         return Availability(
@@ -1057,8 +1067,7 @@ class AutomaticWorkspace:
                     self._refresh_plan_buttons()
                     self._load_trims_async()
                     self._append_log(f"Listo: {self.result['master']}")
-                    self.editor.status("Transcripción lista." + (
-                        " Para sincronizar y cortar, pulsa Preparar episodio." if unprepared(self) else ""))
+                    self.editor.status("Transcripción lista." + after_words(self))
                     self.flow.observe(event)
                 elif kind == "review_ready":
                     self._background_done()
