@@ -160,15 +160,21 @@ def _preflight(steps: dict | None = None, model=diarization.MODEL) -> None:
 
 
 class _RunLock(AbstractContextManager):
+    _held = set()  # Los que tiene tomados este proceso.
+
     def __init__(self, work: Path):
         self.path = work / "run.lock"
-        self.acquired = False
+        self.acquired = None
 
     @staticmethod
-    def _alive(pid: int) -> bool:
+    def _alive(pid: int, taken: float) -> bool:
+        """¿Sigue vivo quien lo tomó? Un proceso que arrancó después solo ha heredado su número."""
         try:
             import psutil
-            return psutil.pid_exists(pid)
+            try:
+                return psutil.Process(pid).create_time() <= taken
+            except psutil.NoSuchProcess:
+                return False
         except Exception:
             if os.name == "nt":
                 # os.kill(pid, 0) en Windows puede terminar el proceso.
@@ -182,26 +188,31 @@ class _RunLock(AbstractContextManager):
 
     def __enter__(self):
         make_folder(self.path.parent)
+        key = os.path.realpath(self.path)
         try:
             descriptor = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
         except FileExistsError:
             try:
                 current = read_json(self.path)
                 pid = int(current.get("pid", -1))
+                taken = datetime.fromisoformat(current["started_at"]).timestamp()
             except Exception:
                 pid = -1
-            if pid > 0 and self._alive(pid):
+            # El de esta app puede ser de un trabajo que no lo pudo borrar porque se había soltado el disco.
+            if pid > 0 and (key in self._held if pid == os.getpid() else self._alive(pid, taken)):
                 raise RuntimeError(f"ya hay un pipeline editorial activo (PID {pid})")
             self.path.unlink(missing_ok=True)
             descriptor = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
         payload = json.dumps({"pid": os.getpid(), "started_at": datetime.now(timezone.utc).isoformat()})
         os.write(descriptor, payload.encode("utf-8"))
         os.close(descriptor)
-        self.acquired = True
+        self._held.add(key)
+        self.acquired = key
         return self
 
     def __exit__(self, exc_type, exc, traceback):
         if self.acquired:
+            self._held.discard(self.acquired)
             self.path.unlink(missing_ok=True)
         return False
 

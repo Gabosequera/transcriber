@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
+import os
 import tempfile
 import threading
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -260,6 +263,50 @@ class CodexChunkerTests(unittest.TestCase):
     def test_resolve_binary_rejects_missing_explicit_path(self):
         with mock.patch("shutil.which", return_value=None):
             self.assertIsNone(codex_chunker.resolve_binary("codex-inexistente"))
+
+
+class RunLockTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.work = Path(temporary.name).resolve() / "disco" / ".work"
+
+    def take(self):
+        with editorial_pipeline._RunLock(self.work):
+            self.assertTrue((self.work / "run.lock").is_file())
+        self.assertFalse((self.work / "run.lock").exists())
+
+    def left(self, pid, taken):
+        """Un candado que quedó sin borrar."""
+        write_json(self.work / "run.lock", {"pid": pid, "started_at": taken.isoformat()})
+
+    def test_only_one_run_at_a_time(self):
+        with editorial_pipeline._RunLock(self.work):
+            with self.assertRaisesRegex(RuntimeError, "ya hay un pipeline"):
+                self.take()
+            self.assertTrue((self.work / "run.lock").is_file())
+        self.take()
+        self.left(os.getppid(), datetime.now(timezone.utc))  # Otro programa que ya estaba en marcha.
+        with self.assertRaisesRegex(RuntimeError, "ya hay un pipeline"):
+            self.take()
+
+    def test_a_disk_that_goes_and_comes_back_does_not_block_the_next_run(self):
+        disk, away = self.work.parent, self.work.parent.with_name("fuera")
+        with editorial_pipeline._RunLock(self.work):
+            disk.rename(away)
+        away.rename(disk)
+        self.assertTrue((self.work / "run.lock").is_file())
+        self.take()
+
+    def test_a_number_now_used_by_another_program_does_not_block(self):
+        self.left(os.getppid(), datetime(2020, 1, 1, tzinfo=timezone.utc))
+        self.take()
+
+    def test_a_lock_that_could_not_be_written_does_not_block(self):
+        with mock.patch.object(editorial_pipeline.os, "write", side_effect=OSError(errno.ENOSPC, "lleno")):
+            with self.assertRaises(OSError):
+                self.take()
+        self.take()
 
 
 class PipelineIntegrationTests(unittest.TestCase):
