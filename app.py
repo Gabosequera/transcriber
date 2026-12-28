@@ -300,7 +300,8 @@ class App(ctk.CTk):
 
     def _fuera_del_menu(self, event):
         """Esc o un clic fuera lo cierran. El botón ⋮ ya lo abre y lo cierra él."""
-        if self._menu_abierto and not str(event.widget).startswith((str(self.menu_panel), str(self.menu_btn))):
+        inside = f"{event.widget}.".startswith((f"{self.menu_panel}.", f"{self.menu_btn}."))  # Con el punto, «botón3» no es «botón».
+        if self._menu_abierto and not inside:
             self._cerrar_menu()
 
     def _cerrar_menu(self):

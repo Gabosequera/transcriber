@@ -45,15 +45,17 @@ class AppWindowTests(unittest.TestCase):
     def test_the_menu_of_the_header_closes_with_escape_and_outside_it(self):
         said = self.run_app("""
 button, timeline, click = app.menu_btn._canvas, app.automatico.editor.tl, ("<Enter>", "<ButtonPress-1>", "<ButtonRelease-1>")
+app.automatico.agent.open = lambda: None
+agent = app.header.grid_slaves(row=0, column=3)[0]._canvas
 for widget, events in ((button, click), (timeline, ["<Escape>"]), (timeline, click), (app.automatico.editor.canvas, click),
-                       (app.version_label._label, click)):
+                       (agent, click), (app.version_label._label, click)):
     if not app.menu_panel.winfo_ismapped():
         send(button, *click, x=9, y=9)
     assert app.menu_panel.winfo_ismapped()
     send(widget, *events, x=9, y=9)
     print(app.menu_panel.winfo_ismapped())
 """)
-        self.assertEqual(said, ["0", "0", "0", "0", "1"])  # Dentro de él sigue abierto.
+        self.assertEqual(said, ["0", "0", "0", "0", "0", "1"])  # Dentro de él sigue abierto.
 
     def test_escape_still_reaches_the_timeline_and_the_settings(self):
         said = self.run_app("""
