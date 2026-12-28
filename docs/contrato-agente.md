@@ -1,10 +1,8 @@
 # Contrato v2 · El episodio completo, dirigido por un agente
 
-**Marcas.** [C] comprobado en el código de `7a961d0` o ejecutándolo. [I] comprobado en los informes previos (`leer/cli.md`, los prototipos y las carpetas `lectura-*` de `scratchpad/mcp/`). [D] documentación oficial. [S] supuesto. Lo que no lleva marca es una decisión. Las líneas se moverán: manda el nombre de la función.
+**Marcas.** [C] comprobado en el código o ejecutándolo. [I] comprobado en los estudios previos, que no están en el repositorio. [D] documentación oficial. [S] supuesto. Lo que no lleva marca es una decisión. Las líneas se moverán: manda el nombre de la función.
 
-**Cerrado** con las dudas de los cinco agentes que lo programan. Los choques entre ellas y lo rechazado están en el anexo.
-
-**Cuándo empieza.** Con la 0.7.0 ya publicada. Antes de programar, cada agente vuelve a leer las funciones que cita su parte, porque la revisión en curso puede cambiarlas un poco. Los contratos de lo que ya existe están en `docs/plan-flujo-autonomo.md`.
+**Estado.** Escrito antes de programarlo y ya cumplido: se publica con la 0.8.0. Lo que cambió al discutirlo está en el anexo. Los contratos del resto de la app están en `docs/plan-flujo-autonomo.md`.
 
 **Cambios de la 0.7.0 posteriores a este texto, que mandan sobre él.**
 - Un corte a mano, una zona o una nota **ya no esconden** el borrador pendiente: se vuelve a calcular sobre lo que hay, y lo de la persona manda. Donde este texto dice que hace falta otra `pedir_propuesta` por eso, ya no hace falta. Solo deja de valer si cambia lo que se dice (descartar una voz o volver a transcribir).

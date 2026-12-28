@@ -31,8 +31,8 @@ después los contratos. Los contratos mandan. Quien necesite cambiar uno lo anot
 | 4 | Ronda 7: el recorrido normal entero, lo cambiado en la 6 y los datos | Hecha: 7 fallos, ninguno grave, y 2 más que salieron al comprobarlos. Todos corregidos. El recorrido normal salió limpio en los tres ritmos, así que se cierra la fase |
 | 5 | Episodio real en copia aislada, con la IA simulada: de importar a los shorts sin errores, cerrando a mitad sin repetir nada, y la vista, el XML y el video coinciden. Guía y README | Hecho |
 | 6 | Primera versión: commit, push y release | Hecha: `macos-v0.7.0`. Cierre con 1138 pruebas, seis ensayos y el episodio con 1466 comprobaciones |
-| 7 | MCP, avisos y agente orquestador | Escrito entero en la rama `mcp-agente`, con IA simulada. Unido en `version-final` |
-| 8 | Whisper en la GPU del Mac y optimización, en un clon aparte | Unido en `version-final` |
+| 7 | MCP, avisos y agente orquestador | Hecho, con IA simulada. Falta probarlo con una cuenta real |
+| 8 | Whisper en la GPU del Mac y optimización | Hecho |
 | 9 | Interfaz ordenada y auditoría de toda la app | Hecha por áreas: 73 fallos corregidos. La revisión de cierre encontró 21 más, 3 graves, y 6 al comprobarlos, 2 graves. Todos corregidos y unidos. Falta repetir sobre esta unión la batería, los siete ensayos, el episodio completo y el del agente |
 | 10 | Versión final: commit, push y release | Pendiente. Será la 0.8.0: unir `version-final` a `macos`, subir la versión, empaquetar, probar desde el ZIP y publicar |
 
