@@ -21,7 +21,7 @@ WORK = ("import", "transcript", "pauses", "proposal", "cameras")  # Los pasos qu
 
 
 def pista(name, offset=0.0):
-    return {"idx": 0, "source_path": f"/medios/{name}", "source_index": 0, "offset": offset, "scale": 1.0}
+    return {"idx": 0, "source_path": f"/medios/{name}", "source_index": 0, "offset": offset, "scale": 1.0, "duracion": 60.0}
 
 
 class Root:
@@ -92,7 +92,7 @@ class Workspace:
         self._process_tracks = lambda: self.process()
         self.alone = None  # La pista que marcó «＋ Importar» en un video con otras que nadie ha mirado.
         self.sources = types.SimpleNamespace(import_episode=self.import_episode, on_ready=None, loading=False,
-                                             unheard=lambda: self.alone, hear=self.hear, heard=self.mark,
+                                             unheard=lambda: self.alone, hear=self.hear, heard=self.mark, loose=self.loose,
                                              cameras=types.SimpleNamespace(available=False, show=mock.Mock()))
         self.layers = types.SimpleNamespace(store=None)
         self.voices = types.SimpleNamespace(master=None)
@@ -210,8 +210,8 @@ class Workspace:
             raise ValueError(self.fail[step])
 
     def import_episode(self, files=()):
-        if self.sources.cameras.available and not files:  # Ya transcrito, solo coloca los micros sin sitio.
-            return bool(self.flow.adrift) and self.place()
+        if self.sources.cameras.available and not files:  # Ya transcrito, coloca lo que nadie ha colocado.
+            return bool(self.loose() or self.flow.adrift) and self.place()
 
         def work():
             self.calls.append("import" if files else "sync")
@@ -220,6 +220,11 @@ class Workspace:
             self.events.put({"tipo": "imported"})
         self._background(work, label="media")
         return True
+
+    def loose(self):
+        sequence = self.info["sequence"]
+        return len({row["path"] for row in sequence["tracks"]}) > 1 and "program" not in sequence and not any(
+            row.get("offset") for row in sequence["tracks"])
 
     def place(self):
         def work():
@@ -589,12 +594,26 @@ class FlowTests(unittest.TestCase):
         w.media()
         w.transcribed()
         w.pictures[1:] = []
-        w.media()
+        w.media(moved=2.0)
         w.flow.start()
         w.run()
         self.assertEqual(w.calls, ["pauses", "proposal", "review"])
         self.assertEqual(self.states()["cameras"], "skipped")
         self.assertEqual([e["step"] for e in w.finished], ["pauses", "proposal", "review"])
+
+    def test_an_episode_transcribed_by_hand_without_syncing_is_synced_first(self):
+        """«Procesar pistas» no coloca nada: con todo donde cayó, el episodio saldría descuadrado."""
+        w = self.w
+        w.media()
+        w.transcribed()
+        w.flow.start()
+        w.run()
+        self.assertEqual(w.calls[:2], ["sync", "pauses"])  # Sin repetir la transcripción.
+        w.calls.clear()
+        w.flow.start()
+        w.run()
+        self.assertNotIn("sync", w.calls)  # Aunque todo siga en 0, ya se ha comparado.
+        self.assertEqual(self.states()["sync"], "done")
 
     def test_the_tracks_of_an_imported_video_are_heard_before_transcribing(self):
         """«＋ Importar» solo marca la primera. Con un archivo, o con todo ya en su sitio, no hay nada que sincronizar."""
@@ -930,6 +949,64 @@ class FlowTests(unittest.TestCase):
                     w.sources.on_ready({"operation": "sync", "sync": w.report(["a.wav", "c.mov"]), "skipped": ["b"]})
                 self.assertEqual((w.flow.late, asked(w)[1]), (["b"], "Falta sincronizar 1 archivo"))
 
+    def test_processing_microphones_nobody_has_synced_asks_first(self):
+        """Una vez transcritas donde no van, las voces solo se arreglan transcribiendo otra vez."""
+        def asked(w, answer=None):
+            with mock.patch("project_ui.Question") as question:
+                question.return_value.ask.return_value = answer
+                w.press_process()
+            return question.call_args and question.call_args.args[1:]
+
+        w = self.w
+        w.media()
+        w.info["pistas"][1]["duracion"] = 48.0
+        title, heading, text, answers = asked(w)  # Sin haber usado nunca «Preparar episodio».
+        self.assertEqual((title, heading), ("Procesar pistas", "Falta sincronizar 2 archivos"))
+        self.assertIn("«a» y «b» siguen al principio del timeline y no duran lo mismo", text)
+        self.assertIn("se envía a Codex", text)
+        self.assertEqual((w.processing, w.calls), (False, []))
+        asked(w, "process")
+        self.assertTrue(w.processing)
+        w.turn()
+        self.assertIsNone(asked(w))
+        self.setUp()
+        w = self.w
+        w.media()
+        w.info["pistas"][1]["duracion"] = 48.0
+        asked(w, "sync")
+        w.run()
+        self.assertEqual((w.calls[:2], w.flow.state["state"]), (["sync", "transcript"], "done"))
+        for case in ("una grabadora", "colocados", "una voz", "transcritos"):
+            with self.subTest(case):
+                self.setUp()
+                w = self.w
+                w.media(moved=2.0 if case == "colocados" else 0.0)
+                w.info["pistas"][1]["duracion"] = 60.0 if case == "una grabadora" else 48.0
+                if case == "una voz":
+                    w.chosen = [0]
+                elif case == "transcritos":
+                    w.transcribed()
+                self.assertIsNone(asked(w))
+                self.assertTrue(w.processing)
+
+    def test_a_transcribed_microphone_out_of_place_is_told_until_someone_moves_it(self):
+        w = self.w
+        w.media()
+        w.transcribed()
+        w.flow.start()
+        w.run()
+        self.assertEqual(w.flow.apart, [])
+        entry = {"path": "/medios/b.wav", "label": "b", "status": "mismatch", "offset": -11.7, "at": 0.0}
+        w.sources.on_ready({"operation": "sync", "sync": [entry], "skipped": ["b"]})
+        self.assertIn("b está 11,7 s fuera de su sitio", w.flow.message()[0])
+        self.assertTrue(STRIP.visible(types.SimpleNamespace(flow=w.flow))["outsiders"])
+        w.info["sequence"]["tracks"][1]["offset"] = 11.7
+        self.assertEqual(w.flow.apart, [])
+        w.info["sequence"]["tracks"][1]["offset"] = 0.0
+        entry.update(offset=0.05)  # Casi en su sitio: la voz no se oye dos veces.
+        w.sources.on_ready({"operation": "sync", "sync": [entry], "skipped": ["b"]})
+        self.assertEqual(w.flow.apart, [])
+
     def test_a_file_that_is_taken_away_and_comes_back_has_to_be_synced_again(self):
         """Vuelve al principio, aunque ya se hubiera sincronizado y las pistas sean otra vez las mismas."""
         for transcribed in (False, True):
@@ -1092,7 +1169,7 @@ class FlowTests(unittest.TestCase):
 
     def test_the_pace_is_the_one_of_the_cuts_there_are(self):
         w = self.w
-        w.media()
+        w.media(moved=2.0)
         w.transcribed()
         w.draft(pauses="calm")  # Pedida en Podcast antes de usar este flujo.
         w.flow.start()

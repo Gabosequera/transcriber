@@ -118,7 +118,7 @@ a él, la app se para y te pide que los quites antes.
 | Al empezar, si no hay nada importado | Los archivos y, si aún no hay proyecto, la carpeta | Elige todos los archivos a la vez. La carpeta debe estar vacía |
 | Al sincronizar, si no sabe dónde va un micro | «No se sabe dónde va…» | Arrastra esa pista a su sitio o añade una cámara que grabara a la vez. Después pulsa **Continuar** |
 | Al sincronizar, si un archivo parece la suma de otros | «… parece la mezcla de…» | Quítalo en **Pistas**. Si es otra voz, pulsa **Continuar** y no vuelve a preguntar por él |
-| Al pulsar **Procesar pistas**, si has añadido archivos después de sincronizar | «Falta sincronizar 2 archivos» | Pulsa **Sincronizar antes**, que hace lo mismo que **Continuar**. **Procesar así** los deja donde están |
+| Al pulsar **Procesar pistas**, si has añadido archivos después de sincronizar, o si nadie ha sincronizado los micros y no duran lo mismo | «Falta sincronizar 2 archivos» | Pulsa **Sincronizar antes**, que hace lo mismo que **Continuar**. **Procesar así** los deja donde están |
 | Al pedir los cortes, si falta la sesión | «… no tiene la sesión iniciada» | Pulsa **Conectar y reintentar** y aprueba el acceso en el navegador, o **Seguir sin IA** |
 | Al final, si no está claro | «¿Quién sale en cada cámara?» | Marca quién aparece en cada imagen y pulsa **Usar estas cámaras** |
 

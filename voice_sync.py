@@ -520,7 +520,7 @@ def align_tracks(rows, camera=0, *, fixed=(), only=None, keep_origin=False, repo
                     length = inspeccionar(path)["duracion"]
                     if max(abs(start - offset), abs(start - offset + length * (speed - scale))) > 0.04:
                         skipped.append(name)
-                        report.append(dict(path=path, label=name, status="mismatch", offset=offset - start))
+                        report.append(dict(path=path, label=name, status="mismatch", offset=offset - start, at=start))
                         log(f"{name} · No se mueve porque marca el tiempo del episodio · difiere {offset - start:+.3f} s")
                     continue
                 entry = dict(path=path, label=name, status="ok", matches=clock.matches, error_ms=clock.error_ms)

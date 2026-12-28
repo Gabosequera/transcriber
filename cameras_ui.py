@@ -8,6 +8,7 @@ from editorial_layers import clock
 
 WARNING, MUTED = "#e6bc6a", "#a6b3c5"
 DRIFTED = "Revisa el principio y el final. Si se nota, ajusta la velocidad de esa pista en Premiere."
+DISPLACED = "Ya está transcrito y no se mueve solo. Quítalo y añádelo otra vez para que la app lo coloque."
 STOPPED = "Desde ahí faltan sus palabras. Si tienes otra grabación de esa voz, añádela."
 
 
@@ -67,7 +68,7 @@ def describe(info, state):
         elif entry["status"] == "mismatch":
             entries.append({"title": entry["label"], "warning": True, "lines": [
                 f"El sonido sitúa este micrófono a {entry['offset']:+.3f} s de su posición actual.",
-                "No se ha movido porque ya está transcrito. Comprueba su sincronía de oído."]})
+                DISPLACED]})
     for entry in outsiders:
         # A file that was never compared is unreadable, and placing it by hand would not help.
         status = report.get(entry["path"], {}).get("status")

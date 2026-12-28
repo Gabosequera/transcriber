@@ -41,6 +41,7 @@ DOING = {
 SETTLE = 60.0  # s. Lo que se espera a que se abra la sesión cuando ya no hay nada trabajando.
 READ = ("pending", "warning", "approved")  # Los estados de un borrador con la continuidad leída.
 LOST = ("unplaced", "failed")  # Cómo cuenta la sincronía que no sabe dónde va un archivo.
+ECHO = 0.1  # s. Con dos micros separados menos que esto, la misma voz aún no se oye dos veces.
 NOTICE = 6.0  # s. Lo que dura en la franja la respuesta a un botón que no pudo hacer su trabajo.
 
 
@@ -77,6 +78,10 @@ def silenced(entry):
     return f"{entry['label']} deja de oírse en {clock(round(entry['offset'] + entry['stops']))[:-2]}"
 
 
+def misplaced(entry):
+    return f"{entry['label']} está {f'{abs(entry["offset"]):.1f}'.replace('.', ',')} s fuera de su sitio"
+
+
 def blended(entries):
     """Esos archivos parecen sumar los de otros micros. Solo la persona sabe si son otra voz."""
     seem = [f"«{e['label']}» " + (f"parece la mezcla de {named(names)}" if len(names) > 1 else
@@ -103,6 +108,7 @@ class Flow:
         self.then = None  # Lo que espera a que el flujo se detenga.
         self.opening = False  # Hay una transcripción nueva y la app aún enseña la anterior.
         self.dismissed = False  # La persona descartó la última propuesta.
+        self.sure = None  # La secuencia que la persona quiso procesar sin sincronizar.
         self._timer = self._clock = self._idle = None
         self._speech = self._pauses = (None, None)
         self._edition = None  # Cómo estaban el borrador, los cortes y las cámaras al mirarlos por última vez.
@@ -517,6 +523,14 @@ class Flow:
         """Micros que se quedaron sin batería o sin cable mientras los demás seguían."""
         return self._noticed("stops")
 
+    @property
+    def apart(self):
+        """Micros transcritos donde cayeron, que suenan en otro momento que los demás y nadie ha movido desde entonces."""
+        here = {row["path"]: row for row in seq.tracks(self.w.info)} if self.w.info else {}
+        return [e for e in ((self.doc or {}).get("import") or {}).get("sync") or () if e["status"] == "mismatch"
+                and abs(e["offset"]) >= ECHO and e["path"] in here
+                and abs(seq.timing(here[e["path"]])[0] - e.get("at", 0.0)) < 0.001]
+
     def _noticed(self, what):
         here = {row["path"] for row in seq.tracks(self.w.info)} if self.w.info else ()
         return [e for e in ((self.doc or {}).get("import") or {}).get("sync") or () if what in e and e["path"] in here]
@@ -550,6 +564,21 @@ class Flow:
     @property
     def late(self):
         return list(self.arrived.values())
+
+    @property
+    def unsynced(self):
+        """Los micros de un episodio que nadie ha sincronizado, antes de transcribirlo.
+
+        Las pistas de una misma grabadora duran igual y no hace falta preguntar por ellas."""
+        w = self.w
+        if (self.doc or {}).get("synced") is not None or not w.info or w.sources.cameras.available or not w.sources.loose():
+            return []
+        sounds = {}
+        for track in w._selected_tracks():
+            sound = w.info["pistas"][track["stream_index"]]
+            sounds[sound["source_path"]] = track.get("label") or Path(sound["source_path"]).stem, sound["duracion"]
+        lengths = [length for _, length in sounds.values()]
+        return [name for name, _ in sounds.values()] if lengths and max(lengths) - min(lengths) >= ECHO else []
 
     @property
     def arrived(self):
@@ -760,8 +789,9 @@ class Flow:
         if len({row["path"] for row in rows}) < 2:
             return flow.Fact(skip="Un solo archivo")
         # Una pista movida a mano o por «Sincronizar» ya tiene quien decidió su sitio.
-        valid = w.sources.cameras.available
-        placed = "program" in w.info.get("sequence", {}) or any(seq.timing(row) != (0, 1) for row in rows)
+        placed = not w.sources.loose()
+        # Transcribir no coloca nada: si todo sigue donde cayó y nadie lo ha comparado, falta sincronizar.
+        valid = w.sources.cameras.available and (placed or self.doc["synced"] is not None)
         lost = list(self.adrift.values())
         why = [f"{named(lost)} no {'tiene' if len(lost) == 1 else 'tienen'} su sitio"] if lost else []
         if mixed := self.mixed:
@@ -1000,6 +1030,8 @@ class Flow:
             self.w._append_log(f"{late} a lo largo de la toma. {cameras_ui.DRIFTED}")
         for lost in map(silenced, self.silent):
             self.w._append_log(f"{lost} y no vuelve. {cameras_ui.STOPPED}")
+        for lost in map(misplaced, self.apart):
+            self.w._append_log(f"{lost}. {cameras_ui.DISPLACED}")
         if not self._held():
             self._finished("sync", self._media_key(), "\n".join(self._remarks()))
 
@@ -1016,7 +1048,8 @@ class Flow:
         """Lo que conviene saber de la sincronía aunque haya terminado bien."""
         apart, gone = len(self.outsiders), (self.doc["import"] or {}).get("gone")
         return ([count(apart, "archivo apartado", "archivos apartados")] if apart else []) + [
-            *map(drifted, self.drifting), *map(silenced, self.silent), *([gone] if gone else [])]
+            *map(misplaced, self.apart), *map(drifted, self.drifting), *map(silenced, self.silent),
+            *([gone] if gone else [])]
 
     def _unmoved(self, event):
         """«Sincronizar» no ha movido nada. Un micro que no está entre los dudosos ya estaba en su sitio."""
@@ -1443,26 +1476,31 @@ class Flow:
 
     def process(self):
         """El botón «Procesar pistas». Si hay archivos sin sincronizar, lo dice antes de empezar."""
-        if not self.running and not self.w.timing.busy() and (late := self.late):
+        busy = self.running or self.w.timing.busy()
+        if not busy and ((late := self.late) or self.sure != (self.w.info or {}).get("path") and (late := self.unsynced)):
             from project_ui import Question
 
             one = len(late) == 1
             text = (f"{named(late)} {'llegó' if one else 'llegaron'} después de la última sincronía y "
                     f"{'sigue' if one else 'siguen'} al principio del timeline. Si no {'empezó' if one else 'empezaron'} a "
-                    "grabar a la vez que lo demás, el episodio saldrá descuadrado.\n\n"
+                    "grabar a la vez que lo demás, el episodio saldrá descuadrado.\n\n" if self.late else
+                    f"{named(late)} siguen al principio del timeline y no duran lo mismo. Si no empezaron a grabar a la "
+                    "vez, el episodio saldrá descuadrado y habrá que transcribirlo otra vez.\n\n") + (
                     f"«Sincronizar antes» {'lo' if one else 'los'} coloca por su sonido y sigue con «Preparar episodio» "
                     "hasta dejarlo listo para revisar.")
-            if self.doc["options"]["ai"]:
+            if not self.doc or self.doc["options"]["ai"]:
                 text += f" {self._privacy()}"
             answer = Question(self.w.f.winfo_toplevel(), "Procesar pistas",
                               f"Falta sincronizar {count(len(late), 'archivo', 'archivos')}", text,
                               [("Sincronizar antes", "sync"), ("Procesar así", "process")]).ask()
             if answer == "sync":
-                self.press(self.go_on)
+                self.press(self.go_on) if self.doc else self.prepare()
             if answer != "process":
                 return
-            self._compared()  # No se vuelve a preguntar por ellos.
-            self._save()
+            self.sure = self.w.info["path"]  # No se vuelve a preguntar por ellos.
+            if self.doc:
+                self._compared()
+                self._save()
         self.w._process_tracks()
 
     def apply(self):
@@ -1567,6 +1605,8 @@ class Flow:
                 parts.append("Para exportar, abre Salida")
         if self.question:
             parts.append("Falta decir quién sale en cada cámara")
+        if lost := self.apart:
+            parts.append(misplaced(lost[0]) if len(lost) == 1 else f"{len(lost)} micros están fuera de su sitio")
         if late := self.drifting:
             parts.append(f"{late[0]['label']} no va a la vez toda la toma" if len(late) == 1 else
                          f"{len(late)} micros no van a la vez toda la toma")
@@ -1577,7 +1617,7 @@ class Flow:
             parts.append("Sin propuesta de cortes de la IA" if not self.cuts else paced if self.outpaced else
                          "La IA no ha revisado la continuidad de los cortes propuestos")
             parts.append(f"Si la pides, {said[0].lower()}{said[1:-1]}")
-        return ". ".join(parts), WARNING if self.question else SUCCESS
+        return ". ".join(parts), WARNING if self.question or self.apart else SUCCESS
 
 
 class Strip:
@@ -1654,7 +1694,7 @@ class Strip:
         # Lo siguiente es pedir la propuesta. Con cortes de otro ritmo no hay nada que saltarse: siguen ahí.
         asking = flow.missing(doc) == "proposal" and bool(error or not owner.cuts or not owner.outpaced)
         return {
-            "outsiders": bool(owner.outsiders or owner.drifting or owner.silent),
+            "outsiders": bool(owner.outsiders or owner.apart or owner.drifting or owner.silent),
             "cameras": bool(owner.question) and not owner.running and not error,
             "skip": doc["options"]["ai"] and not owner.stopping and not ended
             and doc["steps"]["proposal"]["state"] not in flow.SETTLED and (owner.running or asking),
