@@ -327,7 +327,9 @@ def _ensure_model() -> Path:
 
         import hardware
         with hardware.reading_model("de cara"):
-            urllib.request.urlretrieve(MODEL_URL, MODEL_PATH)
+            part = MODEL_PATH.with_suffix(".part")       # a medias pasaría por bueno para siempre
+            urllib.request.urlretrieve(MODEL_URL, part)
+            part.replace(MODEL_PATH)
     return MODEL_PATH
 
 

@@ -354,6 +354,17 @@ class ReasonTests(unittest.TestCase):
                 self.assertRaisesRegex(hardware.UserError, "No se pudo descargar el modelo de cara"):
             cara._ensure_model()
 
+    def test_a_face_model_cut_halfway_is_downloaded_again(self):
+        def cut(_url, path):
+            Path(path).write_bytes(bytes(2_000_000))
+            raise OSError("se cortó")
+
+        with tempfile.TemporaryDirectory() as folder, patch.object(cara, "MODEL_PATH", Path(folder) / "cara.task"):
+            with patch("urllib.request.urlretrieve", cut), self.assertRaises(hardware.UserError):
+                cara._ensure_model()
+            with patch("urllib.request.urlretrieve", lambda _url, path: Path(path).write_bytes(bytes(3_000_000))):
+                self.assertEqual(cara._ensure_model().stat().st_size, 3_000_000)
+
     @unittest.skipUnless(find_spec("transformers"), "transformers")
     def test_the_sound_model_too(self):
         import escena_audio
