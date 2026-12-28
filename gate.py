@@ -20,7 +20,7 @@ import soundfile as sf
 
 from editorial_io import require_writable
 
-GATE_EXTS = [".wav", ".flac", ".ogg", ".aiff", ".mp3"]
+GATE_EXTS = [".wav", ".flac", ".ogg", ".aiff", ".aif", ".mp3"]
 
 
 # --------------------------------------------------------------------- helpers --
@@ -32,7 +32,12 @@ def find_words_json(audio) -> Path | None:
 
 def default_output(audio) -> Path:
     audio = Path(audio)
-    return audio.with_name(audio.stem + "_gated" + audio.suffix)
+    return audio.with_name(audio.stem + "_gated" + (audio.suffix if _writable(audio) else ".wav"))
+
+
+def _writable(out) -> bool:
+    """soundfile elige el formato por el final del nombre, y no conoce todos los que lee: .aif, .opus…"""
+    return out.suffix[1:].upper() in sf.available_formats()
 
 
 def db_to_gain(db: float) -> float:
@@ -402,6 +407,9 @@ def process(audio, words_json, out, *, use_vad=False, breaths_json=None,
         if log_cb:
             log_cb(m)
 
+    if not _writable(out):
+        raise RuntimeError(f"No se puede guardar «{out.name}»: el nombre de la salida tiene que terminar en "
+                           ".wav, .aiff, .flac, .mp3 u .ogg.")
     require_writable(out.parent)
     words = load_words(words_json)
     breaths = load_breaths(breaths_json) if breaths_json else None

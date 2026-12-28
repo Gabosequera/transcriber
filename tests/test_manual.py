@@ -233,6 +233,20 @@ class GateTests(unittest.TestCase):
                                 capture_output=True, text=True, cwd=Path(core.__file__).parent)
         self.assertEqual((result.returncode, result.stdout.strip()), (0, "120.0"), result.stderr[-500:])
 
+    def test_the_name_of_the_output_is_one_it_can_write(self):
+        import soundfile as sf
+
+        import gate
+        audio = self.root / "voz.aif"
+        sf.write(audio, [0.0] * 8000, 8000, format="AIFF")
+        for name, expected in (("voz.aif", "voz_gated.wav"), ("voz.opus", "voz_gated.wav"),
+                               ("voz.WAV", "voz_gated.WAV"), ("voz.ogg", "voz_gated.ogg")):
+            self.assertEqual(gate.default_output(self.root / name).name, expected)
+        gate.process(audio, self.words, gate.default_output(audio))
+        for out in ("limpio", "limpio.m4a"):
+            with self.assertRaisesRegex(RuntimeError, f"«{out}».*terminar en .wav"):
+                gate.process(audio, self.words, self.root / out)
+
     def test_an_audio_it_cannot_read_is_explained(self):
         import gate
         audio = self.root / "voz.m4a"
