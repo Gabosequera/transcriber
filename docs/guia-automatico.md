@@ -13,8 +13,8 @@ originales nunca se modifican.
 3. **Contesta si pregunta.** Solo lo hace cuando no puede saberlo por su cuenta: dónde va un
    micro, quién sale en una cámara o el acceso a tu cuenta de IA.
 4. **Revisa.** Cuando diga «Listo para revisar», el panel derecho enseña la lista. Si no la ves, pulsa
-   **Revisar**. Cada fila te lleva a su punto del episodio. Conserva lo que no quieras perder y da lo demás por visto, con el ratón o
-   con el teclado.
+   **Revisar**. Cada fila te lleva a su punto del episodio. Conserva lo que no quieras perder y da lo
+   demás por visto, con el ratón o con el teclado.
 5. **Mira cómo queda.** Sobre el timeline, cambia **Original** por **Con cortes** y reproduce.
 6. **Aplica.** Con todo visto, la franja enseña **Aplicar cortes**. Hasta ese momento no se corta
    nada. Al aplicar, la app dice cuánto dura el episodio, y **⌘Z** lo deshace.
@@ -214,12 +214,15 @@ teclado:
 | Ir al siguiente o al anterior | | `Tab` / `⇧Tab` |
 
 `E` no cambia el corte: dice que está bien como está, tanto si se quita como si se queda. Con `E`, `⇧E`, `X`
-y `P` puedes recorrer la lista entera sin soltar el teclado, también las voces y las cámaras.
+y `P` puedes recorrer la lista entera sin soltar el teclado, también las voces y las cámaras. Estas teclas
+valen en **Original**. En [Con cortes](#original-y-con-cortes) se usan los botones de la lista.
 
-**⌘Z** deshace cualquiera de estos ajustes, y la fila vuelve a estar sin ver si no lo estaba antes. Si la app
-no deja mover un borde más allá de un punto, es
-porque ahí empieza algo protegido. Las pausas que cumplen una función, como las que siguen a una
-pregunta o preparan una risa, se pueden acortar pero no quitar del todo.
+**⌘Z** deshace cualquiera de estos ajustes, y la fila vuelve a quedar sin ver si aún no la habías visto. Lo que
+das por visto con `E` o con **Visto** no se deshace con **⌘Z**: usa **Sin ver**.
+
+Si la app no deja mover un borde más allá de un punto, es porque ahí empieza algo protegido. Las pausas que
+cumplen una función, como las que siguen a una pregunta o preparan una risa, se pueden acortar pero no quitar
+del todo.
 
 También puedes cortar, proteger una zona o dejar una nota con las herramientas de siempre. El
 borrador se calcula otra vez y lo tuyo manda.
@@ -384,8 +387,9 @@ trabaja, el Mac no se duerme solo. Si te necesita, se para o acaba, te avisa con
 - **Mostrar en Finder** enseña lo exportado.
 - **Informe** cuenta lo que hizo y con qué motivos.
 - **Deshacer lo del agente** deja los cortes, las voces, las cámaras y los shorts como estaban antes del
-  encargo. Lo que también hayas cambiado tú se queda como está, y la app te lo dice antes. La transcripción y lo
-  exportado no se borran. **⌘Z** lo recupera.
+  encargo. Si durante el encargo cambiaste tú algo de uno de esos grupos, por ejemplo un corte, ese grupo se queda
+  entero como está, también con lo que hizo ahí el agente. La app te lo dice antes. La transcripción y lo exportado
+  no se borran. **⌘Z** lo recupera.
 
 El episodio y los shorts quedan en `Exports/`, como cuando los exportas tú. El informe, la bitácora y los
 encargos anteriores están en [`AI/agente/`](#archivos-del-proyecto).
