@@ -296,6 +296,7 @@ class TabMarcar:
         self.ed.desactivar()
 
     def cerrar(self):
+        self._guardar_pendiente()
         if self.ed.reg is not None:
             self.ed.reg.desuscribir(self._al_cambiar_marcas)
         self.ed.cerrar()
@@ -324,7 +325,7 @@ class TabMarcar:
         f = dialogs.open_file("Video procesado",
                               [("Video", ["*.mp4", "*.mov", "*.mkv", "*.avi", "*.webm"]),
                                ("Todos", ["*"])], remember="marcar_video")
-        if not f:
+        if not f or not self._guardar_pendiente():   # sin poder guardarlo, se queda a la vista con su aviso
             return
         self._gen += 1
         if self.ed.reg is not None:            # instancia compartida: soltar suscripción
@@ -711,6 +712,13 @@ class TabMarcar:
             except Exception:
                 pass
         self._autosave_after = self.tab.after(1500, self._guardar_guion)
+
+    def _guardar_pendiente(self) -> bool:
+        """Guarda lo escrito que aún esperaba a la pausa. False si no se pudo."""
+        if not self._autosave_after:
+            return True
+        self.tab.after_cancel(self._autosave_after)
+        return self._guardar_guion()
 
     def _texto_widget(self) -> str:
         return self.txt.get("1.0", "end-1c")

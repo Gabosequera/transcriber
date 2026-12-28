@@ -16,6 +16,7 @@ def smoke(root):
     import customtkinter as ctk
 
     import dialogs
+    import guion
     from app import App
 
     videos = [root / "uno.mkv", root / "dos.mkv"]
@@ -75,13 +76,29 @@ def smoke(root):
                     button = track[name]
                     assert button.winfo_rooty() + button.winfo_height() <= bottom, (tab, name)
 
+    def script():
+        """El guion se guarda aunque se cambie de video o se cierre la app sin esperar a la pausa."""
+        for video in videos[1], videos[0]:
+            update(lambda: marcar.doc)
+            before = marcar.doc.video
+            marcar._tk_text.insert("end", f"\nÚltima frase de {before.stem}")
+            app.update()
+            assert marcar._autosave_after
+            load(marcar.ed, marcar._pick_video, video)
+            assert f"Última frase de {before.stem}" in guion.sidecar_path(before).read_text(encoding="utf-8")
+        update(lambda: marcar.doc)
+        marcar._tk_text.insert("end", "\nY adiós")
+        app.update()
+
     try:
         update()
         room()
+        script()
     finally:
         app._cerrar()
+    assert "Y adiós" in guion.sidecar_path(videos[0]).read_text(encoding="utf-8")
     assert not failures, failures
-    print("MANUAL OK · sitio para el video")
+    print("MANUAL OK · sitio para el video y guion guardado")
 
 
 if __name__ == "__main__":
