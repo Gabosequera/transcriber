@@ -210,10 +210,11 @@ class CameraSummary(unittest.TestCase):
         ok = dict(status="ok", matches=29, error_ms=1.25)
         state = {"sync": [dict(ok, path="b1", label="b1"), dict(ok, path="b2", label="b2"),
                           dict(path="z", label="z", status="failed", reason="Sin sonido."),
-                          dict(path="m", label="m", status="mismatch", offset=.2)]}
+                          dict(path="m", label="m", status="mismatch", offset=.2, drift=.3)]}
         joined, failed, mic = describe({"videos": [whole, short], "duracion": 100}, state)
         self.assertIn("b1  +  b2", joined["title"])
         self.assertIn("antes del episodio", joined["lines"][0])
         self.assertEqual((joined["warning"], failed["warning"], mic["warning"]), (False, True, True))
         self.assertIn("No se ha añadido", failed["lines"][0])
         self.assertIn("+0.200", mic["lines"][0])
+        self.assertIn("se separa 0.30 s", mic["lines"][-1])

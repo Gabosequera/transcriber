@@ -396,6 +396,26 @@ class AlignTests(EpisodeCase):
         rows, lost = align_added(rows, {str(twin)}, {str(self.mic_a)}, report=report)
         self.assertEqual((sequence.timing(rows[1]), report[-1]["status"], lost), ((9, 1), "same", [str(twin)]))
 
+    def test_a_microphone_with_a_drift_is_still_where_the_app_placed_it(self):
+        """Colocado por el centro de la toma, su principio no coincide. Eso no es estar fuera de su sitio."""
+        a, b = scene(np.random.default_rng(7), 160)
+        root, clock = self.folder(), np.arange(round(159 * RATE)) * 1.0009
+        mic = self.sound("Uno", a + 0.2 * b, 0, 160, root)
+        slow = self.sound("Lento", np.interp(clock, np.arange(len(b)), b + 0.2 * a), 0, 159, root)
+        rows, _, report = self.align(mic, slow)
+        self.assertEqual(report["Lento"]["status"], "moved")
+        self.assertAlmostEqual(report["Lento"]["drift"], 0.143, delta=0.01)
+        camera = sequence.collect([self.sound("Otro", a + b, 30, 150, root)])
+        both, rows, found = {str(mic), str(slow)}, [*rows.values(), *camera], []
+        align_added(rows, {camera[0]["path"]}, both, report=found)
+        self.assertEqual([e["label"] for e in found], ["Otro"])
+        sequence.retime(rows[1], 0.0, 1.0)  # Transcrito donde cayó, sí le falta la mitad de lo que se separa.
+        align_added(rows, {camera[0]["path"]}, both, report=found)
+        entry = next(e for e in found if e["path"] == str(slow))
+        self.assertEqual((entry["status"], entry["at"]), ("mismatch", 0.0))
+        self.assertAlmostEqual(entry["offset"], 0.0715, delta=0.01)
+        self.assertAlmostEqual(entry["drift"], 0.143, delta=0.01)
+
     def test_cancelling_stops_the_comparison(self):
         cancel = threading.Event()
         cancel.set()

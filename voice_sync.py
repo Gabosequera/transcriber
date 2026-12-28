@@ -517,11 +517,17 @@ def align_tracks(rows, camera=0, *, fixed=(), only=None, keep_origin=False, repo
                 if path in fixed:
                     # Its words are already on the timeline. Report a disagreement, never move it.
                     start, speed = timing(group[0])
-                    length = inspeccionar(path)["duracion"]
-                    if max(abs(start - offset), abs(start - offset + length * (speed - scale))) > 0.04:
+                    # In the middle of the take, which is where a microphone with a drift is placed.
+                    gap, drift = _steady(offset - start, 1 + scale - speed, delta + length / 2), abs(scale - speed) * length
+                    if abs(gap) > MOVED:
                         skipped.append(name)
-                        report.append(dict(path=path, label=name, status="mismatch", offset=offset - start, at=start))
-                        log(f"{name} · No se mueve porque marca el tiempo del episodio · difiere {offset - start:+.3f} s")
+                        entry = dict(path=path, label=name, status="mismatch", offset=gap, at=start)
+                        if drift > 2 * MOVED:
+                            entry["drift"] = round(drift, 3)
+                        report.append(entry)
+                        log(f"{name} · No se mueve porque marca el tiempo del episodio · difiere {gap:+.3f} s")
+                    elif drift > 2 * MOVED:
+                        log(f"{name} · Su reloj se separa {drift:.2f} s a lo largo de la toma")
                     continue
                 entry = dict(path=path, label=name, status="ok", matches=clock.matches, error_ms=clock.error_ms)
                 if path in steady:

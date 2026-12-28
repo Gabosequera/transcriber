@@ -68,7 +68,7 @@ def describe(info, state):
         elif entry["status"] == "mismatch":
             entries.append({"title": entry["label"], "warning": True, "lines": [
                 f"El sonido sitúa este micrófono a {entry['offset']:+.3f} s de su posición actual.",
-                DISPLACED]})
+                DISPLACED, *_drift(entry)]})
     for entry in outsiders:
         # A file that was never compared is unreadable, and placing it by hand would not help.
         status = report.get(entry["path"], {}).get("status")
@@ -77,6 +77,10 @@ def describe(info, state):
         entries.append({"title": entry["label"], "warning": status not in ("copy", "mix"),
                         "lines": ["Apartado del episodio. " + entry["reason"], *filter(None, [advice])]})
     return entries
+
+
+def _drift(entry):
+    return [f"Su reloj se separa {entry['drift']:.2f} s a lo largo de la toma. {DRIFTED}"] if "drift" in entry else []
 
 
 def _microphone(entry):
@@ -89,8 +93,7 @@ def _microphone(entry):
                         "Comprueba que es la grabación correcta."]}.get(entry["status"], [])
     if entry["offset"] <= -0.04:
         lines.append(f"Sus primeros {-entry['offset']:.1f} s son anteriores al episodio y no se transcriben.")
-    if "drift" in entry:
-        lines.append(f"Su reloj se separa {entry['drift']:.2f} s a lo largo de la toma. {DRIFTED}")
+    lines += _drift(entry)
     if "stops" in entry:
         lines.append(f"Deja de oírse en {clock(entry['offset'] + entry['stops'])} y no vuelve. {STOPPED}")
     if parts := entry.get("parts"):
