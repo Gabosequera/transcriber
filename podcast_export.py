@@ -298,7 +298,8 @@ def filter_script(kept, n_audio: int, has_video: bool, *, cameras=None, clock=No
 def _heard(info, master):
     """Las pistas que se juntan. El sonido de una cámara repetiría desde lejos la voz de los micros o de otra cámara, así
     que solo entra si se transcribió. Si se transcribieron varias pistas de un archivo, las demás suelen ser su mezcla,
-    salvo que al importarlo se viera que no la repiten, como una música."""
+    salvo que al importarlo se viera que no la repiten, como una música. Y si solo se transcribió la mezcla, no entra lo
+    que ya lleva."""
     rows, tracks = media_sequence.tracks(info), info["pistas"]
     if not master:
         return range(len(tracks))
@@ -316,10 +317,10 @@ def _heard(info, master):
 
     def heard(track):
         path, take, stream = source(track)
-        voices = spoken.get(take, ())
-        if stream in voices or len(voices) < 2:
-            return bool(voices) or path in mics
-        return repeats.get((path, stream)) is False
+        voices, repeated = spoken.get(take, ()), repeats.get((path, stream))
+        if stream in voices:
+            return True
+        return repeated is False if len(voices) > 1 else not repeated and (bool(voices) or path in mics)
 
     return [i for i, track in enumerate(tracks) if heard(track)] or range(len(tracks))
 

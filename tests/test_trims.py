@@ -563,6 +563,7 @@ class TrimExportTests(unittest.TestCase):
                     (both, (1,), {}, [False, True, True]), (both, (0, 1), {}, [True, True, True]),
                     (["obs.mkv"], (1, 2), {}, [False, True, True]),
                     (["obs.mkv"], (1, 2), {0: False}, [True, True, True]),
+                    (["obs.mkv"], (0,), {1: True, 2: False}, [True, False, True]),
                     (["obs.mkv"], (1,), {}, [True, True, True]))):  # Quizá nadie ha elegido aún.
                 with self.subTest(files, voices=voices, repeats=repeats):
                     rows = []
