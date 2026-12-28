@@ -22,6 +22,7 @@ NAME = "Proyecto.transcriptor"
 SCHEMA = "transcriptor-project/1"
 HISTORY = 12
 RECOVERY = "Actual.transcriptor"
+UNFINISHED = (".podcast-*", ".montaje-*", ".exportando-*")  # Where an export works until it is complete.
 NAVIGATION = {"position", "view", "loop", "scroll", "mode", "other_view", "selection", "clips", "program"}
 EDIT_FILES = (
     "Secuencia.marcas.json",
@@ -303,6 +304,22 @@ class Project:
         if self._release is not None:
             self._release()
             self._directory = self._release = None
+
+    def clear_unfinished(self):
+        """Remove what a crash left half exported. Its FFmpeg may still be at work, and nobody would see either."""
+        if not self._holds(self.root):
+            return  # Another window may be exporting.
+        left = [p for name in UNFINISHED for p in (self.root / "Exports").glob(f"*/{name}") if p.is_dir()]
+        if not left:
+            return
+        import psutil
+
+        for process in psutil.process_iter(["cmdline"]):
+            if any(arg.startswith(f"{folder}{os.sep}") for arg in process.info["cmdline"] or () for folder in left):
+                with suppress(psutil.Error):
+                    process.kill()
+        for folder in left:
+            shutil.rmtree(folder, ignore_errors=True)
 
     @classmethod
     def from_file(cls, path):

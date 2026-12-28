@@ -426,6 +426,7 @@ class Projects:
             try:
                 if destination:
                     target = project.duplicate(destination, data)
+                target.clear_unfinished()
                 info = target.prepare(data, replacements)
             except storage.ChangedMedia as error:
                 w.events.put({"tipo": "project:changed", "open": (target, data, None, replacements, error.paths),

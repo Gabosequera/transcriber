@@ -212,6 +212,26 @@ os._exit(0)
             self.project.save(ps.snapshot(editor={"position": i}))
         self.assertEqual(foreign.read_text(), "respaldo personal")
 
+    @unittest.skipUnless(os.name == "posix", "the system stops FFmpeg with the app")
+    def test_opening_clears_what_a_crash_left_half_exported(self):
+        render = self.project.root / "Exports/Render"
+        done, half = render / "podcast-1/001.mp4", render / ".podcast-abc/001.mp4"
+        for path in (done, half):
+            path.parent.mkdir()
+            path.write_bytes(b"video")
+        orphan, other = (subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", str(path)])
+                         for path in (half, done))
+        self.addCleanup(other.wait)
+        self.addCleanup(other.kill)
+        self.addCleanup(orphan.kill)
+        ps.Project(self.project.root).clear_unfinished()  # From another window, which has not reserved it.
+        self.assertTrue(half.is_file())
+        self.project.clear_unfinished()
+        self.assertEqual([p.name for p in render.iterdir()], ["podcast-1"])
+        self.assertTrue(done.is_file())
+        self.assertLess(orphan.wait(5), 0)
+        self.assertIsNone(other.poll())
+
     def test_a_clock_set_back_does_not_lose_the_new_versions(self):
         old = [ps.snapshot(editor={"position": i}) for i in range(ps.HISTORY + 1)]
         with patch.object(ps.time, "time_ns", return_value=ps.time.time_ns() + 40 * 86400 * 10**9):
