@@ -25,6 +25,7 @@ import cameras_ui
 import dialogs
 import editorial_pipeline
 import episode_flow as flow
+import hardware
 import media_sequence as seq
 from agent_process import LoginRequired
 from codex_ui import DOUBLE_CLICK
@@ -113,6 +114,7 @@ class Flow:
         self.ended = set()  # Pasos terminados en esta marcha.
         self.keys = {}  # Con qué se lanzó el trabajo, por si algo cambia mientras tanto.
         self.fraction, self.detail, self.since = None, "", 0.0
+        self.fetching = ""  # El modelo que se está descargando, hasta que el trabajo dice algo más.
         self.base = self.width = 0.0  # Lo que llevan los pasos ya hechos del trabajo y lo que pesa cada uno.
         self.analysis = None  # (transcripción, medición de pausas)
         self.window = None  # Pregunta de las cámaras.
@@ -417,7 +419,7 @@ class Flow:
         return {**found, "run": self.doc and self.doc["run"], "opening": self.opening,
                 "progress": self.fraction if self.running else None,
                 "seconds": round(time.monotonic() - self.since) if self.running else None,
-                "detail": self.detail if self.running else "",
+                "detail": self.fetching or self.detail if self.running else "",
                 "pending": {"cameras": bool(self.question),
                             "account": bool(error and error["state"] == "waiting" and error["step"] == "proposal"),
                             "microphones": list(self.adrift.values()) if error and error["step"] == "sync" else [],
@@ -688,6 +690,7 @@ class Flow:
         w.cancel.clear()  # El aviso de una cancelación anterior no vale para lo que empieza ahora.
         self.doc, self.running, self.stopping, self.opening = doc, True, False, False
         self.fraction, self.detail, self.since, self._idle = None, "", time.monotonic(), None
+        self.fetching = ""
         self.ended = set()
         self._foresee()
         self._tick()
@@ -1552,6 +1555,11 @@ class Flow:
             elif kind == "already_synced" and self.doc:  # «Sincronizar» desde el timeline.
                 self._compared(skipped=event["skipped"])
                 self._save()
+        elif kind == "log":
+            said = event.get("message", "")
+            if (fetching := said if said.startswith(hardware.DOWNLOADING) else "") != self.fetching:
+                self.fetching = fetching
+                self.strip.refresh()
         elif kind == "overall":
             done = event.get("fraction") or 0.0
             self.base, self.width = done, done - self.base
@@ -1723,8 +1731,8 @@ class Flow:
                 text = f"{ai_agents.NAMES[self.agent]} propone los cortes"
             else:
                 text = DOING[step]
-            parts = [self.detail or text]
-            if self.fraction is not None:
+            parts = [self.fetching or self.detail or text]
+            if self.fraction is not None and not self.fetching:  # Ese avance no es el de la descarga.
                 parts.append(f"{self.fraction:.0%}".replace("%", " %"))
             parts.append(f"lleva {lasting(time.monotonic() - self.since)}")
             if self.signing_ahead or self.unsigned:  # Sin cuenta aún no se envía nada. Se dice cuando la haya.

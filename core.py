@@ -24,7 +24,9 @@ import hardware
 import torch_worker
 from editorial_io import require_writable
 
-MODELS = ["tiny", "base", "small", "medium", "large-v3", "large-v3-turbo"]
+WEIGHTS = {"tiny": "75 MB", "base": "145 MB", "small": "0,5 GB", "medium": "1,5 GB", "large-v3": "3,1 GB",
+           "large-v3-turbo": "1,6 GB"}
+MODELS = list(WEIGHTS)
 AUDIO_EXTS = [".wav", ".mp3", ".flac", ".m4a", ".ogg", ".opus", ".aac", ".wma", ".mp4", ".mov"]
 
 
@@ -156,7 +158,7 @@ def align_transcription(audio, words: list[dict], segments: list[dict], *, requi
             raise RuntimeError("MMS es obligatorio para el perfil editorial, pero torchaudio no está disponible.")
         log("⚠ MMS no está disponible; se conservan los timestamps de Whisper.")
         return False
-    log("Corrigiendo timestamps con alineación forzada (MMS)… (más lento, la 1ª vez descarga el modelo)")
+    log("Corrigiendo timestamps con alineación forzada (MMS)…")
     if progress_cb:
         progress_cb(0.0, None)
     try:
@@ -216,8 +218,10 @@ def run_whisper(audio, *, model_name, lang, device=None, log_cb=None, progress_c
     compute = {"cuda": "int8_float16", "mps": "float16"}.get(device, "int8")
     extra = f", {threads} hilos" if device == "cpu" else ""
     log(f"Cargando modelo «{model_name}» en {hardware.device_name(device)} ({compute}{extra})…")
-    if device == "cuda":
-        log("(primer uso de un modelo nuevo: se descarga ~una vez)")
+    if model_name in WEIGHTS:
+        owner = "mobiuslabsgmbh" if model_name == "large-v3-turbo" else "Systran"
+        hardware.tell_download(log, f"«{model_name}» de Whisper", WEIGHTS[model_name],
+                               f"{owner}/faster-whisper-{model_name}", "config.json", "tokenizer.json", "model.bin")
     if device == "mps":
         from whisper_metal import MetalModel
         model = MetalModel(model_name)

@@ -12,6 +12,7 @@ from unittest import mock
 
 import episode_flow as flow
 import episode_flow_ui
+import hardware
 from agent_process import LoginRequired
 from editorial_history import HistoryStack
 from editorial_io import read_json
@@ -1936,6 +1937,22 @@ class FlowTests(unittest.TestCase):
                 w.flow.observe({"tipo": "step", "step": step, "label": "Paso nuevo · A", "status": "running"})
                 self.assertEqual(w.flow.detail, said)
                 self.assertTrue(w.flow.message()[0].startswith(said + " · lleva 0 s"), w.flow.message())
+
+    def test_a_model_that_is_downloaded_is_told_until_the_work_goes_on(self):
+        w = self.w
+        w.flow.start(self.files)
+        w.run(until=lambda: w.task and w.flow.state["steps"]["voices"] == "running")
+        said = []
+        for event in ({"tipo": "overall", "fraction": 0.2},
+                      {"tipo": "step", "step": "whisper_A", "label": "Whisper", "status": "running"},
+                      {"tipo": "log", "message": f"{hardware.DOWNLOADING} de risa (1,3 GB, solo la primera vez)"},
+                      {"tipo": "log", "message": "Transcribiendo audio.flac…"}):
+            w.flow.observe(event)
+            said.append(w.flow.message()[0].partition(" · lleva")[0])
+        working = said[1]
+        self.assertTrue(working.endswith(" · 20 %"), working)
+        # El porcentaje es del trabajo entero: junto a la descarga parecería el suyo.
+        self.assertEqual(said[2:], ["Descargando el modelo de risa (1,3 GB, solo la primera vez)", working])
 
     def test_the_second_click_of_a_double_click_is_for_nobody(self):
         strip, clock, one, other = object.__new__(STRIP), mock.Mock(return_value=10.0), mock.Mock(), mock.Mock()

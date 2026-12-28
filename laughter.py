@@ -56,7 +56,7 @@ def available() -> bool:
         return False
 
 
-def _load():
+def _load(log_cb=None):
     global _MODEL
     if _MODEL is None:
         import torch
@@ -71,9 +71,12 @@ def _load():
         import hardware
         with hardware.reading_model("de risa", HF_MODEL):
             name = "model.safetensors"
+            hardware.tell_download(log_cb, "de risa", "1,3 GB", HF_MODEL, name)
             folder = hardware.downloaded(HF_MODEL, name)
             mp = hf_hub_download(HF_MODEL, name) if folder == HF_MODEL else os.path.join(folder, name)
             state = safetensors.torch.load_file(mp, "cpu")
+
+        hardware.tell_download(log_cb, "base de risa", "1,3 GB", BASE, "config.json", name)
 
         def _build(d):
             with hardware.reading_model("de risa", BASE):
@@ -145,7 +148,7 @@ def detect(audio, *, threshold=0.5, amplitude_boost=True, min_dur=0.2, merge_gap
         if log_cb:
             log_cb(m)
 
-    model = _load()
+    model = _load(log_cb)
     dev = next(model.parameters()).device
     log(f"Cargando modelo de risa (omine)… · {hardware.device_name(dev.type)} · {torch.get_num_threads()} hilos CPU")
     sr = 16000

@@ -52,7 +52,7 @@ def available() -> bool:
         return False
 
 
-def _load():
+def _load(log_cb=None):
     global _MODEL
     if _MODEL is None:
         import torch
@@ -62,9 +62,11 @@ def _load():
         if not hasattr(torchaudio.pipelines, "MMS_FA"):
             raise hardware.UserError("MMS necesita torch/torchaudio 2.8.0; repara la instalación.")
         b = torchaudio.pipelines.MMS_FA
+        path = Path(torch.hub.get_dir()) / "checkpoints/model.pt"
+        hardware.tell_download(log_cb, "de alineación MMS", "1,3 GB", path)
 
         def read():
-            with hardware.reading_model("de alineación (MMS)", Path(torch.hub.get_dir()) / "checkpoints/model.pt"):
+            with hardware.reading_model("de alineación (MMS)", path):
                 return b.get_model()
 
         model, _dev = hardware.load_model_safe(lambda d: read().to(d))
@@ -202,7 +204,7 @@ def align_words(audio, words, *, batch=120, margin=1.0, log_cb=None,
     # puede tirar si torch ya hizo trabajo paralelo en el proceso.)
     hardware.apply_torch_threads()
 
-    model = _load()
+    model = _load(log_cb)
     dev = next(model.parameters()).device
     if log_cb:
         extra = f" · usando {torch.get_num_threads()} hilos" if dev.type == "cpu" else ""

@@ -69,7 +69,8 @@ está en **Archivo → Preparar episodio…**.
 | **Revisar** | Reúne lo que conviene mirar | Aquí termina la app y empiezas tú |
 
 Mientras trabaja, la franja lo cuenta con el nombre del micro: «Transcribiendo Micro A · 26 % · lleva
-7 s». Pasa el ratón por el nombre de un paso para ver cómo ha ido. Los cortes se piden con el agente y el
+7 s». La primera vez descarga los modelos de Whisper, alineación, emoción y risa, unos 6 GB en total, y la
+franja dice cuál y cuánto ocupa. Pasa el ratón por el nombre de un paso para ver cómo ha ido. Los cortes se piden con el agente y el
 modelo elegidos en **IA → Podcast**, y gastan uso de esa cuenta. Un proyecto nuevo empieza con el último
 agente que usaste. Si allí no pusiste una duración
 mínima, la app usa el 60 % de lo que dejan tus propios cortes. Es un límite para no quitar de más, no

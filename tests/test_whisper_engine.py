@@ -159,6 +159,20 @@ class WorkerProcessTests(unittest.TestCase):
             self.assertEqual(hardware.downloaded("a/b", "config.json"), "/hub/x")
             self.assertEqual(hardware.downloaded("a/b", "config.json", "model.safetensors"), "a/b")
 
+    def test_a_model_that_is_missing_is_announced_before_downloading_it(self):
+        said, model = [], self.folder / "model.pt"
+        hub = mock.Mock(try_to_load_from_cache=lambda repo, name: "/hub/x/config.json" if repo == "a/ya" else None)
+        with mock.patch.dict("sys.modules", huggingface_hub=hub):
+            hardware.tell_download(said.append, "de risa", "1,3 GB", "a/ya", "config.json")
+            hardware.tell_download(None, "de risa", "1,3 GB", "a/falta", "config.json")
+            self.assertEqual(said, [])
+            hardware.tell_download(said.append, "de risa", "1,3 GB", "a/falta", "config.json")
+            hardware.tell_download(said.append, "de voz", "2 GB", model)
+        model.touch()
+        hardware.tell_download(said.append, "de voz", "2 GB", model)
+        self.assertEqual(said, ["Descargando el modelo de risa (1,3 GB, solo la primera vez)",
+                                "Descargando el modelo de voz (2 GB, solo la primera vez)"])
+
     def test_cancelling_midway_ends_the_process(self):
         cancel = threading.Event()
 

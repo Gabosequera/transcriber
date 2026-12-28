@@ -87,15 +87,16 @@ def _emotion_class():
     return EmotionModel
 
 
-def _load_audio():
+def _load_audio(log_cb=None):
     global _EMO
     if _EMO is None:
         import hardware
         from transformers import Wav2Vec2Processor
         cls = _emotion_class()
 
-        source = hardware.downloaded(
-            AUDEERING, "config.json", "preprocessor_config.json", "vocab.json", "model.safetensors")
+        files = "config.json", "preprocessor_config.json", "vocab.json", "model.safetensors"
+        hardware.tell_download(log_cb, "de emoción", "0,7 GB", AUDEERING, *files)
+        source = hardware.downloaded(AUDEERING, *files)
 
         def read(kind):
             with hardware.reading_model("de emoción", AUDEERING):
@@ -151,7 +152,7 @@ def extract(audio, segments, *, log_cb=None, progress_cb=None, cancel=None) -> d
         if log_cb:
             log_cb(m)
 
-    proc, model = _load_audio()
+    proc, model = _load_audio(log_cb)
     dev = next(model.parameters()).device
     log(f"Cargando modelos de emoción (audio + texto)… · {hardware.device_name(dev.type)} · "
         f"{torch.get_num_threads()} hilos CPU")

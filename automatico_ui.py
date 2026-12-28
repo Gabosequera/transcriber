@@ -1024,6 +1024,7 @@ class AutomaticWorkspace:
                     self.codex.event(event)
                 elif kind == "log":
                     self._append_log(event.get("message", ""))
+                    self.flow.observe(event)
                 elif kind == "overall":
                     self.activity.update_progress(event.get("fraction", 0.0))
                     self.flow.observe(event)

@@ -63,7 +63,7 @@ def _model_class():
     return EmotionModel
 
 
-def _load_model():
+def _load_model(log_cb=None):
     global _MODEL
     if _MODEL is None:
         import hardware
@@ -71,8 +71,9 @@ def _load_model():
 
         model_class = _model_class()
 
-        source = hardware.downloaded(
-            AUDEERING, "config.json", "preprocessor_config.json", "vocab.json", "model.safetensors")
+        files = "config.json", "preprocessor_config.json", "vocab.json", "model.safetensors"
+        hardware.tell_download(log_cb, "de emoción", "0,7 GB", AUDEERING, *files)
+        source = hardware.downloaded(AUDEERING, *files)
 
         def read(kind):
             with hardware.reading_model("de emoción", AUDEERING):
@@ -171,7 +172,7 @@ def extract_arousal(audio: str | Path, *, window_seconds: float = 4.0,
                 "scope": "speech-regions" if speech_intervals is not None else "full-audio",
                 "analyzed_regions": analyzed_regions,
                 "baseline": {"mean": 0.0, "std": 1.0}, "events": []}
-    processor, model = _load_model()
+    processor, model = _load_model(log_cb)
     device = next(model.parameters()).device
     if log_cb:
         log_cb(f"Arousal acústico · {hardware.device_name(device.type)} · ventanas de "

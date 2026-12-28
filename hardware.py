@@ -523,6 +523,9 @@ def hardware_whisper_suggestion() -> str:
 
 
 # ====================================================== fallback de dispositivo --
+DOWNLOADING = "Descargando el modelo"              # así empieza el aviso, y por ahí lo reconoce la franja
+
+
 class UserError(RuntimeError):
     """Error con un mensaje nuestro, escrito para el usuario. torch_worker lo devuelve tal cual
     al proceso principal y no repite el trabajo en la CPU: no es un fallo de la GPU."""
@@ -571,6 +574,17 @@ def downloaded(repo, *files):
     from huggingface_hub import try_to_load_from_cache
     found = [try_to_load_from_cache(repo, name) for name in files]
     return os.path.dirname(found[0]) if all(isinstance(path, str) for path in found) else repo
+
+
+def tell_download(log, name, size, repo, *files):
+    """Avisa si falta un modelo, antes de descargarlo: son minutos sin que avance nada. `repo` es el de Hugging Face,
+    con los archivos que hacen falta, o la ruta del modelo."""
+    try:
+        missing = downloaded(repo, *files) == repo if files else not Path(repo).exists()
+    except ImportError:                          # sin la biblioteca no hay descarga: el error lo dará quien lo abra
+        return
+    if missing and log:
+        log(f"{DOWNLOADING} {name} ({size}, solo la primera vez)")
 
 
 def download_failed(error) -> bool:
