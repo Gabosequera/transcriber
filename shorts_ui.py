@@ -1096,7 +1096,7 @@ class ShortsWindow(ctk.CTkToplevel):
         self.s = controller
         self.selected = None
         self._clicked = -1.0
-        self._advanced = None, -1.0  # (decisión, cuándo) con que se pasó al short siguiente.
+        self._decided = None, -1.0  # La última decisión y cuándo se tomó.
         self.form_open = False  # «Buscar otra vez», con shorts ya en la lista.
         self.listing = False  # La lista entera, aunque haya un short abierto.
         self.rows, self._timer, self._compact, self._opened, self._seen = [], None, False, None, None
@@ -1430,6 +1430,17 @@ class ShortsWindow(ctk.CTkToplevel):
         self.selected = short_id
         self.focus_set()  # Las teclas pasan a la lista.
         self.refresh()
+        self._reveal()
+
+    def _reveal(self):
+        """Trae a la vista la fila elegida. Con la ventana baja no caben todas."""
+        row = next((row for row in self.rows if row.short_id == self.selected), None)
+        if row:
+            canvas = self.scroll._parent_canvas
+            step, top = int(canvas.cget("yscrollincrement")), row.winfo_y() - canvas.canvasy(0)
+            below = top + row.winfo_height() - canvas.winfo_height()
+            if away := min(top, 0) or max(below, 0):
+                canvas.yview_scroll(math.floor(away / step) if away < 0 else math.ceil(away / step), "units")
 
     def _move(self, delta):
         rows = [row.short_id for row in self.rows]
@@ -1440,8 +1451,8 @@ class ShortsWindow(ctk.CTkToplevel):
             self._pick(rows[max(0, min(len(rows) - 1, at + delta))])
 
     def _click(self, state):
-        """El segundo clic de un doble clic no decide el short que acaba de ocupar el sitio del anterior."""
-        last, at = self._advanced
+        """El segundo clic de un doble clic no decide el short siguiente ni quita lo que decidió el primero."""
+        last, at = self._decided
         if state != last or time.monotonic() - at > DOUBLE_CLICK:
             self._decide(state)
 
@@ -1452,13 +1463,14 @@ class ShortsWindow(ctk.CTkToplevel):
             return
         undo = row["state"] == state
         done = self._act(self.s.set_state, row["short_id"], "proposed" if undo else state)
+        if done:
+            self._decided = state, time.monotonic()
         if undo or not done or self.s.opened:
             return
         ids = [s["short_id"] for s in self.s.document["shorts"]]
         at = ids.index(row["short_id"])
         waiting = {s["short_id"] for s in self.s.document["shorts"] if s["state"] == "proposed"}
         if following := next((i for i in ids[at + 1:] + ids[:at] if i in waiting), None):
-            self._advanced = state, time.monotonic()
             self._pick(following)
 
     def _show(self, short_id):

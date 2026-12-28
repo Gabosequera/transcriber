@@ -74,6 +74,7 @@ def prepare(w, root, ready):
     })
     assert w.projects.save()
     windows_close(w, ready)
+    shorts_follow(w, ready)
 
 
 def windows_close(w, ready):
@@ -89,6 +90,44 @@ def windows_close(w, ready):
             win.update()
             win.event_generate(keys)
             assert getattr(part, attribute) is None and not win.winfo_exists(), keys
+
+
+def shorts_follow(w, ready):
+    """Con la ventana baja no caben todos los shorts. Al decidir con el teclado, el siguiente se ve entero."""
+    from test_editorial_shorts import document, short
+
+    import editorial_shorts
+
+    length = w.info["duracion"]
+    found = dict(document(*(short((40 * i + 1, 40 * i + 26, "Gancho")) for i in range(15)), duration=length),
+                 media=copy.deepcopy(w.voices.master["media"]["fingerprint"]),
+                 program=editorial_shorts.freeze(list(w._skip_intervals), length))
+    w.shorts.open()
+    win = w.shorts.window
+    w.shorts._commit("buscar", found)
+    win.geometry("820x520")
+    canvas, ids = win.scroll._parent_canvas, [s["short_id"] for s in found["shorts"]]
+    ready(lambda: len(win.rows) == 15 and canvas.winfo_height() < win.scroll.winfo_height())
+
+    def seen():
+        row = next(row for row in win.rows if row.short_id == win.selected)
+        top = canvas.winfo_rooty()
+        return top <= row.winfo_rooty() and row.winfo_rooty() + row.winfo_height() <= top + canvas.winfo_height()
+
+    win._pick(ids[0])
+    for following in (*ids[1:], ids[-1]):
+        win.focus_force()
+        win.update()
+        win.event_generate("e")
+        win.update()
+        assert win.selected == following and seen(), following
+    win._pick(ids[0])
+    win.update()
+    assert seen()
+    for _ in range(16):
+        w.layers.undo()
+    assert w.shorts.document is None
+    w.shorts.close()
 
 
 def fits(win, *controls):

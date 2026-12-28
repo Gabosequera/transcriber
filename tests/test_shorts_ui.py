@@ -756,7 +756,7 @@ class ShortsTests(unittest.TestCase):
             """La lista sin Tk: solo qué short está elegido."""
 
             def __init__(self, controller, selected):
-                self.s, self.selected, self._compact, self._advanced = controller, selected, False, (None, -1.0)
+                self.s, self.selected, self._compact, self._decided, self.rows = controller, selected, False, (None, -1.0), ()
 
             say = refresh = focus_set = lambda self, *_a, **_k: None
 
@@ -784,8 +784,10 @@ class ShortsTests(unittest.TestCase):
         self.assertEqual((states(), window.selected, self.s.opened), (["a", "p", "a", "d"], ids[0], ids[0]))
         self.s.leave()
         window._compact, window.selected = False, ids[1]
-        window._decide("disabled")
-        self.assertEqual(window.selected, ids[1], "Con todo decidido se queda donde está.")
+        window._click("disabled")
+        window._click("disabled")
+        self.assertEqual((states(), window.selected), (["a", "d", "a", "d"], ids[1]),
+                         "Con todo decidido se queda donde está, y un doble clic no quita la decisión.")
 
     def test_the_progress_never_goes_back(self):
         self.w.voices.master = self.w.layers.store.master = episode(6000)
