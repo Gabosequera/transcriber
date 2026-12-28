@@ -356,6 +356,7 @@ class MonitorTests(unittest.TestCase):
         ed = self.ed
         ed.repro, ed.btn_play, ed.lbl_status, ed.lbl_t, ed.nav, ed.f = Mock(), Mock(), Mock(), Mock(), Mock(), Mock()
         ed._reverse = ed._prefetch_after = ed.mapa_tiempo = None
+        ed._missing = lambda: None  # Los originales están en su sitio.
         ed._ready, ed.t_play, ed.info["duracion"] = (), 5.0, 90
         for said, stop, back in (("Reproduciendo", ed._stop_preview, 1), ("Deshecho: mover clip", ed._stop_preview, 0),
                                  ("Retroceso visual ×1 · K pausa", ed._stop_preview, 1),
