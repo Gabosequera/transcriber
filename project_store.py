@@ -407,6 +407,11 @@ class Project:
             reverse=True,
         )
 
+    def next_version(self):
+        """It sorts after the others even if the clock has been set back: the last ones by name are deleted."""
+        last = self.versions()[:1]
+        return self.history / f"revision-{max([time.time_ns(), *(int(p.stem[9:]) + 1 for p in last)])}.json"
+
     def load(self, revision=None):
         data = validate(read_json(revision or self.file))
         if revision is None:
@@ -449,9 +454,7 @@ class Project:
                 revision = (
                     dict(self.last, edits=self._edits) if self.last["active"] else self.last
                 )
-                atomic_write_json(
-                    self.history / f"revision-{time.time_ns()}.json", revision
-                )
+                atomic_write_json(self.next_version(), revision)
         # A copy of the manifest alone cannot recover a lost montage or marks.
         # Never write a damaged sidecar over the last readable backup.
         atomic_write_json(self.recovery, dict(data, edits=edits) if edits else data)

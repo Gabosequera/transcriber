@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import os
 import sys
-import time
 from contextlib import suppress
 from copy import deepcopy
 from pathlib import Path
@@ -388,7 +387,7 @@ class Projects:
                         return
                     data, warning = project.load(), None
                     with suppress(OSError):  # Pasa a ser una versión más. El próximo guardado la pisaría.
-                        os.replace(project.recovery, project.history / f"revision-{time.time_ns()}.json")
+                        os.replace(project.recovery, project.next_version())
             self.open_data(project, data, recovered=version or bool(warning))
         except (ValueError, OSError) as error:
             messagebox.showerror("Abrir proyecto", explain(error))

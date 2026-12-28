@@ -212,6 +212,19 @@ os._exit(0)
             self.project.save(ps.snapshot(editor={"position": i}))
         self.assertEqual(foreign.read_text(), "respaldo personal")
 
+    def test_a_clock_set_back_does_not_lose_the_new_versions(self):
+        old = [ps.snapshot(editor={"position": i}) for i in range(ps.HISTORY + 1)]
+        with patch.object(ps.time, "time_ns", return_value=ps.time.time_ns() + 40 * 86400 * 10**9):
+            for state in old:
+                self.project.save(state)
+        self.assertEqual(len(self.project.versions()), ps.HISTORY)
+        new = [ps.snapshot(editor={"position": 100 + i}) for i in range(3)]
+        for state in new:
+            self.project.save(state)
+        versions = [self.project.load(p)["editor"]["position"] for p in self.project.versions()]
+        self.assertEqual(versions[:4], [101, 100, ps.HISTORY, ps.HISTORY - 1])
+        self.assertEqual(len(versions), ps.HISTORY)
+
     def test_autosaving_playback_does_not_consume_edit_history(self):
         saved = ps.snapshot(editor={"empty": ["audio"]})
         self.project.save(saved)
