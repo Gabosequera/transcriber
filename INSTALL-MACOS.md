@@ -16,6 +16,19 @@ para revisar la instalación. Usa Terminal nativo y deja la ventana abierta dura
   No sustituye el Python del sistema. Torch y torchaudio se fijan en 2.8 para MMS.
   No uses el archivo Linux de dependencias con CUDA en este entorno.
 
+## Actualizar
+
+1. Cierra la app y descomprime el ZIP nuevo.
+2. Copia **todo lo que hay dentro** de la carpeta nueva en la que ya usas y elige **Reemplazar**. No sustituyas la
+   carpeta entera: en ella están tus ajustes, presets, atajos, proyectos recientes y modelos.
+3. Abre **Transcriptor.command** como siempre. Si vienes de una versión anterior a la 0.6.0, ejecuta antes
+   **setup-macos.command**, que instala lo que haya cambiado.
+
+Si prefieres usar la carpeta nueva, la app empieza con los ajustes de fábrica y se instala entera. Tus proyectos no
+cambian, porque están en sus propias carpetas: ábrelos con ⌘O. Si habías conectado un
+[agente externo](docs/guia-automatico.md#que-lo-dirija-un-agente-externo), conéctalo otra vez, porque su orden
+lleva la ruta de la carpeta anterior.
+
 ## Trackpad y ratón
 
 El pellizco usa AppKit mediante PyObjC. En un entorno anterior puedes añadir solo
