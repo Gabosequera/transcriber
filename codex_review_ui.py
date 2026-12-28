@@ -176,7 +176,8 @@ class DraftReview:
             return {**doc, "away": left, "edits": self._bring(away[last], draft)}
         if "scope" in doc:
             others[doc["scope"]] = doc["edits"]
-        own = {"scope": scope, "edits": others.pop(scope)} if scope in others else {"edits": self._bring(doc, draft)}
+        mine = self._bring(doc, draft)  # Lo último que se ajustó manda sobre lo que se guardó antes para este ámbito.
+        own = {"scope": scope, "edits": {**others.pop(scope), **mine}} if scope in others else {"edits": mine}
         return {**{k: v for k, v in doc.items() if k not in ("scope", "at")}, "others": others, **own}
 
     def _bring(self, doc, draft):

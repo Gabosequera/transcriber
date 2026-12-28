@@ -517,6 +517,21 @@ class AdjustTests(Workspace):
         self.renumbered(1, -1)
         self.assertEqual(self.review.touched(), {}, "Ya se aplicaron.")
 
+    def test_giving_a_word_back_keeps_what_was_adjusted_without_it(self):
+        self.propose()
+        self.review.set_keep("w24-26", True)
+        self.review.set_range("p10-11", 5.9, None)
+        self.w.voices.change(["1"], "!false-positive")
+        self.renumbered(1, -1)
+        self.review.set_keep("p39-40", True)
+        self.review.set_range("p9-10", 5.8, None)
+        self.w.voices.change(["1"], None)
+        self.renumbered(1, 1)
+        kept = {"w24-26": {"keep": True}, "p40-41": {"keep": True}, "p10-11": {"t_ini": 5.8}}
+        self.assertEqual(self.review.touched(), kept)
+        self.reopen()
+        self.assertEqual((self.review.touched(), self.shown("p40-41")["kept"]), (kept, True))
+
     def test_adjustments_follow_their_cut_after_transcribing_again(self):
         self.propose()
         self.review.set_keep("w24-26", True)
