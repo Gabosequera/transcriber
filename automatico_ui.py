@@ -1683,6 +1683,8 @@ class AutomaticWorkspace:
         plan = self.plan
 
         def work():
+            from editorial_layers_ui import lane_title
+
             data = read_json(master)
             trims_before = editorial_trims.load_document(
                 trims_path, fingerprint=data["media"].get("fingerprint"),
@@ -1693,7 +1695,7 @@ class AutomaticWorkspace:
             flagged = sum(1 for cut in proposal["cuts"] if cut["warnings"])
             lane = next((l for l in editorial_trims.lanes(document) if l["lane_id"] == proposal.get("lane")),
                         None)
-            where = f"en el carril «{lane['name']}»" if lane else "en violeta"
+            where = f"en el carril «{lane_title(lane)}»" if lane else "en violeta"
             self.events.put({"tipo": "trims_loaded", "master": str(master), "path": str(trims_path),
                              "doc": document, "index": index, "quiet": False,
                              "history": "importar recortes de la AI", "trims_before": trims_before,

@@ -92,7 +92,8 @@ class Case(test_review.Workspace):
         w.timing = SimpleNamespace(busy=lambda: False)
         w.projects = SimpleNamespace(current=None, flush=Mock(), pending=None, ready=lambda: True, exports=lambda name: self.root / "Exports" / name,
                                      write_timeline=self.write_timeline)
-        w.flow = SimpleNamespace(running=False, opening=False, question=None, assigned=True, doc=None, start=Mock(), cancel=Mock())
+        w.flow = SimpleNamespace(running=False, opening=False, question=None, assigned=True, doc=None, remembered="codex",
+                                 start=Mock(), cancel=Mock())
         w.activity.request_cancel = lambda: w.cancel.set()
         w._append_log = lambda text: w.log.append(text)
         document = w.angles.ensure()

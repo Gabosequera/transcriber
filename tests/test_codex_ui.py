@@ -33,6 +33,14 @@ class AgentTests(test_review.Workspace):
             parts["connect"].assert_called_once_with()  # De esa cuenta aún no se conoce ningún modelo.
         self.assertEqual(self.chosen(), "codex")
 
+    def test_a_project_without_one_opens_with_the_last_used_on_this_mac(self):
+        studio = self.w.codex
+        self.w.flow.remembered = "claude"
+        studio._attach()
+        self.assertEqual((studio.agent, codex_ui.elected({"agent": "codex"}, "claude")), ("claude", "codex"))
+        self.assertEqual(codex_ui.elected({"model": "gpt-5.4"}, "claude"), "codex")  # De cuando solo había Codex.
+        self.assertFalse(codex_ui.settings(self.w.layers.store).exists())  # Abrirla no lo elige.
+
     def test_it_is_not_changed_when_it_cannot_be(self):
         studio = self.w.codex
         studio.use("codex")

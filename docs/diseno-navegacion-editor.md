@@ -213,7 +213,7 @@ Vista:
 | Zoom −/+ | − + | como hoy |
 | Ver todo | Shift+Z | como hoy |
 | Zoom a la selección | Z | Item seleccionado (o IN/OUT) con 10 % de margen |
-| Seguir al playhead | F | Alterna el auto-scroll por saltos de página |
+| Seguir al cabezal | F | Alterna el auto-scroll por saltos de página |
 | Centrar playhead | C | |
 | Saltar recortes al reproducir | Shift+T | El checkbox de RECORTES |
 

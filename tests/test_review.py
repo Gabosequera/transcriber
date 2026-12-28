@@ -92,7 +92,7 @@ class Workspace(Episode):
             worker=None, processing=False, cancel=threading.Event(), events=Queue(), transcript=None, inspector=Mock(),
             angles_button=Mock(), pipeline_title=Mock(), f=Mock(), activity=Mock(), log=[], _skip_intervals=[],
             montage=SimpleNamespace(mode="source", doc=None, _after_write=Mock()), set_mode=Mock(),
-            sources=SimpleNamespace(loading=False),
+            sources=SimpleNamespace(loading=False), flow=SimpleNamespace(doc=None, remembered="codex"),
             projects=SimpleNamespace(current=None, pending=None, ready=lambda: True), _refresh_plan_buttons=Mock(),
             _refresh_trims_status=Mock(), _master_path=lambda: self.root / "master.json")
         w._append_log = w.log.append

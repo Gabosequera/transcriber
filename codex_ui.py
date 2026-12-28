@@ -88,6 +88,12 @@ def load(path, default):
     return read_json(path) if path.is_file() else default
 
 
+def elected(prefs, last):
+    """El agente del proyecto o, si nadie lo eligió, el último que se usó en este Mac."""
+    # Con un modelo elegido y sin agente, el proyecto es de cuando solo había Codex.
+    return ai_agents.known(prefs.get("agent") or (ai_agents.DEFAULT if prefs.get("model") else last))
+
+
 def new_chat_path(root):
     return root / (datetime.now().strftime("chat-%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:8] + ".json")
 
@@ -286,7 +292,7 @@ class Studio:
                 self.base = root / "chats"
         else:
             self.base = Path(self.prefs.get("folder") or self.store.root / ".transcriptor" / "codex")
-        self.agent = ai_agents.known(self.prefs.get("agent"))
+        self.agent = elected(self.prefs, self.w.flow.remembered)
 
     def open(self, mode=None):
         w = self.w

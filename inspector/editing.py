@@ -6,6 +6,7 @@ import editorial_layers
 import editorial_montaje
 import keymap
 from editorial_io import format_time
+from editorial_layers_ui import lane_title
 from toolbar_ui import Tooltip
 
 from .components import Disclosure, button, check, enabled, grid_when, heading, note
@@ -202,7 +203,7 @@ class EditingView:
             except StopIteration:
                 item = None
             if item:
-                name = _preview(item["label"]) or _preview(layer["name"])
+                name = _preview(item["label"]) or _preview(lane_title(layer))
                 if layer.get("kind") == "recortes" and name.startswith("cut-"):
                     name = "Recorte"
                 times = editorial_layers.ranges_summary(item["ranges"])

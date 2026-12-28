@@ -1199,9 +1199,7 @@ class Flow:
         else:
             prefs = codex_ui.load(codex_ui.settings(store), {})
             prefs = codex_ui.load(w.projects.current.root / "AI" / (codex_ui.chat_origin(store) + ".json"), prefs)
-            # Con un modelo elegido y sin agente, el proyecto es de cuando solo había Codex.
-            agent = prefs.get("agent") or (ai_agents.DEFAULT if prefs.get("model") else self.remembered)
-            agent = ai_agents.known(agent)
+            agent = codex_ui.elected(prefs, self.remembered)
         saved = prefs if agent == ai_agents.DEFAULT else prefs.get("agents", {}).get(agent, {})
         return agent, saved.get("model"), saved.get("effort"), prefs
 

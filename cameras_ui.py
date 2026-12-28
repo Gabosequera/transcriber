@@ -114,7 +114,7 @@ def _explain(state):
         place = "se han movido con las voces"
     voices = any(e.get("role") == "mic" and e["status"] != "mix" for e in state.get("sync", ()))
     return (start + (f"La transcripción, los recortes, las zonas y las marcas {place}. " if kept else "")
-            + ("Procesa las pistas para incluir las voces nuevas. " if voices else "")
+            + ("Pulsa Reanudar en Audio para incluir las voces nuevas. " if voices else "")
             + "Se usa el audio de los micrófonos; el de cámara solo ha servido para sincronizar. ⌘Z quita lo añadido.")
 
 

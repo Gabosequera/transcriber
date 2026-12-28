@@ -857,13 +857,15 @@ class Sources:
         """Mirror lane names on the fixed-width track header, including camera selectors."""
         import tkinter as tk
 
+        from editorial_layers_ui import lane_title
+
         w = self.w
         editor = w.editor
         panel = getattr(spacer, "rail", None)
         if panel is None:
             panel = spacer.rail = tk.Canvas(spacer, highlightthickness=0, bg="#1c2026")
             panel.place(x=0, y=0, relwidth=1, relheight=1)
-        names = {l["layer_id"]: l["name"] for l in w.layers.all()}
+        names = {l["layer_id"]: lane_title(l) for l in w.layers.all()}
         videos = self.videos()
         # With the director on, the badge of the monitor belongs to its lane and to no camera.
         directed, camera = self.director is not None, self.monitor
