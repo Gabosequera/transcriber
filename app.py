@@ -1254,13 +1254,15 @@ class App(ctk.CTk):
         f = dialogs.open_file("Audio a limpiar", GATE_FILTERS, remember="g_audio")
         if not f:
             return
+        before = self.g_audio.get().strip()
         self.g_audio.delete(0, "end"); self.g_audio.insert(0, f)
         self.g_out.delete(0, "end"); self.g_out.insert(0, str(gate.default_output(f)))
         found = gate.find_words_json(f)
         if found:
             self.g_words.delete(0, "end"); self.g_words.insert(0, str(found))
             self.g_words_status.configure(text=f"✓ words.json encontrado automáticamente: {found.name}")
-        else:
+        elif before not in ("", f) or not self.g_words.get().strip():
+            self.g_words.delete(0, "end")  # El que hubiera es del audio de antes.
             self.g_words_status.configure(
                 text="⚠ no encontré <nombre>.words.json junto al audio — elegilo a mano o transcribí primero")
 
