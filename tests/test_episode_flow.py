@@ -1280,6 +1280,25 @@ class FlowTests(unittest.TestCase):
         w.sources.on_ready({"operation": "sync", "sync": [entry], "skipped": ["b"]})
         self.assertEqual(w.flow.apart, [])
 
+    def test_a_microphone_out_of_place_is_measured_from_the_other_one(self):
+        w = self.w
+        w.media()
+        w.transcribed()
+        w.flow.start()
+        w.run()
+        w.sources.on_ready({"operation": "sync", "skipped": ["b"], "sync": [
+            {"path": "/medios/b.wav", "label": "b", "status": "mismatch", "offset": -6.5, "at": 0.0,
+             "beside": {"path": "/medios/a.wav", "at": 0.0}}]})
+        a, b = w.info["sequence"]["tracks"][:2]
+        self.assertEqual((a["path"], b["path"]), ("/medios/a.wav", "/medios/b.wav"))
+        a["offset"] = 6.5  # «b» empezó antes y no puede bajar de 0: se mueve la otra.
+        self.assertEqual(w.flow.apart, [])
+        b["offset"] = 6.5  # Llegó un micro que empezó antes y todo el episodio le hizo sitio.
+        self.assertEqual([e["label"] for e in w.flow.apart], ["b"])
+        b["offset"] = 0.0
+        w.info["sequence"]["tracks"].remove(a)  # Sin la otra solo cuenta si se ha movido esta.
+        self.assertEqual([e["label"] for e in w.flow.apart], ["b"])
+
     def test_a_microphone_out_of_place_is_told_when_nothing_else_moves(self):
         """Dos micros transcritos donde cayeron, sin cámaras: la sincronía lo mide y no cambia nada."""
         w = self.w

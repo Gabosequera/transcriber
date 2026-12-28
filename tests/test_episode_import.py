@@ -412,7 +412,7 @@ class AlignTests(EpisodeCase):
         sequence.retime(rows[1], 0.0, 1.0)  # Transcrito donde cayó, sí le falta la mitad de lo que se separa.
         align_added(rows, {camera[0]["path"]}, both, report=found)
         entry = next(e for e in found if e["path"] == str(slow))
-        self.assertEqual((entry["status"], entry["at"]), ("mismatch", 0.0))
+        self.assertEqual((entry["status"], entry["at"], entry["beside"]), ("mismatch", 0.0, {"path": str(mic), "at": 0.0}))
         self.assertAlmostEqual(entry["offset"], 0.0715, delta=0.01)
         self.assertAlmostEqual(entry["drift"], 0.143, delta=0.01)
 

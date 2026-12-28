@@ -565,8 +565,8 @@ Qué debe quedar:
 - **Transcribir no coloca nada.** Si todo sigue donde cayó y nadie lo ha comparado (`Sources.loose`), «Preparar episodio» sincroniza, aunque ya esté
   transcrito, y aparta las cámaras que no puede comparar, como al importar. «Procesar pistas» pregunta antes si hay varios micros así y no
   duran lo mismo. Los de una misma grabadora duran igual.
-- Un micro ya transcrito que suena en otro momento sale como `mismatch`, con `offset` y `at`, su sitio al medirlo. La franja lo dice hasta que alguien lo
-  mueva, y la forma de arreglarlo es quitarlo y añadirlo otra vez.
+- Un micro ya transcrito que suena en otro momento sale como `mismatch`, con `offset`, `at`, su sitio al medirlo, y `beside`, la pista con la que se
+  comparó y el suyo. La franja lo dice hasta que alguien mueva una de las dos, y la forma de arreglarlo es quitarlo y añadirlo otra vez.
 - **«Sin tocar pausas» devuelve las que ya se habían quitado** al pedir otra propuesta y aplicarla. Lo ajustado a mano se queda.
 - El ritmo, el agente, el modelo, el razonamiento y la duración mínima que se eligen en IA → Podcast son los del episodio, también si se cierra la ventana
   sin enviar o si solo se repite la revisión de continuidad.

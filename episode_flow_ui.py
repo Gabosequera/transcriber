@@ -613,11 +613,18 @@ class Flow:
 
     @property
     def apart(self):
-        """Micros transcritos donde cayeron, que suenan en otro momento que los demás y nadie ha movido desde entonces."""
-        here = {row["path"]: row for row in seq.tracks(self.w.info)} if self.w.info else {}
+        """Micros transcritos donde cayeron, que suenan en otro momento que los demás y nadie ha movido desde entonces.
+
+        También se arregla moviendo la pista con la que se midió. Si se corren las dos con todo el episodio, no."""
+        here = {row["path"]: seq.timing(row)[0] for row in seq.tracks(self.w.info)} if self.w.info else {}
+
+        def moved(entry):
+            beside = entry.get("beside") or {}
+            other = here[beside["path"]] - beside["at"] if beside.get("path") in here else 0.0
+            return abs(here[entry["path"]] - entry.get("at", 0.0) - other) >= 0.001
+
         return [e for e in ((self.doc or {}).get("import") or {}).get("sync") or () if e["status"] == "mismatch"
-                and abs(e["offset"]) >= ECHO and e["path"] in here
-                and abs(seq.timing(here[e["path"]])[0] - e.get("at", 0.0)) < 0.001]
+                and abs(e["offset"]) >= ECHO and e["path"] in here and not moved(e)]
 
     def _noticed(self, what):
         here = {row["path"] for row in seq.tracks(self.w.info)} if self.w.info else ()

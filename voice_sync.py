@@ -521,7 +521,8 @@ def align_tracks(rows, camera=0, *, fixed=(), only=None, keep_origin=False, repo
                     gap, drift = _steady(offset - start, 1 + scale - speed, delta + length / 2), abs(scale - speed) * length
                     if abs(gap) > MOVED:
                         skipped.append(name)
-                        entry = dict(path=path, label=name, status="mismatch", offset=gap, at=start)
+                        entry = dict(path=path, label=name, status="mismatch", offset=gap, at=start,
+                                     beside=dict(path=reference, at=reference_start))
                         if drift > 2 * MOVED:
                             entry["drift"] = round(drift, 3)
                         report.append(entry)
