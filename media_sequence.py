@@ -118,8 +118,10 @@ def mark_voices(rows, path, *streams, repeats=()):
 def lead_voice(rows, path, *streams, repeats=()):
     """Without microphones, one camera has the voices and the episode starts with it.
 
-    More than one voice was a choice of the editor and stays."""
-    if sum(bool(r.get("voice")) for r in rows if r["kind"] == "audio") < 2:
+    More than one voice was a choice of the editor and stays, and so was unmarking one that had been compared."""
+    sound = [r for r in rows if r["kind"] == "audio"]
+    voices = sum(bool(r.get("voice")) for r in sound)
+    if not voices or voices == 1 and not any(r.get("focus") and not r.get("voice") for r in sound):
         mark_voices(rows, path, *streams, repeats=repeats)
     files = take(rows, path)
     start = min(timing(r)[0] for r in rows if r["path"] in files)

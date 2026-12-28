@@ -377,6 +377,17 @@ class AlignTests(EpisodeCase):
         placed = sequence.lead_voice(list(sequence.collect([self.wide, self.parts[0]])), str(self.parts[0]), 0)
         self.assertEqual([r["voice"] for r in placed if r["kind"] == "audio"], [False, True])
 
+    def test_a_voice_unmarked_after_comparing_stays_so_when_another_camera_arrives(self):
+        rows = [dict(kind=kind, path=path, stream=i, label=path) for path, kind, i in (
+            ("obs", "video", 0), ("obs", "audio", 0), ("obs", "audio", 1), ("c", "video", 0), ("c", "audio", 0))]
+        voices = lambda rows: [r["voice"] for r in rows if r["kind"] == "audio"]
+        rows[1]["voice"] = True
+        self.assertEqual(voices(sequence.lead_voice(rows, "obs", 0, 1)), [True, True, False])
+        rows[2]["voice"] = False
+        self.assertEqual(voices(sequence.lead_voice(rows, "obs", 0, 1)), [True, False, False])
+        rows[1]["voice"] = False  # Without any, the camera speaks again.
+        self.assertEqual(voices(sequence.lead_voice(rows, "c", 0)), [False, False, True])
+
     def test_an_added_microphone_that_shares_no_sound_starts_with_its_twin(self):
         twin = self.sound("Gemelo", scene(self.rng, 42)[0], 0, STOP - START, self.folder())
         rows = sequence.collect([self.mic_a, twin])
