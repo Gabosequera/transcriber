@@ -360,7 +360,7 @@ class AnglesWindow(ctk.CTkToplevel):
         self.done.pack(side="right")
         self.export_button = ctk.CTkButton(
             foot, text="Exportar a Premiere (.xml)…", width=200,
-            command=lambda: self.controller.w.projects.export_timeline(".xml"))
+            command=lambda: self.controller.w.projects.export_timeline(".xml", parent=self))
         self.export_button.pack(side="right", padx=8)
         self.blue = self.export_button.cget("fg_color")
         self.problem = ctk.CTkLabel(foot, text="", text_color=WARNING, anchor="w", justify="left")

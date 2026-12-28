@@ -148,7 +148,7 @@ class Workspace:
         self.review_list = types.SimpleNamespace(refresh=lambda: None)
         self.editor, self.layers = Editor(self), Layers(self)
         self.exported = []
-        self.projects = types.SimpleNamespace(export_timeline=self.exported.append)
+        self.projects = types.SimpleNamespace(export_timeline=lambda suffix, parent: self.exported.append(suffix))
         self.angles_button = ctk.CTkButton(root)
         self.angles = Angles(self)
         self.angles.load(tempfile.mkdtemp(dir=folder), self.info)

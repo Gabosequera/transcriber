@@ -262,6 +262,18 @@ class Output(unittest.TestCase):
         self.assertEqual([c.kwargs["initialfile"] for c in ask.call_args_list],
                          ["02 ¿Pan sí o no.fcpxml", "Montaje.xml"])
 
+    def test_the_questions_come_up_over_the_window_that_exports(self):
+        w = MagicMock(info={"path": "/x/Secuencia.tseq"}, listeners={}, trims=None)
+        w.montage.mode, w.montage.lent, w.codex.review.pending = "source", None, True
+        p, main, cameras = project_ui.Projects(w), w.f.winfo_toplevel(), Mock()
+        p.ready = p.flush = lambda: True
+        with patch.object(project_ui, "DraftDialog") as draft, \
+                patch.object(project_ui.filedialog, "asksaveasfilename", return_value="") as ask:
+            p.export_timeline(parent=cameras)  # «Cámaras y voces» no se queda detrás de la principal.
+            p.export_timeline()
+        self.assertEqual([call.args[0] for call in draft.call_args_list], [cameras, main])
+        self.assertEqual([call.kwargs["parent"] for call in ask.call_args_list], [cameras, main])
+
     def test_the_timeline_tells_which_originals_are_gone(self):
         with tempfile.TemporaryDirectory() as folder:
             here = Path(folder) / "a.wav"
