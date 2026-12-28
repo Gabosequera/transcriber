@@ -109,6 +109,7 @@ class Flow:
         self.account = None  # Lo mismo para la consulta a la cuenta, que no ocupa la app: puede haber otro trabajo.
         self.ahead = None  # (agente, identificador, cómo pararla) de la que se hace al empezar. No detiene ningún paso.
         self.lacking = None  # El agente que, según ella, no tiene la sesión iniciada.
+        self.picked = None  # El agente elegido en la franja antes de que hubiera transcripción donde guardarlo.
         self.ended = set()  # Pasos terminados en esta marcha.
         self.keys = {}  # Con qué se lanzó el trabajo, por si algo cambia mientras tanto.
         self.fraction, self.detail, self.since = None, "", 0.0
@@ -146,7 +147,7 @@ class Flow:
     def reset(self):
         """Otro proyecto. Lo que estuviera en marcha queda anotado en el suyo para continuarlo."""
         self._interrupt()
-        self.doc = self.path = self.analysis = self.then = self.exported = None
+        self.doc = self.path = self.analysis = self.then = self.exported = self.picked = None
         self.strip.refresh()
 
     def close(self):
@@ -329,8 +330,10 @@ class Flow:
             raise ValueError("Elige Codex o Claude.")
         if self.running and not self.coming:
             raise ValueError("Espera a que termine la propuesta o cancélala.")
-        if self.w.codex.ready():  # Antes de transcribir no hay dónde guardar lo del proyecto. Basta con recordarlo.
+        if self.w.codex.ready():
             self.w.codex.use(agent)
+        else:  # Antes de transcribir no hay dónde guardar lo del proyecto. Lo guarda `_settle`.
+            self.picked = agent
         self._remember(agent=agent)
         if not self.running:
             return self._go()
@@ -527,7 +530,9 @@ class Flow:
     def unsigned(self):
         """El agente al que le faltará la sesión al pedir los cortes, mientras se hace lo de antes. O None."""
         lacking = self.lacking if self.running and not self.stopping else None
-        return lacking if lacking and self.coming and lacking == self.agent else None
+        if not lacking or self.w.codex.catalogs.get(lacking):  # Podcast también abre la sesión.
+            return None
+        return lacking if self.coming and lacking == self.agent else None
 
     @property
     def signing_ahead(self):
@@ -1212,6 +1217,19 @@ class Flow:
     def other(self):
         return next(agent for agent in ai_agents.TRANSPORTS if agent != self.agent)
 
+    def _settle(self):
+        """Con la transcripción abierta ya se puede guardar en el proyecto a quién se pedirán los cortes.
+
+        Sin esto, abrir Podcast mientras se miden las pausas los pediría al agente de fábrica."""
+        agent, self.picked = self.picked, None
+        if not agent and self.running and self.coming and not self.doc.get("driver") and self.agent != ai_agents.DEFAULT:
+            agent = self.agent
+        if agent and self.w.codex.ready():
+            try:
+                self.w.codex.use(agent)
+            except (OSError, ValueError) as error:
+                self.w._append_log(f"No se pudo guardar el agente elegido · {explain(error)}")
+
     def _do_proposal(self):
         w, pace = self.w, self.doc["options"]["pace"]
         agent, model, effort, prefs = self._chosen()
@@ -1481,6 +1499,7 @@ class Flow:
             self._guard(self._transcribed)
         elif kind == "trims_loaded":
             self.opening = False
+            self._settle()
             self._guard(self.look)
         elif kind == "timeline_done":  # Se puede exportar mientras se espera a la cuenta, así que da igual el trabajo.
             if event.get("program"):

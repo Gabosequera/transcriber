@@ -959,16 +959,20 @@ def sin_franja(s):
 def cierre_pausas(s):
     """4. Al continuar no se repite la sincronía ni el micro ya hecho. Se cierra mientras mide las pausas.
 
-    Falta la sesión de Codex y se elige Claude antes de que haya transcripción: queda para el resto del episodio."""
+    Falta la sesión de Codex y se elige Claude antes de que haya transcripción: queda para el resto del episodio, también
+    si se abre Podcast antes de que se pidan los cortes."""
     continuar(s, "a mitad de la transcripción", "transcript")
-    s.slow = {"pause_analysis.measure": 2}
+    s.slow = {"pause_analysis.measure": 4}
     s.fake.connected = {"claude"}
     s.pulsa(s.w.flow.strip.actions["resume"])
     sin_sesion(s, "Codex", "Claude")
     s.hasta(lambda: s.w.processing and s.w.flow.state["step"] in ("voices", "transcript"), 60, "la transcripción en marcha")
     sin_franja(s)
     preparar(s, hasta=lambda: ("pause_analysis.measure", "") in s.trabajo(state="empieza"))
+    s.w.codex.open("Podcast")
     s.gira(0.3)
+    s.igual((s.w.codex.agent, s.w.flow.agent), ("claude", "claude"), "Agente al abrir Podcast antes de los cortes")
+    s.w.codex.close()
     s.exige(("pause_analysis.measure", "") not in s.trabajo(), "Las pausas se midieron antes de poder cerrar la app a la mitad.")
     s.igual(s.w.flow.state["step"], "pauses", "Paso en el que se cierra la app")
     s.sin_repetir("al continuar la transcripción")

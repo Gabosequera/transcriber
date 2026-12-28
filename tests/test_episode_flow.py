@@ -816,7 +816,9 @@ class FlowTests(unittest.TestCase):
         w.flow.use()  # Aún no hay transcripción: no hay dónde guardar lo del proyecto.
         w.codex.use.assert_not_called()
         self.settle(lambda: not w.flow.running)
-        self.assertEqual((w.asked["agent"], self.prefs), ("claude", {}))
+        w.codex.use.assert_called_once_with("claude")  # Con la transcripción abierta queda en el proyecto.
+        self.assertEqual((w.asked["agent"], self.prefs), ("claude", {"agent": "claude"}))
+        self.prefs.clear()
         w = self.w = self.open(Workspace(self.root / "otro"))
         self.accounts("claude", "codex")
         self.assertEqual((w.flow.agent, w.flow.pace), ("claude", "lively"))
@@ -830,6 +832,50 @@ class FlowTests(unittest.TestCase):
                 self.assertEqual(w.flow.agent, agent)
         (self.root / "estado/episode-flow.json").write_text("[]")
         self.assertEqual((w.flow.pace, w.flow.remembered), ("balanced", "codex"))
+
+    def test_opening_podcast_before_the_cuts_does_not_change_who_makes_them(self):
+        """Podcast enseña el agente del proyecto o el de fábrica. Lo elegido en la franja ya tiene que estar guardado."""
+        for case, picked, prefs in (("elegido", True, {}), ("recordado", False, {}), ("elegido sobre otro", True, {"agent": "codex"})):
+            with self.subTest(case):
+                self.setUp()
+                w = self.w
+                self.accounts("claude", "codex")
+                self.prefs.update(prefs)
+                w.flow._remember(agent="codex" if picked else "claude")
+                w.flow.start(self.files)
+                if picked:
+                    w.flow.use("claude")
+                self.settle(lambda: w.flow.state["step"] == "pauses" and w.codex.ready())
+                w.codex.win, w.codex.store, w.codex.catalog = object(), w.layers.store, {}  # Se abre la ventana.
+                w.codex.agent, w.codex.prefs = self.prefs.get("agent", "codex"), self.prefs
+                self.assertIn("se envía a Claude", w.flow.message()[0])
+                self.settle(lambda: not w.flow.running)
+                self.assertEqual((w.flow.state["state"], w.asked["agent"]), ("done", "claude"))
+        self.setUp()  # Quien usa el de fábrica no necesita que se guarde nada, y un disco lleno no para el episodio.
+        w = self.w
+        self.accounts("codex")
+        w.flow.start(self.files)
+        self.settle(lambda: not w.flow.running)
+        w.codex.use.assert_not_called()
+        self.setUp()
+        w = self.w
+        self.accounts("claude")
+        w.codex.use.side_effect = OSError("Disco lleno")
+        w.flow.start(self.files)
+        w.flow.use("claude")
+        self.settle(lambda: not w.flow.running)
+        self.assertEqual((w.flow.state["state"], w.asked["agent"]), ("done", "claude"))
+        self.assertTrue(any("Disco lleno" in row for row in w.log), w.log)
+
+    def test_a_session_opened_in_podcast_ends_the_warning(self):
+        w = self.w
+        self.accounts()
+        w.flow.start(self.files)
+        self.settle(lambda: w.flow.lacking)
+        self.assertIn("use", w.buttons())
+        w.codex.catalogs["codex"] = {"modelo-codex": ["Auto"]}
+        self.assertEqual(w.buttons(), ["skip", "cancel"])
+        self.assertIn("se envía a Codex", w.flow.message()[0])
 
     def test_a_missing_session_is_told_while_there_is_time(self):
         w = self.w
