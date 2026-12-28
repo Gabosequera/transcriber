@@ -3,9 +3,11 @@
 import tkinter as tk
 import unittest
 from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import customtkinter as ctk
 
+import automatico_ui
 import workspace_controls
 
 
@@ -67,6 +69,22 @@ class CloseWithKeys(Windows):
         self.assertEqual((self.closed, self.app.winfo_exists(), behind.winfo_exists()), ([], 1, 1))
         self.press(question.field, self.keys)
         self.assertEqual(self.closed, ["pregunta"])
+
+
+class NameOfATrack(Windows):
+    def test_enter_and_escape_leave_the_name_of_a_track_and_keep_it(self):
+        timeline = MagicMock()
+        self.w.f.pack()
+        w = SimpleNamespace(mics=MagicMock(), info=None, track_widgets=[],
+                            editor=SimpleNamespace(tl=timeline, lane_height=46))
+        automatico_ui.AutomaticWorkspace._build_track_controls(w, self.w.f, {"titulo": "Micro A", "idx": 0}, 0)
+        name = w.track_widgets[0]["label"]
+        for keys in ("<Return>", "<Escape>"):
+            timeline.focus_set.reset_mock()
+            name.insert("end", "b")
+            self.press(name._entry, keys)
+            timeline.focus_set.assert_called_once()
+        self.assertEqual(name.get(), "Micro Abb")
 
 
 if __name__ == "__main__":

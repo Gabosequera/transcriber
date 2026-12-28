@@ -708,6 +708,8 @@ class AutomaticWorkspace:
         if title:
             label.insert(0, title)
         label.pack(side="left")
+        for keys in ("<Return>", "<Escape>"):  # Al acabar de escribir, las teclas vuelven al timeline.
+            label.bind(keys, lambda _e: self.editor.tl.focus_set())
         self.track_widgets.append({"idx": track["idx"], "selected": selected, "label": label})
         self.mics.refresh()
 
