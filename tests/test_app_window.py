@@ -67,10 +67,11 @@ file = app.nametowidget(app.editor_menu.entrycget("Archivo", "menu"))
 for project in (None, object()):
     w.projects.current = project
     app.tk.call(file.cget("postcommand"))
-    print(file.entrycget("Recuperar versión…", "state"))
+    print(*(file.entrycget(entry, "state") for entry in ("Recuperar versión…", "Carpeta del proyecto…", "Guardar como…")))
 """)
         self.assertEqual(said, ["Importa medios para usar Montaje. · Fuente",
-                                "Importa medios para ver el episodio con cortes. · Original", "disabled", "normal"])
+                                "Importa medios para ver el episodio con cortes. · Original",
+                                "disabled normal normal", "normal disabled normal"])
 
 
 if __name__ == "__main__":

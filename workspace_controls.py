@@ -146,6 +146,8 @@ def install_menus(app, w):
     command(file, "Guardar secuencia antigua", w.sources.save)
     file.add_separator()
     command(file, "Carpeta del proyecto…", control=w.output_button)
+    mirrors[file, file.index("end")] = SimpleNamespace(  # Con un proyecto abierto ese botón es «Guardar como…», que ya está.
+        cget=lambda _: "disabled" if w.projects.current else w.output_button.cget("state"))
     command(file, "Exportar timeline para IA…", control=w.timeline_ai_button)
     command(file, "Importar respuesta de IA…", control=w.agent_button)
     file.add_separator()
