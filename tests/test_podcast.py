@@ -150,8 +150,13 @@ class PodcastExportTests(unittest.TestCase):
             expected = np.frombuffer(frame(source, 2.32), dtype=np.uint8).astype(float)
             actual = np.frombuffer(frame(output / "002.mp4", 0), dtype=np.uint8).astype(float)
             self.assertLess(np.abs(expected - actual).mean(), 6)
-            with self.assertRaises(FileExistsError):
+            with self.assertRaises(podcast_export.AlreadyExported) as found:
                 podcast_export.export_plan(master_path, plan, source, root / "salidas")
+            self.assertEqual(found.exception.path, output)
+            (output / "002.mp4").rename(root / "llevado.mp4")
+            with self.assertRaisesRegex(FileExistsError, "002.mp4 no está en su carpeta.*borra ") as found:
+                podcast_export.export_plan(master_path, plan, source, root / "salidas")
+            self.assertNotIsInstance(found.exception, podcast_export.AlreadyExported)
             cancel = threading.Event()
             cancel.set()
             with self.assertRaises(InterruptedError):

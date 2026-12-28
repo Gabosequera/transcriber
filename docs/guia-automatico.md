@@ -1201,7 +1201,7 @@ El corte es preciso al fotograma: cada bloque se recodifica una sola vez con los
 conservados concatenados, sin deriva entre audio y video aunque haya cientos de recortes.
 El original nunca se modifica; una exportación terminada no se sobrescribe (cada
 combinación de plan y recortes va a una carpeta distinta) y se puede cancelar sin dejar
-carpetas a medias. La velocidad depende de la resolución, la duración y la CPU.
+carpetas a medias. Si vuelves a exportar lo mismo, la app avisa de que ya estaba exportado y ofrece abrir ese archivo. La velocidad depende de la resolución, la duración y la CPU.
 
 **Salida → Exportar bloques** (solo en el padre) hace lo mismo sin aplicar recortes.
 

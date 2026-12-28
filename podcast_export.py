@@ -438,8 +438,7 @@ def export_plan(master_path, document, source, output_dir, *, trims=None, fmt=DE
         key = {"plan": key, "voices": editorial_chunks.source_master_digest(master)}
     plan_id = digest_json(key)[:12]
     destination = output / f"podcast-{plan_id}"
-    if destination.exists():
-        raise FileExistsError(f"La exportación ya existe: {destination}")
+    _check_new(destination)
     cancel = cancel or threading.Event()
     results = []
     linked = "sequence" in info
@@ -585,6 +584,28 @@ def export_plan(master_path, document, source, output_dir, *, trims=None, fmt=DE
     return destination
 
 
+class AlreadyExported(FileExistsError):
+    """Lo mismo ya está exportado, y entero, en la carpeta `path`."""
+
+    def __init__(self, path):
+        super().__init__(f"La exportación ya existe: {path}")
+        self.path = path
+
+
+def _check_new(destination):
+    if not destination.exists():
+        return
+    try:
+        names = [row["file"] for row in read_json(destination / "exports.json")["files"] if row.get("file")]
+    except (OSError, ValueError, KeyError, TypeError):
+        names = []
+    missing = next((name for name in names if not (destination / name).is_file()), None)
+    if missing:  # Alguien se llevó el video.
+        raise FileExistsError(f"Esto ya se exportó, pero {missing} no está en su carpeta. Para exportarlo otra vez, "
+                              f"borra {destination}")
+    raise AlreadyExported(destination)
+
+
 def _rename_with_retry(source, destination, *, attempts: int = 8):
     """En Windows el antivirus o el indexador pueden tener abierto un archivo recién
     escrito unos cientos de ms; un `PermissionError` transitorio no debe tirar una
@@ -663,8 +684,7 @@ def export_montage(master_path, montage, source, output_dir, *, fmt=DEFAULT_FORM
     if mixes(fmt, info):  # Con otra VOZ marcada, el mismo montaje suena distinto.
         key["heard"] = list(_heard(info, master))
     destination = output / f"montaje-{digest_json(key)[:12]}"
-    if destination.exists():
-        raise FileExistsError(f"La exportación ya existe: {destination}")
+    _check_new(destination)
     cancel = cancel or threading.Event()
     has_video = bool(info.get("video"))
     n_audio = len(info["pistas"])

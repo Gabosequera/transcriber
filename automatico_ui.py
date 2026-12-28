@@ -1190,8 +1190,9 @@ class AutomaticWorkspace:
                     self.inspector.export.show_result(False)
                     self._export_child = None
                     self.progress.set(1)
-                    self._append_log(f"Videos exportados: {event['path']}")
-                    title = "Montaje exportado" if event.get("montage") else "Archivos exportados"
+                    title = "Ya estaba exportado" if event.get("repeated") else (
+                        "Montaje exportado" if event.get("montage") else "Archivos exportados")
+                    self._append_log(f"{title}: {event['path']}")
                     self.pipeline_title.configure(text=title)
                     self.editor.status(f"{title} · {Path(event['path']).name}")
                     if event.get("trimmed"):
@@ -1392,6 +1393,9 @@ class AutomaticWorkspace:
         def guarded():
             try:
                 work()
+            except podcast_export.AlreadyExported as found:
+                self.events.put({"tipo": "export_done", "path": str(found.path), "trimmed": label != "export:blocks",
+                                 "repeated": True})
             except Exception as error:
                 self.events.put({"tipo": "ui_error", "error": explain(error)})
         self.worker = threading.Thread(target=guarded, daemon=True)

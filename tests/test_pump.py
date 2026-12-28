@@ -1,12 +1,17 @@
 """La cola de eventos de la app sigue viva aunque falle quien atiende uno, y los diálogos del sistema se notan."""
 
+import json
 import queue
+import threading
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import automatico_ui
 import dialogs
+import podcast_export
 
 
 class PumpTests(unittest.TestCase):
@@ -37,6 +42,23 @@ class PumpTests(unittest.TestCase):
         self.w.listeners["flow"] = lambda event: order.append(("flow", event["n"]))
         self.drain({"tipo": "flow:x", "n": 1}, {"tipo": "flow:x", "n": 2})
         self.assertEqual(order, [("*", 1), ("flow", 1), ("*", 2), ("flow", 2)])
+
+    def test_exporting_the_same_again_is_not_an_error_and_offers_the_file(self):
+        workspace = automatico_ui.AutomaticWorkspace
+        with TemporaryDirectory() as folder:
+            folder = Path(folder)
+            (folder / "001.mp4").touch()
+            (folder / "exports.json").write_text(json.dumps({"files": [{"file": "001.mp4"}]}), encoding="utf-8")
+            for label in ("export:trims", "export:montage", "export:blocks"):
+                w = Mock(events=queue.Queue(), listeners={}, _poll_counter=0, cancel=threading.Event(), worker=None,
+                         processing=False)
+                w._offer_open_export = lambda path, w=w: workspace._offer_open_export(w, path)
+                workspace._background(w, Mock(side_effect=lambda: podcast_export._check_new(folder)), label=label)
+                w.worker.join()
+                workspace._drain(w)
+                w.activity.error.assert_not_called()
+                self.assertEqual(w.editor.status.call_args.args, (f"Ya estaba exportado · {folder.name}",))
+                self.assertEqual(w._export_child, None if label == "export:blocks" else (folder / "001.mp4", None))
 
 
 class DialogTests(unittest.TestCase):
