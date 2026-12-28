@@ -157,20 +157,7 @@ class App(ctk.CTk):
         import marcar
         self.marcar = marcar.TabMarcar(self.tabs.add("Marcar"), self)
 
-        self.settings_page = ctk.CTkFrame(self.content, fg_color="#111513", corner_radius=0)
-        self.settings_page.grid_columnconfigure(0, weight=1)
-        self.settings_page.grid_rowconfigure(1, weight=1)
-        settings_head = ctk.CTkFrame(self.settings_page, fg_color="transparent")
-        settings_head.grid(row=0, column=0, sticky="ew", padx=22, pady=(14, 4))
-        settings_head.grid_columnconfigure(0, weight=1)
-        ctk.CTkLabel(settings_head, text="Ajustes",
-                     font=ctk.CTkFont(size=20, weight="bold")).grid(row=0, column=0, sticky="w")
-        ctk.CTkButton(settings_head, text="Volver", width=84, fg_color="#242b27",
-                      hover_color="#303833", command=self._volver_de_ajustes).grid(
-            row=0, column=1, sticky="e")
-        settings_body = ctk.CTkFrame(self.settings_page, fg_color="transparent")
-        settings_body.grid(row=1, column=0, sticky="nsew", padx=18, pady=(0, 12))
-        self._build_settings(settings_body)
+        self.settings_page = None              # se construye al abrirla: la app arranca antes
 
         from automatico_ui import AutomaticWorkspace
         self.automatico = AutomaticWorkspace(self.content)
@@ -325,7 +312,8 @@ class App(ctk.CTk):
                 pass
         self.automatico.f.grid_forget()
         self.tabs.grid_forget()
-        self.settings_page.grid_forget()
+        if self.settings_page:
+            self.settings_page.grid_forget()
         if vista == "automatico":
             self.automatico.f.grid(row=0, column=0, sticky="nsew")
             try:
@@ -335,6 +323,8 @@ class App(ctk.CTk):
         elif vista == "manual":
             self.tabs.grid(row=0, column=0, sticky="nsew", padx=10, pady=(2, 10))
         else:
+            if not self.settings_page:
+                self._build_settings_page()
             self.settings_page.grid(row=0, column=0, sticky="nsew")
         self._vista_actual = vista
         if vista == "manual":
@@ -521,6 +511,22 @@ class App(ctk.CTk):
             right.grid(row=1, column=0, sticky="nsew")
 
     # ====================================================== TAB: AJUSTES --
+    def _build_settings_page(self):
+        page = self.settings_page = ctk.CTkFrame(self.content, fg_color="#111513", corner_radius=0)
+        page.grid_columnconfigure(0, weight=1)
+        page.grid_rowconfigure(1, weight=1)
+        head = ctk.CTkFrame(page, fg_color="transparent")
+        head.grid(row=0, column=0, sticky="ew", padx=22, pady=(14, 4))
+        head.grid_columnconfigure(0, weight=1)
+        ctk.CTkLabel(head, text="Ajustes",
+                     font=ctk.CTkFont(size=20, weight="bold")).grid(row=0, column=0, sticky="w")
+        ctk.CTkButton(head, text="Volver", width=84, fg_color="#242b27",
+                      hover_color="#303833", command=self._volver_de_ajustes).grid(
+            row=0, column=1, sticky="e")
+        body = ctk.CTkFrame(page, fg_color="transparent")
+        body.grid(row=1, column=0, sticky="nsew", padx=18, pady=(0, 12))
+        self._build_settings(body)
+
     def _build_settings(self, p):
         """Panel de configuración GLOBAL: detecta el hardware (CPU/RAM/GPU) y deja
         elegir cuántos hilos de CPU usar y si preferir la GPU para todo lo posible.

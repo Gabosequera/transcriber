@@ -1,6 +1,7 @@
 """Common inspector controls. Placement belongs to the view."""
 
 import customtkinter as ctk
+from customtkinter.windows.widgets.core_rendering import CTkCanvas
 
 from toolbar_ui import Tooltip
 
@@ -19,6 +20,10 @@ from .theme import (
     TEXT,
     TITLE,
 )
+
+# En customtkinter==6.0.0, cada menú y cada barra de desplazamiento repinta la app entera al dibujarse. Solo lo piden
+# así `ctk_optionmenu.py` y `ctk_scrollbar.py`, y Tk lo pinta igual en cuanto queda libre. Al subir de versión, comprobarlo.
+CTkCanvas.update_idletasks = lambda self: None
 
 
 def heading(parent, text):

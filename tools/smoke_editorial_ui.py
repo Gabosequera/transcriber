@@ -628,6 +628,9 @@ def run_smoke(args, root):
         assert ed.reg.marcas[-1].get("decision") is None
         ed.tl.focus_set()
         assert ed._key_toplevel(ev(ed.tl, "Delete")) == "break" and len(ed.reg.marcas) == marcas_antes
+        app._abrir_ajustes()                                                          # se construye al abrirlo
+        app._volver_de_ajustes()
+        ed.tl.focus_set()
         with tempfile.TemporaryDirectory() as tmp:
             override = Path(tmp) / "keymap.json"
             keymap.save({"nav.frame_next": ["Ctrl+Right"]}, override)
