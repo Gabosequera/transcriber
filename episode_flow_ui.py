@@ -129,6 +129,7 @@ class Flow:
         self.covered = False  # La franja del agente ocupa el sitio de esta.
         self.dismissed = False  # La persona descartó la última propuesta.
         self.sure = None  # La secuencia que la persona quiso procesar sin sincronizar.
+        self.measured = None  # (las pistas, lo que midió la sincronía) antes de la primera marcha del proyecto.
         self._timer = self._clock = self._idle = None
         self._speech = self._pauses = (None, None)
         self._edition = None  # Cómo estaban el borrador, los cortes y las cámaras al mirarlos por última vez.
@@ -156,7 +157,7 @@ class Flow:
     def reset(self):
         """Otro proyecto. Lo que estuviera en marcha queda anotado en el suyo para continuarlo."""
         self._interrupt()
-        self.doc = self.path = self.analysis = self.then = self.exported = self.picked = None
+        self.doc = self.path = self.analysis = self.then = self.exported = self.picked = self.measured = None
         self.strip.refresh()
 
     def close(self):
@@ -727,6 +728,8 @@ class Flow:
             self._solved()
         doc = copy.deepcopy(self.doc) if self.doc else flow.new(self.used or self.pace)
         media = self._media_key() if w.info else None
+        if not self.doc and self.measured and self.measured[0] == media:
+            doc["import"] = self.measured[1]  # «Sincronizar» a mano ya sabe qué micro está fuera de su sitio.
         if placed:
             self._place(doc, media)
         if anew:  # La descartada cuenta como hecha, y solo por eso no se pediría otra.
@@ -1091,6 +1094,8 @@ class Flow:
             if "gone" in state and self.doc["steps"]["sync"]["state"] == "done":
                 self.doc["steps"]["sync"]["note"] = "\n".join(self._remarks())
             self._save()
+        elif "sync" in state and self.w._master_path():  # Sin transcribir, «Sincronizar» mueve los micros que hagan falta.
+            self.measured = self._media_key(), copy.deepcopy({k: state[k] for k in flow.SUMMARY if k in state})
         if not self.w._master_path():  # Con transcripción se mira cuando haya terminado de abrirse.
             self._guard(self.look)
 
