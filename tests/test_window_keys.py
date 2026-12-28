@@ -1,14 +1,17 @@
 """Teclas de la ventana principal y de las demás, con eventos de verdad y sin abrir la app entera."""
 
+import sys
 import tkinter as tk
 import unittest
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import customtkinter as ctk
 
 import automatico_ui
+import keymap
 import workspace_controls
+from editor_medios import EditorMedios
 
 
 class Windows(unittest.TestCase):
@@ -71,7 +74,35 @@ class CloseWithKeys(Windows):
         self.assertEqual(self.closed, ["pregunta"])
 
 
-class NameOfATrack(Windows):
+class KeysInAField(Windows):
+    """Con el cursor en un campo, lo que va con ⌘ sigue valiendo y lo demás se escribe."""
+
+    @unittest.skipUnless(sys.platform == "darwin", "Los menús de la app son los del Mac")
+    def test_the_menu_shortcuts_answer_while_typing(self):
+        control = MagicMock()
+        control.cget.return_value = "normal"
+        w = MagicMock(f=self.w.f, direct_buttons=[], **{f"{name}_button": control for name in (
+            "import", "prepare", "open_project", "output", "timeline_ai", "agent", "trim_export", "accept", "tracks",
+            "montage_export", "sync", "layers", "zone", "ai")})
+        w.exchange_buttons.__getitem__.return_value = w.mics.launcher = control
+        w.view_button.cget.return_value = "normal"
+        w.flow.pace = "balanced"
+        w.editor.aqua, w.editor._foco_permite_teclas = True, EditorMedios._foco_permite_teclas
+        w.f.pack()
+        field = ctk.CTkEntry(w.f)
+        field.pack()
+        self.app._vista_actual, self.app._abrir_ajustes = "automatico", lambda: None
+        self.app.mode_switch, self.app._cambiar_modo = MagicMock(), MagicMock()
+        with patch.object(keymap, "_CURRENT", keymap.Keymap({"project.new": ["N"]})):
+            workspace_controls.install_menus(self.app, w)
+            workspace_controls.install_inspector_shortcut(w)
+            for keys in ("<Command-s>", "<Command-o>", "<Command-f>", "<Command-Key-4>", "<Control-f>", "<Key-n>"):
+                self.press(field._entry, keys)
+            self.assertEqual([m.call_count for m in (w.projects.save, w.projects.open, w.view_button.invoke,
+                                                     w.inspector.toggle, w.projects.new)], [1, 1, 1, 0, 0])
+            self.press(w.f, "<Key-n>")  # Fuera del campo, el atajo de una sola tecla vale.
+            w.projects.new.assert_called_once()
+
     def test_enter_and_escape_leave_the_name_of_a_track_and_keep_it(self):
         timeline = MagicMock()
         self.w.f.pack()

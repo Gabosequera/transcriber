@@ -1429,7 +1429,7 @@ def run_smoke(args, root):
             assert ".tseq" not in target.read_text()
         select("Audio")
         if ed.aqua:
-            # El atajo nativo guarda desde el timeline y se ignora en entradas de texto.
+            # El atajo nativo guarda desde el timeline y también desde un campo de texto.
             with mock.patch.object(workspace.projects, "flush", wraps=workspace.projects.flush) as flush:
                 ed.tl.focus_force()
                 app.update()
@@ -1442,7 +1442,7 @@ def run_smoke(args, root):
                 flush.reset_mock()
                 label_entry.event_generate("<KeyPress-s>", state=8)
                 app.update()
-                assert all(call.kwargs.get("automatic") for call in flush.call_args_list)
+                flush.assert_any_call()
                 ed.tl.focus_force()
         workspace.track_widgets[1]["selected"].deselect()
         ed._toggle(1, "mute")

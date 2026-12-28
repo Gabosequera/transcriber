@@ -1729,8 +1729,9 @@ borrar, ir al inicio, reproducir desde aquí); sobre un carril vacío, «Añadir
 encima…». Cada entrada muestra su atajo.
 
 Las teclas funcionan con el foco en el timeline o en el preview (un click en cualquier
-parte no interactiva del editor lo da); dentro de un campo de texto se escribe normal. Al
-nombrar una pista, Intro y Esc devuelven las teclas al timeline.
+parte no interactiva del editor lo da); dentro de un campo de texto se escribe normal. En
+Mac, los atajos del menú Archivo y ⌘F valen también mientras escribes. Al nombrar una
+pista, Intro y Esc devuelven las teclas al timeline.
 Todos los atajos se cambian en **Ajustes → Atajos**, que en Mac se abre con ⌘, (Grabar captura la siguiente tecla,
 × deja la acción sin atajo, Restaurar vuelve a los predeterminados; un conflicto se
 muestra en rojo con el nombre de la otra acción) y aplican al instante. Se guardan por

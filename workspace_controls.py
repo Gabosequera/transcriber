@@ -50,14 +50,25 @@ def popup_project_menu(w):
         menu.grab_release()
 
 
+def _heard(w, event, top):
+    """La tecla es un atajo: no se está escribiendo, o va con ⌘, que en un campo no escribe nada."""
+    return w.editor._foco_permite_teclas(event.widget, top) or (
+        w.editor.aqua and bool(event.state & 0x8) and w.f.winfo_ismapped())
+
+
 def install_inspector_shortcut(w):
     """The inspector must work before media loads, outside the timeline dispatcher."""
     top = w.f.winfo_toplevel()
 
     def handle(event):
-        if (w.f.winfo_ismapped() and w.editor._foco_permite_teclas(event.widget, top)
-                and keymap.resolve_event(event.keysym, event.state) == "view.inspector"):
+        if not (w.f.winfo_ismapped() and _heard(w, event, top)):
+            return
+        action, typing = keymap.resolve_event(event.keysym, event.state), not w.editor._foco_permite_teclas(event.widget, top)
+        if action == "view.inspector" and not typing:
             w.inspector.toggle()
+            return "break"
+        if action == "view.transcript" and typing:  # Fuera de un campo la atiende el editor.
+            w.view_button.invoke()
             return "break"
 
     top.bind("<KeyPress>", handle, add=True)
@@ -126,7 +137,7 @@ def install_menus(app, w):
 
     def project_command(event):
         settings = getattr(app, "keymap_settings", None)  # Ajustes se construye al abrirlo.
-        if settings and settings.recording or not w.editor._foco_permite_teclas(event.widget, app):
+        if settings and settings.recording or not _heard(w, event, app):
             return
         command = shortcuts.get(keymap.resolve_event(event.keysym, event.state))
         if command:
