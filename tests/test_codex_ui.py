@@ -59,3 +59,13 @@ class AppliedTests(test_review.Workspace):
         turn, = read_json(chat)["turns"]
         self.assertEqual(turn["agent"], "claude")
         self.assertRegex(turn["summary"], rf"\nDuración final · 00:{int(length):02d}\.\d{{3}}$")
+
+    def test_applying_with_everything_kept_does_not_speak_of_cuts(self):
+        self.propose()
+        for piece in self.review.report.pieces:
+            self.review.set_keep(piece["key"], True)
+        self.review.accept(ask=False)
+        self.assertFalse(any(c["enabled"] for c in self.w.trims["cuts"]))
+        lasts = f"0:{int(podcast.duration(self.w.trims)):02d}"
+        self.assertEqual(self.w.pipeline_title.configure.call_args.kwargs["text"], f"Sin cortes · {lasts}")
+        self.assertIn(f"Sin cortes · el episodio dura {lasts}. ⌘Z lo deshace.", self.w.log)

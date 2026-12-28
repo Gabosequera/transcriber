@@ -1275,12 +1275,13 @@ class Studio:
         self._record(pending, event["summary"], report)
         return None
 
-    def _record(self, pending, summary, report, lasts=""):
-        """Lo anota en el chat y dice qué ha pasado. `lasts` es lo que dura el episodio si se acaban de aplicar cortes."""
+    def _record(self, pending, summary, report, lasts="", cut=True):
+        """Lo anota en el chat y dice qué ha pasado. Al aplicar un borrador, `lasts` es lo que dura el episodio y `cut`,
+        si tiene algún corte: la persona puede haberlos conservado todos."""
         mode, path = pending["mode"], pending["path"]
         name = ai_agents.name(pending["turn"])
-        self.w.pipeline_title.configure(text=f"Cortes aplicados · {lasts}" if lasts else f"{name} · {report}",
-                                        text_color="#98daba")
+        done = "Cortes aplicados" if cut else "Sin cortes"
+        self.w.pipeline_title.configure(text=f"{done} · {lasts}" if lasts else f"{name} · {report}", text_color="#98daba")
         if self.live:
             self.live.append(Update("success", "Timeline actualizado · " + report), time.monotonic())
             self.show_activity(False)
@@ -1295,7 +1296,7 @@ class Studio:
                 if mode != "Podcast":
                     self.feedback.delete("1.0", "end")
                 self.list_chats()
-            self.status(f"Cortes aplicados · el episodio dura {lasts}. Míralo en Con cortes. ⌘Z lo deshace." if lasts else
+            self.status(f"{done} · el episodio dura {lasts}. {'Míralo en Con cortes. ' * cut}⌘Z lo deshace." if lasts else
                         f"{name} · {report}. Revisa el timeline. ⌘Z deshace esta ronda.")
         except (OSError, ValueError):
             self.status("Timeline actualizado. No se pudo guardar el historial del chat.", True)
@@ -1322,7 +1323,7 @@ class Studio:
             "path": path if same else new_chat_path(root), "stamp": saved if same else None,
         }
         try:
-            self._record(self.pending, summary, report, clock(int(length))[:-2])
+            self._record(self.pending, summary, report, clock(int(length))[:-2], any(c["enabled"] for c in doc["cuts"]))
         finally:
             self.pending = None
 
