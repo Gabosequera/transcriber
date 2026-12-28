@@ -163,12 +163,13 @@ Archivos: `codex_editor.py`, `codex_podcast.py`, `codex_revision.py`, `codex_con
   ella. Con `None` se comprueba siempre.
 - `draft_edits.py`: ajustes del usuario sobre la propuesta, en `editorial/views/draft-edits.json`.
   `{"schema": "editorial-draft-edits/1", "speech": huella, "revision", "scope"?, "edits": {key: {"t_ini"?, "t_fin"?, "keep"?}},
-  "others"?: {scope: edits}, "away"?: {huella: {"scope"?, "edits"?, "others"?}}}`. `away` guarda los de otras posiciones
+  "at"?: {key: {"t_ini", "t_fin"}}, "others"?: {scope: edits}, "away"?: {huella: {"scope"?, "edits"?, "at"?, "others"?}}}`. `away` guarda los de otras posiciones
   de los micros, cada uno en su propio reloj y 12 como máximo, y `load` los devuelve cuando vuelve esa huella.
   Funciones: `new(speech)`, `load(path, speech)`, `save(path, doc)`, `with_range(doc, key, a, b)`,
   `with_keep(doc, key, keep)`, `without(doc, key)`. Valen para toda propuesta con esa misma clave. `scope` dice qué
   señalan las claves: cambia al descartar palabras y en la pasada «Silencios» (acaba en `-gaps`). Los ajustes de otro
-  ámbito esperan en `others`. Un borde movido a mano no se valida contra risas o palabras, solo contra `limits`.
+  ámbito esperan en `others`. `at` son los segundos que señala cada clave: al descartar palabras o volver a transcribir,
+  una propuesta nueva recibe los últimos ajustes que señalan lo mismo aunque su número sea otro. Un borde movido a mano no se valida contra risas o palabras, solo contra `limits`.
 - Al aplicar: un corte ajustado queda `edited=True`. Uno que el usuario quiso conservar queda como corte
   desactivado, y así protege ese tramo de propuestas futuras. Los cortes de pausa llevan
   `pause={"id", "kind", "action"}` y `editorial_pass` igual que el resto.

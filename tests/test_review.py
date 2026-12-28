@@ -485,6 +485,58 @@ class AdjustTests(Workspace):
         self.open_version(gaps)
         self.assertEqual(self.review.touched(), {"w10-11": {"keep": True}})
 
+    def renumbered(self, first, by):
+        """La misma propuesta y la misma medición cuando las palabras desde `first` tienen otro número."""
+        moved = lambda n: n + by if n >= first else n
+        self.measured = copy.deepcopy(self.measured)
+        for pause in self.measured["pauses"]:
+            pause.update(after=moved(pause["after"]), before=moved(pause["before"]))
+        items = [item(moved(3), moved(5), "Inicio"), item(moved(24), moved(26), "Anécdota")]
+        return self.propose({**PROPOSAL, "items": items}, APPROVED)
+
+    def test_adjustments_follow_their_cut_when_the_words_are_counted_again(self):
+        self.propose()
+        self.review.set_keep("w24-26", True)
+        self.review.set_range("p10-11", 5.9, None)
+        self.review.set_keep("w3-5", True)
+        old = self.saved()
+        self.w.voices.change(["4"], "!false-positive")  # Dentro del primer corte, que deja de ser el mismo.
+        self.assertFalse(self.review.pending)
+        self.renumbered(5, -1)
+        self.assertEqual(self.review.touched(), {"w3-4": {"keep": True}, "w23-25": {"keep": True}, "p9-10": {"t_ini": 5.9}})
+        self.assertEqual((self.shown("w23-25")["kept"], self.shown("p9-10")["t_ini"], self.saved()), (True, 5.9, old))
+        self.reopen()
+        self.assertTrue(self.shown("w23-25")["kept"])
+        self.review.restore_piece("w3-4")
+        self.assertEqual(set(self.saved()), {"w23-25", "p9-10"})
+        self.w.layers.undo()
+        self.assertEqual(self.saved(), old)
+        self.w.layers.undo(redo=True)
+        self.assertTrue(self.review.accept(ask=False))
+        self.w.voices.change(["1"], "!false-positive")
+        self.renumbered(1, -1)
+        self.assertEqual(self.review.touched(), {}, "Ya se aplicaron.")
+
+    def test_adjustments_follow_their_cut_after_transcribing_again(self):
+        self.propose()
+        self.review.set_keep("w24-26", True)
+        self.review.set_keep("p20-21", False)
+        master = self.episode()
+        rows = master["tracks"]["A"]["words"]
+        for word in rows:
+            word["word_id"] = f"otra{word['word_id']}"
+        rows.insert(0, {**rows[0], "t_fin": 0.1, "word_id": "nueva", "text": "Hola"})
+        rows[1]["t_ini"] = 0.15
+        master["conversation"]["utterances"][0]["word_ids"] = [w["word_id"] for w in rows]
+        self.build(master)
+        self.renumbered(1, 1)
+        self.assertEqual(self.review.touched(), {"w25-27": {"keep": True}, "p21-22": {"keep": False}})
+        with patch("codex_review_ui.messagebox.askyesno", return_value=True) as question:
+            self.review.discard()
+            self.assertIn("2 ajustes tuyos", question.call_args.args[1])
+        self.propose({**PROPOSAL, "items": [item(25, 27)]}, APPROVED)
+        self.assertEqual(self.review.touched(), {}, "Se descartaron.")
+
     def test_a_project_version_from_before_applying_has_its_draft_pending_again(self):
         draft, _ = self.propose()
         self.review.set_keep("w24-26", True)

@@ -16,6 +16,7 @@ from editorial_trims import MIN_CUT_SECONDS
 SCHEMA = "editorial-draft-edits/1"
 FILE = "draft-edits.json"
 AWAY = 12  # Colocaciones de las voces cuyos ajustes se recuerdan, además de la actual.
+SAME = 0.05  # s. Dos claves con otros números señalan lo mismo si empieza y acaba en el mismo sitio.
 _KEY = re.compile(r"(w\d+-\d+|p\d+-\d+(-\d+)?)\Z")
 
 
@@ -43,15 +44,25 @@ def validate(doc):
         raise ValueError("No se reconoce el archivo de ajustes del borrador.")
     if not isinstance(doc.get("speech"), str) or type(doc.get("revision")) is not int or doc["revision"] < 0:
         raise ValueError("El archivo de ajustes del borrador está incompleto.")
-    away = doc.get("away", {})
-    if not isinstance(away, dict) or not all(isinstance(row, dict) for row in away.values()):
+    away, at = doc.get("away", {}), doc.get("at", {})
+    if not all(isinstance(rows, dict) and all(isinstance(row, dict) for row in rows.values()) for rows in (away, at)):
         raise ValueError("El archivo de ajustes del borrador está incompleto.")
     return {**doc, "edits": {key: _edit(key, row) for key, row in doc["edits"].items()}}
 
 
 def own(doc):
     """Lo que la persona decidió con estas palabras. Con `scope` y sin ajustes, quitó los que traía la propuesta."""
-    return {k: doc[k] for k in ("scope", "edits", "others") if doc.get(k)}
+    return {k: doc[k] for k in ("scope", "edits", "at", "others") if doc.get(k)}
+
+
+def renumbered(doc, places):
+    """Los ajustes de `doc` en las claves de otra numeración. `places` dice qué segundos de Fuente señala cada una."""
+    at, found = doc.get("at", {}), {}
+    for key in doc["edits"].keys() & at.keys():
+        for new, place in places.items():
+            if key[0] == new[0] and all(abs(at[key][k] - place[k]) <= SAME for k in ("t_ini", "t_fin")):
+                found[new] = doc["edits"][key]
+    return found
 
 
 def load(path, speech):
