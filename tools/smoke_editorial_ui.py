@@ -16,6 +16,12 @@ import medios
 from test_projects import fixture
 
 
+def same(draft, other):
+    """El mismo borrador, aunque la app anotara en uno de ellos que es el que se mira."""
+    noted = {"ahead": None, "_revision": 0, "_digest": ""}
+    return {**draft, **noted} == {**other, **noted}
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--hold", action="store_true")
@@ -282,7 +288,7 @@ def run_smoke(args, root):
                 workspace._load_trims_async()
                 spin(lambda: workspace.layers.store is not store and review.current is not None)
                 store = workspace.layers.store
-                assert review.current == parent
+                assert same(review.current, parent)
                 editor = workspace.editor
                 editor._fit()
                 app.update()
@@ -297,7 +303,7 @@ def run_smoke(args, root):
                 assert editor.t_play == 1.5
                 review.accept_btn.invoke()
                 confirm.assert_called_once()
-                assert review.current == parent and not workspace.trims["cuts"]
+                assert same(review.current, parent) and not workspace.trims["cuts"]
                 review.feedback.insert("1.0", "Recupera la introducción.")
                 review.hide()
                 studio.feedback.insert("1.0", "Otra petición sin enviar.")
@@ -308,7 +314,7 @@ def run_smoke(args, root):
                 assert ask.call_count == 4 and "Recupera la introducción." in ask.call_args_list[2].args[1]
                 assert review.current["status"] == "approved" and review.current["parent"] == parent["id"]
                 assert not review.current["issues"] and not workspace.trims["cuts"]
-                assert studio.archive().load(parent["id"]) == parent
+                assert same(studio.archive().load(parent["id"]), parent)
                 corrected = review.current["id"]
                 review.show(version=parent["id"])
                 confirm.return_value = True
