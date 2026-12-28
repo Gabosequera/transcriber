@@ -98,9 +98,15 @@ def _load():
     if _MODEL is None:
         import hardware
         from transformers import ASTForAudioClassification, ASTFeatureExtractor
-        fe = ASTFeatureExtractor.from_pretrained(AST_MODEL)
-        model, _dev = hardware.load_model_safe(
-            lambda d: ASTForAudioClassification.from_pretrained(AST_MODEL).eval().to(d))
+        with hardware.reading_model("de sonidos", AST_MODEL):
+            fe = ASTFeatureExtractor.from_pretrained(AST_MODEL)
+
+        def _build(d):
+            with hardware.reading_model("de sonidos", AST_MODEL):
+                m = ASTForAudioClassification.from_pretrained(AST_MODEL).eval()
+            return m.to(d)
+
+        model, _dev = hardware.load_model_safe(_build)
         fam_idx = _build_fam_index(model.config.id2label)
         _MODEL = (fe, model, fam_idx)
     return _MODEL

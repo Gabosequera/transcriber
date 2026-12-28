@@ -15,6 +15,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import core
+import hardware
 import pipeline
 
 UI = unittest.skipUnless(find_spec("customtkinter"), "Requiere la interfaz")
@@ -339,6 +340,30 @@ class FaceRegionTests(unittest.TestCase):
             self.assertEqual(pipeline._region_cara(ctx), used)
         ctx.spec["rects"]["camara"]["confirmado"] = False
         self.assertIsNone(pipeline._region_cara(ctx))
+
+
+class ReasonTests(unittest.TestCase):
+    """Lo que no se pudo hacer se explica en el informe con una frase que se entienda."""
+
+    def test_a_file_without_image_has_no_face_to_analyse(self):
+        self.assertEqual(pipeline._disp_cara(SimpleNamespace(info={"video": None})),
+                         (False, "el archivo no tiene imagen"))
+
+    def test_the_face_model_says_that_it_was_not_downloaded(self):
+        import cara
+        with tempfile.TemporaryDirectory() as folder, patch.object(cara, "MODEL_PATH", Path(folder) / "cara.task"), \
+                patch("urllib.request.urlretrieve", side_effect=OSError("nodename nor servname provided")), \
+                self.assertRaisesRegex(hardware.UserError, "No se pudo descargar el modelo de cara"):
+            cara._ensure_model()
+
+    @unittest.skipUnless(find_spec("transformers"), "transformers")
+    def test_the_sound_model_too(self):
+        import escena_audio
+        with tempfile.TemporaryDirectory() as folder, patch.object(escena_audio, "_MODEL", None), \
+                patch("huggingface_hub.constants.HF_HUB_CACHE", folder), \
+                patch("transformers.ASTFeatureExtractor.from_pretrained", side_effect=OSError("Can't load")), \
+                self.assertRaisesRegex(hardware.UserError, "No se pudo descargar el modelo de sonidos"):
+            escena_audio._load()
 
 
 if __name__ == "__main__":

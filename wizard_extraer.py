@@ -36,6 +36,8 @@ import app_paths
 VIDEO_FILTERS = [("Video", ["*.mp4", "*.mov", "*.mkv", "*.avi", "*.webm"]), ("Todos", ["*"])]
 ROLES = ["—", "voz", "juego", "chat", "aux", "ignorar"]
 ROL_UNICO = {"voz", "juego"}                   # roles singleton
+ESTADOS = {"ok": "completa", "running": "en curso", "cancelled": "cancelada",
+           "failed_parcial": "incompleta", "failed": "fallida"}
 FUENTES_FILE = app_paths.WIZARD_SOURCES_FILE   # mapeo recordado por fingerprint
 COLORES_RECT = {"juego": "#38b6ff", "camara": "#4ade80"}
 HANDLE = 8                                     # px del handle de resize (en px LÓGICOS del canvas)
@@ -836,7 +838,7 @@ class WizardExtraer:
                 text=f"⚠ Esa carpeta tiene lo extraído de «{otro}». Elige otra para conservarlo.")
         elif est and est.get("status") in ("running", "cancelled", "failed_parcial"):
             self.lbl_reanudar.configure(
-                text=f"↻ Hay una corrida anterior ({est.get('status')}) en esa carpeta — "
+                text=f"↻ Hay una corrida anterior ({ESTADOS[est['status']]}) en esa carpeta — "
                      "al correr se RETOMA desde lo ya calculado (o marcá «Re-hacer todo»).")
         else:
             self.lbl_reanudar.configure(text="")
@@ -898,7 +900,7 @@ class WizardExtraer:
         self.chk_rehacer.deselect()
         icon = {"ok": "✔", "cancelled": "⏹", "failed_parcial": "⚠", "failed": "✗"}
         self._log3("")
-        self._log3(f"{icon.get(rep['status'], '·')} RESULTADO: {rep['status'].upper()}")
+        self._log3(f"{icon.get(rep['status'], '·')} EXTRACCIÓN {ESTADOS[rep['status']].upper()}")
         saltados = [p for p in rep["pasos"] if p["status"] == "skipped_unavailable"]
         fallidos = [p for p in rep["pasos"] if p["status"] == "failed"]
         for p in rep["pasos"]:

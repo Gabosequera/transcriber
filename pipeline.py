@@ -781,6 +781,8 @@ PASO_FONDO = {
 
 
 def _disp_cara(ctx):
+    if not ctx.info.get("video"):
+        return False, "el archivo no tiene imagen"
     try:
         import cara
         return (True, "") if cara.available() else (False, "falta mediapipe")

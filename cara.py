@@ -324,7 +324,10 @@ def _ensure_model() -> Path:
     if not MODEL_PATH.exists() or MODEL_PATH.stat().st_size < 1_000_000:
         MODEL_PATH.parent.mkdir(parents=True, exist_ok=True)
         import urllib.request
-        urllib.request.urlretrieve(MODEL_URL, MODEL_PATH)
+
+        import hardware
+        with hardware.reading_model("de cara"):
+            urllib.request.urlretrieve(MODEL_URL, MODEL_PATH)
     return MODEL_PATH
 
 
