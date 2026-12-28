@@ -587,8 +587,8 @@ la sincronización, mueve la pista sin volver a transcribir.
 ## Buscar y seleccionar texto
 
 Después de procesar las voces, pulsa **⌘F** en el timeline o elige **Vista → Buscar en la
-transcripción**. También puedes usar **Edición → Buscar en la transcripción**. Busca una frase o el nombre
-de un hablante, con o sin tildes. **Intro** y **⇧ Intro** recorren las intervenciones
+transcripción**. También está el botón **Buscar en la transcripción** en la pestaña **Edición** del panel de la
+derecha. Busca una frase o el nombre de un hablante, con o sin tildes. **Intro** y **⇧ Intro** recorren las intervenciones
 que coinciden y llevan el cabezal a Fuente. Pulsa un tiempo para saltar a otra
 intervención. **Ir al cabezal** vuelve a la página de la posición actual.
 
