@@ -30,6 +30,7 @@ import app_paths
 import dialogs
 import editorial_shorts as shorts
 import episode_flow
+import hardware
 import mcp_bridge
 import mcp_server
 import media_sequence as seq
@@ -1576,6 +1577,7 @@ class Window(ctk.CTkToplevel):
         super().__init__(w.f, fg_color=BG)
         self.d, self.page, self.files, self.folder = owner, None, [], ""
         self._drawn = self._read = self._on = None  # Lo pintado, lo leído y la página que se ve.
+        self._format = None  # (proyecto, formato de sus shorts) con que se marcó «En vertical».
         self._fresh = self._checked = False  # Hay algo dicho que aún no se ha pintado, y el formulario enseña la espera.
         last = owner.doc["agent"] if owner.doc else shorts_director.DEFAULTS
         self.choice, self._picks = dict(last), {}
@@ -1662,8 +1664,7 @@ class Window(ctk.CTkToplevel):
         row = line(5, "Shorts")
         self.clips = put(check(row, "Sacar shorts", self.refresh), (0, 16))
         self.clips.select()
-        self.vertical = put(check(row, "En vertical"))
-        self.vertical.select()
+        self.vertical = put(check(row, "En vertical", self._pick_format))
         self.numbers, self.numbers_row = {}, line(6, "")
         for text, key in (("De", "minimum"), ("a", "maximum"), ("shorts, de", "min_seconds"), ("a", "max_seconds")):
             word(self.numbers_row, text)
@@ -1766,6 +1767,11 @@ class Window(ctk.CTkToplevel):
             self.choice.update(model=model, effort=effort if effort in levels else levels[0])
         self.refresh()
 
+    def _pick_format(self):
+        """Lo que elige la persona se recuerda, también para la ventana Shorts."""
+        hardware.set_(shorts_vertical=bool(self.vertical.get()))
+        self.d.w.shorts.refresh()
+
     def _allow(self, control):
         self.d.press(lambda: self.d.allow(bool(control.get())))
         self.refresh()
@@ -1835,6 +1841,10 @@ class Window(ctk.CTkToplevel):
         if catalog:
             with suppress(ValueError):  # Un modelo que la cuenta no ofrece se queda a la vista y no deja empezar.
                 self.choice = d._exact(catalog, self.choice)
+        shape = w.projects.current, w.shorts.vertical
+        if shape != self._format:  # Es otro proyecto o se eligió en la ventana Shorts.
+            self._format = shape
+            (self.vertical.select if shape[1] else self.vertical.deselect)()
         own, allowed = self.driver.get() == self.OWN, d.outsiders
         look = (bool(w.info), w.projects.current is None, len(self.files), self.folder, bool(self.clips.get()), own, allowed,
                 name, dict(self.choice), tuple(catalog), out, bool(d.checking), bool(d.signing), d.trouble)

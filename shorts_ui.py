@@ -26,6 +26,7 @@ import ai_agents
 import editorial_angles
 import editorial_montaje
 import editorial_shorts as shorts
+import hardware
 import pause_analysis
 import premiere_json as cep
 import shorts_director as director
@@ -244,7 +245,8 @@ class Shorts:
         self.last = None  # Cómo acabó el último trabajo.
         self.dismissed = False  # La persona ya lo leyó.
         self.choice, self.picks = dict(director.DEFAULTS), {}
-        self.limits, self.instruction, self._vertical = dict(shorts.LIMITS), "", False
+        self.limits, self.instruction = dict(shorts.LIMITS), ""
+        self._vertical = None  # El formato pedido en este proyecto. Sin él manda el último que eligió la persona.
         self._built = None  # Clips con los que se abrió el short en el timeline.
         self._back = False  # «Con cortes» estaba puesto al abrirlo.
 
@@ -310,7 +312,9 @@ class Shorts:
     @property
     def vertical(self):
         """9:16 o el formato del episodio. Es del documento, y sin shorts todavía, lo elegido para cuando los haya."""
-        return self.document["vertical"] if self.document else self._vertical
+        if self.document:
+            return self.document["vertical"]
+        return bool(hardware.load()["shorts_vertical"]) if self._vertical is None else self._vertical
 
     @property
     def draft(self):
@@ -424,6 +428,15 @@ class Shorts:
         if run:
             run["vertical"] = self._vertical  # Al continuarla otro día se recuerda.
         self.refresh()
+
+    def choose_vertical(self, vertical):
+        """El formato que elige la persona. Se recuerda en este Mac para los próximos episodios y para la ventana Agente."""
+        hardware.set_(shorts_vertical=bool(vertical))
+        if self.document or self.job or self.saved:
+            self.set_vertical(vertical)
+        else:
+            self._vertical = None
+            self.refresh()
 
     def update(self):
         """Pasa los shorts a los cortes de ahora. Devuelve los que han cambiado, que quedan avisados."""
@@ -644,7 +657,7 @@ class Shorts:
         if origin == "persona":
             self._adopt(choice)
             self.limits, self.instruction = dict(limits), instruction
-        if vertical != self.vertical:
+        if vertical != self.vertical or not self.document:  # Lo que se elija después para otro episodio no lo cambia.
             self.set_vertical(vertical)
         job = self._begin(SEARCH, saved=saved, path=path, origin=origin)
 
@@ -1130,7 +1143,7 @@ class ShortsWindow(ctk.CTkToplevel):
             "Guarda en Exports/Shorts una secuencia y sus subtítulos por cada short que no hayas descartado."))
         self.export_button.pack(side="right", padx=8)
         self.shape = ctk.CTkSegmentedButton(foot, values=[WHOLE, VERTICAL], height=28,
-                                            command=lambda text: self._act(self.s.set_vertical, text == VERTICAL))
+                                            command=lambda text: self._act(self.s.choose_vertical, text == VERTICAL))
         self.shape.pack(side="right", padx=(0, 6))
         ctk.CTkLabel(foot, text="Formato", text_color=MUTED).pack(side="right", padx=(0, 8))
         Tooltip(self.shape, "Vertical amplía cada cámara hasta llenar la pantalla del móvil. En Premiere puedes recolocarla.")

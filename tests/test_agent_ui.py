@@ -18,6 +18,7 @@ import ai_agents
 import app_paths
 import dialogs
 import editorial_io
+import hardware
 import mcp_server
 from agent_process import LoginRequired
 from agent_session import GONE, Result
@@ -135,6 +136,7 @@ class Workspace:
         self.flow = SimpleNamespace(running=False, opening=False, question=None, assigned=False, covered=False, doc=None,
                                     pace="balanced", cancel=Mock(), strip=Mock())
         self.review_list = Mock()
+        self.shorts = SimpleNamespace(vertical=False, refresh=Mock())
         self.projects = SimpleNamespace(current=SimpleNamespace(root=Path(folder)), pending=None, create=Mock())
 
     def _master_path(self):
@@ -1272,7 +1274,7 @@ class Window(agent_ui.Window):
 
     def __init__(self, owner):
         self.d, self.page, self.files, self.folder = owner, None, [], ""
-        self._drawn = self._read = self._on = None
+        self._drawn = self._read = self._on = self._format = None
         self._fresh = self._checked = False
         self.choice, self._picks, self.numbers, self.said = dict(AGENT), {}, {}, ""
         self.pages = {name: Mock(place_at={}) for name in ("form", "run", "others")}
@@ -1315,6 +1317,21 @@ class WindowTests(Case):
         self.assertEqual(self.window.said, "Comprobando tu cuenta…")
         self.d.pause()
         self.assertEqual((self.window._on, self.window.said), ("form", ""))
+
+    def test_the_format_of_the_shorts_is_the_one_she_chose(self):
+        with patch.multiple(hardware, _CONFIG=self.root / "config.json", _cache=None):
+            box, shorts = self.window.vertical, self.w.shorts
+            box.deselect.assert_called_once()
+            box.get.return_value = True
+            self.window._pick_format()
+            self.assertTrue(hardware.load()["shorts_vertical"])
+            shorts.refresh.assert_called_once()
+            self.window.refresh()
+            box.select.assert_not_called()  # El proyecto conserva el suyo, y lo marcado aquí no se toca.
+            shorts.vertical = True
+            self.window.refresh()
+            self.window.refresh()
+            box.select.assert_called_once()
 
     def test_an_error_just_told_survives_the_change_of_page(self):
         self.press_start()

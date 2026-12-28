@@ -20,6 +20,7 @@ import editorial_angles as angles
 import editorial_montaje as montaje
 import editorial_shorts as shorts
 import editorial_trims as trims
+import hardware
 import shorts_ui
 from agent_process import LoginRequired
 from editorial_history import HistoryStack
@@ -150,6 +151,9 @@ class ShortsTests(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
+        patcher = patch.multiple(hardware, _CONFIG=Path(folder.name) / "config.json", _cache=None)
+        patcher.start()
+        self.addCleanup(patcher.stop)
         self.w = Workspace(Path(folder.name))
         self.s = shorts_ui.Shorts(self.w)
         self.agent = Agent([idea((1 + i * 100, 60 + i * 100)) for i in range(5)])
@@ -427,6 +431,37 @@ class ShortsTests(unittest.TestCase):
         self.s.resume()
         self.w.pump()
         self.assertEqual((self.s.vertical, self.s.document["vertical"]), (False, False))
+
+    def test_the_last_format_the_person_chose_is_the_one_of_the_next_episode(self):
+        self.assertFalse(self.s.vertical, "De fábrica, el del episodio.")
+        self.s.choose_vertical(True)
+        hardware._cache = None  # Otro día y otro episodio.
+        self.s.reset()
+        self.s.load()
+        self.assertTrue(self.s.vertical)
+        # Una búsqueda usa lo elegido, y lo que se elija después para otro episodio no la cambia.
+        self.s.request(limits=LIMITS)
+        hardware.set_(shorts_vertical=False)
+        self.w.pump()
+        self.assertTrue(self.s.document["vertical"])
+        # Un proyecto con shorts conserva el suyo.
+        self.s.reset()
+        self.assertFalse(self.s.vertical)
+        self.s.load()
+        self.assertTrue(self.s.vertical)
+        self.s.choose_vertical(False)
+        self.assertEqual((self.s.document["vertical"], hardware.load()["shorts_vertical"]), (False, False))
+
+    def test_the_format_an_agent_asks_for_is_not_remembered(self):
+        self.s.request({"agent": "claude"}, LIMITS, "", True, origin="agente")
+        self.w.pump()
+        self.assertEqual((self.s.vertical, hardware.load()["shorts_vertical"]), (True, False))
+        # Elegir sin shorts ni búsqueda solo cambia lo recordado, y así vale en las dos ventanas.
+        self.w.layers.undo()
+        self.s.saved = None
+        self.s.choose_vertical(False)
+        hardware.set_(shorts_vertical=True)
+        self.assertTrue(self.s.vertical)
 
     def test_an_identifier_never_points_to_another_short(self):
         def broken(_):
