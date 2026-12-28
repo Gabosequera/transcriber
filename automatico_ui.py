@@ -212,6 +212,11 @@ def read_master(path):
                          "aprovecha lo ya hecho y conserva los cortes.") from error
 
 
+def unprepared(w):
+    """«Preparar episodio» es lo que toca. Un medio antiguo no está en un proyecto, y el agente lo pide por su cuenta."""
+    return w.flow.doc is None and not w.agent.working and bool(w.projects.current or not w.info)
+
+
 class AutomaticWorkspace:
     """Importación, selección multipista, ejecución del perfil editorial, bloques y recortes."""
 
@@ -369,7 +374,7 @@ class AutomaticWorkspace:
                                    acciones_extra=self._action, marcas_en_capas=True)
         self.editor.f.grid(row=0, column=0, sticky="nsew")
         self._lines, self._line_starts = [], []
-        self._line_index = None
+        self._line_index = self._welcomed = None
         self.editor.audio_preview = self._draw_audio
         self.editor.canvas.configure(bg="#0b0d10")
         self.editor.status("Pulsa Preparar episodio para empezar.")  # Manual usa el mismo editor y no tiene ese botón.
@@ -986,8 +991,10 @@ class AutomaticWorkspace:
     def _pump(self):
         try:
             self._drain()
-            # Sin nada preparado, el paso siguiente es ese botón. Después, el azul lo lleva la franja.
-            lead(self.prepare_button, not self.processing and self.flow.doc is None)
+            lead(self.prepare_button, not self.processing and unprepared(self))  # Después, el azul lo lleva la franja.
+            if not self.info and self._welcomed != (said := self._welcome()):
+                self._welcomed = said
+                self.editor._redibujar()
         finally:  # Si falla la respuesta a un aviso, por ejemplo con el disco lleno, los demás siguen llegando.
             self._pump_timer = self.f.after(100, self._pump)
 
@@ -1051,7 +1058,7 @@ class AutomaticWorkspace:
                     self._load_trims_async()
                     self._append_log(f"Listo: {self.result['master']}")
                     self.editor.status("Transcripción lista." + (
-                        " Para sincronizar y cortar, pulsa Preparar episodio." if self.flow.doc is None else ""))
+                        " Para sincronizar y cortar, pulsa Preparar episodio." if unprepared(self) else ""))
                     self.flow.observe(event)
                 elif kind == "review_ready":
                     self._background_done()
@@ -1367,6 +1374,8 @@ class AutomaticWorkspace:
         self.cancel = threading.Event()
         self._worker_label = label
         self._set_processing(True)
+        if not self.info:  # Abajo aún pone cómo empezar.
+            self.editor.status(self.pipeline_title.cget("text"))
         def guarded():
             try:
                 work()
@@ -1915,11 +1924,7 @@ class AutomaticWorkspace:
                 self._draw_notice("Audio listo para revisar",
                                   "Pulsa Espacio para escuchar o procesa las pistas para ver el texto.")
             else:
-                self._draw_notice(
-                    "Empieza por Preparar episodio",
-                    "Elige de una vez todos los micros y las cámaras. La app los sincroniza, los transcribe y propone "
-                    "los cortes. Tú decides.",
-                    *(["Si prefieres que lo haga todo un agente, pulsa Agente."] if sys.platform == "darwin" else []))
+                self._draw_notice(*self._welcome())
             return
         i = self._line_index
         line = self._lines[i]
@@ -1949,6 +1954,17 @@ class AutomaticWorkspace:
             font = Font(family="TkDefaultFont", size=12)
             canvas.create_text(24, height-26, anchor="w", fill="#9bab9f",
                                font=("TkDefaultFont", 12), text=editorial_layers.elide(font.measure, hint, width-54))
+
+    def _welcome(self):
+        """Lo que dice el monitor sin nada abierto: lo que está en marcha o, si no hay nada, por dónde empezar."""
+        if self.processing:
+            return (self.pipeline_title.cget("text"),)  # «Preparando micros y cámaras…», «Abriendo proyecto…».
+        if self.agent.working:
+            return "El agente se ocupa del episodio", "La franja de arriba cuenta por dónde va."
+        return ("Empieza por Preparar episodio",
+                "Elige de una vez todos los micros y las cámaras. La app los sincroniza, los transcribe y propone los "
+                "cortes. Tú decides.",
+                *(["Si prefieres que lo haga todo un agente, pulsa Agente."] if sys.platform == "darwin" else []))
 
     def _draw_notice(self, heading, *lines):
         """Un título y sus líneas en el centro del monitor. Si es bajo, sobra antes el dibujo que el texto."""

@@ -70,6 +70,15 @@ def smoke():
         left, top, right, bottom = ed.canvas.bbox("notice")
         assert left > 0 and top > 0 and right < ed.canvas.winfo_width() and bottom < ed.canvas.winfo_height()
         assert not w.chunks_button.winfo_manager(), "Sin bloques no se ofrece revisarlos"
+        w.pipeline_title.configure(text="Abriendo proyecto…")
+        w._background(wait_cancel, label="media")  # Con algo en marcha, ni el monitor ni el botón dicen «Empieza».
+        update(lambda: heading() == "Abriendo proyecto…" == ed.lbl_status.cget("text"))
+        assert w.prepare_button.cget("fg_color") == gray
+        w.activity.cancel.invoke()
+        update(lambda: heading().startswith("Empieza") and w.prepare_button.cget("fg_color") == blue)
+
+    def heading():
+        return next(ed.canvas.itemcget(i, "text") for i in ed.canvas.find_withtag("notice") if ed.canvas.type(i) == "text")
 
     def title():
         """El nombre del proyecto se recorta a lo que deja la barra, conserva su ▾ y no la mueve."""

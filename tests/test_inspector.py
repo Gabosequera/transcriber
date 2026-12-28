@@ -178,6 +178,16 @@ class InspectorTests(unittest.TestCase):
             self.assertEqual(state(done, (0,)), "partial")  # Un micro marcado después.
             self.assertEqual(state(done, ()), "done")  # La transcripción aún se está abriendo.
 
+    def test_the_empty_monitor_tells_what_is_going_on(self):
+        def heading(processing=False, working=False):
+            return automatico_ui.AutomaticWorkspace._welcome(SimpleNamespace(
+                processing=processing, agent=SimpleNamespace(working=working),
+                pipeline_title=SimpleNamespace(cget=lambda _: "Abriendo proyecto…")))[0]
+
+        self.assertEqual(heading(), "Empieza por Preparar episodio")
+        self.assertEqual(heading(working=True), "El agente se ocupa del episodio")
+        self.assertEqual(heading(processing=True, working=True), "Abriendo proyecto…")
+
     def test_the_header_is_quiet_while_a_strip_tells_the_same(self):
         shown = {}
 
