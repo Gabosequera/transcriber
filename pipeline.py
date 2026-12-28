@@ -818,9 +818,16 @@ def _nombre_master(ctx) -> str:
     return limpio
 
 
-def _run_cara(ctx, staging, log, prog):
+def _region_cara(ctx) -> tuple | None:
+    """Como la usa cara.py, en píxeles pares: lo analizado antes con otra medida no se reutiliza."""
     import cara
     region = _rect_px(ctx, "camara")
+    return cara.region_par(region) if region else None
+
+
+def _run_cara(ctx, staging, log, prog):
+    import cara
+    region = _region_cara(ctx)
     res = cara.analizar_video(str(ctx.fuente), outdir=staging, cancel=ctx.cancel,
                               log_cb=log, progress_cb=lambda f, eta=None: prog(f),
                               emociones=bool(_cfg(ctx, "cara", "emociones", True)),
@@ -847,7 +854,7 @@ def _paso_cara():
         "pedido": lambda ctx: bool(_cfg(ctx, "cara", "activar", True)),
         "disponible": _disp_cara,
         "params": lambda ctx: {"emociones": bool(_cfg(ctx, "cara", "emociones", True)),
-                               "region": _rect_px(ctx, "camara"),
+                               "region": _region_cara(ctx),
                                "mirada": _mirada_valores()},
         "alias_fn": alias,
         "unidades": lambda ctx: ctx.info["duracion"],

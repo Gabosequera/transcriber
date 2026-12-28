@@ -3,6 +3,9 @@
 import json
 import os
 import queue
+import shutil
+import subprocess
+import sys
 import tempfile
 import threading
 import unittest
@@ -297,6 +300,45 @@ class PackageTests(unittest.TestCase):
                                    ({"modelo": "base", "device": "auto"}, "parámetros distintos al spec persistido")):
                 ctx.params = params
                 self.assertEqual(pipeline._reuso_derivados(ctx, step), answer)
+
+
+@unittest.skipUnless(shutil.which("ffmpeg"), "FFmpeg")
+class FaceRegionTests(unittest.TestCase):
+    def test_the_detector_sees_the_region_that_was_drawn(self):
+        """El ratón deja casi siempre un ancho o un alto impar."""
+        import numpy as np
+
+        import cara
+        frames = []
+        detector = SimpleNamespace(detect_for_video=lambda image, _ms: frames.append(image.copy()))
+        mediapipe = SimpleNamespace(Image=lambda image_format, data: data, ImageFormat=SimpleNamespace(SRGB=None))
+        # Sin patch.dict: al salir quitaría también lo que NumPy carga a medias, y no se puede cargar dos veces.
+        real = sys.modules.get("mediapipe")
+        self.addCleanup(lambda: sys.modules.update(mediapipe=real) if real else sys.modules.pop("mediapipe"))
+        sys.modules["mediapipe"] = mediapipe
+        with tempfile.TemporaryDirectory() as folder:
+            video = Path(folder) / "video.mkv"
+            subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=640x360:r=8:d=2", "-pix_fmt",
+                            "yuv420p", "-c:v", "ffv1", str(video)], check=True)
+            for region in ((100, 60, 400, 260), (101, 61, 402, 260), (100, 60, 401, 263)):
+                frames.clear()
+                # Con los fotogramas basta: lo que viene después necesita SciPy.
+                with patch.object(cara, "medidas", return_value={}), self.assertRaises(InterruptedError), \
+                        patch.object(cara, "_load", return_value=detector), \
+                        patch.object(cara, "_curvas", side_effect=InterruptedError):
+                    cara.analizar_video(video, outdir=folder, region=region, emociones=False)
+                self.assertEqual(len(frames), 16)
+                x0, y0, x1, y1 = cara.region_par(region)
+                whole = cara._leer_frame(video, 1)
+                self.assertLess(np.abs(whole[y0:y1, x0:x1].astype(int) - frames[8]).mean(), 3, region)
+
+    def test_what_was_analysed_with_even_sides_is_still_valid(self):
+        ctx = SimpleNamespace(info={"video": {"width": 1000, "height": 1000}}, spec={"rects": {}})
+        for drawn, used in (([.1, .2, .5, .6], (100, 200, 500, 600)), ([.101, .2, .5, .601], (100, 200, 500, 600))):
+            ctx.spec["rects"]["camara"] = {"norm": drawn, "confirmado": True}
+            self.assertEqual(pipeline._region_cara(ctx), used)
+        ctx.spec["rects"]["camara"]["confirmado"] = False
+        self.assertIsNone(pipeline._region_cara(ctx))
 
 
 if __name__ == "__main__":

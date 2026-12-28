@@ -888,6 +888,11 @@ def encontrar_region(video, n=9, log_cb=None) -> tuple[int, int, int, int] | Non
     return reg
 
 
+def region_par(region) -> tuple[int, int, int, int]:
+    """La región en píxeles pares, que es como recorta FFmpeg en 4:2:0: si no, los fotogramas se leen torcidos."""
+    return tuple(int(v) - int(v) % 2 for v in region)
+
+
 def _muestrear(video, region, fps, dur, cancel=None, log_cb=None, progress_cb=None,
                emo=False) -> list[dict]:
     """Muestrea el video a `fps` recortado a la región de la facecam (ffmpeg → rawvideo por
@@ -1306,7 +1311,7 @@ def analizar_video(video, *, outdir=None, fps=FPS_MUESTREO, cancel=None,
         if x1 - x0 < 32 or y1 - y0 < 32:
             log(f"⚠ La región indicada es demasiado chica ({x1 - x0}×{y1 - y0}px).")
             return None
-        region = (x0, y0, x1, y1)
+        region = region_par(region)
         log(f"Video: {video.name} · {dur:.0f}s · región de facecam del usuario: {region}")
     else:
         log(f"Video: {video.name} · {dur:.0f}s · buscando la facecam…")
@@ -1314,6 +1319,7 @@ def analizar_video(video, *, outdir=None, fps=FPS_MUESTREO, cancel=None,
         if region is None:
             log("⚠ No encontré ninguna cara en el video — no hay nada que analizar.")
             return None
+        region = region_par(region)
     emo = False
     if emociones and emocion_available():
         try:
