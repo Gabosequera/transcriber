@@ -101,6 +101,22 @@ class CollectTests(EpisodeCase):
         self.assertEqual([r["kind"] for r in sequence.collect([self.wide], sequence.collect([self.mic_a]))],
                          ["audio", "video"])
 
+    def test_recordings_with_the_same_name_are_told_apart(self):
+        """Two recorders number their files alike, and the name of the track is the name of the person."""
+        root, files = self.folder(), []
+        for place in ("Ana/SD", "Luis/SD", "Luis/Copia"):
+            (root / place).mkdir(parents=True)
+            files.append(self.sound("ZOOM0001", self.host, 0, 3, root / place))
+        named = lambda rows: [r["label"] for r in rows if r["kind"] == "audio"]
+        first = sequence.collect(files[:1])
+        self.assertEqual(named(first), ["ZOOM0001"])
+        self.assertEqual(named(sequence.collect(files[:2])), ["ZOOM0001 · Ana", "ZOOM0001 · Luis"])
+        self.assertEqual(named(sequence.collect(files[1:])), ["ZOOM0001 · SD", "ZOOM0001 · Copia"])
+        self.assertEqual(named(sequence.collect(files)), [f"ZOOM0001 · {i}" for i in (1, 2, 3)])
+        self.assertEqual(named(sequence.collect(files[1:2], first)), ["ZOOM0001", "ZOOM0001 · Luis"])
+        first[0]["label"] = "Ana"  # Somebody already named it.
+        self.assertEqual(named(sequence.collect(files[1:2], first)), ["Ana", "ZOOM0001"])
+
     def test_without_loose_recordings_nothing_changes(self):
         rows = sequence.collect([self.wide, self.parts[0]])
         self.assertEqual([(r["kind"], r.get("voice")) for r in rows],

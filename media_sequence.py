@@ -300,6 +300,22 @@ def copies(paths, cancel=None):
     return result
 
 
+def tell_apart(rows, added):
+    """Name the `added` voices that would be called like another one, as with two recorders that number their files alike.
+
+    The file or its nearest folder with a different name says whose each one is, or else a number."""
+    names = {}
+    for row in rows:
+        if row["kind"] == "audio":
+            names.setdefault(row["label"].strip(), []).append(row)
+    for label, group in names.items():
+        places = list(zip(*((Path(r["path"]).stem, *Path(r["path"]).parts[-2:0:-1]) for r in group)))
+        mark = next((place for place in places if len(set(place)) == len(group)), range(1, len(group) + 1))
+        for row, name in zip(group, mark):
+            if len(group) > 1 and any(row is new for new in added):
+                row["label"] = f"{label} · {name}"
+
+
 def collect(paths, existing=(), kind=None, cancel=None, *, guides=True, rejected=None):
     """Append unseen streams in selection order. Validate the entire batch before publishing.
 
@@ -351,6 +367,7 @@ def collect(paths, existing=(), kind=None, cancel=None, *, guides=True, rejected
             added.append(row)
     if not added and rejected is None:
         raise ValueError("Esas pistas ya están en la secuencia.")
+    tell_apart(result, added)
     if recorded:
         # One microphone per person: each one is compared with the rest. The choice made for two or more stays.
         paths = microphones(result)
