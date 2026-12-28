@@ -1267,6 +1267,67 @@ class CloseTests(Case):
         self.assertEqual(len(self.w.f.errors), 2)
 
 
+class Window(agent_ui.Window):
+    """La ventana de verdad con controles de mentira, que se crean al usarlos."""
+
+    def __init__(self, owner):
+        self.d, self.page, self.files, self.folder = owner, None, [], ""
+        self._drawn = self._read = self._on = None
+        self._fresh = self._checked = False
+        self.choice, self._picks, self.numbers, self.said = dict(AGENT), {}, {}, ""
+        self.pages = {name: Mock(place_at={}) for name in ("form", "run", "others")}
+        self.driver.get.return_value = self.OWN
+        self.message.configure = lambda text, **_: setattr(self, "said", text)
+
+    def __getattr__(self, name):
+        if name.startswith("__"):
+            raise AttributeError(name)
+        control = self.__dict__[name] = Mock(place_at={})
+        return control
+
+    def state(self):
+        return "normal"
+
+
+class WindowTests(Case):
+    def setUp(self):
+        super().setUp()
+        self.window = self.d.window = Window(self.d)
+        self.window.actions.titles.return_value = {}
+        self.window.refresh()
+
+    def press_start(self):
+        self.window.order = lambda: dict(ORDER)
+        self.window._start()
+
+    def test_the_account_is_not_being_checked_once_it_has_started(self):
+        self.press_start()
+        self.assertEqual((self.window._on, self.window.said), ("form", "Comprobando tu cuenta…"))
+        self.quiet()
+        self.assertEqual((self.window._on, self.d.doc["status"], self.window.said), ("run", "activo", ""))
+
+    def test_calling_it_off_from_the_strip_also_clears_it(self):
+        self.begin()
+        self.d.pause()
+        self.window.page = "form"
+        with patch.object(agent_ui.messagebox, "askokcancel", return_value=True):
+            self.press_start()
+        self.assertEqual(self.window.said, "Comprobando tu cuenta…")
+        self.d.pause()
+        self.assertEqual((self.window._on, self.window.said), ("form", ""))
+
+    def test_an_error_just_told_survives_the_change_of_page(self):
+        self.press_start()
+        with patch.object(agent_run, "save", side_effect=OSError(28, "lleno", "encargo.json")):
+            self.quiet()
+        self.assertEqual((self.window._on, self.window.said), ("run", "No queda espacio en el disco."))
+        self.d.refresh()
+        self.assertTrue(self.window.said)
+        self.window.page = "others"
+        self.d.refresh()
+        self.assertEqual(self.window.said, "")
+
+
 class SeenTests(Case):
     def shows(self, text, *buttons, **changes):
         """El texto de la franja y justo esos botones."""

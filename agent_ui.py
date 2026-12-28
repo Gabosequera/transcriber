@@ -1575,7 +1575,8 @@ class Window(ctk.CTkToplevel):
         w = owner.w
         super().__init__(w.f, fg_color=BG)
         self.d, self.page, self.files, self.folder = owner, None, [], ""
-        self._drawn = self._read = None
+        self._drawn = self._read = self._on = None  # Lo pintado, lo leído y la página que se ve.
+        self._fresh = self._checked = False  # Hay algo dicho que aún no se ha pintado, y el formulario enseña la espera.
         last = owner.doc["agent"] if owner.doc else shorts_director.DEFAULTS
         self.choice, self._picks = dict(last), {}
         self.title("Agente")
@@ -1735,6 +1736,7 @@ class Window(ctk.CTkToplevel):
         self.refresh()
 
     def say(self, text):
+        self._fresh = True
         self.message.configure(text=text, text_color=WARNING)
         grid_when(self.message, bool(text), **self.message.place_at)
 
@@ -1815,12 +1817,16 @@ class Window(ctk.CTkToplevel):
         now = page if page in ("form", "others") else "run" if run else "form"
         if now == "form" and d.working:
             now = "run"
+        if now != self._on and not self._fresh:
+            self.say("")  # Hablaba de la página anterior. Un error que se acaba de dar se queda.
+        self._on = now
         for name, frame in self.pages.items():
             grid_when(frame, name == now, **frame.place_at)
         grid_when(self.back, page is not None and (page != "form" or run), **self.back.place_at)
         grid_when(self.again, now == "run" and page is None and not d.working and not d.checking, **self.again.place_at)
         grid_when(self.connect, now != "others", **self.connect.place_at)
         {"form": self._draw_form, "run": self._draw_run, "others": self._draw_others}[now]()
+        self._fresh = False
 
     def _draw_form(self):
         d, w = self.d, self.d.w
@@ -1858,6 +1864,9 @@ class Window(ctk.CTkToplevel):
         enabled(self.go, own or allowed)
         if d.checking or d.trouble:
             self.say(d.message()[0].removeprefix("Agente · ") if d.checking else d.trouble)
+        elif self._checked:  # Se canceló desde la franja.
+            self.say("")
+        self._checked = bool(d.checking)
 
     def _draw_run(self):
         d, doc = self.d, self.d.doc
