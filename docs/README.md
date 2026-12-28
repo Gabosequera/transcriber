@@ -19,7 +19,7 @@ está en `skills/transcriptor/SKILL.md` porque se distribuye como skill, no como
 | Entender cómo está implementado, qué no romper y qué falta | [referencia-tecnica.md](referencia-tecnica.md) |
 | Saber por qué algo es como es (cronología de decisiones) | [historial.md](historial.md) |
 | Instalar o actualizar en el Mac | [../INSTALL-MACOS.md](../INSTALL-MACOS.md) |
-| Instalar, actualizar o publicar una versión de Windows | [../INSTALL-WINDOWS.md](../INSTALL-WINDOWS.md) |
+| Instalar, actualizar o publicar una versión de Windows | [../INSTALL-WINDOWS.md](https://github.com/Gabosequera/transcriber/blob/main/INSTALL-WINDOWS.md) |
 | Darle instrucciones a la AI que propone bloques y recortes | [../skills/transcriptor/SKILL.md](../skills/transcriptor/SKILL.md) |
 
 ## Cómo mantenerla

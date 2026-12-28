@@ -1653,14 +1653,15 @@ debe escribir cada JSON completo de forma atómica (temporal + renombrado).
 
 ## Línea de comandos
 
-El pipeline funciona sin interfaz, con los mismos manifests y la misma reanudación:
+El pipeline funciona sin interfaz, con los mismos manifests y la misma reanudación. Escribe las órdenes en
+Terminal, desde la carpeta de la app:
 
 ```bash
-python editorial_pipeline.py run video.mkv --project-dir proyecto --track "0=Voces" --track "1=Amigo"
+.venv/bin/python editorial_pipeline.py run video.mkv --project-dir proyecto --track "0=Voces" --track "1=Amigo"
 ```
 
 ```bash
-python editorial_pipeline.py apply-chunks proyecto/editorial/video.editorial.master.json proyecto/editorial/views/cuts.proposed.json
+.venv/bin/python editorial_pipeline.py apply-chunks proyecto/editorial/video.editorial.master.json proyecto/editorial/views/cuts.proposed.json
 ```
 
 Opciones de `run`: `--model` (Whisper), `--language`, `--device auto|cpu|cuda`,

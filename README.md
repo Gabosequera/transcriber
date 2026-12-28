@@ -75,7 +75,7 @@ tramos, consulta [Zonas IA](docs/guia-automatico.md#zonas-ia).
 - **Windows**: descarga `transcriptor-installer-vX.Y.Z.zip` de la última release, extrae en
   una carpeta permanente, ejecuta `setup-windows.bat` una vez y abre la app con `run.bat`.
   No hace falta instalar Python ni ffmpeg. La app se actualiza sola desde GitHub y vuelve
-  a la versión anterior si una actualización no arranca. Detalle: [INSTALL-WINDOWS.md](INSTALL-WINDOWS.md).
+  a la versión anterior si una actualización no arranca. Detalle: [INSTALL-WINDOWS.md](https://github.com/Gabosequera/transcriber/blob/main/INSTALL-WINDOWS.md).
 - **Linux** (desarrollo): crea el entorno y lanza con `run.sh`.
 
 ```bash
@@ -112,7 +112,7 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 | [docs/especificacion-editorial.md](docs/especificacion-editorial.md) | Decisiones vigentes del perfil editorial (Fase 1, releases, recortes) |
 | [docs/referencia-tecnica.md](docs/referencia-tecnica.md) | Referencia técnica del estado actual: módulos, invariantes, entornos, pendientes |
 | [docs/historial.md](docs/historial.md) | Cronología de cómo se construyó el proyecto |
-| [INSTALL-WINDOWS.md](INSTALL-WINDOWS.md) | Instalación administrada, actualizaciones y publicación de releases |
+| [INSTALL-WINDOWS.md](https://github.com/Gabosequera/transcriber/blob/main/INSTALL-WINDOWS.md) | Instalación administrada, actualizaciones y publicación de releases |
 | [recortes-podcast](skills/recortes-podcast/SKILL.md) y [recortes-shorts](skills/recortes-shorts/SKILL.md) | Guías opcionales de los modos Podcast y Shorts del chat integrado |
 | [skills/transcriptor/SKILL.md](skills/transcriptor/SKILL.md) | La skill que usa la AI externa (bloques y recortes de contenido) |
 
@@ -150,8 +150,10 @@ El mapa completo de módulos está en [docs/referencia-tecnica.md](docs/referenc
 
 ## Desarrollo
 
+En una copia del repositorio, porque los ZIP de cada versión no traen las pruebas:
+
 ```bash
-python -m unittest discover -s tests -v
+.venv/bin/python -m unittest discover -s tests -v
 ```
 
 Las pruebas usan metadata simulada y medios sintéticos generados con FFmpeg; no certifican

@@ -122,6 +122,8 @@ opcionales en una prueba rápida, añade `--no-prosody --no-laughter`.
 
 ## Verificación y diagnóstico
 
+Las pruebas están en el repositorio. El ZIP de cada versión no las trae.
+
 ```bash
 .venv/bin/python -m unittest discover -s tests
 .venv/bin/python tools/smoke_editorial_ui.py
