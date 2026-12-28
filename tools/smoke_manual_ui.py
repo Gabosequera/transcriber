@@ -87,6 +87,16 @@ def smoke(root):
             load(marcar.ed, marcar._pick_video, video)
             assert f"Última frase de {before.stem}" in guion.sidecar_path(before).read_text(encoding="utf-8")
         update(lambda: marcar.doc)
+
+        broken = root / "dañado.mkv"
+        broken.write_bytes(b"nada" * 999)
+        with patch.object(dialogs, "open_file", return_value=str(broken)):
+            marcar._pick_video()
+        update(lambda: marcar.lbl_master.cget("text") == "No se pudo abrir el video")
+        assert not marcar.lbl_aviso.cget("text") and not marcar._texto_widget() and not marcar._autosave_after
+        load(marcar.ed, marcar._pick_video, videos[0])
+        update(lambda: marcar.doc and "Última frase de uno" in marcar._texto_widget())
+
         marcar._tk_text.insert("end", "\nY adiós")
         app.update()
 

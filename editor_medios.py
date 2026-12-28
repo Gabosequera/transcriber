@@ -93,6 +93,7 @@ class EditorMedios:
         self.carriles_extra = carriles_extra
         self.on_video_cargado = on_video_cargado
         self.on_playhead = on_playhead
+        self.on_load_error = None
         self.acciones_extra = acciones_extra
         # hook de historial del dueño: transaccion(label, [doc_ids], fn) → fn() registrado
         # en su pila de deshacer (diseño §4). Sin dueño con historial, fn() a secas.
@@ -3017,6 +3018,8 @@ class EditorMedios:
                 elif k == "err1":
                     if m[1] == self._gen:
                         self.status(f"✗ {m[2]}")
+                        if self.on_load_error:
+                            self.on_load_error()
         except queue.Empty:
             pass
         self.f.after(80, self._pump)

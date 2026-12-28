@@ -240,6 +240,7 @@ class TabMarcar:
         # (r1.7: cubre también mutaciones hechas desde el wizard y el menú contextual)
         self.ed = editor_medios.EditorMedios(
             izq, carriles_extra=self._carriles, on_video_cargado=self._on_video_cargado)
+        self.ed.on_load_error = self._on_video_fallido
         self.ed.f.grid(row=0, column=0, sticky="nsew")
         # toggles de carriles (compactos, sobre el timeline)
         self.f_toggles = ctk.CTkFrame(izq, fg_color="transparent", height=0)
@@ -337,7 +338,16 @@ class TabMarcar:
         self.btn_guardar.configure(state="disabled")
         self.lbl_paquete.configure(text="")
         self.lbl_master.configure(text="Inspeccionando…")
+        self._aviso("")
         self.ed.cargar(f)
+
+    def _on_video_fallido(self):
+        """El motivo queda bajo el video. Aquí no puede seguir el guion del anterior: ya no se guardaría."""
+        self.lbl_master.configure(text="No se pudo abrir el video")
+        self._sync_interno = True
+        self.txt.delete("1.0", "end")
+        self._sync_interno = False
+        self.lbl_guion.configure(text="")
 
     def _on_video_cargado(self, info, fp):
         """Hook del editor tras la inspección (el Registro YA está cargado): suscribir
