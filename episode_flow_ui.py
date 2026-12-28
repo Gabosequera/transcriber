@@ -1678,6 +1678,8 @@ class Flow:
         left, cuts = self.count, self.unapplied
         if left or not self.w.codex.ready():
             parts = ["Listo para revisar" + (f" · {count(left, 'cosa', 'cosas')}" if left else "")]
+            if cuts and not any(cut.get("enabled", True) for cut in self.w.trims.get("cuts", ())):
+                parts.append("Aún no se ha cortado nada")
         elif file := self.delivered:
             parts = [f"Exportado · {file.name}"]
             if file.suffix.lower() == ".xml":
@@ -1764,8 +1766,9 @@ class Strip:
     def _about(self, step):
         doc = self.flow.doc
         row = doc["steps"][step] if doc else {"state": "pending", "note": ""}
+        state = self._drawn[1][step] if self._drawn else row["state"]  # Lo mismo que dice su color.
         said = {"pending": "pendiente", "running": "en marcha", "waiting": "esperando", "done": "hecho",
-                "skipped": "no hace falta", "failed": "no ha terminado", "cancelled": "detenido"}[row["state"]]
+                "skipped": "no hace falta", "failed": "no ha terminado", "cancelled": "detenido"}[state]
         return f"{flow.STEPS[step]} · {said}" + (f"\n{row['note']}" if row["note"] else "")
 
     def _paced(self, label):
@@ -1811,8 +1814,9 @@ class Strip:
         look = None
         if shown:
             states = {step: row["state"] for step, row in doc["steps"].items()}
-            if not owner.running and not doc["finished_at"]:
-                states["review"] = "pending"
+            if not owner.running:  # El flujo ya hizo su parte, pero a la persona le queda la suya.
+                states["review"] = ("pending" if not doc["finished_at"] else
+                                    "running" if owner.count or not owner.w.codex.ready() else states["review"])
             if self._said and (self._said[1] != self._now() or time.monotonic() > self._said[2]):
                 self._said = None
             message = (self._said[0], WARNING) if self._said else owner.message()

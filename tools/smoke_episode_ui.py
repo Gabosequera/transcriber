@@ -642,6 +642,7 @@ def directo(s):
         s.igual(asked, 1, "Preguntas de cámaras con los medios cortos")
     text = s.franja()
     s.comprueba(text.startswith("Listo para revisar"), "La franja al terminar", "«Listo para revisar…»", f"«{text}»")
+    s.comprueba("Aún no se ha cortado nada" in text, "La franja dice que falta aplicar", "«Aún no se ha cortado nada»", f"«{text}»")
     s.comprueba(s.ofrece("review"), "La franja ofrece el botón para revisar")
     doc = leer(s.folder / "AI" / "flujo.json") or {}
     states = {step: row["state"] for step, row in doc.get("steps", {}).items()}

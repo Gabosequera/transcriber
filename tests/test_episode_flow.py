@@ -144,6 +144,15 @@ class Workspace:
         strip = types.SimpleNamespace(flow=self.flow)
         return STRIP.titles(strip, STRIP.visible(strip))
 
+    def strip(self):
+        """La franja de verdad, sin Tk. Lo pintado queda en `_drawn`: mensaje, estado de cada paso…"""
+        strip = object.__new__(STRIP)
+        strip.flow, strip.frame, strip._said, strip._drawn, strip._alone = self.flow, None, None, None, False
+        strip._draw = strip._fit = lambda *_a: None
+        self.flow.strip = strip
+        strip.refresh()
+        return strip
+
     # ---- lo que hace la app ----
     def media(self, moved=0.0, **program):
         paths = [*self.sound, *self.pictures]
@@ -418,7 +427,7 @@ class FlowTests(unittest.TestCase):
             "pause_analysis.fingerprint": lambda master: f"dicho {master['said']}",
             "codex_podcast.speech": lambda master: f"dicho {master['said']}",
             "editorial_pipeline.completed_work": lambda _session: self.w.work,
-            "camera_people.deduce": deduce, "camera_people_ui.CameraQuestion": question,
+            "episode_flow_ui.grid_when": mock.Mock(), "camera_people.deduce": deduce, "camera_people_ui.CameraQuestion": question,
             "codex_ui.settings": lambda _s: Path("no"), "codex_ui.chat_origin": lambda _s: "origen",
             "codex_ui.load": lambda _p, _d: self.prefs,
         }.items():
@@ -1360,6 +1369,22 @@ class FlowTests(unittest.TestCase):
         self.assertEqual(w.buttons(), ["ai"])  # Sin un solo corte no hay nada que llevarse.
         w.trims["cuts"].append({"enabled": True, "t_ini": 1.0, "t_fin": 2.0})
         self.assertEqual(w.buttons(), ["ai", "export", "shorts"])
+
+    def test_the_last_step_is_not_done_while_there_is_something_to_see(self):
+        w = self.prepared()
+        w.codex.review.report = types.SimpleNamespace(document={"cuts": []}, pieces=[{"enabled": True, "type": "content"}],
+                                                      pauses=[])
+        strip = w.strip()
+        self.assertEqual((strip._drawn[0][0], strip._drawn[1]["review"]),
+                         ("Listo para revisar · 7 cosas. Aún no se ha cortado nada", "running"))
+        self.assertIn("Revisar · en marcha", strip._about("review"))
+        self.assertEqual(self.states()["review"], "done")  # El archivo no cambia.
+        w.trims["cuts"].append({"enabled": True, "t_ini": 1.0, "t_fin": 2.0})
+        strip.refresh()
+        self.assertEqual(strip._drawn[0][0], "Listo para revisar · 7 cosas")
+        w.review_list.count = 0
+        strip.refresh()
+        self.assertEqual(strip._drawn[1]["review"], "done")
 
     def test_after_stopping_the_ai_the_header_ends_well(self):
         w = self.w
