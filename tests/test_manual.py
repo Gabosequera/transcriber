@@ -397,9 +397,23 @@ class PackageTests(unittest.TestCase):
             done["voz"] = {"version": 1, "params_hash": pipeline._json_hash({"modelo": "tiny", "device": "auto"}),
                            "entradas_hash": pipeline._entradas_hash(ctx, step), "artefactos": {}, "generacion": "1"}
             for params, answer in (({"modelo": "tiny", "device": "cpu"}, None),
-                                   ({"modelo": "base", "device": "auto"}, "parámetros distintos al spec persistido")):
+                                   ({"modelo": "base", "device": "auto"},
+                                    "se hizo con otra versión de la app o con otros ajustes")):
                 ctx.params = params
                 self.assertEqual(pipeline._reuso_derivados(ctx, step), answer)
+
+    def test_a_face_read_askew_by_an_earlier_version_is_not_packed(self):
+        """Hasta la 0.7.0 una región de ancho impar daba fotogramas torcidos: se pide repetirla, y se dice cómo."""
+        ctx = SimpleNamespace(fp={}, info={"video": {"width": 1000, "height": 1000}}, outdir=Path(), run_id="1",
+                              fuente=Path("v.mkv"),
+                              spec={"rects": {"camara": {"norm": [.1, .2, .501, .6], "confirmado": True}}})
+        step = pipeline._paso_cara()
+        old = {**step["params"](ctx), "region": pipeline._rect_px(ctx, "camara")}
+        ctx.manifest = {"cara": {"version": 1, "params_hash": pipeline._json_hash(old)}}.get
+        with patch.object(pipeline, "_snapshot_marcas"), \
+                patch.object(pipeline, "estado_previo", return_value={"pasos": {"cara": {"status": "ok"}}}), \
+                self.assertRaisesRegex(RuntimeError, "otra versión de la app.*Vuelve a extraer.*solo se repite"):
+            pipeline._derivados_cuerpo(ctx, "log")
 
 
 @unittest.skipUnless(shutil.which("ffmpeg"), "FFmpeg")

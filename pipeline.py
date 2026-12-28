@@ -1428,7 +1428,8 @@ def _derivados_cuerpo(ctx: _Ctx, log_path) -> dict:
         motivo = _reuso_derivados(ctx, p)
         if motivo:
             raise RuntimeError(f"«{p['etiqueta'].strip()}» no se puede reusar "
-                               f"({motivo}) — re-corré el pipeline desde el wizard")
+                               f"({motivo}). Vuelve a extraer el video en «Extraer metadata»: "
+                               "solo se repite lo que haga falta.")
         est["status"] = REUSED
 
     for p in derivados:
@@ -1515,7 +1516,7 @@ def _reuso_derivados(ctx: _Ctx, paso: dict) -> str | None:
     if m.get("version") != paso.get("version", 1):
         return "la versión del paso cambió"
     if not _params_iguales(ctx, paso, m.get("params_hash")):
-        return "parámetros distintos al spec persistido"
+        return "se hizo con otra versión de la app o con otros ajustes"
     if m.get("entradas_hash") != _entradas_hash(ctx, paso):
         return "sus entradas cambiaron"
     gen = ctx.work / m.get("generacion", "?")
