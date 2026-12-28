@@ -193,6 +193,12 @@ def align_transcription(audio, words: list[dict], segments: list[dict], *, requi
 
 
 # ------------------------------------------------------------------ transcribe --
+# Los de faster_whisper.tokenizer, sin cargar CTranslate2 en la app.
+LANGUAGES = set("""af am ar as az ba be bg bn bo br bs ca cs cy da de el en es et eu fa fi fo fr gl gu ha haw he hi hr
+ht hu hy id is it ja jw ka kk km kn ko la lb ln lo lt lv mg mi mk ml mn mr ms mt my ne nl nn no oc pa pl ps pt ro ru sa
+sd si sk sl sn so sq sr su sv sw ta te tg th tk tl tr tt uk ur uz vi yi yo yue zh""".split())
+
+
 def _is_gpu_oom(err) -> bool:
     m = str(err).lower()
     return any(k in m for k in ("out of memory", "cuda", "cudnn", "cublas", "cufft", "oom"))
@@ -283,6 +289,9 @@ def transcribe(
     los archivos escritos y metadatos, o None si se canceló."""
     audio = Path(audio)
     outdir = Path(outdir)
+    lang = (lang or "").strip().lower() or None   # sin idioma, lo detecta Whisper
+    if lang and lang not in LANGUAGES:
+        raise RuntimeError(f"No reconozco el idioma «{lang}». Escribe su código: es, en, fr, pt…")
     require_writable(outdir)
     stem = audio.stem if output_stem is None else output_stem.strip()
     if want_diarization:

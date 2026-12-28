@@ -23,7 +23,8 @@ gate de bordes, render y revisión del rough cut), `consolidar.py`, `ava.py`, `c
 1. Si aparece el selector de **dispositivo**, elige GPU o CPU. En Mac lo
    decide **Ajustes → GPU**.
 2. **Importar audio** (wav, mp3, flac, m4a, mp4…).
-3. **Modelo** (`tiny` → `large-v3-turbo`; por defecto el elegido en Ajustes) e **idioma**.
+3. **Modelo** (`tiny` → `large-v3-turbo`; por defecto el elegido en Ajustes) e **idioma**, con su
+   código: `es`, `en`, `fr`…
 4. Marca las **salidas** que quieras (`words.json` siempre sale).
 5. **Alinear palabras con MMS** (recomendado): al terminar Whisper, un
    segundo modelo (MMS) realinea las palabras al audio. Whisper transcribe bien pero sus

@@ -195,5 +195,23 @@ class CueTests(unittest.TestCase):
                          ["00:00.0", "00:59.9", "01:00.0", "02:00.0", "60:00.0"])
 
 
+class LanguageTests(unittest.TestCase):
+    def test_a_language_is_a_code_in_any_case(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(core, "resolve_device", return_value="cpu"), \
+                patch.object(core, "run_whisper", return_value=None) as whisper:
+            for written, used in ((" ES ", "es"), ("en", "en"), ("", None), (None, None)):
+                core.transcribe("voz.wav", folder, lang=written)
+                self.assertEqual(whisper.call_args.kwargs["lang"], used)
+            whisper.reset_mock()
+            with self.assertRaisesRegex(RuntimeError, "«español».*es, en"):
+                core.transcribe("voz.wav", folder, lang="Español")
+            whisper.assert_not_called()
+
+    @unittest.skipUnless(find_spec("faster_whisper"), "faster-whisper")
+    def test_the_codes_are_those_of_whisper(self):
+        from faster_whisper.tokenizer import _LANGUAGE_CODES
+        self.assertEqual(core.LANGUAGES, set(_LANGUAGE_CODES))
+
+
 if __name__ == "__main__":
     unittest.main()
