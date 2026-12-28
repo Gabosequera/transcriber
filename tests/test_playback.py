@@ -140,6 +140,18 @@ class PlaybackTests(unittest.TestCase):
             self.assertEqual((skim.fps,skim.skip),(3.75,'nokey'))
             self.assertEqual(medios.SesionVideo('v.mp4',0,960,540).skip,None)
 
+    def test_stopping_does_not_wait_for_ffplay_to_close_the_sound(self):
+        player, ffmpeg, ffplay = medios.Reproductor(), mock.Mock(), mock.Mock()
+        for process in (ffmpeg, ffplay):
+            process.poll.return_value = None
+        player._procs = ffmpeg, ffplay
+        player.stop()
+        for process in (ffmpeg, ffplay):
+            process.kill.assert_called_once_with()
+            process.terminate.assert_not_called()
+            process.wait.assert_called_once()
+        self.assertFalse(player.playing())
+
     @unittest.skipUnless(shutil.which('ffplay') and shutil.which('ffmpeg'), 'FFplay no instalado')
     def test_real_ffplay_clock_at_double_speed(self):
         import subprocess,os

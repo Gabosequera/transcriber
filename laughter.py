@@ -87,16 +87,34 @@ def _load():
     return _MODEL
 
 
+def _silences(pcm, sr, length=270, threshold=-35):
+    """Lo mismo que `pydub.silence.detect_silence`, en milisegundos, sin repasar el audio entero por cada uno.
+
+    pydub mide la ventana de `length` ms que empieza en cada milisegundo. Con la energía acumulada, cada una es una resta."""
+    step, total = sr // 1000, round(1000 * (len(pcm) / sr))
+    if total < length:
+        return []
+    whole = min(total, len(pcm) // step)
+    blocks, rest = pcm[:whole * step].reshape(-1, step), pcm[whole * step:].astype(np.int64)
+    energy = np.zeros(total + 1, dtype=np.int64)
+    energy[1:whole + 1] = np.einsum("ij,ij->i", blocks, blocks, dtype=np.int64)
+    if total > whole:                             # el último milisegundo, a medias: pydub lo completa con ceros
+        energy[total] = rest @ rest
+    energy = np.cumsum(energy)
+    rms = np.floor(np.sqrt((energy[length:] - energy[:-length]) / (length * step)))
+    starts = np.flatnonzero(rms <= 10 ** (threshold / 20) * 32768)
+    if not len(starts):
+        return []
+    breaks = np.flatnonzero(np.diff(starts) > length)
+    return [[int(starts[a]), int(starts[b]) + length] for a, b in zip([0, *breaks + 1], [*breaks, len(starts) - 1])]
+
+
 def _amplitude_boost(array, sr, mul_fac=5):
     """Preproceso de omine: amplifica x`mul_fac` las zonas silenciosas (con fade) para
     que la risa suave se detecte mejor. Global sobre todo el audio → consistente."""
     import librosa
-    from pydub import AudioSegment
-    from pydub.silence import detect_silence
 
-    dub = AudioSegment((array * 32767).astype("int16").tobytes(),
-                       sample_width=2, frame_rate=sr, channels=1).set_frame_rate(sr)
-    silent = detect_silence(dub, min_silence_len=270, silence_thresh=-35)
+    silent = _silences((array * 32767).astype("int16"), sr)
     sr_mul = sr // 1000
     out = array.copy()
     for s0, s1 in silent:
