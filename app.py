@@ -998,6 +998,7 @@ class App(ctk.CTk):
         df.grid_columnconfigure(0, weight=1)
         self.out_entry = ctk.CTkEntry(df, placeholder_text="Carpeta de destino (por defecto: la del audio)")
         self.out_entry.grid(row=0, column=0, padx=(12, 8), pady=12, sticky="ew")
+        self._out_auto = ""
         ctk.CTkButton(df, text="Elegir carpeta", width=130, command=self._pick_out).grid(
             row=0, column=1, padx=(0, 12), pady=12)
 
@@ -1026,13 +1027,19 @@ class App(ctk.CTk):
         f = dialogs.open_file("Elige un audio", AUDIO_FILTERS, remember="tx_audio")
         if f:
             self.audio_entry.delete(0, "end"); self.audio_entry.insert(0, f)
-            if not self.out_entry.get().strip():
-                self.out_entry.insert(0, str(Path(f).parent))
+            self._propose_out(f)
+
+    def _propose_out(self, audio):
+        """El destino es la carpeta del audio mientras la persona no elija otra."""
+        if self.out_entry.get().strip() in ("", self._out_auto):
+            self._out_auto = str(Path(audio).parent)
+            self.out_entry.delete(0, "end"); self.out_entry.insert(0, self._out_auto)
 
     def _pick_out(self):
         d = dialogs.open_dir("Carpeta de destino", remember="tx_out")
         if d:
             self.out_entry.delete(0, "end"); self.out_entry.insert(0, d)
+            self._out_auto = ""
 
     def _tx_get_cfg(self):
         return {"model": self.model_menu.get(), "lang": self.lang_entry.get().strip(),
@@ -1065,7 +1072,8 @@ class App(ctk.CTk):
         path = self.audio_entry.get().strip()
         if not path or not Path(path).exists():
             self._txlog("⚠ Elige un archivo de audio válido primero."); return
-        out = self.out_entry.get().strip() or str(Path(path).parent)
+        self._propose_out(path)
+        out = self.out_entry.get().strip()
         args = dict(
             audio=path, outdir=out, model_name=self.model_menu.get(),
             lang=self.lang_entry.get().strip() or "es",
