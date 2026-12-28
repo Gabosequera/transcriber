@@ -1501,13 +1501,15 @@ class FlowTests(unittest.TestCase):
         w.flow.go_on()
         w.run()
         self.assertEqual((w.flow.state["state"], w.asked["pauses"]), ("done", "lively"))
-        # Sin tocar pausas también es un ritmo. Elegirlo aquí no la vuelve a pedir.
+        # La que no dice nada de las pausas deja las ya cortadas con el suyo. Sin tocar pausas las devuelve con otra.
         w.calls.clear()
         w.draft()
         w.turn()
         self.assertTrue(w.flow.outpaced)
-        w.flow.set_pace("none")
+        w.flow.set_pace("calm")
         self.assertEqual((w.flow.state["state"], w.buttons(), w.calls), ("done", ["review"], []))
+        w.flow.set_pace("none")
+        self.assertEqual((w.flow.outpaced, w.buttons()), (True, ["resume", "review"]))
         self.check_clean()
 
     def test_the_pace_sent_from_the_window_is_the_one_of_the_episode(self):
@@ -1525,7 +1527,7 @@ class FlowTests(unittest.TestCase):
         self.assertEqual(send(pauses="lively"), ("lively", False, ["review"]))
         w.accept()
         w.flow.look()
-        self.assertEqual(send(pauses="")[0], "lively")  # Las pausas ya cortadas siguen como están.
+        self.assertEqual(send(pauses=""), ("lively", False, ["review"]))  # Las pausas ya cortadas siguen como están.
         self.assertEqual(send(editorial_pass="Muletillas")[0], "lively")  # Sin medir, la ventana no pregunta el ritmo.
         self.assertNotIn("pace", w.flow._recalled(), "El próximo episodio no lo hereda.")
         self.check_clean()

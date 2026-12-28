@@ -682,7 +682,8 @@ No requiere instalar nada, ejecutar scripts ni volver a procesar las voces.
   al reproducir**. Elige **General**, **Silencios**, **Muletillas**, **Ritmo**,
   **Desvíos**, **Duración**, **Continuidad** o **Empalmes**. Si las pausas ya están medidas, en
   **Pausas medidas** eliges su [ritmo](#el-ritmo-de-las-pausas) o **Sin tocar pausas**. Al enviar, pasa a
-  ser el ritmo de este episodio.
+  ser el ritmo de este episodio. Si ya aplicaste cortes con otro ritmo, **Sin tocar pausas** deja aquí sus
+  pausas como están. Para recuperarlas, elígelo en la franja y pulsa **Pedir otra propuesta**.
   El agente recibe los intervalos de risa detectados. Un recorte de Podcast que parta
   una risa queda apartado hasta que decidas. En **Silencios** se comprueban todas las
   pistas transcritas y se dejan 250 ms de margen alrededor de cada risa detectada.

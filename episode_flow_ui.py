@@ -531,9 +531,10 @@ class Flow:
     @property
     def used(self):
         """El ritmo con el que se pidieron los cortes que hay, estén aplicados o no. None si no lo dicen."""
-        if draft := self.whole:
-            return draft["turn"]["options"].get("pauses") or "none"
-        return ((self.w.trims or {}).get("pauses") or {}).get("pace")
+        applied = ((self.w.trims or {}).get("pauses") or {}).get("pace")
+        if draft := self.whole:  # Si no dice nada de las pausas, deja las ya cortadas con el suyo.
+            return draft["turn"]["options"].get("pauses") or applied or "none"
+        return applied
 
     @property
     def without_ai(self):
