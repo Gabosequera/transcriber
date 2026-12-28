@@ -189,5 +189,11 @@ class LockedFolderTests(unittest.TestCase):
             pipeline.correr({"fuente": str(self.locked / "video.mkv"), "outdir": str(self.locked / "metadata")})
 
 
+class CueTests(unittest.TestCase):
+    def test_the_last_tenth_of_a_minute_is_the_next_minute(self):
+        self.assertEqual([core.fmt_cue(t) for t in (0, 59.94, 59.97, 119.96, 3600)],
+                         ["00:00.0", "00:59.9", "01:00.0", "02:00.0", "60:00.0"])
+
+
 if __name__ == "__main__":
     unittest.main()
