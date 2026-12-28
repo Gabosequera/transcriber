@@ -477,7 +477,7 @@ class AutomaticWorkspace:
 
     def set_mode(self, mode):
         if mode == "montage" and not self.layers.store:
-            self._append_log("Para el montaje hace falta la metadata del medio.")
+            self.editor.status("Importa medios para usar Montaje.")
             self.mode_bar.set("Fuente")
             return
         self.montage.set_mode(mode)

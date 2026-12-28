@@ -440,6 +440,8 @@ class ProgramView:
         ed, on = self.editor, bool(on)
         if on == self.on or not ed.info:
             self.refresh()
+            if on and not ed.info:
+                ed.status("Importa medios para ver el episodio con cortes.")
             return
         if on:
             if not self.map.pieces:

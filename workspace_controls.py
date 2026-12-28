@@ -1,6 +1,7 @@
 """Native editor commands and wheel handling shared by the macOS workspace."""
 
 import tkinter as tk
+from types import SimpleNamespace
 
 import customtkinter as ctk
 
@@ -134,6 +135,8 @@ def install_menus(app, w):
 
     file = submenu("Archivo")
     project_commands(file, w.projects, command)
+    mirrors[file, file.index("end")] = SimpleNamespace(  # Sin proyecto no hay versiones.
+        cget=lambda _: "normal" if w.projects.current else "disabled")
     file.add_separator()
     command(file, "Preparar episodio…", control=w.prepare_button)
     command(file, "Importar y añadir…", key="project.import", control=w.import_button)

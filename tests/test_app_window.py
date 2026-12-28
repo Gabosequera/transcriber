@@ -55,6 +55,23 @@ for widget, events in ((button, click), (timeline, ["<Escape>"]), (timeline, cli
 """)
         self.assertEqual(said, ["0", "0", "0", "0", "1"])  # Dentro de él sigue abierto.
 
+    def test_without_media_a_button_says_what_is_missing(self):
+        said = self.run_app("""
+w = app.automatico
+for bar, label in ((w.mode_bar, "Montaje"), (w.program.button, "Con cortes")):
+    bar.set(label)
+    bar.cget("command")(label)
+    app.update()
+    print(w.editor.lbl_status.cget("text"), "·", bar.get())
+file = app.nametowidget(app.editor_menu.entrycget("Archivo", "menu"))
+for project in (None, object()):
+    w.projects.current = project
+    app.tk.call(file.cget("postcommand"))
+    print(file.entrycget("Recuperar versión…", "state"))
+""")
+        self.assertEqual(said, ["Importa medios para usar Montaje. · Fuente",
+                                "Importa medios para ver el episodio con cortes. · Original", "disabled", "normal"])
+
 
 if __name__ == "__main__":
     unittest.main()
