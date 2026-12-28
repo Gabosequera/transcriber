@@ -482,11 +482,23 @@ class Output(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             video = Path(folder) / "Episodio.mov"
             video.touch()
-            w = Mock(_export_child=(video, None))
+            w = Mock(_export_child=(video, Path(folder) / "master.json"))
             for ready in (False, True):
                 w.projects.ready.return_value = ready
                 automatico_ui.AutomaticWorkspace._open_exported_child(w)
                 self.assertEqual(w.editor.cargar.called, ready)
+
+    def test_a_final_file_opens_outside_and_the_project_stays(self):
+        with tempfile.TemporaryDirectory() as folder:
+            (video := Path(folder) / "001.mp4").touch()
+            w = Mock(_export_child=(video, None))
+            for opened in (True, False):
+                with patch.object(automatico_ui.dialogs, "launch", return_value=opened) as launch:
+                    automatico_ui.AutomaticWorkspace._open_exported_child(w)
+                launch.assert_called_once_with(video)
+                self.assertEqual(w.editor.status.called, not opened)
+            w.editor.cargar.assert_not_called()
+            w.inspector.export.show_result.assert_not_called()
 
     def test_the_review_is_not_up_to_date_until_it_is_written(self):
         w = Mock(_review_stale=True, trims={"cuts": []})

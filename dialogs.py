@@ -14,6 +14,7 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 _DESKTOP = os.environ.get("XDG_CURRENT_DESKTOP", "").lower()
@@ -99,6 +100,20 @@ def open_dir(title, start=None, remember=None) -> str | None:
             cmd.append(f"--filename={start}")
         return _run(cmd)
     return _tk("dir", title, None, start)
+
+
+def launch(path) -> bool:
+    """Abre un archivo con el programa del sistema, como al pulsarlo dos veces. True si se pudo."""
+    if sys.platform == "win32":
+        try:
+            os.startfile(path)
+        except OSError:
+            return False
+        return True
+    try:
+        return not subprocess.run(["open" if sys.platform == "darwin" else "xdg-open", str(path)], capture_output=True).returncode
+    except OSError:
+        return False
 
 
 # --------------------------------------------------------------- fallback Tk --

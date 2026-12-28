@@ -1141,7 +1141,8 @@ Al terminar «Exportar con recortes» con un solo archivo, pulsa **Salida → Ab
 exportado** para importar el video y cargar su proyecto
 hijo (por huella del contenido; si el catálogo aún no lo conoce, por la ruta que escribió
 la exportación). Es el paso natural antes de pedir a la AI temas, recortes profundos o el
-montaje por temas sobre el video corto.
+montaje por temas sobre el video corto. En **H.264 (para compartir)** con varios micros no hay proyecto hijo:
+el botón abre el video en el reproductor del sistema y tu proyecto sigue abierto.
 
 En **Abrir medio antiguo**, la app busca el master por huella
 en la carpeta del medio y el conjunto vecino, y carga el plan y los recortes sin repetir
