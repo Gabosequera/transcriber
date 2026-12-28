@@ -34,6 +34,19 @@ def lane_title(layer):
     return SHOWN.get(layer["name"], layer["name"])
 
 
+def _lane_fields(win, color=""):
+    """Los campos del nombre y el color de un carril, con su etiqueta."""
+    rows, fields = ctk.CTkFrame(win, fg_color="transparent"), []
+    rows.pack(fill="x", padx=15, pady=6)
+    rows.grid_columnconfigure(1, weight=1)
+    for i, text in enumerate(("Nombre", "Color")):
+        ctk.CTkLabel(rows, text=text, width=64, anchor="w").grid(row=i, column=0, sticky="w")
+        fields.append(ctk.CTkEntry(rows))
+        fields[i].grid(row=i, column=1, sticky="ew", pady=2)
+    fields[1].insert(0, color)
+    return fields
+
+
 def _rounded(canvas, x1, y1, x2, y2, radius, *, fill, outline):
     """Rectángulo redondeado con primitivas exactas (el canvas no tiene una propia y
     el polígono suavizado deja el borde irregular): relleno en cruz + 4 sectores,
@@ -1226,7 +1239,7 @@ class LayersController:
                 entry["name"] = name
             if color:
                 if not re.fullmatch(r"#[0-9a-fA-F]{6}", color):
-                    raise ValueError("color inválido (#RRGGBB)")
+                    raise ValueError("Escribe el color en hexadecimal, por ejemplo #c58e43.")
                 entry["color"] = color
             document["lanes"] = [entry if l["lane_id"] == lane else l for l in editorial_trims.lanes(document)]
 
@@ -1264,11 +1277,7 @@ class LayersController:
         ctk.CTkLabel(win, text="Recortes: dibujar una caja crea un corte que cuenta para la exportación. "
                                "Pedidos para la IA: cada caja abre el pedido para la IA.",
                      wraplength=380, justify="left", text_color="gray60").pack(padx=15, anchor="w")
-        name = ctk.CTkEntry(win, placeholder_text="Nombre de la capa")
-        name.pack(fill="x", padx=15, pady=(8, 4))
-        color = ctk.CTkEntry(win, placeholder_text="Color #RRGGBB")
-        color.insert(0, "#c58e43")
-        color.pack(fill="x", padx=15, pady=(0, 8))
+        name, color = _lane_fields(win, "#c58e43")
 
         def create(_e=None):
             try:
@@ -2072,20 +2081,26 @@ class LayersController:
         win.protocol("WM_DELETE_WINDOW", close)
         for keys in ("<Escape>", "<Command-w>" if self.w.editor.aqua else "<Control-w>"):
             win.bind(keys, close)
-        listing = tk.Listbox(win, bg="#19221c", fg="white", height=10)
+        # Con la selección compartida, marcar texto en un campo dejaría la lista sin carril elegido.
+        listing = tk.Listbox(win, bg="#19221c", fg="white", height=10, exportselection=False)
         listing.pack(fill="both", expand=True, padx=15, pady=12)
-        name = ctk.CTkEntry(win, placeholder_text="Nombre de la capa")
-        name.pack(fill="x", padx=15)
-        color = ctk.CTkEntry(win, placeholder_text="Color #RRGGBB")
-        color.insert(0, "#d09947")
-        color.pack(fill="x", padx=15, pady=5)
+        name, color = _lane_fields(win)
         current = []
+
+        def fill(_event=None):
+            """Los campos parten de lo que tiene el carril elegido: cambiar uno deja el otro como estaba."""
+            layer = chosen()
+            for field, value in ((name, lane_title(layer)), (color, layer["color"])):
+                field.delete(0, "end")
+                field.insert(0, value)
+        listing.bind("<<ListboxSelect>>", fill)
+
         def refresh(select=None):
             current[:] = self.all()
             listing.delete(0, "end")
             for layer in current:
-                kind = {"recortes": "recortes", "topics": "temas", "ai": "IA", "user": "pedidos"}.get(layer["kind"], layer["kind"])
-                listing.insert("end", f"{lane_title(layer)} · {kind} · {len(layer['items'])} items · {layer['layer_id']}")
+                count = len(layer["items"])
+                listing.insert("end", f"{lane_title(layer)} · " + ("1 elemento" if count == 1 else f"{count} elementos"))
             if select in [l["layer_id"] for l in current]:
                 index = [l["layer_id"] for l in current].index(select)
                 listing.selection_set(index)
@@ -2120,7 +2135,8 @@ class LayersController:
                     refresh(select=lid)
                     return
                 else:
-                    self.rename_lane(lid, name.get(), color.get().strip() or None)
+                    named = name.get().strip()
+                    self.rename_lane(lid, named if named != lane_title(layer) else None, color.get().strip() or None)
                 self.snapshot()
                 refresh(select=lid)
             except Exception as error:

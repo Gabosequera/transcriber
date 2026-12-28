@@ -190,7 +190,7 @@ def add_lane(document: dict, name: str, *, color: str = "#c58e43", lane_id: str 
     if not LANE_ID.fullmatch(lane_id) or any(l["lane_id"] == lane_id for l in current):
         raise ValueError("lane_id inválido o repetido")
     if not re.fullmatch(r"#[0-9a-fA-F]{6}", color):
-        raise ValueError("color inválido (#RRGGBB)")
+        raise ValueError("Escribe el color en hexadecimal, por ejemplo #c58e43.")
     lane = {"lane_id": lane_id, "name": (name or "").strip() or "Recortes", "color": color}
     document["lanes"] = current + [lane]
     return lane

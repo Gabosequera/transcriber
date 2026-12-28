@@ -139,7 +139,7 @@ def validate_layer(layer, master):
     if not isinstance(layer.get("name"), str) or not layer["name"].strip():
         raise ValueError("falta el nombre de la capa")
     if not re.fullmatch(r"#[0-9a-fA-F]{6}", layer.get("color", "")):
-        raise ValueError("color inválido (#RRGGBB)")
+        raise ValueError("Escribe el color en hexadecimal, por ejemplo #c58e43.")
     return {**copy.deepcopy(layer), "items": validate_items(layer.get("items"), master["media"]["duration"])}
 
 
