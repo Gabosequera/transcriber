@@ -1305,6 +1305,25 @@ class ProjectTests(Case):
             self.d.reset()
         process.return_value.kill.assert_called_once()
 
+    def test_the_mac_can_sleep_when_the_outside_agent_does_not_come_back(self):
+        def awake():
+            self.d.tick()
+            return keep.call_args.args[0]
+
+        self.d.allow(True)
+        self.begin(gates=["preparar"], driver="externo")
+        with patch.object(self.d, "_keep_awake") as keep:
+            self.assertFalse(awake())  # Nadie se ha conectado todavía.
+            self.ask(OUT, "pedir_propuesta")
+            self.assertTrue(awake())
+            self.d.leader = OUT, time.monotonic() - agent_ui.ALONE - 1
+            self.assertFalse(awake())
+            self.d._waiting = 1
+            self.assertTrue(awake())
+            self.d._waiting = 0
+            self.d.launch("propuesta", "h", {}, lambda _id: None)
+            self.assertTrue(awake())
+
 
 class CloseTests(Case):
     def test_closing_answers_everyone_and_leaves_nothing_running(self):

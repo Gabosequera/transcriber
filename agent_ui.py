@@ -1178,7 +1178,7 @@ class Director:
     def _watch(self):
         """El Mac despierto mientras se trabaja, y un aviso cuando hace falta la persona."""
         doc = self.doc
-        self._keep_awake(self.working)
+        self._keep_awake(self.working and (doc["driver"] == "propio" or self._followed()))
         if doc["status"] != self._told:
             self._told = doc["status"]
             if self._told in NOTES:
@@ -1190,6 +1190,11 @@ class Director:
         if rows != self._rows:
             self._rows = rows
             self.w.review_list.refresh()
+
+    def _followed(self):
+        """El agente de fuera sigue en ello: hay un trabajo, está esperando o dio una orden hace poco. Puede no volver."""
+        return bool(any(self.doc["jobs"].values()) or self._waiting
+                    or self.leader and time.monotonic() - self.leader[1] < ALONE)
 
     @property
     def mute(self):
