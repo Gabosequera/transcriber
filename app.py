@@ -425,7 +425,8 @@ class App(ctk.CTk):
                           command=lambda v, l=vlab, f=fmt: l.configure(text=f(float(v))))
         s.set(default)
         s.grid(row=row, column=1, padx=8, pady=(10, 0), sticky="ew")
-        hint_lab = ctk.CTkLabel(parent, text=hint, text_color="gray55", font=ctk.CTkFont(size=11))
+        hint_lab = ctk.CTkLabel(parent, text=hint, text_color="gray55", font=ctk.CTkFont(size=11), justify="left",
+                                wraplength=590)  # Lo que cabe con la ventana al mínimo.
         hint_lab.grid(row=row + 1, column=0, columnspan=3, padx=12, pady=(0, 6), sticky="w")
         s._vlab, s._vfmt = vlab, fmt
         s._row = (lab, vlab, s, hint_lab)

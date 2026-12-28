@@ -55,6 +55,21 @@ for widget, events in ((button, click), (timeline, ["<Escape>"]), (timeline, cli
 """)
         self.assertEqual(said, ["0", "0", "0", "0", "1"])  # Dentro de él sigue abierto.
 
+    def test_the_help_of_every_setting_fits_in_the_smallest_window(self):
+        said = self.run_app("""
+app.mode_switch.set("Manual")
+app._cambiar_modo("Manual")
+app.tabs.set("Limpiar audio")
+app.geometry("1020x670")
+app.update()
+for slider in (app.g_pre, app.g_post, app.g_mingap, app.g_attack, app.g_release, app.g_floor, app.g_short):
+    hint = slider._row[-1]._label
+    assert hint.winfo_ismapped() and hint.winfo_width() > 50
+    if hint.winfo_reqwidth() > hint.winfo_width():
+        print(hint.cget("text"))
+""")
+        self.assertEqual(said, [])
+
     def test_without_media_a_button_says_what_is_missing(self):
         said = self.run_app("""
 w = app.automatico
