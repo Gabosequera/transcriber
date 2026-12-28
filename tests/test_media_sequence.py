@@ -14,6 +14,7 @@ from unittest import mock
 
 import media_sequence as sequence
 import medios
+import premiere_json
 
 
 @unittest.skipUnless(shutil.which("ffprobe") and shutil.which("ffmpeg"), "requires FFmpeg")
@@ -74,6 +75,16 @@ class SequenceTests(unittest.TestCase):
         out = self.root / "extracted.flac"
         medios.extraer_pista(path, info["pistas"][1], out, mono=True, sample_rate=8000)
         self.assertEqual(medios.inspeccionar(out)["duracion"], 2)
+
+    def test_a_proposal_is_worth_the_same_with_the_disk_of_the_originals_disconnected(self):
+        path, _ = sequence.publish(sequence.collect([self.a, self.b]), self.root, "Secuencia")
+        master = {"media": {"path": str(path), "duration": 2.0}, "conversation": {"utterances": []}, "tracks": {}}
+        plan = premiere_json.podcast(master, {"cuts": [], "duration": 2.0}, 1, allow_empty=True)
+        self.a.unlink()
+        self.assertEqual(premiere_json.podcast(master, {"cuts": [], "duration": 2.0}, 1, allow_empty=True), plan)
+        self.assertEqual(plan["source_name"], "Mic A.wav")
+        with self.assertRaisesRegex(ValueError, "No se encuentra un original válido en .*Mic A.wav"):
+            sequence.read(path)
 
     def test_a_damaged_recording_does_not_stall_its_extraction(self):
         """FFmpeg complains about every unreadable piece, and that can be more than a pipe holds."""

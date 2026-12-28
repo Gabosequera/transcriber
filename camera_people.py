@@ -15,6 +15,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from itertools import zip_longest
+from pathlib import Path
 from typing import NamedTuple
 
 import numpy as np
@@ -455,6 +456,9 @@ def deduce(info, master, *, cancel=None, progress=None, log=None):
     lost = [v for v in names if not any(v in row for row in seen)]
     if lost:
         doubts.append(f"No está claro en qué cámara sale {_join((names[v] for v in lost), 'ni')}.")
+    away = next((part["path"] for camera in cameras for part in camera["parts"] if not Path(part["path"]).is_file()), None)
+    if doubts and away:  # Not a doubt to ask about: its disk is disconnected.
+        raise ValueError(f"No se encuentra un original válido en {away}")
     if not doubts:
         return dict(result, sure=True, why="Cada cámara se mueve con quien habla en ella: " + "; ".join(
             f"cámara {i + 1}, {_join(names[v] for v in row)}" for i, row in enumerate(seen)) + ".")

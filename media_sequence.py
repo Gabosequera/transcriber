@@ -186,19 +186,20 @@ def drift_filters(scale):
     return [f"aresample={ratio.numerator * mult}", f"asetrate={ratio.denominator * mult}", "aresample=48000"]
 
 
-def read(path):
+def read(path, *, offline=False):
+    """With `offline`, for those who only need to know which originals it has, their disk may be disconnected."""
     path = Path(path)
     doc = json.loads(path.read_text(encoding="utf-8"))
-    return validate(path, doc)
+    return validate(path, doc, offline=offline)
 
 
-def validate(path, doc):
+def validate(path, doc, *, offline=False):
     validate_document(doc)
     for row in doc["tracks"]:
         file = Path(row["path"])
         if not file.is_absolute():
             file = path.parent / file
-        if not file.is_file():
+        if not offline and not file.is_file():
             raise ValueError(f"No se encuentra un original válido en {file}")
         row["path"] = str(file.resolve())
     return doc

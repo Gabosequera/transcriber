@@ -138,6 +138,12 @@ class Pictures(unittest.TestCase):
         result = self.deduce("negra", "fija")
         self.assertEqual((result["cameras"], result["sure"]), ([[], []], False))
 
+    def test_a_disconnected_disk_is_not_a_doubt_to_ask_about(self):
+        info = self.info("ana", "bruno")
+        info["videos"][1]["parts"][0]["path"] = str(self.root / "fuera" / "bruno.mp4")
+        with self.assertRaisesRegex(ValueError, "No se encuentra un original válido en .*bruno.mp4"):
+            people.deduce(info, master(self.words))
+
     def test_two_cameras_on_the_same_person_are_asked(self):
         result = self.deduce("ana", "otra-ana")
         self.assertEqual((result["cameras"], result["sure"]), ([["A"], ["A"]], False), result)
