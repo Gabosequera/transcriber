@@ -1599,7 +1599,7 @@ class Window(ctk.CTkToplevel):
         self.back = button(head, "Volver", lambda: self.show())
         self.again = button(head, "Nuevo encargo…", lambda: self.show("form"),
                             tip="Este se guarda en el proyecto y empieza otro desde lo que hay.")
-        self.connect = button(head, "Usar otro agente…", lambda: self.show("others"),
+        self.connect = button(head, "Conectar un agente externo…", lambda: self.show("others"),
                               tip="Conecta Claude Code, Codex o la app de Claude para que lean y dirijan Transcriptor.")
         for i, control in enumerate((self.back, self.again, self.connect)):
             control.place_at = dict(row=0, column=1 + i, padx=(6, 0))
@@ -1616,11 +1616,7 @@ class Window(ctk.CTkToplevel):
 
     def _form(self):
         page = self._page()
-        page.grid_rowconfigure(1, weight=1)
-        note(page, "Qué quieres que haga").grid(row=0, column=0, sticky="ew")
-        self.request = ctk.CTkTextbox(page, height=64, wrap="word", fg_color=SURFACE, text_color=TEXT)
-        self.request.grid(row=1, column=0, sticky="nsew", pady=(2, 8))
-        self.request.insert("1.0", REQUEST)
+        page.grid_rowconfigure(9, weight=1)  # Lo que sobra queda debajo de las opciones y no agranda el texto.
 
         def line(row, title):
             line = ctk.CTkFrame(page, fg_color="transparent")
@@ -1645,12 +1641,16 @@ class Window(ctk.CTkToplevel):
         def entry(row, width=48):
             return put(ctk.CTkEntry(row, width=width, height=28, justify="center", fg_color=SURFACE, border_color=BORDER))
 
-        self.files_row = line(2, "Micros y cámaras")
+        self.files_row = line(0, "Micros y cámaras")
         put(button(self.files_row, "Elegir…", self._pick_files))
         self.files_text = word(self.files_row, "")
-        self.folder_row = line(3, "Carpeta del proyecto")
+        self.folder_row = line(1, "Carpeta del proyecto")
         put(button(self.folder_row, "Elegir…", self._pick_folder))
         self.folder_text = word(self.folder_row, "")
+        note(page, "Qué quieres que haga").grid(row=2, column=0, sticky="ew", pady=(6, 0))
+        self.request = ctk.CTkTextbox(page, height=64, wrap="word", fg_color=SURFACE, text_color=TEXT)
+        self.request.grid(row=3, column=0, sticky="ew", pady=(2, 8))
+        self.request.insert("1.0", REQUEST)
         row = line(4, "Ritmo")
         self.pace = put(menu(row, list(episode_flow.PACES.values()), width=150), (0, 20))
         self.pace.set(episode_flow.PACES[self.d.w.flow.pace])
@@ -1671,18 +1671,17 @@ class Window(ctk.CTkToplevel):
             self.numbers[key] = entry(self.numbers_row)
             self.numbers[key].insert(0, str(shorts.LIMITS[key]))
         word(self.numbers_row, "segundos")
-        row = line(7, "Dirige")
-        self.driver = choice(row, [self.OWN, self.OTHER], lambda _v: self.refresh())
+        self.driver_row = line(7, "Dirige")
+        self.driver = choice(self.driver_row, [self.OWN, self.OTHER], lambda _v: self.refresh())
         self.driver.set(self.OWN)
-        self.permit = check(row, "Permitir agentes externos", lambda: self._allow(self.permit))
         row = line(8, "Con")
         self.agents = choice(row, list(ai_agents.NAMES.values()), self._pick_agent)
         self.model = put(menu(row, [""], self._pick_model, width=200))
         self.effort = put(menu(row, [""], lambda effort: self.choice.update(effort=effort), width=100))
         self.privacy = note(page, "")
-        self.privacy.grid(row=9, column=0, sticky="ew", pady=(8, 8))
+        self.privacy.grid(row=10, column=0, sticky="ew", pady=(8, 8))
         self.go = button(page, "Empezar", self._start, primary=True, width=150)
-        self.go.grid(row=10, column=0, sticky="e")
+        self.go.grid(row=11, column=0, sticky="e")
         return page
 
     def _run(self):
@@ -1707,7 +1706,7 @@ class Window(ctk.CTkToplevel):
         text = ("Un agente que ya uses puede leer el episodio abierto y, si creas un encargo para él, llevarlo entero. "
                 "Conéctalo una vez con la orden de su fila. La app no la ejecuta.")
         note(page, text).grid(row=0, column=0, sticky="ew", pady=(0, 8))
-        self.outside = check(page, "Permitir agentes externos", lambda: self._allow(self.outside))
+        self.outside = check(page, "Permitir agentes externos", self._allow)
         self.outside.grid(row=1, column=0, sticky="w", pady=(0, 10))
         for i, (name, how, command) in enumerate(commands()):
             row = ctk.CTkFrame(page, fg_color=SURFACE, corner_radius=6)
@@ -1772,8 +1771,8 @@ class Window(ctk.CTkToplevel):
         hardware.set_(shorts_vertical=bool(self.vertical.get()))
         self.d.w.shorts.refresh()
 
-    def _allow(self, control):
-        self.d.press(lambda: self.d.allow(bool(control.get())))
+    def _allow(self):
+        self.d.press(lambda: self.d.allow(bool(self.outside.get())))
         self.refresh()
 
     def _copy(self, text, name):
@@ -1845,7 +1844,10 @@ class Window(ctk.CTkToplevel):
         if shape != self._format:  # Es otro proyecto o se eligió en la ventana Shorts.
             self._format = shape
             (self.vertical.select if shape[1] else self.vertical.deselect)()
-        own, allowed = self.driver.get() == self.OWN, d.outsiders
+        allowed = d.outsiders
+        if not allowed and self.driver.get() != self.OWN:  # Se quitó el permiso: vuelve a dirigir el de la app.
+            self.driver.set(self.OWN)
+        own = self.driver.get() == self.OWN
         look = (bool(w.info), w.projects.current is None, len(self.files), self.folder, bool(self.clips.get()), own, allowed,
                 name, dict(self.choice), tuple(catalog), out, bool(d.checking), bool(d.signing), d.trouble)
         if look == self._drawn:
@@ -1858,11 +1860,7 @@ class Window(ctk.CTkToplevel):
         self.folder_text.configure(text=Path(self.folder).name if self.folder else "Una carpeta vacía")
         for control in (self.vertical, *self.numbers.values()):
             enabled(control, bool(self.clips.get()))
-        if own or allowed:
-            self.permit.pack_forget()
-        elif not self.permit.winfo_manager():
-            self.permit.deselect()
-            self.permit.pack(side="left")
+        grid_when(self.driver_row, allowed, **self.driver_row.place_at)
         self.agents.set(ai_agents.NAMES[name])
         waiting = "Sin sesión" if out else "Cargando…"
         self.model.configure(values=list(catalog) or [self.choice["model"] or waiting])
@@ -1871,7 +1869,6 @@ class Window(ctk.CTkToplevel):
         self.effort.set(self.choice["effort"] or "Auto")
         self.privacy.configure(text=privacy(name, "propio" if own else "externo"))
         self.go.configure(text="Cancelar" if d.checking else "Conectar y empezar" if out else "Empezar")
-        enabled(self.go, own or allowed)
         if d.checking or d.trouble:
             self.say(d.message()[0].removeprefix("Agente · ") if d.checking else d.trouble)
         elif self._checked:  # Se canceló desde la franja.

@@ -1333,6 +1333,22 @@ class WindowTests(Case):
             self.window.refresh()
             box.select.assert_called_once()
 
+    def test_who_directs_is_only_asked_when_others_are_allowed(self):
+        window, driver = self.window, self.window.driver
+        with patch.object(agent_ui, "grid_when") as place:
+            def asked():
+                window.refresh()
+                return [call.args[1] for call in place.call_args_list if call.args[0] is window.driver_row][-1]
+
+            self.d.allow(True)
+            driver.get.return_value = window.OTHER
+            self.assertTrue(asked())
+            driver.set.assert_not_called()
+            driver.set.side_effect = lambda value: setattr(driver.get, "return_value", value)
+            self.d.allow(False)
+            self.assertFalse(asked())
+            driver.set.assert_called_once_with(window.OWN)  # Un encargo para otro no quedaría sin permiso.
+
     def test_an_error_just_told_survives_the_change_of_page(self):
         self.press_start()
         with patch.object(agent_run, "save", side_effect=OSError(28, "lleno", "encargo.json")):

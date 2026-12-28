@@ -251,6 +251,8 @@ def entero(s, agent):
     s.gira(0.5)
     window = d.window
     s.comprueba(window.pages["form"].winfo_ismapped(), "Sin encargo, la ventana enseña el formulario")
+    s.comprueba(not window.driver_row.winfo_ismapped(), "Sin permiso para otros agentes, no se pregunta quién dirige")
+    s.comprueba(not window.vertical.get(), "De fábrica, los shorts van en el formato del episodio")
     s.responde("askopenfilenames", tuple(files))
     s.responde("askdirectory", str(s.folder))
     for row in (window.files_row, window.folder_row):
@@ -264,7 +266,6 @@ def entero(s, agent):
     for key, entry in window.numbers.items():
         entry.delete(0, "end")
         entry.insert(0, str(SHORTS[key]))
-    window.vertical.deselect()
     s.pulsa(window.go)
     s.hasta(lambda: d.working, 60, "el encargo en marcha")
     s.comprueba(window.pages["run"].winfo_ismapped(), "Al empezar, la ventana pasa a la bitácora")
@@ -519,6 +520,9 @@ def externo(s):
     d.window.outside.toggle()
     s.gira(0.2)
     s.exige(d.outsiders, "«Permitir agentes externos» no dio permiso.")
+    s.pulsa(d.window.back)
+    s.gira(0.3)
+    s.comprueba(d.window.driver_row.winfo_ismapped(), "Con permiso, el formulario pregunta quién dirige")
     one = Puente(s)
     s.comprueba({"esperar_aviso", "abrir_app"} <= one.tools, "El puente anuncia las herramientas de fuera", got=one.tools)
 
