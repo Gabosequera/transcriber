@@ -242,7 +242,7 @@ class TabMarcar:
             izq, carriles_extra=self._carriles, on_video_cargado=self._on_video_cargado)
         self.ed.f.grid(row=0, column=0, sticky="nsew")
         # toggles de carriles (compactos, sobre el timeline)
-        self.f_toggles = ctk.CTkFrame(izq, fg_color="transparent")
+        self.f_toggles = ctk.CTkFrame(izq, fg_color="transparent", height=0)
         self.f_toggles.grid(row=1, column=0, sticky="ew", padx=8)
         # metadata: hover=tooltip · click derecho=crear marca (el click IZQ ya hace
         # seek vía el _scrub del editor — no hay binding extra que duplique eso)

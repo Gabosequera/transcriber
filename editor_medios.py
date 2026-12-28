@@ -207,7 +207,8 @@ class EditorMedios:
         self.fr_transporte.grid(row=1, column=0, sticky="ew", padx=8)
         self.fr_transporte.grid_columnconfigure(1, weight=1)
         self.fr_transporte.grid_columnconfigure(3, weight=1)
-        self.fr_tools = ctk.CTkFrame(self.fr_transporte, fg_color="transparent")
+        # Sin botones, un CTkFrame ocupa 200×200 y le quita el sitio al video.
+        self.fr_tools = ctk.CTkFrame(self.fr_transporte, fg_color="transparent", width=0, height=0)
         if marcas_en_capas:
             self.fr_tools.grid(row=1, column=0, columnspan=7, sticky="w", pady=(4, 2))
         else:
