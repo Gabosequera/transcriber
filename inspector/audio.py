@@ -106,6 +106,8 @@ class AudioView:
         self.processed = False
 
     def refresh(self):
+        from automatico_ui import unprepared
+
         w = self.w
         selected = [t["idx"] for t in w.track_widgets if t["selected"].get()]
         focused = sum(idx in w.mics.enabled for idx in selected)
@@ -149,4 +151,5 @@ class AudioView:
         valid = selected and (not focused or len(selected) >= 2)
         ready = bool(w.info and valid and not child and not w.processing)
         enabled(w.run_button, ready)
-        lead(w.run_button, ready and done != "done")  # Hecho ya, repetirlo no es el paso siguiente.
+        # Hecho ya, repetirlo no es el paso siguiente. Y mientras el azul lo lleve «Preparar episodio», transcribe él.
+        lead(w.run_button, ready and done != "done" and not unprepared(w))

@@ -11,6 +11,7 @@ import podcast_export
 from editor_medios import EditorMedios
 from inspector.activity import Activity
 from inspector.ai import AIView
+from inspector.audio import AudioView
 from inspector.export import ExportView
 from inspector.state import DEFAULT_WIDTH, MIN_WIDTH, Availability, fitted_width
 
@@ -52,6 +53,19 @@ class InspectorTests(unittest.TestCase):
         ):
             self.assertTrue(getattr(self.ready, feature))
             self.assertFalse(getattr(busy, feature))
+
+    def test_transcribing_is_not_blue_next_to_the_button_that_already_does_it(self):
+        voice = {"idx": 0, "selected": MagicMock(), "label": MagicMock()}
+        for project, prepared, transcribed, blue in ((True, None, None, False), (True, {}, None, True), (None, None, None, True),
+                                                     (True, {}, "done", False)):
+            w = MagicMock(track_widgets=[voice], result=None, processing=False, transcribed=transcribed)
+            w.mics.enabled, w._is_child.return_value = (), False
+            w.projects.current, w.flow.doc, w.agent.working = project, prepared, False
+            view = SimpleNamespace(w=w, processed=False, title=MagicMock(), summary=MagicMock(), settings=MagicMock(),
+                                   advanced=MagicMock(), stages=MagicMock())
+            with patch("inspector.audio.lead") as lead:
+                AudioView.refresh(view)
+            lead.assert_called_once_with(w.run_button, blue)
 
     def test_derivative_and_manual_montage(self):
         child = replace(self.ready, child=True)
