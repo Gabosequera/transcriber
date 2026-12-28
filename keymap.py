@@ -216,7 +216,6 @@ _register("view.fit", "Ver todo", "Vista", "Shift+Z")
 _register("view.zoom_sel", "Zoom a la selección", "Vista", "Z")
 _register("view.inspector", "Mostrar u ocultar el inspector", "Vista", "Ctrl+4")
 _register("view.transcript", "Buscar en la transcripción y marcar un rango", "Vista", "Ctrl+F")
-_register("view.program", "Original / Con cortes", "Vista", "Ctrl+Shift+M")
 _register("view.follow", "Seguir al playhead", "Vista", "F")
 _register("view.center", "Centrar el playhead", "Vista", "Shift+C")
 _register("view.skip_trims", "Saltar recortes al reproducir", "Vista", "Shift+T")
@@ -251,6 +250,9 @@ _register("project.import", "Importar medios…", "Edición", "Ctrl+I")
 _register("marks.point", "Marca puntual", "Marcas", "M")
 _register("marks.in", "IN de región", "Marcas", "I")
 _register("marks.out", "OUT de región", "Marcas", "O")
+
+# Lo que llega con un atajo nuevo va al final: gana el primero, y quien ya usaba esa tecla en otra acción la conserva.
+_register("view.program", "Original / Con cortes", "Vista", "Ctrl+Shift+M")
 
 
 def chord_from_event(keysym: str, state: int, platform: str | None = None) -> str | None:

@@ -81,15 +81,21 @@ def without_guides(rows):
     return [r for r in rows if r["kind"] == "video" or r["path"] in mics] if mics else rows
 
 
-def lead_voice(rows, path, stream):
+def lead_voice(rows, path, *streams, repeats=()):
     """Without microphones, the sound of one camera is the voice, along every file of its take.
 
+    With one person in each of its `streams`, they are compared like loose microphones. The tracks of `repeats` only
+    have what those already say, and the rest of the camera has another sound, such as music.
     The episode starts with it. More than one voice was a choice of the editor and stays."""
     files = {rows[i]["path"] for i in cameras(rows)[camera_index(rows, path)]}
     sound = [r for r in rows if r["kind"] == "audio"]
     if sum(bool(r.get("voice")) for r in sound) < 2:
         for row in sound:
-            row["voice"] = row["path"] in files and row["stream"] == stream
+            row["voice"] = row["path"] in files and row["stream"] in streams
+            if row["voice"] and len(streams) > 1:
+                row["focus"] = True
+            elif row["path"] in files and not row["voice"]:
+                row["repeats"] = row["stream"] in repeats
     start = min(timing(r)[0] for r in rows if r["path"] in files)
     for row in rows:
         retime(row, timing(row)[0] - start, timing(row)[1])
@@ -180,19 +186,20 @@ def drift_filters(scale):
     return [f"aresample={ratio.numerator * mult}", f"asetrate={ratio.denominator * mult}", "aresample=48000"]
 
 
-def read(path):
+def read(path, *, offline=False):
+    """With `offline`, for those who only need to know which originals it has, their disk may be disconnected."""
     path = Path(path)
     doc = json.loads(path.read_text(encoding="utf-8"))
-    return validate(path, doc)
+    return validate(path, doc, offline=offline)
 
 
-def validate(path, doc):
+def validate(path, doc, *, offline=False):
     validate_document(doc)
     for row in doc["tracks"]:
         file = Path(row["path"])
         if not file.is_absolute():
             file = path.parent / file
-        if not file.is_file():
+        if not offline and not file.is_file():
             raise ValueError(f"No se encuentra un original válido en {file}")
         row["path"] = str(file.resolve())
     return doc
@@ -294,6 +301,22 @@ def copies(paths, cancel=None):
     return result
 
 
+def tell_apart(rows, added):
+    """Name the `added` voices that would be called like another one, as with two recorders that number their files alike.
+
+    The file or its nearest folder with a different name says whose each one is, or else a number."""
+    names = {}
+    for row in rows:
+        if row["kind"] == "audio":
+            names.setdefault(row["label"].strip(), []).append(row)
+    for label, group in names.items():
+        places = list(zip(*((Path(r["path"]).stem, *Path(r["path"]).parts[-2:0:-1]) for r in group)))
+        mark = next((place for place in places if len(set(place)) == len(group)), range(1, len(group) + 1))
+        for row, name in zip(group, mark):
+            if len(group) > 1 and any(row is new for new in added):
+                row["label"] = f"{label} · {name}"
+
+
 def collect(paths, existing=(), kind=None, cancel=None, *, guides=True, rejected=None):
     """Append unseen streams in selection order. Validate the entire batch before publishing.
 
@@ -345,6 +368,7 @@ def collect(paths, existing=(), kind=None, cancel=None, *, guides=True, rejected
             added.append(row)
     if not added and rejected is None:
         raise ValueError("Esas pistas ya están en la secuencia.")
+    tell_apart(result, added)
     if recorded:
         # One microphone per person: each one is compared with the rest. The choice made for two or more stays.
         paths = microphones(result)

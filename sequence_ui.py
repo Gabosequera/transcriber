@@ -332,7 +332,7 @@ class Sources:
                 elif early or removing and ahead:  # A voice that waits for its place has not moved with the others.
                     known = [row for row in existing if row["kind"] == "video"]
                 end = self.voice_end(info, known)
-                if removing and length and 0 < (soon := sequence_retime.held_end(base, info, own, ahead)) < length:
+                if removing and length and 0 < (soon := sequence_retime.held_end(base, info, own, ahead, spoken)) < length:
                     sequence_retime.end_sooner(state, store, montage, soon, length - soon)
                     length = soon
                 placed = sequence_retime.placed_end(state, store, montage)
@@ -386,7 +386,7 @@ class Sources:
     def gather(self, files, existing, state):
         """Worker. The recordings of an episode, synced to its microphones, and why the others stay out."""
         import sequence_retime
-        from voice_sync import align_episode
+        from voice_sync import align_episode, own_voices
 
         w, report, outsiders = self.w, [], []
 
@@ -423,7 +423,10 @@ class Sources:
         seq.join_splits(rows, sources, set(sources))
         lead = next((e for e in report if e["status"] == "reference" and e.get("role") != "mic"), None)
         if lead:
-            seq.lead_voice(rows, lead["path"], lead["stream"])
+            streams, repeats = own_voices(lead["path"], lead["stream"], w.cancel)
+            if len(streams) > 1:
+                log(f"{lead['label']} · Hay voces distintas en {len(streams)} de sus pistas. Se transcriben todas.")
+            seq.lead_voice(rows, lead["path"], *streams, repeats=repeats)
         # A voice that started earlier pushes the others, and what somebody placed on the timeline goes along.
         # One that waited at the beginning for its place, wherever it is in the list, does not tell how far.
         settled = [row for row in existing if row["kind"] == "audio" and row["path"] not in state["adrift"]]

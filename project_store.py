@@ -22,6 +22,7 @@ NAME = "Proyecto.transcriptor"
 SCHEMA = "transcriptor-project/1"
 HISTORY = 12
 RECOVERY = "Actual.transcriptor"
+UNFINISHED = (".podcast-*", ".montaje-*", ".exportando-*")  # Where an export works until it is complete.
 NAVIGATION = {"position", "view", "loop", "scroll", "mode", "other_view", "selection", "clips", "program"}
 EDIT_FILES = (
     "Secuencia.marcas.json",
@@ -305,6 +306,22 @@ class Project:
             self._release()
             self._directory = self._release = None
 
+    def clear_unfinished(self):
+        """Remove what a crash left half exported. Its FFmpeg may still be at work, and nobody would see either."""
+        if not self._holds(self.root):
+            return  # Another window may be exporting.
+        left = [p for name in UNFINISHED for p in (self.root / "Exports").glob(f"*/{name}") if p.is_dir()]
+        if not left:
+            return
+        import psutil
+
+        for process in psutil.process_iter(["cmdline"]):
+            if any(arg.startswith(f"{folder}{os.sep}") for arg in process.info["cmdline"] or () for folder in left):
+                with suppress(psutil.Error):
+                    process.kill()
+        for folder in left:
+            shutil.rmtree(folder, ignore_errors=True)
+
     @classmethod
     def from_file(cls, path):
         path = Path(path).resolve()
@@ -408,6 +425,11 @@ class Project:
             reverse=True,
         )
 
+    def next_version(self):
+        """It sorts after the others even if the clock has been set back: the last ones by name are deleted."""
+        last = self.versions()[:1]
+        return self.history / f"revision-{max([time.time_ns(), *(int(p.stem[9:]) + 1 for p in last)])}.json"
+
     def load(self, revision=None):
         data = validate(read_json(revision or self.file))
         if revision is None:
@@ -450,9 +472,7 @@ class Project:
                 revision = (
                     dict(self.last, edits=self._edits) if self.last["active"] else self.last
                 )
-                atomic_write_json(
-                    self.history / f"revision-{time.time_ns()}.json", revision
-                )
+                atomic_write_json(self.next_version(), revision)
         # A copy of the manifest alone cannot recover a lost montage or marks.
         # Never write a damaged sidecar over the last readable backup.
         atomic_write_json(self.recovery, dict(data, edits=edits) if edits else data)

@@ -1260,6 +1260,20 @@ class FlowTests(unittest.TestCase):
         self.assertEqual(w.flow.drifting, [])
         self.check_clean()
 
+    def test_a_microphone_without_battery_is_told_and_does_not_stop(self):
+        w = self.w
+        w.heard = {"b.wav": {"offset": 1.0, "stops": 2709.3}}
+        w.flow.start(self.files)
+        w.run()
+        self.assertEqual((w.flow.state["state"], self.doc()["steps"]["sync"]["note"]),
+                         ("done", "1 archivo apartado\nb.wav deja de oírse en 45:10"))
+        self.assertIn("b.wav deja de oírse en 45:10 y no vuelve. Desde ahí faltan sus palabras. "
+                      "Si tienes otra grabación de esa voz, añádela.", w.log)
+        self.assertIn("b.wav deja de oírse en 45:10", w.flow.message()[0])
+        w.flow.doc["import"]["outsiders"] = []
+        self.assertTrue(STRIP.visible(types.SimpleNamespace(flow=w.flow))["outsiders"])  # «Ver sincronía».
+        self.check_clean()
+
     def blend(self, *parts, name="z.wav"):
         """Otro micro que parece sumar los de esos archivos."""
         w = self.w

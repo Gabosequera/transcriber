@@ -27,6 +27,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from collections import deque
@@ -452,38 +453,49 @@ def extraer_pista(video, pista: dict, destino, *, mono=False, sample_rate=None, 
                + (f" ({op})" if op != "ninguna" else "") + (" · mono" if mono else ""))
 
     total_us = max(pista.get("duracion") or 0.0, 0.001) * 1e6
-    p = _popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-               text=True, encoding="utf-8", errors="replace")
-    try:
-        for line in p.stdout:                        # -progress pipe:1 → key=value por línea
-            if cancel is not None and cancel.is_set():
-                p.terminate()
-                raise InterruptedError("extracción cancelada")
-            if line.startswith("out_time_us=") and progress_cb:
-                try:
-                    progress_cb(min(1.0, int(line.split("=", 1)[1]) / total_us))
-                except ValueError:
-                    pass
-        p.wait()
-    finally:
-        if p.poll() is None:
-            p.kill()
-        p.wait()
-        p.stdout.close()
-        extraction_error = (p.stderr.read() or "").strip()[:300]
-        p.stderr.close()
+    # En disco: con una grabación dañada los avisos llenan una tubería, y ffmpeg y la app se esperarían sin fin.
+    with tempfile.TemporaryFile() as errors:
+        p = _popen(cmd, stdout=subprocess.PIPE, stderr=errors,
+                   text=True, encoding="utf-8", errors="replace")
+        try:
+            for line in p.stdout:                    # -progress pipe:1 → key=value por línea
+                if cancel is not None and cancel.is_set():
+                    p.terminate()
+                    raise InterruptedError("extracción cancelada")
+                if line.startswith("out_time_us=") and progress_cb:
+                    try:
+                        progress_cb(min(1.0, int(line.split("=", 1)[1]) / total_us))
+                    except ValueError:
+                        pass
+            p.wait()
+        finally:
+            if p.poll() is None:
+                p.kill()
+            p.wait()
+            p.stdout.close()
+        errors.seek(0)
+        extraction_error = errors.read(2000).decode("utf-8", errors="replace").strip()
+    nombre = Path(pista.get("source_path") or video).name
     if p.returncode != 0:
-        raise RuntimeError(f"ffmpeg falló extrayendo la pista a:{pista['idx']}: {extraction_error}")
+        exige_espacio(extraction_error)
+        extraction_error = extraction_error.partition("\n")[0][:300]
+        raise RuntimeError(f"ffmpeg falló extrayendo la pista a:{pista['idx']} de «{nombre}»: {extraction_error}")
     # validación mínima acá (el validador del pipeline decodifica ventanas además)
     if not destino.exists() or destino.stat().st_size == 0:
         raise RuntimeError(f"la extracción no produjo datos ({destino.name})")
     dur = _dur_audio(destino)
     esperada = max(0.0, (pista.get("duracion") or 0.0) + max(delta, 0.0) - max(-delta, 0.0))
     if esperada > 1.0 and abs(dur - esperada) > 2.0:
-        raise RuntimeError(f"duración extraída incompatible con la timeline "
-                           f"({dur:.1f}s vs {esperada:.1f}s esperados) — ¿pista truncada?")
+        raise RuntimeError(f"«{nombre}» no se puede leer entero: salen {dur:.1f} s de {esperada:.1f}. "
+                           "Puede estar dañado o a medio copiar.")
     return {"delta_aplicado": delta, "operacion": op, "duracion": dur,
             "sha256": hash_archivo(destino), "mono": bool(mono)}
+
+
+def exige_espacio(salida: str) -> None:
+    """FFmpeg dice que el disco está lleno en inglés y entre otras líneas. Pasa a ser el error de siempre."""
+    if "No space left on device" in salida:
+        raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
 
 
 def _dur_audio(path) -> float:

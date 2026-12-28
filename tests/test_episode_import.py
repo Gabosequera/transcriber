@@ -101,6 +101,22 @@ class CollectTests(EpisodeCase):
         self.assertEqual([r["kind"] for r in sequence.collect([self.wide], sequence.collect([self.mic_a]))],
                          ["audio", "video"])
 
+    def test_recordings_with_the_same_name_are_told_apart(self):
+        """Two recorders number their files alike, and the name of the track is the name of the person."""
+        root, files = self.folder(), []
+        for place in ("Ana/SD", "Luis/SD", "Luis/Copia"):
+            (root / place).mkdir(parents=True)
+            files.append(self.sound("ZOOM0001", self.host, 0, 3, root / place))
+        named = lambda rows: [r["label"] for r in rows if r["kind"] == "audio"]
+        first = sequence.collect(files[:1])
+        self.assertEqual(named(first), ["ZOOM0001"])
+        self.assertEqual(named(sequence.collect(files[:2])), ["ZOOM0001 · Ana", "ZOOM0001 · Luis"])
+        self.assertEqual(named(sequence.collect(files[1:])), ["ZOOM0001 · SD", "ZOOM0001 · Copia"])
+        self.assertEqual(named(sequence.collect(files)), [f"ZOOM0001 · {i}" for i in (1, 2, 3)])
+        self.assertEqual(named(sequence.collect(files[1:2], first)), ["ZOOM0001", "ZOOM0001 · Luis"])
+        first[0]["label"] = "Ana"  # Somebody already named it.
+        self.assertEqual(named(sequence.collect(files[1:2], first)), ["Ana", "ZOOM0001"])
+
     def test_without_loose_recordings_nothing_changes(self):
         rows = sequence.collect([self.wide, self.parts[0]])
         self.assertEqual([(r["kind"], r.get("voice")) for r in rows],
@@ -255,6 +271,22 @@ class AlignTests(EpisodeCase):
         self.assertEqual((clocks["A1"], clocks["B1"]), (21, 21))
         self.assertEqual({r["status"] for r in report if r["label"] in ("A1", "B1")}, {"kept"})
         self.assertAlmostEqual(clocks["Toma 2"], 21.02, delta=0.01)
+
+    def test_a_microphone_that_stops_before_the_others_is_told(self):
+        """Somebody who only listens, or leaves with the rest, still has the noise of the room."""
+        after = lambda t, sound, level: np.where(np.arange(len(sound)) < t * RATE, sound,
+                                                 self.rng.standard_normal(len(sound)) * level)
+        for name, sounds, expected in (("sin batería", (self.host, after(28, self.guest, 0.5)), {"1": 24}),
+                                       ("sin señal", (after(28, self.host, 0), self.guest), {"0": 24}),
+                                       ("callado", (self.host, after(28, self.guest, 8)), {}),
+                                       ("los dos", (after(28, self.host, 0), after(30, self.guest, 0)), {})):
+            with self.subTest(name), mock.patch("voice_sync.GONE", 10):
+                root = self.folder()
+                report = self.align(*(self.sound(str(i), data, START, STOP, root) for i, data in enumerate(sounds)))[2]
+                found = {label: entry["stops"] for label, entry in report.items() if "stops" in entry}
+                self.assertEqual(found.keys(), expected.keys())
+                for label, at in expected.items():
+                    self.assertAlmostEqual(found[label], at, delta=1.1)
 
     def test_the_mix_of_the_recorder_is_not_another_voice(self):
         root = self.folder()
@@ -456,6 +488,41 @@ class ImportTests(EpisodeCase):
         self.assertEqual(set(entries), {"V1   Plano", "V2   Toma 1  +  Toma 2", "Ajeno", "Rota"})
         self.assertIn("a mano", entries["Ajeno"]["lines"][1])
         self.assertNotIn("a mano", entries["Rota"]["lines"][1])
+
+    def test_a_video_with_one_person_in_each_track_gives_all_their_voices(self):
+        """OBS or a camera with two microphones. A mix already has everybody, and two microphones of one camera too."""
+        a, b = scene(self.rng, 30)
+        hiss = lambda level=8: self.rng.standard_normal(len(a)) * level
+        music = np.sin(np.arange(len(a)) * 0.2) * 900
+        game = hiss(900)
+        room = lambda one, two: one * a + two * b + 0.4 * delayed(a + b, self.rng.integers(5, 40)) + hiss(60)
+
+        class Speech:  # These people only make noise, so any sound that is not steady counts as speech.
+            def __init__(self, count):
+                pass
+
+            def step(self, frame):
+                return np.maximum(0, frame.std(axis=1) > 0.005) * (abs(frame).max(axis=1) > 2 * frame.std(axis=1))
+
+        cases = {"por persona": ((a + hiss(), b + hiss()), "VV"), "mezcla antes": ((a + b, a, b), "V=="),
+                 "mezcla con un juego": ((a + b + game, a, b + game), "V=="), "juego": ((a + hiss(), b + game), "VV"),
+                 "mezcla después": ((a + hiss(), b + hiss(), a + b), "VV="), "micro y mezcla": ((a, a + b), "=V"),
+                 "música": ((a + hiss(), b + hiss(), music), "VV+"), "cámara": ((room(0.5, 0.4), room(0.4, 0.5)), "V="),
+                 "solapas": ((a + 0.12 * delayed(b, 4) + hiss(), b + 0.12 * delayed(a, 4) + hiss()), "VV"),
+                 "dos veces": ((a + hiss(), a + hiss()), "V="), "sin conectar": ((a + hiss(), hiss(2)), "V+")}
+        for name, (sounds, expected) in cases.items():
+            with self.subTest(name), mock.patch("voice_focus.Speech", Speech):
+                root = self.folder()
+                inputs = [x for i, data in enumerate(sounds) for x in ("-i", str(self.sound(str(i), data, 0, 30, root)))]
+                subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=red:size=64x48:rate=25:duration=30",
+                                *inputs, *(x for i in range(len(sounds) + 1) for x in ("-map", str(i))), "-c:v", "mpeg4",
+                                "-c:a", "pcm_s16le", str(root / "Episodio.mkv")], check=True, **medios.flags_subprocess())
+                self.w.info = self.w.projects.current = None
+                self.assertTrue(self.sources.import_episode([str(root / "Episodio.mkv")]))
+                self.drain()
+                rows = [r for r in sequence.read(self.w.info["path"])["tracks"] if r["kind"] == "audio"]
+                self.assertEqual("".join("V" if r["voice"] else "=" if r.get("repeats") else "+" for r in rows), expected)
+                self.assertEqual([bool(r.get("focus")) for r in rows], [r["voice"] and expected.count("V") > 1 for r in rows])
 
     def test_cameras_imported_first_stop_being_voices(self):
         self.new()
@@ -786,6 +853,37 @@ class ImportTests(EpisodeCase):
                     self.assertAlmostEqual(now["places"].pop("Tarde"), 4.0, delta=0.006)
                     self.assertEqual(now, {"words": [1.0, 3.0, 9.0], "program": length, "cuts": [(6, 7.5)], "mark": 9.0,
                                            "places": {"Sola": 0.0}})
+
+    def test_the_voice_of_a_camera_holds_the_end_when_an_added_microphone_goes(self):
+        import editorial_trims
+
+        w, length = self.w, STOP - START - 6
+        alone = self.movie("Fija", "green", self.room, START, START + length)
+        late = self.sound("Tarde", self.guest, START + 4, STOP, self.folder())
+        with mock.patch.object(self.sources, "restore"), mock.patch.object(self.sources.cameras, "show"):
+            self.sources.import_episode([alone])
+            self.assertIsInstance(self.drain(), list)
+            self.transcribe("Fija")
+            w.codex.carried.return_value = None
+            w.layers.store.master.update(conversation={}, project={"name": "x"})
+            w.layers.store.master["tracks"]["A"]["words"] = [
+                {"word_id": f"A{t}", "text": "a", "t_ini": t, "t_fin": t + 0.4} for t in (1.0, length - 1)]
+            w.trims = editorial_trims.new_document(w.info["sequence_fp"], w.info["duracion"])
+            w.editor.reg = mock.Mock(marcas=[{"id": "m0001", "tipo": "punto", "t": 9.0, "decision": None}])
+            self.sources.import_episode([late])  # It ends 6 s later.
+            self.assertIsInstance(self.drain(), list)
+            self.assertEqual(self.reopen()["program"], length + 6)
+            rows = self.sources.snapshot()
+            for row in rows:
+                if row["label"] == "Fija":
+                    sequence.retime(row, 3.0, 1.0)
+            self.sources.add([], rows=rows, operation="move")
+            self.assertIsInstance(self.drain(), list)
+            self.reopen()
+            self.sources.add([], rows=[r for r in self.sources.snapshot() if r["label"] != "Tarde"])
+            self.assertIsInstance(self.drain(), list)
+            now = self.reopen()
+        self.assertEqual((now["words"], now["program"]), ([4.0, length + 2], length + 3))
 
     def test_removing_the_added_voice_that_ended_later_gives_the_episode_its_length_back(self):
         import editorial_trims
@@ -1230,21 +1328,23 @@ class SummaryTests(unittest.TestCase):
             dict(mic, path="h", label="h", status="mix", reason="Es la mezcla."),
             dict(mic, path="j", label="j", status="same", parts=[dict(path=k, label=k) for k in "abc"]),
             dict(mic, path="k", label="k", status="same", parts=[dict(path="a", label="a")]),
+            dict(mic, path="l", label="l", status="same", stops=70.0),
             dict(path="i", label="i", status="copy", reason="Es una copia.")],
             "outsiders": [dict(path="h", label="h", reason="Es la mezcla."),
                           dict(path="i", label="i", reason="Es una copia.")]}
         entries = describe({"videos": [], "duracion": 100}, state)
         self.assertEqual([(e["title"], e["warning"]) for e in entries],
-                         [("c", False), ("d", True), ("e", True), ("f", True), ("g", False), ("j", True), ("k", True), ("h", False),
-                          ("i", False)])
+                         [("c", False), ("d", True), ("e", True), ("f", True), ("g", False), ("j", True), ("k", True), ("l", True),
+                          ("h", False), ("i", False)])
         self.assertIn("ajusta la velocidad de esa pista en Premiere", entries[3]["lines"][0])
         self.assertIn("+2.400", entries[0]["lines"][0])
         self.assertIn("otra grabación", entries[4]["lines"][0])
         self.assertIn("primeros 3.0 s", entries[4]["lines"][1])
-        self.assertIn("pistas de audio", entries[7]["lines"][1])
+        self.assertIn("Deja de oírse en 1:10.0 y no vuelve.", entries[7]["lines"][0])
+        self.assertIn("pistas de audio", entries[8]["lines"][1])
         self.assertIn("Parece la mezcla de a, b y c. Si no es otra voz, quítala", entries[5]["lines"][0])
         self.assertIn("Suena casi igual que a.", entries[6]["lines"][0])
-        self.assertEqual(len(entries[8]["lines"]), 1)
+        self.assertEqual(len(entries[9]["lines"]), 1)
 
     def test_an_episode_that_starts_earlier_is_explained(self):
         from cameras_ui import _explain

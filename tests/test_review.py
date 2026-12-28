@@ -773,6 +773,41 @@ class AdjustTests(Workspace):
                 self.window({"id": last}, then=then)
                 self.assertEqual(seen(), last)
 
+    def test_the_version_chosen_in_the_window_is_the_one_seen_on_reopening(self):
+        seen = lambda: self.reopen() or self.review.pending and self.review.current["id"]
+        adjust = lambda: self.review.set_keep("w24-26", True)
+        for newer in ("abierta", "descartada", "aplicada"):
+            with self.subTest(newer):
+                self.setUp()
+                (first, _), (second, _) = self.propose(), self.propose()
+                before = copy.deepcopy(self.w.trims)
+                if newer == "descartada":
+                    self.review.discard(ask=False)
+                    self.assertFalse(seen(), "Al descartar la última no vuelve sola la anterior.")
+                elif newer == "aplicada":
+                    self.review.accept(ask=False)
+                self.window(first, then=adjust if newer == "aplicada" else lambda: None)
+                self.assertEqual((self.review.pending, seen(), seen()), (True, first["id"], first["id"]))
+                if newer == "aplicada":
+                    atomic_write_json(self.w.trims_path, before)
+                    self.assertEqual(seen(), second["id"], "Es la que se veía en esa versión del proyecto.")
+                    continue
+                for close in ("accept", "discard") if newer == "descartada" else ("accept",):
+                    self.assertTrue(getattr(self.review, close)(ask=False))
+                    self.w.layers.undo()
+                    self.assertEqual((self.review.current["id"], self.review.pending), (first["id"], True))
+                    self.assertEqual(seen(), first["id"], "⌘Z devuelve la elegida.")
+                third, _ = self.propose()
+                self.assertEqual(seen(), third["id"], "Una propuesta posterior manda.")
+        self.setUp()
+        (first, _), (second, _) = self.propose(), self.propose()
+        self.open_version(first)
+        self.review.accept(ask=False)
+        self.window(second)
+        self.assertFalse(seen(), "Mirar la que se dejó pasar no la elige.")
+        self.window(second, then=adjust)
+        self.assertEqual(seen(), second["id"])
+
     def test_applied_cuts_are_not_reported_as_a_failure_when_the_chat_cannot_be_saved(self):
         self.propose()
         settings(self.w.layers.store).write_text("{roto")

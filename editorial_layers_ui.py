@@ -202,7 +202,7 @@ class LayersController:
     def _doc_revision(self, doc):
         """«Revisión» que el historial compara para detectar cambios por fuera: el
         digest del CONTENIDO del documento sin sus campos volátiles (`revision`,
-        `updated_at`). Un número de revisión no sirve: deshacer la entrada N sube la
+        `updated_at` y `ahead`, que solo dice qué borrador se mira). Un número de revisión no sirve: deshacer la entrada N sube la
         revisión y dejaría inválida a la N−1, cuyo `after` es el mismo contenido."""
         return self._digest(self._doc_snapshot(doc))
 
@@ -212,7 +212,7 @@ class LayersController:
             return None
         if isinstance(snapshot, dict):
             snapshot = {k: v for k, v in snapshot.items()
-                        if k not in ("revision", "updated_at") and not (k == "deleted" and not v)}
+                        if k not in ("revision", "updated_at", "ahead") and not (k == "deleted" and not v)}
         return digest_json(snapshot)
 
     def _doc_restore(self, doc, snapshot):

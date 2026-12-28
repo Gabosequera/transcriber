@@ -22,6 +22,7 @@ import diarization
 import editorial_chunks
 import editorial_master
 import editorial_trims
+import media_sequence
 import medios
 import prosodia
 import voice_review
@@ -159,15 +160,21 @@ def _preflight(steps: dict | None = None, model=diarization.MODEL) -> None:
 
 
 class _RunLock(AbstractContextManager):
+    _held = set()  # Los que tiene tomados este proceso.
+
     def __init__(self, work: Path):
         self.path = work / "run.lock"
-        self.acquired = False
+        self.acquired = None
 
     @staticmethod
-    def _alive(pid: int) -> bool:
+    def _alive(pid: int, taken: float) -> bool:
+        """¿Sigue vivo quien lo tomó? Un proceso que arrancó después solo ha heredado su número."""
         try:
             import psutil
-            return psutil.pid_exists(pid)
+            try:
+                return psutil.Process(pid).create_time() <= taken
+            except psutil.NoSuchProcess:
+                return False
         except Exception:
             if os.name == "nt":
                 # os.kill(pid, 0) en Windows puede terminar el proceso.
@@ -181,26 +188,31 @@ class _RunLock(AbstractContextManager):
 
     def __enter__(self):
         make_folder(self.path.parent)
+        key = os.path.realpath(self.path)
         try:
             descriptor = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
         except FileExistsError:
             try:
                 current = read_json(self.path)
                 pid = int(current.get("pid", -1))
+                taken = datetime.fromisoformat(current["started_at"]).timestamp()
             except Exception:
                 pid = -1
-            if pid > 0 and self._alive(pid):
+            # El de esta app puede ser de un trabajo que no lo pudo borrar porque se había soltado el disco.
+            if pid > 0 and (key in self._held if pid == os.getpid() else self._alive(pid, taken)):
                 raise RuntimeError(f"ya hay un pipeline editorial activo (PID {pid})")
             self.path.unlink(missing_ok=True)
             descriptor = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
         payload = json.dumps({"pid": os.getpid(), "started_at": datetime.now(timezone.utc).isoformat()})
         os.write(descriptor, payload.encode("utf-8"))
         os.close(descriptor)
-        self.acquired = True
+        self._held.add(key)
+        self.acquired = key
         return self
 
     def __exit__(self, exc_type, exc, traceback):
         if self.acquired:
+            self._held.discard(self.acquired)
             self.path.unlink(missing_ok=True)
         return False
 
@@ -217,6 +229,7 @@ class _StepStore:
         self.cancel = cancel
         self.event_cb = event_cb
         make_folder(self.manifests)
+        shutil.rmtree(self.staging, ignore_errors=True)  # Lo dejó a medias una marcha que se cerró de golpe.
         make_folder(self.staging)
 
     def _manifest_path(self, step_id: str) -> Path:
@@ -249,12 +262,16 @@ class _StepStore:
 
     def peek(self, step_id: str, *, params: dict, dependencies: list[str], outputs: list[str],
              reusable_if: Callable[[dict], bool] | None = None,
-             legacy_ids: tuple[str, ...] | list[str] = ()) -> dict | None:
-        """Manifest reutilizable del paso (sin ejecutar nada) o None. `legacy_ids`: nombres que
-        tuvo el mismo paso en versiones anteriores del pipeline; si uno sigue íntegro se adopta
-        bajo el nombre actual para no repetir inferencia ya hecha."""
+             legacy_ids: tuple[str, ...] | list[str] = (),
+             legacy_params: tuple[dict, ...] | list[dict] = ()) -> dict | None:
+        """Manifest reutilizable del paso (sin ejecutar nada) o None. `legacy_ids` y `legacy_params`:
+        nombres y parámetros que tuvo el mismo paso en versiones anteriores del pipeline; si uno sigue
+        íntegro se adopta con los actuales para no repetir inferencia ya hecha."""
         key = self._key(params, dependencies)
         previous = self.manifest(step_id)
+        if any(self._reusable(previous, self._key(former, dependencies), outputs) for former in legacy_params):
+            previous = {**previous, "key": key}  # `result_digest` no cambia: lo que depende de él sigue valiendo.
+            atomic_write_json(self._manifest_path(step_id), previous)
         candidates = [(step_id, previous)] + [(legacy, self.manifest(legacy)) for legacy in legacy_ids]
         for name, manifest in candidates:
             if self._reusable(manifest, key, outputs) and (reusable_if is None or reusable_if(manifest)):
@@ -295,12 +312,13 @@ class _StepStore:
             outputs: list[str], action: Callable[[Path, Callable[[float], None]], dict | None],
             validate: Callable[[Path], None] | None = None,
             reusable_if: Callable[[dict], bool] | None = None,
-            legacy_ids: tuple[str, ...] | list[str] = ()) -> dict:
+            legacy_ids: tuple[str, ...] | list[str] = (),
+            legacy_params: tuple[dict, ...] | list[dict] = ()) -> dict:
         if self.cancel is not None and self.cancel.is_set():
             raise PipelineCancelled("pipeline cancelado")
         key = self._key(params, dependencies)
         previous = self.peek(step_id, params=params, dependencies=dependencies, outputs=outputs,
-                             reusable_if=reusable_if, legacy_ids=legacy_ids)
+                             reusable_if=reusable_if, legacy_ids=legacy_ids, legacy_params=legacy_params)
         if previous is not None:
             _emit(self.event_cb, "step", step=step_id, label=label, status="reused")
             return previous
@@ -474,10 +492,17 @@ def _run(spec: dict, *, event_cb=None, cancel: threading.Event | None = None) ->
                                              log_cb=lambda message: _emit(event_cb, "log", message=message),
                                              progress_cb=progress)
 
+            # El nombre y la carpeta no cambian lo que se oye. Antes contaban: lo hecho entonces se reconoce
+            # con el nombre de ahora o con el que trajo el archivo.
+            sound = {key: value for key, value in media_track.items() if key not in ("titulo", "source_path")}
+            original, _ = info.get("_sources", {}).get(media_track.get("source_path"), (None, None))
+            names = [media_track.get("titulo"), *(row["label"] for row in media_sequence.tracks(original) if
+                     (row["kind"], row["stream"]) == ("audio", media_track["source_index"]))]
             store.run(f"extract_{identifier}", f"Extraer voz {identifier}",
-                      params={"track": media_track, "mono": True, "sample_rate": 16000}, dependencies=[],
-                      outputs=[relative], action=extract_action,
-                      validate=_validate_audio)
+                      params={"track": sound, "mono": True, "sample_rate": 16000}, dependencies=[],
+                      outputs=[relative], action=extract_action, validate=_validate_audio,
+                      legacy_params=[{"track": {**media_track, "titulo": name}, "mono": True, "sample_rate": 16000}
+                                     for name in names])
             completed()
 
         if focus:
@@ -502,7 +527,7 @@ def _run(spec: dict, *, event_cb=None, cancel: threading.Event | None = None) ->
                 )
                 for key, m in masks.items():
                     folder = stage / "tracks" / key
-                    folder.mkdir(parents=True, exist_ok=True)
+                    make_folder(folder)
                     voice_focus.mask_audio(references[key], folder / "focus.flac", m["keep"])
                     np.savez(folder / "focus.npz", **m)
                     row = report["tracks"][key]
@@ -848,6 +873,12 @@ def _run(spec: dict, *, event_cb=None, cancel: threading.Event | None = None) ->
             for message in (*voice_review.follow(root, master_path, base_master, info),
                             *editorial_trims.follow(root, master_path, base_master)):
                 _emit(event_cb, "log", message=message)
+            # Antes que el master: con él publicado y la corrida fallida, nadie lo abriría.
+            state = {"schema": "editorial-run/1", "status": "ok",
+                     "source": str(resolved["source"]), "root": str(root),
+                     "master": str(master_path), "chunk_planner": "external",
+                     "completed_at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+            atomic_write_json(root / "run.json", state)
             atomic_write_json(master_path, base_master)
             if plan:
                 editorial_chunks.apply_plan(root, master_path, plan)
@@ -855,11 +886,6 @@ def _run(spec: dict, *, event_cb=None, cancel: threading.Event | None = None) ->
                 # Un plan viejo no debe aparecer sobre metadata de otra corrida.
                 for name in ("chunks.json", "chunks.md"):
                     (root / "views" / name).unlink(missing_ok=True)
-            state = {"schema": "editorial-run/1", "status": "ok",
-                     "source": str(resolved["source"]), "root": str(root),
-                     "master": str(master_path), "chunk_planner": "external",
-                     "completed_at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
-            atomic_write_json(root / "run.json", state)
             _emit(event_cb, "overall", fraction=1.0)
             _emit(event_cb, "done", result=state)
             return state

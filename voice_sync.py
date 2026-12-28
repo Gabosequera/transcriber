@@ -10,6 +10,7 @@ from pathlib import Path
 
 import numpy as np
 from scipy import signal
+from scipy.ndimage import maximum_filter1d, uniform_filter1d
 
 from media_sequence import drift_filters
 
@@ -20,6 +21,9 @@ LEFTOVER = -20.0  # dB. What a mix keeps, at its worst moment, once its tracks a
 PROCESSED = -10.0  # dB. The same, nine of every ten times, if the recorder equalized or compressed it. Microphones, -7.
 STEADY = 0.75  # Part of a mix that its tracks explain with the same gain all along. Even if compressed, 0.88.
 CLOSE = 0.01  # The same part, between two recordings that are explained equally well.
+APART = 10.0  # dB. From here, a track hears another person from afar. Two microphones of a camera differ in 6.
+SHARED = 0.25  # Correlation of a voice with a mix where a game is as loud. Two microphones of a camera, 0.17.
+GONE = 60  # s. A microphone that stops this long before the others did not stop with the recording.
 
 
 @dataclass(frozen=True)
@@ -348,6 +352,68 @@ def audible(path, target, streams=None, cancel=None):
     raise ValueError("No tiene sonido o dura menos de dos segundos.")
 
 
+def own_voices(path, stream, cancel=None):
+    """(tracks of a file that hear everybody between them, tracks that only repeat them).
+
+    Some programs and cameras record each person in one track. `stream` stays alone if it already hears the
+    rest, like a mix or one of the two microphones of a camera."""
+    from medios import inspeccionar
+    from voice_focus import HOP, Speech, db
+
+    count = len(inspeccionar(path)["pistas"])
+    if count < 2:
+        return [stream], []
+    with tempfile.TemporaryDirectory(prefix="transcriptor-audio-") as tmp:
+        files = [Path(tmp, str(idx)) for idx in range(count)]
+        try:
+            _ffmpeg(["-i", path, *(x for idx, file in enumerate(files) for x in (
+                "-map", f"0:a:{idx}", "-ac", 1, "-ar", RATE, "-f", "f32le", file))], cancel)
+        except ValueError:  # A phone may add a spatial track that nobody else can read.
+            return [stream], []
+        sounds, detector = [AudioWindows(file, cancel) for file in files], Speech(count)
+        size = max(map(len, sounds)) // HOP
+        level, voice = np.zeros((2, count, size), np.float32)
+        for start in range(0, size, 1024):
+            block = np.zeros((count, min(1024, size - start), HOP), np.float32)
+            for idx, sound in enumerate(sounds):
+                part = sound[start * HOP : (start + block.shape[1]) * HOP]
+                block[idx].flat[: len(part)] = part
+            level[:, start : start + block.shape[1]] = db(block)
+            for i in range(block.shape[1]):
+                voice[:, start + i] = detector.step(block[:, i])
+        level = 10 * np.log10(uniform_filter1d(10 ** (level / 10), 15, axis=1))  # Half a second.
+        usual = level - np.percentile(level, 99, axis=1, keepdims=True)
+        speaks, loud = maximum_filter1d(voice, 15, axis=1) > 0.5, (level > -55) & (usual > -12)
+
+        def alone(idx, others):
+            """Somebody speaks there while the others have no voice, or a distant one."""
+            clear = speaks[idx] & loud[idx]
+            for other in others:
+                clear &= ~speaks[other] | (level[idx] - level[other] > APART) & (usual[idx] - usual[other] > APART)
+            return np.count_nonzero(clear) > max(RATE / HOP, 0.05 * np.count_nonzero(speaks[idx]))
+
+        def inside(idx, other):
+            """How alike the samples of both are where the other track is weakest next to this one. A mix has them all."""
+            places, alike, length, edge = [], [], RATE // 2, 8  # A codec may move a few samples.
+            for at in np.argsort(np.where(loud[idx], level[other] - level[idx], np.inf))[: np.count_nonzero(loud[idx])]:
+                if len(places) < 8 and all(abs(at - place) > 15 for place in places):
+                    places.append(int(at))
+            for start in (max(edge, place * HOP - length // 2) for place in places):
+                one = np.diff(sounds[idx][start : start + length])
+                two = np.diff(sounds[other][start - edge : start + length + edge])
+                if len(two) == len(one) + 2 * edge:
+                    power = np.convolve(two * two, np.ones(len(one)), "valid") * (one @ one)
+                    alike.append(np.max(np.correlate(two, one, "valid") / np.sqrt(power + 1e-12)))
+            return min(alike, default=0.0)
+
+        voices = [stream]
+        for idx in range(count):
+            if idx not in voices and max(inside(idx, other) for other in voices) < SHARED and alone(idx, voices):
+                voices = [other for other in voices if inside(other, idx) < SHARED] + [idx]
+        return sorted(voices), [idx for idx in range(count) if idx not in voices and (
+            max(inside(idx, other) for other in voices) > SHARED or min(inside(other, idx) for other in voices) > SHARED)]
+
+
 def align_tracks(rows, camera=0, *, fixed=(), only=None, keep_origin=False, report=None,
                  cancel=None, log=lambda text: None):
     """Match original recorder clocks, even when only the picture is on the timeline.
@@ -469,6 +535,20 @@ def align_tracks(rows, camera=0, *, fixed=(), only=None, keep_origin=False, repo
     return aligned, skipped
 
 
+def _end(sound):
+    """Second where a microphone goes quieter than the room it was in and stays so: no battery, or a loose cable.
+
+    The end of the file if that never happens. Somebody who only listens still has the noise of the room."""
+    energy = sound.energy()
+    level = energy[: len(energy) // 50 * 50].reshape(-1, 50).mean(axis=1)
+    if len(level) >= GONE:
+        top = np.maximum.accumulate(level[::-1])[::-1]  # The loudest second from each one to the end.
+        for at in np.flatnonzero(np.diff(top) < 0) + 1:
+            if at >= 10 and top[at] < np.percentile(energy[: at * 50], 1) - 6:  # Between two words there is only the room.
+                return float(at)
+    return len(sound) / RATE
+
+
 def _place_microphones(files, voices, tmp, report, cancel, log, adrift=()):
     """Microphones of one recorder share its clock and stay together. Only a clear lag, repeated along
     the take, places another recorder. Returns the ones with sound, to compare the cameras with them.
@@ -478,7 +558,7 @@ def _place_microphones(files, voices, tmp, report, cancel, log, adrift=()):
     from media_sequence import retime, timing
 
     origin, base, heard = timing(files[voices[0]][0])[0], None, []
-    assumed, other, split = [], None, False
+    assumed, other, split, ends = [], None, False, []
     for path in voices:
         check(cancel)
         group = files[path]
@@ -495,6 +575,7 @@ def _place_microphones(files, voices, tmp, report, cancel, log, adrift=()):
             log(f"{label} · Se conserva sin comparar · {error}")
             continue
         heard.append(path)
+        ends.append((entry, delta + _end(sound), delta + len(sound) / RATE))
         if base is None:
             base = sound, start + delta
             entry["status"] = "reference"
@@ -541,6 +622,10 @@ def _place_microphones(files, voices, tmp, report, cancel, log, adrift=()):
     for entry in assumed if split else ():
         entry["status"] = "unplaced"
         log(f"{entry['label']} · Se queda en su sitio · {entry['reason']}")
+    last = max((entry["offset"] + end for entry, end, _ in ends), default=0.0)
+    for entry, end, length in ends:
+        if min(length - end, last - entry["offset"] - end) >= GONE:
+            entry["stops"] = round(end, 1)
     return heard
 
 

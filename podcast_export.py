@@ -297,12 +297,15 @@ def filter_script(kept, n_audio: int, has_video: bool, *, cameras=None, clock=No
 
 def _heard(info, master):
     """Las pistas que se juntan. El sonido de una cámara repetiría desde lejos la voz de los micros o de otra cámara, así
-    que solo entra si se transcribió. Si se transcribieron varias pistas de un archivo, las demás suelen ser su mezcla."""
+    que solo entra si se transcribió. Si se transcribieron varias pistas de un archivo, las demás suelen ser su mezcla,
+    salvo que al importarlo se viera que no la repiten, como una música. Y si solo se transcribió la mezcla, no entra lo
+    que ya lleva."""
     rows, tracks = media_sequence.tracks(info), info["pistas"]
     if not master:
         return range(len(tracks))
     takes = {rows[i]["path"]: n for n, camera in enumerate(media_sequence.cameras(rows)) for i in camera}
     mics, spoken = media_sequence.microphones(rows), {}  # {toma: sus pistas transcritas}
+    repeats = {(row["path"], row["stream"]): row["repeats"] for row in rows if "repeats" in row}
 
     def source(track):
         path = track.get("source_path")
@@ -314,8 +317,10 @@ def _heard(info, master):
 
     def heard(track):
         path, take, stream = source(track)
-        voices = spoken.get(take, ())
-        return stream in voices if len(voices) > 1 else bool(voices) or path in mics
+        voices, repeated = spoken.get(take, ()), repeats.get((path, stream))
+        if stream in voices:
+            return True
+        return repeated is False if len(voices) > 1 else not repeated and (bool(voices) or path in mics)
 
     return [i for i, track in enumerate(tracks) if heard(track)] or range(len(tracks))
 
@@ -769,7 +774,9 @@ def _encode(command, cancel, progress, duration):
             if process.returncode:
                 errors.seek(0, os.SEEK_END)
                 errors.seek(max(0, errors.tell() - 2000))
-                raise RuntimeError("FFmpeg: " + errors.read().decode("utf-8", errors="replace"))
+                output = errors.read().decode("utf-8", errors="replace")
+                medios.exige_espacio(output)
+                raise RuntimeError("FFmpeg: " + output)
         finally:
             if process.poll() is None:
                 process.kill()

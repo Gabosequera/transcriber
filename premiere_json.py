@@ -49,7 +49,8 @@ def _base(master, mode):
     path = Path(master["media"]["path"])
     if path.suffix.lower() == ".tseq":
         import media_sequence
-        doc = media_sequence.read(path)
+        # Solo hace falta el nombre. Sin el disco de los originales, una propuesta de la IA vale igual.
+        doc = media_sequence.read(path, offline=True)
         angles = media_sequence.cameras(doc["tracks"])
         path = Path(doc["tracks"][angles[doc["camera"]][0] if angles else 0]["path"])
     name = path.name

@@ -27,6 +27,7 @@ import media_sequence as seq
 from agent_process import LoginRequired
 from codex_ui import DOUBLE_CLICK
 from editorial_io import atomic_write_json, digest_json, explain, read_json
+from editorial_layers import clock
 from editorial_trims import enabled_intervals, identity, removed_seconds
 from inspector.components import button, enabled, grid_when, menu, note
 from inspector.theme import ACCENT, ACCENT_HOVER, ERROR, MUTED, SUCCESS, SURFACE, TEXT, WARNING
@@ -70,6 +71,10 @@ def unplaced(names):
 
 def drifted(entry):
     return f"El reloj de {entry['label']} se separa {f'{entry["drift"]:.2f}'.replace('.', ',')} s"
+
+
+def silenced(entry):
+    return f"{entry['label']} deja de oírse en {clock(round(entry['offset'] + entry['stops']))[:-2]}"
 
 
 def blended(entries):
@@ -489,8 +494,16 @@ class Flow:
     @property
     def drifting(self):
         """Micros con un reloj que se separa del de los demás. Se oyen antes o después al principio y al final."""
+        return self._noticed("drift")
+
+    @property
+    def silent(self):
+        """Micros que se quedaron sin batería o sin cable mientras los demás seguían."""
+        return self._noticed("stops")
+
+    def _noticed(self, what):
         here = {row["path"] for row in seq.tracks(self.w.info)} if self.w.info else ()
-        return [e for e in ((self.doc or {}).get("import") or {}).get("sync") or () if "drift" in e and e["path"] in here]
+        return [e for e in ((self.doc or {}).get("import") or {}).get("sync") or () if what in e and e["path"] in here]
 
     @property
     def adrift(self):
@@ -960,6 +973,8 @@ class Flow:
             self._emit(flow.close(self.doc, "import", "done", key=self._media_key()))
         for late in map(drifted, self.drifting):
             self.w._append_log(f"{late} a lo largo de la toma. {cameras_ui.DRIFTED}")
+        for lost in map(silenced, self.silent):
+            self.w._append_log(f"{lost} y no vuelve. {cameras_ui.STOPPED}")
         if not self._held():
             self._finished("sync", self._media_key(), "\n".join(self._remarks()))
 
@@ -976,7 +991,7 @@ class Flow:
         """Lo que conviene saber de la sincronía aunque haya terminado bien."""
         apart, gone = len(self.outsiders), (self.doc["import"] or {}).get("gone")
         return ([count(apart, "archivo apartado", "archivos apartados")] if apart else []) + [
-            *map(drifted, self.drifting), *([gone] if gone else [])]
+            *map(drifted, self.drifting), *map(silenced, self.silent), *([gone] if gone else [])]
 
     def _unmoved(self, event):
         """«Sincronizar» no ha movido nada. Un micro que no está entre los dudosos ya estaba en su sitio."""
@@ -1515,6 +1530,8 @@ class Flow:
         if late := self.drifting:
             parts.append(f"{late[0]['label']} no va a la vez toda la toma" if len(late) == 1 else
                          f"{len(late)} micros no van a la vez toda la toma")
+        if lost := self.silent:
+            parts.append(silenced(lost[0]) if len(lost) == 1 else f"{len(lost)} micros dejan de oírse antes del final")
         if self.without_ai:
             said = self._privacy()
             parts.append("Sin propuesta de cortes de la IA" if not self.cuts else paced if self.outpaced else
@@ -1597,7 +1614,7 @@ class Strip:
         # Lo siguiente es pedir la propuesta. Con cortes de otro ritmo no hay nada que saltarse: siguen ahí.
         asking = flow.missing(doc) == "proposal" and bool(error or not owner.cuts or not owner.outpaced)
         return {
-            "outsiders": bool(owner.outsiders or owner.drifting),
+            "outsiders": bool(owner.outsiders or owner.drifting or owner.silent),
             "cameras": bool(owner.question) and not owner.running and not error,
             "skip": doc["options"]["ai"] and not owner.stopping and not ended
             and doc["steps"]["proposal"]["state"] not in flow.SETTLED and (owner.running or asking),

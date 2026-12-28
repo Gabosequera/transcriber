@@ -405,6 +405,12 @@ class Reprojection(unittest.TestCase):
         self.assertEqual([sequence_retime.held_end(long, episode(*left), 25) for left in ((22, 30), (22, 0), (22, 0, 27))],
                          [0, 25, 27])
         self.assertEqual(sequence_retime.held_end(episode(22, 30, 10), long, 25), 0)
+        # A camera whose sound is the voice holds it too. Next to a transcribed microphone, it may record longer.
+        for ends, spoken, held in (((28, 30), set(), 25), ((28, 30), {"a"}, 28), ((40, 30, 22), {"a", "c"}, 25)):
+            old, new = episode(*ends), episode(ends[0], 0, *ends[2:])
+            for info in (old, new):
+                info["sequence"]["tracks"] = [*info["sequence"]["tracks"], {"kind": "video", "path": "a"}]
+            self.assertEqual(sequence_retime.held_end(old, new, 25, spoken=spoken), held)
 
     def test_a_block_that_is_now_too_long_stays_behind(self):
         for lead in (200.0, 0.0):  # Crece el primer bloque, o el último.

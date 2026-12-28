@@ -2428,7 +2428,7 @@ class Tools:
             for draft in drafts:
                 archive.update(draft, status="dismissed")
             if back:  # Con `ahead` sigue a la vista aunque el agente hiciera otras después.
-                archive.update(back, status=saved["status"], applied=None, ahead=archive.list_recent()[0]["id"])
+                archive.update(back, status=saved["status"], applied=None, ahead=archive.newest())
 
         with layers.history.by("app"):
             layers.transact("deshacer lo del agente", [*docs, *("draft:" + draft["id"] for draft in moved)], write)

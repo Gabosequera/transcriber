@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
+import os
 import tempfile
 import threading
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -262,6 +265,50 @@ class CodexChunkerTests(unittest.TestCase):
             self.assertIsNone(codex_chunker.resolve_binary("codex-inexistente"))
 
 
+class RunLockTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.work = Path(temporary.name).resolve() / "disco" / ".work"
+
+    def take(self):
+        with editorial_pipeline._RunLock(self.work):
+            self.assertTrue((self.work / "run.lock").is_file())
+        self.assertFalse((self.work / "run.lock").exists())
+
+    def left(self, pid, taken):
+        """Un candado que quedó sin borrar."""
+        write_json(self.work / "run.lock", {"pid": pid, "started_at": taken.isoformat()})
+
+    def test_only_one_run_at_a_time(self):
+        with editorial_pipeline._RunLock(self.work):
+            with self.assertRaisesRegex(RuntimeError, "ya hay un pipeline"):
+                self.take()
+            self.assertTrue((self.work / "run.lock").is_file())
+        self.take()
+        self.left(os.getppid(), datetime.now(timezone.utc))  # Otro programa que ya estaba en marcha.
+        with self.assertRaisesRegex(RuntimeError, "ya hay un pipeline"):
+            self.take()
+
+    def test_a_disk_that_goes_and_comes_back_does_not_block_the_next_run(self):
+        disk, away = self.work.parent, self.work.parent.with_name("fuera")
+        with editorial_pipeline._RunLock(self.work):
+            disk.rename(away)
+        away.rename(disk)
+        self.assertTrue((self.work / "run.lock").is_file())
+        self.take()
+
+    def test_a_number_now_used_by_another_program_does_not_block(self):
+        self.left(os.getppid(), datetime(2020, 1, 1, tzinfo=timezone.utc))
+        self.take()
+
+    def test_a_lock_that_could_not_be_written_does_not_block(self):
+        with mock.patch.object(editorial_pipeline.os, "write", side_effect=OSError(errno.ENOSPC, "lleno")):
+            with self.assertRaises(OSError):
+                self.take()
+        self.take()
+
+
 class PipelineIntegrationTests(unittest.TestCase):
     def test_fallback_manifest_is_retried_until_agent_succeeds(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -287,6 +334,41 @@ class PipelineIntegrationTests(unittest.TestCase):
             store.run(**options)
             store.run(**options)
             self.assertEqual(calls, 2)
+
+    def test_a_step_cut_short_leaves_nothing_behind_and_a_moved_project_is_not_half_created_again(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary).resolve()
+            source, project, session = base / "source.wav", base / "Episodio", base / "Episodio" / "Sequences" / "s"
+            source.write_bytes(b"media")
+            half = session / "editorial/.work/staging/extract_A-abc/audio.flac"
+            half.parent.mkdir(parents=True)
+            half.write_bytes(b"a medias")
+            manifest = project / "Proyecto.transcriptor"
+            manifest.write_text("{}")
+            editorial_io.watch_project(manifest)
+            self.addCleanup(editorial_io.forget_project, manifest)
+            info = {"path": str(source), "duracion": 90.0, "pistas": [{"idx": 0, "delta": 0}, {"idx": 1, "delta": 0}]}
+
+            def extract(_source, _track, destination, **_kwargs):
+                self.assertFalse(half.exists())
+                Path(destination).parent.mkdir(parents=True, exist_ok=True)
+                Path(destination).write_bytes(b"flac")
+                return {}
+
+            def analyze(*_args, **_kwargs):
+                project.rename(base / "Otro sitio")
+                return {"tracks": {}}, {"A": {"keep": []}}
+
+            with mock.patch("medios.inspeccionar", return_value=info), \
+                    mock.patch("medios.fingerprint", return_value={"hash": "x"}), \
+                    mock.patch("medios.extraer_pista", side_effect=extract), \
+                    mock.patch("medios.decodifica_ventanas", return_value=True), \
+                    mock.patch("editorial_pipeline._preflight"), \
+                    mock.patch("voice_focus.analyze", side_effect=analyze), \
+                    self.assertRaisesRegex(FileNotFoundError, "No se encuentra la carpeta del proyecto «Episodio»"):
+                editorial_pipeline.run({"source": str(source), "project_dir": str(session), "voice_embeddings": False,
+                                        "tracks": [{"stream_index": i, "focus": True} for i in (0, 1)]})
+            self.assertFalse(project.exists())
 
     def test_mocked_run_is_complete_and_reusable(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -358,6 +440,17 @@ class PipelineIntegrationTests(unittest.TestCase):
                 pending = project / "editorial/tracks/A"
                 self.assertTrue((pending / "words.whisper.json").exists())
                 self.assertTrue((pending / "utterances.whisper.json").exists())
+                write = editorial_pipeline.atomic_write_json
+
+                def full(path, value):
+                    if Path(path).name == "run.json":
+                        raise OSError(errno.ENOSPC, "disco lleno")
+                    return write(path, value)
+
+                with mock.patch("editorial_pipeline.atomic_write_json", full), self.assertRaises(OSError):
+                    editorial_pipeline.run(external_spec)
+                # La app no abre lo que falló. Un master ahí le haría esperar algo que no llega.
+                self.assertEqual(list((project / "editorial").glob("*.editorial.master.json")), [])
                 metadata_only = editorial_pipeline.run(external_spec)
                 self.assertEqual(calls.chunker, 0)
                 self.assertEqual(editorial_io.read_json(metadata_only["master"])["chunks"], [])
@@ -461,6 +554,67 @@ class PipelineIntegrationTests(unittest.TestCase):
                     editorial_pipeline.run(spec)
                 align.assert_called_once()
                 self.assertEqual(calls.transcribe, 0)
+
+    def test_a_new_name_or_folder_does_not_transcribe_again(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            source, project, calls = base / "Secuencia.tseq", base / "project", CounterCalls()
+            source.write_bytes(b"media")
+            sound = {"idx": 0, "codec": "pcm_s16le", "canales": 1, "sample_rate": 48000, "start_time": 0.0,
+                     "delta": 0.0, "duracion": 90.0, "titulo": ""}
+
+            def media(name, folder, delta=0.0):
+                file = f"/{folder}/Micro 1.wav"
+                row = {**sound, "titulo": name, "source_path": file, "source_index": 0,
+                       "source_fp": {"hash_muestreado": "uno"}, "offset": delta, "scale": 1.0, "delta": delta}
+                return {"path": str(source), "duracion": 90.0, "t0": 0.0, "video": None, "pistas": [row],
+                        "_sources": {file: ({"path": file, "video": None, "pistas": [sound]}, row["source_fp"])}}
+
+            def extract(_source, track, destination, **_kwargs):
+                calls.extract += 1
+                Path(destination).parent.mkdir(parents=True, exist_ok=True)
+                Path(destination).write_bytes(b"flac")
+
+            def transcribe(_audio, destination, **_kwargs):
+                calls.transcribe += 1
+                write_json(Path(destination) / "words.json", [{"word": "hola", "start": 1.0, "end": 1.4, "prob": 0.99}])
+                write_json(Path(destination) / "segments.json", [{"start": 1.0, "end": 1.4, "text": "hola"}])
+                return {}
+
+            def work(info):
+                """Cuántas veces se extrajo y se transcribió la pista."""
+                calls.extract = calls.transcribe = 0
+                with mock.patch("medios.inspeccionar", return_value=info):
+                    result = editorial_pipeline.run({
+                        "source": str(source), "project_dir": str(project), "project_name": "episodio",
+                        "tracks": [{"stream_index": 0, "label": info["pistas"][0]["titulo"]}],
+                        "steps": {"align": False, "laughter": False, "prosody": False}})
+                self.assertEqual(editorial_io.read_json(result["master"])["tracks"]["A"]["label"],
+                                 info["pistas"][0]["titulo"])
+                return calls.extract, calls.transcribe
+
+            def as_before(info):
+                """Deja el paso como lo guardaba la 0.6.0: con el nombre y la carpeta."""
+                path = project / "editorial/.work/manifests/extract_A.json"
+                key = editorial_io.digest_json({
+                    "pipeline": editorial_pipeline.PIPELINE_VERSION, "source": fingerprint, "dependencies": {},
+                    "params": {"track": info["pistas"][0], "mono": True, "sample_rate": 16000}})
+                write_json(path, {**editorial_io.read_json(path), "key": key})
+
+            fingerprint = {"hash_muestreado": "abc"}
+            with mock.patch("medios.fingerprint", return_value=fingerprint), \
+                    mock.patch("medios.extraer_pista", side_effect=extract), \
+                    mock.patch("medios.decodifica_ventanas", return_value=True), \
+                    mock.patch("core.transcribe", side_effect=transcribe), \
+                    mock.patch("editorial_pipeline._preflight", return_value=None):
+                self.assertEqual(work(media("Micro 1", "disco")), (1, 1))
+                self.assertEqual(work(media("Voz uno", "disco")), (0, 0), "otro nombre")
+                self.assertEqual(work(media("Voz uno", "copia")), (0, 0), "otra carpeta")
+                for before in ("Micro 1", "Voz uno"):
+                    as_before(media(before, "copia"))
+                    self.assertEqual(work(media("Voz uno", "copia")), (0, 0), f"de la 0.6.0, como «{before}»")
+                    self.assertEqual(work(media("Voz dos", "otra")), (0, 0), "y ya no vuelve a mirarlos")
+                self.assertEqual(work(media("Voz uno", "copia", delta=0.5)), (1, 1), "otro sitio sí cambia el sonido")
 
 
 class CounterCalls:

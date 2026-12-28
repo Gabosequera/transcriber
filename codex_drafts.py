@@ -199,6 +199,10 @@ class DraftStore:
                 continue
         return result
 
+    def newest(self) -> str | None:
+        """El identificador del último borrador guardado, esté como esté."""
+        return next(iter(self._ids()), None)
+
     def active(self) -> dict | None:
         # El cierre de un reintento no debe reactivar su propuesta anterior.
         ids = self._ids()
