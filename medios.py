@@ -951,6 +951,10 @@ class SesionVideo:
         """¿Ya llegó el primer frame? El audio espera este warm-up del video."""
         return self._stream.primer_frame_s is not None
 
+    def agotada(self) -> bool:
+        """Deprisa se saltan frames, y tras el último que toca no queda ninguno. A ×8, desde el último clave."""
+        return bool(self.skip) and self._stream.primer_frame_s is None and self._stream.estado() == VideoStream.EOF
+
     def primer_frame_s(self):
         return self._stream.primer_frame_s
 

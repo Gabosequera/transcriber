@@ -2586,7 +2586,7 @@ class EditorMedios:
         if self._warmup is not None:
             t0, ini = self._warmup
             espera = time.monotonic() - ini
-            listo = self._vses is None or self._vses.lista()
+            listo = self._vses is None or self._vses.lista() or self._vses.agotada()
             if self._vses is not None and self._picture_available(t0):
                 img = self._vses.frame_para(self._local_frame_time(t0))
                 if img is not None:

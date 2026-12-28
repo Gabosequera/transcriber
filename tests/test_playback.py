@@ -1,3 +1,4 @@
+import subprocess
 import tempfile
 import time
 import unittest
@@ -8,6 +9,7 @@ import shutil
 
 import medios
 import preview_cache
+from editor_medios import EditorMedios
 from playback_clock import AudioClock
 
 
@@ -139,6 +141,39 @@ class PlaybackTests(unittest.TestCase):
             skim=medios.SesionVideo('v.mp4',0,960,540,rate=8)
             self.assertEqual((skim.fps,skim.skip),(3.75,'nokey'))
             self.assertEqual(medios.SesionVideo('v.mp4',0,960,540).skip,None)
+
+    @unittest.skipUnless(shutil.which('ffmpeg'),'Hace falta FFmpeg')
+    def test_after_the_last_key_frame_a_fast_session_has_nothing_to_wait_for(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/'v.mp4'
+            subprocess.run(['ffmpeg','-v','error','-f','lavfi','-i','testsrc2=size=64x36:rate=25:duration=4','-c:v','libx264',
+                            '-g','50','-keyint_min','50','-sc_threshold','0','-pix_fmt','yuv420p',str(path)],check=True,
+                           **medios.flags_subprocess())
+            for t0,rate,ready,spent in ((3.5,8,False,True),(0,8,True,False),(3.5,1,True,False)):
+                session=medios.SesionVideo(path,t0,64,36,rate=rate)
+                try:
+                    limit=time.monotonic()+8
+                    while not (session.lista() or session.agotada()) and time.monotonic()<limit:
+                        time.sleep(.01)
+                    self.assertEqual((session.lista(),session.agotada()),(ready,spent),(t0,rate))
+                finally:
+                    session.parar()
+
+    def test_the_sound_starts_when_the_picture_has_nothing_left_to_give(self):
+        ed=mock.MagicMock(_anim_tok='ahora',_gap_until=None,_warmup=(85.0,time.monotonic()),_chain=None,rate=8)
+        ed._vses=mock.Mock(fallida=False,**{'lista.return_value':False,'agotada.return_value':False,
+                                               'frame_para.return_value':None,'primer_frame_s.return_value':None})
+        ed._activas.return_value,ed._sonar.return_value=[],None
+        ed.mapa_tiempo=ed._piece=None
+        ed.repro.playing.return_value=False
+        EditorMedios._anim_tick(ed,'ahora')
+        self.assertIsNotNone(ed._warmup)  # Aún puede llegar.
+        ed._vses.agotada.return_value=True
+        ed._activas.return_value=[0]
+        EditorMedios._anim_tick(ed,'ahora')
+        self.assertIsNone(ed._warmup)
+        ed._sonar.assert_called_once_with([0],85.0)
+        self.assertNotIn(mock.call('No se pudo preparar el video; reproducción detenida.'),ed.status.call_args_list)
 
     def test_stopping_does_not_wait_for_ffplay_to_close_the_sound(self):
         player, ffmpeg, ffplay = medios.Reproductor(), mock.Mock(), mock.Mock()
