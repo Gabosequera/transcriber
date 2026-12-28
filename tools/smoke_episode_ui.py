@@ -891,11 +891,32 @@ def cierre_transcripcion(s):
     s.cerrar(working=True)
 
 
+def sin_sesion(s, name, other):
+    """Falta la sesión de ese agente. La franja lo dice sin parar nada y con un botón se sigue con el otro."""
+    flow, actions = s.w.flow, s.w.flow.strip.actions
+    s.hasta(lambda: flow.lacking, 10, f"el aviso de que falta la sesión de {name}")
+    text = s.franja()
+    s.comprueba(f"{name} no tiene la sesión iniciada: conéctala o usa {other}" in text, "La franja avisa de la sesión al empezar",
+                f"«{name} no tiene la sesión iniciada…»", f"«{text}»")
+    s.comprueba(flow.running and s.ofrece("connect"), "La franja ofrece «Conectar» sin parar nada")
+    s.exige(s.ofrece("use"), f"La franja no ofrece «Usar {other}».")
+    s.igual([actions[k].cget("text") for k in ("connect", "use")], ["Conectar", f"Usar {other}"], "Botones de la cuenta")
+    s.gira(0.6)  # La cuenta simulada contesta al momento, y otro clic tan seguido cuenta como doble clic.
+    s.pulsa(actions["use"])
+    text = s.franja()
+    s.comprueba(flow.running and f"se envía a {other}" in text, "Al cambiar de agente dice a quién se envía",
+                f"«se envía a {other}»", f"«{text}»")
+
+
 def cierre_pausas(s):
-    """4. Al continuar no se repite la sincronía ni el micro ya hecho. Se cierra mientras mide las pausas."""
+    """4. Al continuar no se repite la sincronía ni el micro ya hecho. Se cierra mientras mide las pausas.
+
+    Falta la sesión de Codex y se elige Claude antes de que haya transcripción: queda para el resto del episodio."""
     continuar(s, "a mitad de la transcripción", "transcript")
     s.slow = {"pause_analysis.measure": 2}
+    s.fake.connected = {"claude"}
     s.pulsa(s.w.flow.strip.actions["resume"])
+    sin_sesion(s, "Codex", "Claude")
     preparar(s, hasta=lambda: ("pause_analysis.measure", "") in s.trabajo(state="empieza"))
     s.gira(0.3)
     s.exige(("pause_analysis.measure", "") not in s.trabajo(), "Las pausas se midieron antes de poder cerrar la app a la mitad.")
@@ -905,12 +926,19 @@ def cierre_pausas(s):
 
 
 def cierre_propuesta(s):
-    """4. Al continuar solo se miden las pausas. La app se vuelve a cerrar con la IA respondiendo."""
+    """4. Al continuar solo se miden las pausas. La app se vuelve a cerrar con la IA respondiendo.
+
+    El agente elegido se recuerda. Ahora falta su sesión y se elige el otro con el episodio ya transcrito."""
     continuar(s, "mientras medía las pausas", "pauses")
     w = s.w
+    s.igual(w.flow.agent, "claude", "Agente que se recuerda al volver")
     s.fake.delay = 20
+    s.fake.connected = {"codex"}
+    s.slow = {"pause_analysis.measure": 2}
     s.pulsa(w.flow.strip.actions["resume"])
+    sin_sesion(s, "Claude", "Codex")
     preparar(s, hasta=lambda: w.codex.busy and w.flow.state["step"] == "proposal")
+    s.igual([(c["agent"], c["kind"]) for c in s.fake.calls], [("codex", "podcast")], "A quién se piden los cortes")
     s.gira(1.5)
     s.exige(w.codex.busy, "La propuesta terminó antes de poder cerrar la app a la mitad.")
     s.igual(s.trabajo(), [("pause_analysis.measure", "")], "Trabajo al continuar en las pausas")

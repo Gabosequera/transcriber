@@ -43,6 +43,7 @@ SETTLE = 60.0  # s. Lo que se espera a que se abra la sesión cuando ya no hay n
 READ = ("pending", "warning", "approved")  # Los estados de un borrador con la continuidad leída.
 LOST = ("unplaced", "failed")  # Cómo cuenta la sincronía que no sabe dónde va un archivo.
 NOTICE = 6.0  # s. Lo que dura en la franja la respuesta a un botón que no pudo hacer su trabajo.
+APPROVE = "Aprueba el acceso en el navegador y vuelve aquí"
 
 
 def lasting(seconds):
@@ -94,6 +95,8 @@ class Flow:
         self.running = self.stopping = False
         self.job = None  # Identificador del trabajo en marcha. Lo que llega con otro es de antes.
         self.account = None  # Lo mismo para la consulta a la cuenta, que no ocupa la app: puede haber otro trabajo.
+        self.ahead = None  # (agente, identificador, cómo pararla) de la que se hace al empezar. No detiene ningún paso.
+        self.lacking = None  # El agente que, según ella, no tiene la sesión iniciada.
         self.ended = set()  # Pasos terminados en esta marcha.
         self.keys = {}  # Con qué se lanzó el trabajo, por si algo cambia mientras tanto.
         self.fraction, self.detail, self.since = None, "", 0.0
@@ -287,6 +290,8 @@ class Flow:
                 self.w.activity.request_cancel()
             else:
                 self._again()
+        else:
+            self._hang_up()  # La cuenta ya no hace falta.
         self.strip.refresh()
         return self.snapshot()
 
@@ -295,12 +300,30 @@ class Flow:
         return self.start(options={"ai": True})
 
     def connect(self):
-        """Abre el acceso a la cuenta en el navegador y, al aprobarlo, repite la propuesta."""
+        """Abre el acceso a la cuenta en el navegador y, al aprobarlo, repite la propuesta. Si aún se transcribe, sigue."""
+        if self.running and self.coming:
+            self._foresee(sign_in=True)
+            return self.snapshot()
         state = self._go()
         if self.account:
             self._account(self._chosen()[0], sign_in=True)
             state = self.snapshot()
         return state
+
+    def use(self, agent=None):
+        """Pide los cortes a ese agente, o al otro, y repite el paso. Si aún se transcribe, sigue y solo mira su cuenta."""
+        agent = agent or self.other
+        if agent not in ai_agents.TRANSPORTS:
+            raise ValueError("Elige Codex o Claude.")
+        if self.running and not self.coming:
+            raise ValueError("Espera a que termine la propuesta o cancélala.")
+        if self.w.codex.ready():  # Antes de transcribir no hay dónde guardar lo del proyecto. Basta con recordarlo.
+            self.w.codex.use(agent)
+        self._remember(agent=agent)
+        if not self.running:
+            return self._go()
+        self._foresee()
+        return self.snapshot()
 
     def set_pace(self, name):
         """Ritmo de las pausas: `calm`, `balanced`, `lively` o `none`. Se recuerda para el próximo episodio."""
@@ -308,10 +331,7 @@ class Flow:
         flow.options({"pace": name})
         if self.paced:
             raise ValueError("Espera a que el episodio esté listo para cambiar el ritmo.")
-        try:
-            atomic_write_json(self._memory, {"pace": name})
-        except OSError as error:
-            self.w._append_log(f"No se pudo recordar el ritmo · {error}")
+        self._remember(pace=name)
         if self.doc:
             self.doc["options"]["pace"] = name
             if name != "none" and self.analysis and self.analysis[0] is self.w.voices.master:
@@ -484,6 +504,38 @@ class Flow:
                     and not doc.get("driver") and self.w.codex.ready() and (self.cuts != "read" or self.outpaced))
 
     @property
+    def coming(self):
+        """La marcha pedirá los cortes y aún no ha llegado. Otra transcripción pide otros, aunque ya los hubiera."""
+        doc, order = self.doc, list(flow.STEPS)
+        step = flow.running(doc) or flow.missing(doc)
+        return bool(doc["options"]["ai"] and order.index(step) < order.index("proposal")
+                    and (step in ("voices", "transcript") or doc["steps"]["proposal"]["state"] != "done"))
+
+    @property
+    def unsigned(self):
+        """El agente al que le faltará la sesión al pedir los cortes, mientras se hace lo de antes. O None."""
+        lacking = self.lacking if self.running and not self.stopping else None
+        return lacking if lacking and self.coming and lacking == self.agent else None
+
+    @property
+    def signing_ahead(self):
+        """La persona está aprobando el acceso en el navegador sin que el flujo se haya parado."""
+        return bool(self.running and not self.stopping and self.ahead and self.ahead[2])
+
+    @property
+    def refused(self):
+        """El agente sin sesión por el que se pararon los cortes, o None. El aviso empieza por su nombre."""
+        error = self.doc["error"] or {}
+        if (error.get("step"), error.get("state")) != ("proposal", "waiting"):
+            return None
+        return next((agent for agent, name in ai_agents.NAMES.items() if error["message"].startswith(name)), None)
+
+    @property
+    def switched(self):
+        """Los cortes se pararon por la cuenta de un agente y la persona ya ha elegido otro."""
+        return (refused := self.refused) is not None and refused != self.agent
+
+    @property
     def paced(self):
         """La propuesta de esta marcha ya se pidió con un ritmo. Otro la pediría de nuevo sin que nadie lo decida."""
         return bool(self.doc) and flow.running(self.doc) in ("proposal", "cameras", "review")
@@ -611,6 +663,7 @@ class Flow:
         self.doc, self.running, self.stopping, self.opening = doc, True, False, False
         self.fraction, self.detail, self.since, self._idle = None, "", time.monotonic(), None
         self.ended = set()
+        self._foresee()
         self._tick()
         self._next()
         return self.snapshot()
@@ -1120,17 +1173,23 @@ class Flow:
         else:
             prefs = codex_ui.load(codex_ui.settings(store), {})
             prefs = codex_ui.load(w.projects.current.root / "AI" / (codex_ui.chat_origin(store) + ".json"), prefs)
-            agent = ai_agents.known(prefs.get("agent"))
+            # Con un modelo elegido y sin agente, el proyecto es de cuando solo había Codex.
+            agent = prefs.get("agent") or (ai_agents.DEFAULT if prefs.get("model") else self.remembered)
+            agent = ai_agents.known(agent)
         saved = prefs if agent == ai_agents.DEFAULT else prefs.get("agents", {}).get(agent, {})
         return agent, saved.get("model"), saved.get("effort"), prefs
 
     @property
     def agent(self):
-        """Quién recibirá la transcripción. Antes de transcribir, el agente de siempre."""
+        """Quién recibirá la transcripción: el elegido en el proyecto o el último que se usó en este Mac."""
         try:
-            return self._chosen()[0] if self.w.codex.ready() else ai_agents.DEFAULT
+            return self._chosen()[0] if self.w.codex.ready() else self.remembered
         except (OSError, ValueError):
-            return ai_agents.DEFAULT
+            return self.remembered
+
+    @property
+    def other(self):
+        return next(agent for agent in ai_agents.TRANSPORTS if agent != self.agent)
 
     def _do_proposal(self):
         w, pace = self.w, self.doc["options"]["pace"]
@@ -1158,6 +1217,7 @@ class Flow:
         if pace != "none":
             options["pauses"] = pace
         options["target_seconds"] = self._minimum(options, prefs)
+        self._remember(agent=agent)
         w.codex.propose(options, agent=agent, model=model, effort=effort,
                         pauses=self.analysis[1] if pace != "none" else None, on_done=done)
 
@@ -1176,11 +1236,32 @@ class Flow:
         return minimum
 
     def _account(self, agent, *, sign_in=False):
-        """Pregunta a la cuenta qué modelos tiene. No gasta uso."""
-        w = self.w
-        job = self.account = uuid.uuid4().hex
-        cancel = self.signing = threading.Event() if sign_in else None
-        self.detail = "Aprueba el acceso en el navegador y vuelve aquí" if sign_in else ""
+        """El paso espera a la cuenta. Si ya se le estaba preguntando, o aprobando el acceso, vale esa respuesta."""
+        if not self.ahead or self.ahead[0] != agent or sign_in:
+            self._hang_up()
+            self.ahead = agent, *self._ask(agent, sign_in)
+        _, self.account, self.signing = self.ahead
+        self.ahead = self.lacking = None
+        self.detail = APPROVE if self.signing else ""
+        self.strip.refresh()
+
+    def _foresee(self, *, sign_in=False):
+        """Mira la cuenta desde el principio: si le falta la sesión, se arregla mientras se transcribe, sin parar nada."""
+        self._hang_up()
+        agent = self.agent
+        if self.coming and not self.doc.get("driver") and not self.w.codex.catalogs.get(agent):
+            self.ahead = agent, *self._ask(agent, sign_in)
+        self.strip.refresh()
+
+    def _foreseen(self, event):
+        """Lo que no sea la sesión se dirá al pedir los cortes, si para entonces sigue fallando."""
+        self.ahead, self.lacking = None, event["agent"] if event.get("signed_out") else None
+        self._listed(event)
+        self.strip.refresh()
+
+    def _ask(self, agent, sign_in):
+        """Pregunta a la cuenta qué modelos tiene. No gasta uso. Devuelve el identificador de la respuesta y cómo pararla."""
+        w, job, cancel = self.w, uuid.uuid4().hex, threading.Event() if sign_in else None
 
         def work():
             transport = ai_agents.TRANSPORTS[agent]
@@ -1194,18 +1275,24 @@ class Flow:
 
         gc.collect()
         threading.Thread(target=work, daemon=True, name="flow-account").start()
-        self.strip.refresh()
+        return job, cancel
 
     def _hang_up(self):
         """Lo que responda la cuenta a partir de ahora ya no cuenta."""
-        if self.signing:
-            self.signing.set()
-        self.signing = self.account = None
+        for cancel in (self.signing, self.ahead and self.ahead[2]):
+            if cancel:
+                cancel.set()
+        self.signing = self.account = self.ahead = self.lacking = None
 
-    def _connected(self, event):
+    def _listed(self, event):
+        """La cuenta ha dicho sus modelos. Podcast los usa también."""
         if event.get("catalog"):
             self.w.codex.catalogs[event["agent"]] = event["catalog"]
             self.w.codex.signed_out.discard(event["agent"])
+
+    def _connected(self, event):
+        self._listed(event)
+        if event.get("catalog"):
             self._again()
         elif event.get("signed_out"):
             self._stop("waiting", self._signed_out(event["agent"]))
@@ -1214,8 +1301,9 @@ class Flow:
 
     @staticmethod
     def _signed_out(agent):
+        other = next(name for key, name in ai_agents.NAMES.items() if key != agent)
         return (f"{ai_agents.NAMES[agent]} no tiene la sesión iniciada. Conecta tu cuenta de "
-                f"{ai_agents.ACCOUNTS[agent]} o sigue sin IA.")
+                f"{ai_agents.ACCOUNTS[agent]}, usa {other} o sigue sin IA.")
 
     def _proposed(self, job, draft, error):
         if job != self.job:
@@ -1344,8 +1432,11 @@ class Flow:
         kind = event["tipo"]
         if kind in ("flow:pauses", "flow:cameras"):
             self.w._background_done()
-        if kind == "flow:models" and event["id"] == self.account:
-            self._guard(self._connected, event)
+        if kind == "flow:models":
+            if event["id"] == self.account:
+                self._guard(self._connected, event)
+            elif self.ahead and event["id"] == self.ahead[1]:
+                self._guard(self._foreseen, event)
         elif kind in ("flow:pauses", "flow:cameras") and event["id"] == self.job:
             self._guard(self._measured if kind == "flow:pauses" else self._deduced, event)
 
@@ -1491,11 +1582,27 @@ class Flow:
         """El ritmo de este episodio o, si no tiene, el último que se eligió."""
         if self.doc:
             return self.doc["options"]["pace"]
+        name = self._recalled().get("pace")
+        return name if name in flow.PACES else "balanced"
+
+    @property
+    def remembered(self):
+        """El último agente que se usó en este Mac. `ai_agents.DEFAULT` no se toca: dice de quién son los chats antiguos."""
+        return ai_agents.known(self._recalled().get("agent"))
+
+    def _recalled(self):
+        """Lo que se recuerda para el próximo episodio: el ritmo y el agente."""
         try:
-            name = read_json(self._memory)["pace"]
-            return name if name in flow.PACES else "balanced"
-        except (OSError, ValueError, KeyError, TypeError):
-            return "balanced"
+            found = read_json(self._memory)
+            return found if isinstance(found, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    def _remember(self, **what):
+        try:
+            atomic_write_json(self._memory, {**self._recalled(), **what})
+        except OSError as error:
+            self.w._append_log(f"No se pudo recordar para el próximo episodio · {error}")
 
     def _tick(self):
         """Mientras la franja se ve, el tiempo del paso y lo que queda por revisar se mantienen al día."""
@@ -1529,15 +1636,18 @@ class Flow:
             if self.fraction is not None:
                 parts.append(f"{self.fraction:.0%}".replace("%", " %"))
             parts.append(lasting(time.monotonic() - self.since))
-            ahead = list(flow.STEPS).index(step) < list(flow.STEPS).index("proposal")
-            # Otra transcripción pide otros cortes, aunque ya los hubiera.
-            due = step in ("voices", "transcript") or doc["steps"]["proposal"]["state"] != "done"
-            if ahead and due and doc["options"]["ai"]:
+            if self.signing_ahead or self.unsigned:  # Sin cuenta aún no se envía nada. Se dice cuando la haya.
+                return " · ".join(parts) + ". " + (APPROVE if self.signing_ahead else (
+                    f"{ai_agents.NAMES[self.unsigned]} no tiene la sesión iniciada: conéctala o usa "
+                    f"{ai_agents.NAMES[self.other]} mientras se transcribe")), WARNING
+            if self.coming:
                 sends = f" {self._privacy()}"
             return " · ".join(parts) + ("." + sends if sends else ""), TEXT
         if error and error["state"] == "cancelled":
             return " ".join(f"Detenido en «{title}». {error['message']}{kept}{sends}".split()), WARNING
         if error and error["state"] == "waiting":
+            if self.switched:
+                return f"Ahora está elegido {ai_agents.NAMES[self.agent]}. Pulsa Continuar.{sends}", WARNING
             return error["message"] + sends, WARNING
         if error:
             return f"«{title}» no ha terminado · {error['message'].rstrip('.')}.{kept}{sends}", ERROR
@@ -1606,6 +1716,7 @@ class Strip:
             ("skip", "Seguir sin IA", owner.skip_ai, False,
              "La transcripción no sale del Mac. No habrá propuesta de cortes."),
             ("connect", "Conectar y reintentar", owner.connect, True, "Abre el acceso a tu cuenta en el navegador."),
+            ("use", "Usar otro", owner.use, False, "Pide los cortes a ese agente, con tu cuenta. Se recuerda para el próximo episodio."),
             ("retry", "Reintentar", owner.retry, True, "Repite solo este paso."),
             ("resume", "Continuar", owner.go_on, True, "Sigue desde el primer paso que falta."),
             ("ai", "Pedir a la IA", owner.use_ai, False, "Pide la propuesta de cortes, o termina de revisarla."),
@@ -1654,15 +1765,20 @@ class Strip:
         ended = bool(doc["finished_at"])
         # Lo siguiente es pedir la propuesta. Con cortes de otro ritmo no hay nada que saltarse: siguen ahí.
         asking = flow.missing(doc) == "proposal" and bool(error or not owner.cuts or not owner.outpaced)
+        switched, unsigned = owner.switched, bool(owner.unsigned)
+        signed_out = stopped == "waiting" and step == "proposal" and not switched
+        # Quien solo tiene uno de los dos puede no tener ni el programa del otro. Eso es un fallo y no una sesión que falta.
+        unreachable = stopped == "failed" and step == "proposal" and not owner.w.codex.catalogs.get(owner.agent)
         return {
             "outsiders": bool(owner.outsiders or owner.drifting or owner.silent),
             "cameras": bool(owner.question) and not owner.running and not error,
             "skip": doc["options"]["ai"] and not owner.stopping and not ended
             and doc["steps"]["proposal"]["state"] not in flow.SETTLED and (owner.running or asking),
-            "connect": stopped == "waiting" and step == "proposal",
+            "connect": signed_out or unsigned,
+            "use": signed_out or unsigned or unreachable or owner.signing_ahead,
             "retry": stopped == "failed",
             "resume": not owner.running and not ended
-            and (stopped in (None, "cancelled") or stopped == "waiting" and step != "proposal"),
+            and (stopped in (None, "cancelled") or stopped == "waiting" and (step != "proposal" or switched)),
             "ai": owner.without_ai,
             "review": owner.count > 0,
             "apply": not owner.count and owner.unapplied > 0,
@@ -1684,7 +1800,8 @@ class Strip:
             if self._said and (self._said[1] != self._now() or time.monotonic() > self._said[2]):
                 self._said = None
             message = (self._said[0], WARNING) if self._said else owner.message()
-            look = message, states, owner.pace, self.visible(), owner.again, owner.stopping
+            visible = self.visible()
+            look = message, states, owner.pace, visible, self.titles(visible), owner.stopping
         fresh = look and look != self._drawn
         if fresh:
             self._draw(*look)
@@ -1693,7 +1810,17 @@ class Strip:
         if fresh:
             self._fit()
 
-    def _draw(self, message, states, pace, visible, again, stopping):
+    def titles(self, visible):
+        """Los nombres que dependen de lo que hay."""
+        owner = self.flow
+        found = {"outsiders": "Ver apartados" if owner.outsiders else "Ver sincronía",
+                 "resume": "Pedir otra propuesta" if owner.again and not owner.switched else "Continuar",
+                 "connect": "Conectar" if owner.running else "Conectar y reintentar"}
+        if visible["use"]:
+            found["use"] = f"Usar {ai_agents.NAMES[owner.other]}"
+        return found
+
+    def _draw(self, message, states, pace, visible, titles, stopping):
         self.text.configure(text=message[0], text_color=message[1])
         for step, label in self.steps.items():
             label.configure(text_color=self.COLORS.get(states[step], MUTED), font=self.fonts[states[step] == "running"])
@@ -1701,8 +1828,8 @@ class Strip:
         enabled(self.pace, not self.flow.paced)
         for name, on in visible.items():
             grid_when(self.actions[name], on, **self.actions[name].place_at)
-        self.actions["outsiders"].configure(text="Ver apartados" if self.flow.outsiders else "Ver sincronía")
-        self.actions["resume"].configure(text="Pedir otra propuesta" if again else "Continuar")
+        for name, title in titles.items():
+            self.actions[name].configure(text=title)
         enabled(self.actions["cancel"], not stopping)
 
     def _fit(self):

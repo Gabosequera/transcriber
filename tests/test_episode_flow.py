@@ -102,7 +102,7 @@ class Workspace:
         self.angles = Angles(self)
         self.codex = types.SimpleNamespace(
             win=None, store=None, busy=False, signed_out=set(), propose=self.propose, recheck=self.recheck,
-            catalogs={"codex": {"modelo-a": ["Auto", "high"], "modelo-b": ["high"]}},
+            catalogs={"codex": {"modelo-a": ["Auto", "high"], "modelo-b": ["high"]}}, use=mock.Mock(),
             ready=lambda: self.layers.store is not None and self.trims is not None,
             archive=lambda: types.SimpleNamespace(
                 list_recent=lambda: self.drafts, load=lambda i: next(d for d in self.drafts if d["id"] == i)),
@@ -138,6 +138,11 @@ class Workspace:
         """Lo que ofrece la franja, sin lo que siempre está."""
         found = STRIP.visible(types.SimpleNamespace(flow=self.flow))
         return [name for name, on in found.items() if on and name not in ("outsiders", "hide")]
+
+    def titles(self):
+        """El nombre de los botones que lo cambian."""
+        strip = types.SimpleNamespace(flow=self.flow)
+        return STRIP.titles(strip, STRIP.visible(strip))
 
     # ---- lo que hace la app ----
     def media(self, moved=0.0, **program):
@@ -689,27 +694,189 @@ class FlowTests(unittest.TestCase):
         w.codex.catalogs.clear()
         account = types.SimpleNamespace(login=mock.Mock(), models=mock.Mock(side_effect=LoginRequired("Sin sesión")))
 
-        def settle(until):
-            for _ in range(400):
-                w.turn()
-                if until():
-                    return
-                threading.Event().wait(0.005)
-            raise AssertionError(w.flow.snapshot())
-
         with mock.patch.dict("ai_agents.TRANSPORTS", codex=account):
             w.flow.start(self.files)
-            settle(lambda: not w.flow.running)
+            self.settle(lambda: not w.flow.running)
             self.assertEqual((w.flow.state["state"], w.flow.state["step"]), ("waiting", "proposal"))
             self.assertTrue(w.flow.snapshot()["pending"]["account"])
             self.assertIn("Conecta tu cuenta", w.flow.message()[0])
-            self.assertEqual(w.buttons(), ["skip", "connect"])
+            self.assertEqual((w.buttons(), w.titles()["connect"], w.titles()["use"]),
+                             (["skip", "connect", "use"], "Conectar y reintentar", "Usar Claude"))
             self.assertNotIn("proposal", w.calls)
             account.models = mock.Mock(return_value={"modelo-a": ["Auto"]})
             w.flow.connect()
-            settle(lambda: not w.flow.running)
+            self.settle(lambda: not w.flow.running)
         account.login.assert_called_once()
         self.assertEqual((w.flow.state["state"], w.calls.count("proposal")), ("done", 1))
+
+    def settle(self, until):
+        """Da vueltas hasta que se cumpla. La cuenta responde desde otro hilo."""
+        for _ in range(400):
+            self.w.turn()
+            if until():
+                return
+            threading.Event().wait(0.005)
+        raise AssertionError(self.w.flow.snapshot())
+
+    def accounts(self, *signed_in, installed=("codex", "claude")):
+        """Las dos cuentas simuladas y `w.codex.use` como lo hace Podcast: guarda el agente en el proyecto."""
+        w, inside = self.w, set(signed_in)
+        w.codex.catalogs.clear()
+        w.codex.use = mock.Mock(side_effect=lambda agent: self.prefs.update(agent=agent))
+        found = {}
+        for agent in ("codex", "claude"):
+            def models(agent=agent):
+                if agent not in installed:
+                    raise ValueError("Instala Codex CLI o la app de ChatGPT para usar Codex.")
+                if agent not in inside:
+                    raise LoginRequired("Sin sesión")
+                return {f"modelo-{agent}": ["Auto"]}
+
+            def login(cancel, agent=agent):
+                if cancel.wait(0.05):
+                    raise LoginRequired("Inicio de sesión cancelado.")
+                inside.add(agent)
+
+            found[agent] = types.SimpleNamespace(login=mock.Mock(side_effect=login), models=mock.Mock(side_effect=models))
+        patcher = mock.patch.dict("ai_agents.TRANSPORTS", found)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return found
+
+    def test_who_only_has_the_other_account_uses_it_from_the_strip(self):
+        for installed in (("codex", "claude"), ("claude",)):  # Sin el programa de Codex no hay ni sesión que abrir.
+            with self.subTest(installed=installed):
+                self.setUp()
+                w = self.w
+                self.accounts("claude", installed=installed)
+                w.flow.start(self.files)
+                self.settle(lambda: not w.flow.running)
+                self.assertIn("use", w.buttons())
+                if len(installed) == 2:
+                    self.assertTrue(w.flow.message()[0].startswith(
+                        "Codex no tiene la sesión iniciada. Conecta tu cuenta de ChatGPT, usa Claude o sigue sin IA."))
+                w.flow.use()
+                self.settle(lambda: not w.flow.running)
+                w.codex.use.assert_called_once_with("claude")
+                self.assertEqual((w.flow.state["state"], w.asked["agent"], w.asked["model"], w.calls.count("proposal")),
+                                 ("done", "claude", "modelo-claude", 1))
+                self.assertEqual(w.calls.count("transcript"), 1)  # Solo se repite ese paso.
+                self.check_clean()
+
+    def test_without_any_session_each_one_offers_the_other(self):
+        w = self.w
+        self.accounts()
+        w.flow.start(self.files)
+        self.settle(lambda: not w.flow.running)
+        w.flow.use()
+        self.settle(lambda: not w.flow.running)
+        self.assertEqual((w.flow.state["state"], w.buttons(), w.titles()["use"]),
+                         ("waiting", ["skip", "connect", "use"], "Usar Codex"))
+        self.assertIn("Claude no tiene la sesión iniciada. Conecta tu cuenta de Claude, usa Codex o sigue sin IA.",
+                      w.flow.message()[0])
+        w.flow.connect()
+        self.settle(lambda: not w.flow.running)
+        self.assertEqual((w.flow.state["state"], w.asked["agent"]), ("done", "claude"))
+
+    def test_choosing_the_other_agent_in_podcast_is_enough_to_go_on(self):
+        w = self.w
+        self.accounts("claude")
+        w.flow.start(self.files)
+        self.settle(lambda: not w.flow.running)
+        self.prefs["agent"] = "claude"
+        self.assertEqual(w.flow.message()[0], "Ahora está elegido Claude. Pulsa Continuar. La transcripción se envía a "
+                                              "Claude con tu cuenta de Claude.")
+        self.assertEqual((w.buttons(), w.titles()["resume"]), (["skip", "resume"], "Continuar"))
+        w.flow.go_on()
+        self.settle(lambda: not w.flow.running)
+        self.assertEqual((w.flow.state["state"], w.asked["agent"]), ("done", "claude"))
+
+    def test_the_last_agent_is_remembered_and_the_project_has_the_last_word(self):
+        w = self.w
+        self.accounts("claude", "codex")
+        w.flow.set_pace("lively")
+        self.assertEqual(w.flow.agent, "codex")  # De fábrica.
+        w.flow.start(self.files)
+        w.flow.use()  # Aún no hay transcripción: no hay dónde guardar lo del proyecto.
+        w.codex.use.assert_not_called()
+        self.settle(lambda: not w.flow.running)
+        self.assertEqual((w.asked["agent"], self.prefs), ("claude", {}))
+        w = self.w = self.open(Workspace(self.root / "otro"))
+        self.accounts("claude", "codex")
+        self.assertEqual((w.flow.agent, w.flow.pace), ("claude", "lively"))
+        self.assertIn("se envía a Claude", w.flow.explain())
+        for prefs, agent in (({"agent": "codex"}, "codex"), ({"model": "modelo-a"}, "codex"), ({"memory": "Ninguna"}, "claude")):
+            with self.subTest(prefs):
+                self.prefs.clear()
+                self.prefs.update(prefs)
+                w.media()
+                w.transcribed()
+                self.assertEqual(w.flow.agent, agent)
+        (self.root / "estado/episode-flow.json").write_text("[]")
+        self.assertEqual((w.flow.pace, w.flow.remembered), ("balanced", "codex"))
+
+    def test_a_missing_session_is_told_while_there_is_time(self):
+        w = self.w
+        accounts = self.accounts("claude")
+        w.flow.start(self.files)
+        first = w.flow.ahead[1]
+        self.assertIn("se envía a Codex", w.flow.message()[0])
+        self.settle(lambda: w.flow.lacking)
+        self.assertTrue(w.flow.running)
+        self.assertTrue(w.flow.message()[0].endswith(
+            ". Codex no tiene la sesión iniciada: conéctala o usa Claude mientras se transcribe"), w.flow.message())
+        self.assertEqual((w.buttons(), w.titles()["connect"]), (["skip", "connect", "use", "cancel"], "Conectar"))
+        w.flow.connect()  # No para nada: el acceso se aprueba mientras tanto.
+        self.assertTrue(w.flow.running and not w.flow.account)
+        self.assertIn("Aprueba el acceso en el navegador", w.flow.message()[0])
+        self.assertEqual(w.buttons(), ["skip", "use", "cancel"])
+        w.flow.event({"tipo": "flow:models", "id": first, "agent": "codex", "signed_out": True})  # De la consulta anterior.
+        self.assertIsNone(w.flow.lacking)
+        self.settle(lambda: not w.flow.running)
+        accounts["codex"].login.assert_called_once()
+        self.assertEqual((w.flow.state["state"], w.asked["agent"], w.calls.count("import")), ("done", "codex", 1))
+        self.assertEqual({e["state"] for e in w.finished}, {"done"})
+        self.check_clean()
+
+    def test_the_early_question_is_only_for_who_will_need_the_account(self):
+        for case in ("driver", "sin IA", "conectada", "después"):
+            with self.subTest(case):
+                self.setUp()
+                w = self.w
+                accounts = self.accounts()
+                if case == "conectada":
+                    w.codex.catalogs["codex"] = {"modelo-a": ["Auto"]}
+                w.flow.start(self.files, {"ai": case != "sin IA"}, driver="agente" if case == "driver" else None)
+                if case == "después":  # Se decide seguir sin IA con la pregunta en el aire.
+                    w.flow.skip_ai()
+                    self.assertEqual((w.flow.ahead, w.buttons()), (None, ["cancel"]))
+                else:
+                    accounts["codex"].models.assert_not_called()
+                self.settle(lambda: not w.flow.running)
+                self.assertEqual(w.flow.state["state"], "done")
+
+    def test_the_step_waits_for_the_access_that_was_being_approved(self):
+        w = self.w
+        accounts, approved = self.accounts(), threading.Event()
+
+        def login(cancel):
+            while not approved.wait(0.005):
+                if cancel.is_set():
+                    raise LoginRequired("Inicio de sesión cancelado.")
+            accounts["codex"].models.side_effect = lambda: {"modelo-a": ["Auto"]}
+
+        w.flow.start(self.files)
+        self.settle(lambda: w.flow.lacking)
+        accounts["codex"].login.side_effect = login
+        w.flow.connect()
+        asked = accounts["codex"].models.call_count
+        self.settle(lambda: w.flow.account)  # Llega a los cortes con el navegador todavía abierto.
+        self.assertEqual((w.flow.state["step"], accounts["codex"].models.call_count), ("proposal", asked))
+        self.assertIn("Aprueba el acceso en el navegador", w.flow.message()[0])
+        approved.set()
+        self.settle(lambda: not w.flow.running)
+        accounts["codex"].login.assert_called_once()
+        self.assertEqual(w.flow.state["state"], "done")
 
     def test_another_job_while_the_account_answers_is_not_of_the_flow(self):
         def waiting(cancelling):
