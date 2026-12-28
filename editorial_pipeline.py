@@ -229,6 +229,7 @@ class _StepStore:
         self.cancel = cancel
         self.event_cb = event_cb
         make_folder(self.manifests)
+        shutil.rmtree(self.staging, ignore_errors=True)  # Lo dejó a medias una marcha que se cerró de golpe.
         make_folder(self.staging)
 
     def _manifest_path(self, step_id: str) -> Path:
@@ -526,7 +527,7 @@ def _run(spec: dict, *, event_cb=None, cancel: threading.Event | None = None) ->
                 )
                 for key, m in masks.items():
                     folder = stage / "tracks" / key
-                    folder.mkdir(parents=True, exist_ok=True)
+                    make_folder(folder)
                     voice_focus.mask_audio(references[key], folder / "focus.flac", m["keep"])
                     np.savez(folder / "focus.npz", **m)
                     row = report["tracks"][key]

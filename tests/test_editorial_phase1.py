@@ -335,6 +335,41 @@ class PipelineIntegrationTests(unittest.TestCase):
             store.run(**options)
             self.assertEqual(calls, 2)
 
+    def test_a_step_cut_short_leaves_nothing_behind_and_a_moved_project_is_not_half_created_again(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary).resolve()
+            source, project, session = base / "source.wav", base / "Episodio", base / "Episodio" / "Sequences" / "s"
+            source.write_bytes(b"media")
+            half = session / "editorial/.work/staging/extract_A-abc/audio.flac"
+            half.parent.mkdir(parents=True)
+            half.write_bytes(b"a medias")
+            manifest = project / "Proyecto.transcriptor"
+            manifest.write_text("{}")
+            editorial_io.watch_project(manifest)
+            self.addCleanup(editorial_io.forget_project, manifest)
+            info = {"path": str(source), "duracion": 90.0, "pistas": [{"idx": 0, "delta": 0}, {"idx": 1, "delta": 0}]}
+
+            def extract(_source, _track, destination, **_kwargs):
+                self.assertFalse(half.exists())
+                Path(destination).parent.mkdir(parents=True, exist_ok=True)
+                Path(destination).write_bytes(b"flac")
+                return {}
+
+            def analyze(*_args, **_kwargs):
+                project.rename(base / "Otro sitio")
+                return {"tracks": {}}, {"A": {"keep": []}}
+
+            with mock.patch("medios.inspeccionar", return_value=info), \
+                    mock.patch("medios.fingerprint", return_value={"hash": "x"}), \
+                    mock.patch("medios.extraer_pista", side_effect=extract), \
+                    mock.patch("medios.decodifica_ventanas", return_value=True), \
+                    mock.patch("editorial_pipeline._preflight"), \
+                    mock.patch("voice_focus.analyze", side_effect=analyze), \
+                    self.assertRaisesRegex(FileNotFoundError, "No se encuentra la carpeta del proyecto «Episodio»"):
+                editorial_pipeline.run({"source": str(source), "project_dir": str(session), "voice_embeddings": False,
+                                        "tracks": [{"stream_index": i, "focus": True} for i in (0, 1)]})
+            self.assertFalse(project.exists())
+
     def test_mocked_run_is_complete_and_reusable(self):
         with tempfile.TemporaryDirectory() as temporary:
             base = Path(temporary)
