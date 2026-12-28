@@ -89,7 +89,7 @@ class Inspector:
         self.editing.refresh_selection()
         self.w.review_list.refresh()
         enabled(self.w.view_button, state.review)
-        enabled(self.w.chunks_button, state.review and state.plan)
+        self.editing.show_chunks(state.plan, state.review)
         enabled(self.w.silence_button, state.review)
         enabled(self.w.layers_button, state.layers and not state.busy)
 

@@ -67,7 +67,7 @@ class EditingView:
         w.chunks_button = button(
             page, "Revisar bloques", w._review_chunks, tip="Edita títulos y límites del plan de bloques."
         )
-        for row, control in enumerate((w.view_button, w.layers_button, w.chunks_button), start=4):
+        for row, control in enumerate((w.view_button, w.layers_button), start=4):
             control.grid(row=row, column=0, sticky="ew", padx=INSET, pady=(4, 0))
         w.view_button.configure(state="disabled")
         w.chunks_button.configure(state="disabled")
@@ -111,6 +111,11 @@ class EditingView:
             "Conserva negro y silencio en la reproducción, el video y el XML. "
             "Desmarca para unir los tramos sin mover los clips.",
         )
+
+    def show_chunks(self, plan, available):
+        """Sin un plan de bloques no hay nada que revisar, y un botón siempre gris no dice por qué."""
+        grid_when(self.w.chunks_button, plan, row=6, column=0, sticky="ew", padx=INSET, pady=(4, 0))
+        enabled(self.w.chunks_button, plan and available)
 
     def show_montage(self, doc, summary):
         w = self.w
