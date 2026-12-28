@@ -6,6 +6,7 @@ import queue
 import sys
 import threading
 import time
+import tkinter
 from bisect import bisect_right
 from pathlib import Path
 from tkinter import messagebox
@@ -305,6 +306,8 @@ class AutomaticWorkspace:
             command=lambda: popup_project_menu(self),
             height=20, font=ctk.CTkFont(size=14, weight="bold"))
         self.project_title.grid(row=0, column=0, sticky="w")
+        self._project_name, self._title_room = "Nuevo proyecto", 0
+        tkinter.Frame.bind(head, "<Configure>", self._fit_title, add=True)
         self.project_status = ctk.CTkLabel(
             head, text="EDICIÓN POR TRANSCRIPCIÓN", height=14, text_color=MUTED, anchor="w",
             font=ctk.CTkFont(size=10, weight="bold"))
@@ -337,7 +340,8 @@ class AutomaticWorkspace:
         self.live_button.grid(row=0, column=2, rowspan=2, padx=(8, 8))
         import keymap
         import toolbar_ui
-        toolbar_ui.Tooltip(self.project_title, "Crear, abrir, guardar o recuperar un proyecto.")
+        toolbar_ui.Tooltip(self.project_title, lambda: (f"{self._project_name}\n" if self.info or self.projects.current else "")
+                           + "Crear, abrir, guardar o recuperar un proyecto.")
         toolbar_ui.Tooltip(self.prepare_button, lambda: self.flow.explain())
         toolbar_ui.Tooltip(self.sync_button, lambda: "Alinea las cámaras por sonido con las voces transcritas, que no se mueven."
                            if self.sources.cameras.available else
@@ -701,13 +705,26 @@ class AutomaticWorkspace:
         return self.output_entry.get().strip()
 
     def _display_project(self, title, folder):
-        title = editorial_layers.elide(self.project_title.cget("font").measure, title, 224)
-        self.project_title.configure(text=title + "  ▾")
+        self._project_name = title
+        self._name_project()
         self.output_entry.configure(state="normal")
         self.output_entry.delete(0, "end")
         self.output_entry.insert(0, str(folder))
         if self.projects.current:
             self.output_entry.configure(state="disabled")
+
+    def _fit_title(self, event):
+        """Solo si cambia el sitio: lo que mide el nombre no lo cambia, así que escribirlo no provoca otra vuelta."""
+        if event.width != self._title_room:
+            self._title_room = event.width
+            self._name_project()
+
+    def _name_project(self):
+        """El nombre del proyecto, recortado a lo que deja la barra para que el ▾ se vea siempre."""
+        measure, scale = self.project_title.cget("font").measure, ctk.ScalingTracker.get_widget_scaling(self.f)
+        room = (self._title_room - self.prepare_button.winfo_reqwidth()) / scale - 8 if self._title_room > 1 else 240
+        self.project_title.configure(
+            text=editorial_layers.elide(measure, self._project_name, room - measure("  ▾") - 16) + "  ▾")
 
     def _pick_output(self):
         if self.projects.current:
