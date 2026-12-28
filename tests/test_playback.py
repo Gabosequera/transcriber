@@ -175,6 +175,19 @@ class PlaybackTests(unittest.TestCase):
         ed._sonar.assert_called_once_with([0],85.0)
         self.assertNotIn(mock.call('No se pudo preparar el video; reproducción detenida.'),ed.status.call_args_list)
 
+    def test_a_sequence_of_the_app_says_only_what_is_left(self):
+        said=[]
+        ed=SimpleNamespace(_info_line='✓ Medios abiertos',_preview_s=.1,_wave_s=None,_envs={0:[]},_env_prog={1:.4},
+                           info={'pistas':[{'idx':0},{'idx':1}],'sequence':{'camera':0}},
+                           lbl_status=mock.Mock(configure=lambda text:said.append(text)))
+        EditorMedios._refrescar_status(ed)
+        ed._envs[1],ed._wave_s=[],1
+        EditorMedios._refrescar_status(ed)
+        del ed.info['sequence']
+        EditorMedios._refrescar_status(ed)
+        self.assertEqual(said,['✓ Medios abiertos\n⏳ Dibujando el sonido 1/2 · pista 2: 40 %','✓ Medios abiertos',
+                               '✓ Medios abiertos\n✓ preview listo en 0.1s   ✓ Medios listos'])
+
     def test_stopping_does_not_wait_for_ffplay_to_close_the_sound(self):
         player, ffmpeg, ffplay = medios.Reproductor(), mock.Mock(), mock.Mock()
         for process in (ffmpeg, ffplay):

@@ -579,12 +579,12 @@ class EditorMedios:
     def _refrescar_status(self):
         """Estado COMPUESTO (r1.15/r1.16): línea del archivo + readiness interactiva
         («preview listo»: play/scrub ya andan) + progreso/fin de las waveforms (que
-        cargan en segundo plano y NO bloquean nada)."""
+        cargan en segundo plano y NO bloquean nada). De una secuencia de la app, solo lo que falta."""
         if not self._info_line:
             return
-        partes = [self._info_line]
+        partes, sequence = [self._info_line], (self.info or {}).get("sequence")
         estado = []
-        if self._preview_s is not None:
+        if self._preview_s is not None and not sequence:
             estado.append(f"✓ preview listo en {self._preview_s:.1f}s")
         if self.info:
             pistas = self.info["pistas"]
@@ -596,7 +596,7 @@ class EditorMedios:
                 if len(pistas) - hechas > 1:
                     txt += " · resto esperando"
                 estado.append(txt)
-            elif self._wave_s is not None:
+            elif self._wave_s is not None and not sequence:
                 estado.append("✓ Medios listos")
         if estado:
             partes.append("   ".join(estado))
@@ -2936,6 +2936,8 @@ class EditorMedios:
                                + f"{info['duracion']:.0f}s · {pistas} pista(s) de audio"
                                + (" · offsets normalizados a T0" if any(p['delta'] for p in info['pistas']) else "")
                                + extra)
+                    if info.get("sequence"):  # «Secuencia.tseq» es de la app, y sus datos ya están arriba.
+                        self._info_line = "✓ Medios abiertos" + extra
                     if avisos_reg:
                         self._info_line += "\n" + "\n".join(f"⚠ marcas: {a}" for a in avisos_reg)
                     if self.on_video_cargado:
