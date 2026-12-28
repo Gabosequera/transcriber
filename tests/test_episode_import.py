@@ -787,6 +787,37 @@ class ImportTests(EpisodeCase):
                     self.assertEqual(now, {"words": [1.0, 3.0, 9.0], "program": length, "cuts": [(6, 7.5)], "mark": 9.0,
                                            "places": {"Sola": 0.0}})
 
+    def test_the_voice_of_a_camera_holds_the_end_when_an_added_microphone_goes(self):
+        import editorial_trims
+
+        w, length = self.w, STOP - START - 6
+        alone = self.movie("Fija", "green", self.room, START, START + length)
+        late = self.sound("Tarde", self.guest, START + 4, STOP, self.folder())
+        with mock.patch.object(self.sources, "restore"), mock.patch.object(self.sources.cameras, "show"):
+            self.sources.import_episode([alone])
+            self.assertIsInstance(self.drain(), list)
+            self.transcribe("Fija")
+            w.codex.carried.return_value = None
+            w.layers.store.master.update(conversation={}, project={"name": "x"})
+            w.layers.store.master["tracks"]["A"]["words"] = [
+                {"word_id": f"A{t}", "text": "a", "t_ini": t, "t_fin": t + 0.4} for t in (1.0, length - 1)]
+            w.trims = editorial_trims.new_document(w.info["sequence_fp"], w.info["duracion"])
+            w.editor.reg = mock.Mock(marcas=[{"id": "m0001", "tipo": "punto", "t": 9.0, "decision": None}])
+            self.sources.import_episode([late])  # It ends 6 s later.
+            self.assertIsInstance(self.drain(), list)
+            self.assertEqual(self.reopen()["program"], length + 6)
+            rows = self.sources.snapshot()
+            for row in rows:
+                if row["label"] == "Fija":
+                    sequence.retime(row, 3.0, 1.0)
+            self.sources.add([], rows=rows, operation="move")
+            self.assertIsInstance(self.drain(), list)
+            self.reopen()
+            self.sources.add([], rows=[r for r in self.sources.snapshot() if r["label"] != "Tarde"])
+            self.assertIsInstance(self.drain(), list)
+            now = self.reopen()
+        self.assertEqual((now["words"], now["program"]), ([4.0, length + 2], length + 3))
+
     def test_removing_the_added_voice_that_ended_later_gives_the_episode_its_length_back(self):
         import editorial_trims
 

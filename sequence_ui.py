@@ -332,7 +332,7 @@ class Sources:
                 elif early or removing and ahead:  # A voice that waits for its place has not moved with the others.
                     known = [row for row in existing if row["kind"] == "video"]
                 end = self.voice_end(info, known)
-                if removing and length and 0 < (soon := sequence_retime.held_end(base, info, own, ahead)) < length:
+                if removing and length and 0 < (soon := sequence_retime.held_end(base, info, own, ahead, spoken)) < length:
                     sequence_retime.end_sooner(state, store, montage, soon, length - soon)
                     length = soon
                 placed = sequence_retime.placed_end(state, store, montage)

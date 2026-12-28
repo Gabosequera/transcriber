@@ -140,12 +140,15 @@ def own_length(master, info, lead=0.0):
     return round((waiting and doc.get("base_program") or doc.get("program") or info["duracion"]) + lead, 6)
 
 
-def held_end(old, new, own, lead=0.0):
+def held_end(old, new, own, lead=0.0, spoken=frozenset()):
     """Without the microphones that are gone, where the episode ends: at its `own` end or with the last microphone left.
-    Zero if none of the others ended later."""
+    Zero if none of the others ended later.
+
+    If only cameras are `spoken`, their sound is the voice. Next to a transcribed microphone, a camera may record longer."""
     def ends(info):
-        mics = seq.microphones(info["sequence"]["tracks"])
-        return {p["source_path"]: p["delta"] + p["duracion"] for p in info["pistas"] if p["source_path"] in mics}
+        voices = seq.microphones(info["sequence"]["tracks"])
+        voices = voices if voices & spoken else voices | spoken
+        return {p["source_path"]: p["delta"] + p["duracion"] for p in info["pistas"] if p["source_path"] in voices}
 
     here = ends(new)
     end = max([own, *here.values()])
