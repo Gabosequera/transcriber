@@ -944,6 +944,18 @@ def sin_sesion(s, name, other):
                 f"«se envía a {other}»", f"«{text}»")
 
 
+def sin_franja(s):
+    """En Ajustes y en Manual no hay franja: mientras se prepara, el avance y «Cancelar» están en la cabecera."""
+    w = s.w
+    for go, back in ((s.app._abrir_ajustes, s.app._volver_de_ajustes),
+                     (lambda: s.app._cambiar_modo("Manual"), lambda: s.app._cambiar_modo("Automático"))):
+        for move, there in ((go, True), (back, False)):
+            move()
+            s.gira(0.3)
+            s.igual([bool(c.winfo_ismapped()) for c in (w.pipeline_title, w.activity.cancel)], [there] * 2,
+                    f"Título y «Cancelar» en la cabecera {'sin' if there else 'con'} la franja a la vista")
+
+
 def cierre_pausas(s):
     """4. Al continuar no se repite la sincronía ni el micro ya hecho. Se cierra mientras mide las pausas.
 
@@ -953,6 +965,8 @@ def cierre_pausas(s):
     s.fake.connected = {"claude"}
     s.pulsa(s.w.flow.strip.actions["resume"])
     sin_sesion(s, "Codex", "Claude")
+    s.hasta(lambda: s.w.processing and s.w.flow.state["step"] in ("voices", "transcript"), 60, "la transcripción en marcha")
+    sin_franja(s)
     preparar(s, hasta=lambda: ("pause_analysis.measure", "") in s.trabajo(state="empieza"))
     s.gira(0.3)
     s.exige(("pause_analysis.measure", "") not in s.trabajo(), "Las pausas se midieron antes de poder cerrar la app a la mitad.")

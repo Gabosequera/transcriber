@@ -1775,6 +1775,8 @@ class Strip:
         self._alone = False  # La franja, o la del agente, es la única que enseña el avance y «Cancelar».
         self._said = None  # (aviso, cómo estaba el flujo al darlo, hasta cuándo se ve)
         frame.bind("<Configure>", lambda _e: self._fit())
+        for change in ("<Map>", "<Unmap>"):  # Al ir a Manual o a Ajustes, y al volver.
+            tk.Frame.bind(parent, change, lambda _e: self.refresh(), add=True)
 
     def _click(self, action):
         """El segundo clic de un doble clic cae en el botón que ha ocupado ese sitio, y nadie lo ha pedido."""
@@ -1849,7 +1851,9 @@ class Strip:
         if fresh:
             self._fit()
         # Mientras se espera a la cuenta puede haber otro trabajo, como exportar. Ese se sigue y se cancela arriba.
-        alone = bool(owner.running and (shown or owner.covered) and not (owner.account and owner.w.processing))
+        # En Manual y en Ajustes no hay franja, y la cabecera es lo único que cuenta cómo va.
+        alone = bool(owner.running and (shown or owner.covered) and owner.w.f.winfo_ismapped()
+                     and not (owner.account and owner.w.processing))
         if alone != self._alone:
             self._alone = alone
             owner.w.activity.hush(alone)

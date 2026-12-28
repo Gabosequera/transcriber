@@ -29,7 +29,11 @@ class Root:
     """El reloj de Tk, a mano."""
 
     def __init__(self):
-        self.calls, self.last, self.reported, self.focus = {}, 0, [], None
+        self.calls, self.last, self.reported, self.focus, self.seen = {}, 0, [], None, True
+
+    def winfo_ismapped(self):
+        """False en Manual y en Ajustes."""
+        return self.seen
 
     def after(self, _ms, action):
         self.last += 1
@@ -1411,6 +1415,12 @@ class FlowTests(unittest.TestCase):
         w.flow.covered = True  # La franja del agente enseña lo mismo.
         strip.refresh()
         hush.assert_called_once()
+        for seen in (False, True):  # En Manual y en Ajustes no se ve ninguna de las dos.
+            w.f.seen = seen
+            strip.refresh()
+            self.assertEqual(hush.mock_calls[-1], mock.call(seen))
+        hush.reset_mock()
+        hush(True)
         w.run()
         self.assertEqual(hush.mock_calls, [mock.call(True), mock.call(False)])
         # Un trabajo aparte mientras se espera a la cuenta se sigue y se cancela arriba.
