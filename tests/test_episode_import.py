@@ -1351,6 +1351,17 @@ class ImportTests(EpisodeCase):
             ("Muda", "No grabó audio."), ("Ajeno", "No comparte sonido con el resto de la grabación.")])
         self.assertIn("Apartado · Muda · No grabó audio.", logs)
 
+    def test_an_episode_transcribed_by_hand_does_not_stop_at_its_only_camera(self):
+        """Repetir la sincronía fallaría siempre, y no habría pausas ni cortes."""
+        self.by_hand(self.mic_a, self.mic_b, self.movie("Muda 2", "gray", None, 3.5, 49))
+        self.sources.add([], rows=self.sources.snapshot(), operation="sync")  # «Sincronizar», en el timeline.
+        self.assertIn("Sin coincidencias fiables", self.drain())
+        self.assertEqual(len(self.w.info["videos"]), 1)
+        self.assertTrue(self.sources.import_episode())
+        self.assertIsInstance(self.drain(), list)
+        self.assertEqual([r["label"] for r in self.w.info["sequence"]["tracks"]], ["Micro 1", "Micro 2"])
+        self.assertEqual([o["label"] for o in self.done[-1]["outsiders"]], ["Muda 2"])
+
     def test_a_mix_only_enters_a_transcribed_episode_on_purpose(self):
         mix = self.sound("Mezcla", 0.6 * self.host + 0.45 * self.guest, START, STOP, self.folder())
         self.sources.import_episode([self.mic_a, self.mic_b])

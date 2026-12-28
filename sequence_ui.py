@@ -532,7 +532,7 @@ class Sources:
                 raise ValueError("Ningún archivo comparte sonido con el episodio, así que no se ha añadido nada. "
                                  "Comprueba que son de esa grabación y que la cámara grabó audio. Para colocar una "
                                  "cámara a mano usa Secuencia → Añadir pistas de video.")
-            if new and not adding and not only and new == set(failed):
+            if new and not (adding or only or whole) and new == set(failed):
                 raise ValueError("Sin coincidencias fiables. Revisa el sonido de las cámaras o alinea las pistas a mano.")
             if whole:
                 state["outsiders"] = [{k: e[k] for k in ("path", "label", "reason")} for e in report if e["path"] in strays]
