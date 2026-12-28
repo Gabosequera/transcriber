@@ -429,6 +429,11 @@ def session(root, paths, phase):
             second = w.montage.doc["clips"][1]["clip_id"]
             placed, _ = editorial_montaje.move(w.montage.doc, second, 14, mode="overwrite")
             w.montage.transact("mover", lambda: w.montage.save(placed))
+            absent = paths[3].with_suffix(".fuera")
+            paths[3].rename(absent)  # Se desconecta el disco de un original.
+            ed._play(desde=0)
+            assert not ed._playback_activo() and f"No se encuentra «{paths[3].name}»" in ed.lbl_status.cget("text")
+            absent.rename(paths[3])
             for i in range(4):
                 ed._toggle(i, "mute")
             ed._play(desde=13.5)

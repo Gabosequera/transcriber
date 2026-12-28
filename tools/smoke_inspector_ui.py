@@ -17,6 +17,7 @@ def smoke():
     import hardware
     from app import App
     from inspector.state import EDITOR_MIN, MIN_WIDTH
+    from inspector.theme import ACCENT, SURFACE_RAISED
 
     hardware._CONFIG.parent.mkdir(exist_ok=True, parents=True)
     hardware.set_(automatico_panel_visible=False, automatico_panel_width=398)
@@ -58,12 +59,74 @@ def smoke():
             raise TimeoutError("Falta la cancelación")
         raise InterruptedError("Prueba cancelada")
 
+    def start():
+        """Sin nada abierto: el paso siguiente en azul, y el monitor lo cuenta sin recortar una palabra."""
+        app.geometry("1020x700")
+        app.focus_force()
+        blue, gray = ACCENT, SURFACE_RAISED
+        update(lambda: w.prepare_button.cget("fg_color") == blue and app.winfo_height() == 700)
+        assert w.import_button.cget("fg_color") == gray and "Preparar episodio" in ed.lbl_status.cget("text")
+        ed._redibujar()
+        left, top, right, bottom = ed.canvas.bbox("notice")
+        assert left > 0 and top > 0 and right < ed.canvas.winfo_width() and bottom < ed.canvas.winfo_height()
+        assert not w.chunks_button.winfo_manager(), "Sin bloques no se ofrece revisarlos"
+
+    def title():
+        """El nombre del proyecto se recorta a lo que deja la barra, conserva su ▾ y no la mueve."""
+        name = "Episodio 12 · Entrevista larga con un nombre que no cabe en la barra"
+        w._display_project(name, "")
+        lengths = []
+        for width in (1020, 1440, 1020):
+            app.geometry(f"{width}x700")
+            update(lambda: app.winfo_width() == width)
+            for _ in range(5):
+                update()
+            shown, button = w.project_title.cget("text"), w.project_title
+            assert shown.endswith("▾") and button.winfo_reqwidth() <= button.winfo_width(), shown
+            assert button.winfo_rootx() + button.winfo_width() <= w.prepare_button.winfo_rootx()
+            lengths.append(len(shown))
+        assert lengths[0] == lengths[2] < lengths[1], lengths
+        w._display_project("Nuevo proyecto", "")
+
+    def settings():
+        """Ajustes se construye al abrirlo, no marca ninguna vista y se sale por cualquiera de las dos o por «Volver»."""
+        assert app.settings_page is None
+        app.tk.eval("::tk::mac::ShowPreferences") if sys.platform == "darwin" else app._abrir_ajustes()
+        update(lambda: app.settings_page and app.settings_page.winfo_ismapped())
+        assert app.mode_switch.get() == ""
+        for mode, page in (("Automático", w.f), ("Manual", app.tabs)):
+            app.mode_switch._buttons_dict[mode].invoke()
+            update(page.winfo_ismapped)
+            assert app.mode_switch.get() == mode and not app.settings_page.winfo_ismapped()
+            app._abrir_ajustes()
+            update()
+        app._volver_de_ajustes()
+        update(app.tabs.winfo_ismapped)
+        assert app.mode_switch.get() == "Manual"
+        app.mode_switch._buttons_dict["Automático"].invoke()
+        update(w.f.winfo_ismapped)
+
+    def shortcuts():
+        """El menú enseña los atajos de Edición. Que la tecla actúe una vez lo mira `smoke_editorial_ui.py`."""
+        if sys.platform != "darwin":
+            return
+        menu = app.editor_menu.nametowidget(app.editor_menu.entrycget("Edición", "menu"))
+        menu.tk.call(menu.cget("postcommand"))
+        assert [menu.entrycget(n, "accelerator") for n in ("Deshacer", "Rehacer", "Dividir", "Eliminar selección")] == [
+            "Command+Z", "Command+Shift+Z", "Command+K", ""]
+
     try:
         update()
         assert not panel.visible and not panel.frame.winfo_ismapped()
+        start()
+        title()
+        settings()
+        app.geometry("1180x780")
+        update()
         empty_width = ed.f.winfo_width()
         command()
         assert panel.visible and panel.width == 398
+        shortcuts()
         assert ed.f.winfo_width() < empty_width
         assert w.run_button.cget("state") == "disabled"
         assert all(ctrl.cget("state") == "disabled" for ctrl in w.exchange_buttons.values())
@@ -159,6 +222,13 @@ def smoke():
         panel.toggle()
         update(lambda: w.activity.percent.cget("text") == "68%")
         assert w.activity.cancel.winfo_ismapped() and not panel.frame.winfo_ismapped()
+        place = w.activity.details.winfo_rootx()
+        for quiet in (True, False):  # Mientras una franja cuenta lo mismo. «Registro» se queda donde está.
+            w.activity.hush(quiet)
+            update()
+            assert all(bool(c.winfo_ismapped()) != quiet for c in (w.activity.cancel, w.activity.percent, w.progress,
+                                                                   w.pipeline_title))
+            assert w.activity.details.winfo_rootx() == place
         app.mode_switch.set("Manual")
         app._cambiar_modo("Manual")
         update()

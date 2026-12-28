@@ -1125,6 +1125,19 @@ def run_smoke(args, root):
         assert not next(c for c in workspace.trims["cuts"] if c["cut_id"] == cut0["cut_id"])["enabled"]
         workspace.tool_buttons["edit.undo"].invoke()
         assert next(c for c in workspace.trims["cuts"] if c["cut_id"] == cut0["cut_id"])["enabled"]
+        # Los atajos que ahora enseña el menú: una pulsación, una vez. Dentro de un campo, solo el texto.
+        from unittest.mock import patch
+        page = inspector.active
+        inspector.select("Edición")
+        inspector.editing.silence_settings.set_open(True); app.update()
+        for field, done in ((ed.tl, ["edit.undo"]), (workspace.margin_entry, [])):
+            field.focus_force(); app.update()
+            with patch.object(ed, "ejecutar", return_value=True) as run:
+                assert str(app.focus_get()).startswith(str(field))
+                app.focus_get().event_generate("<KeyPress>", keysym="z", state=8 if ed.aqua else 4); app.update()
+            assert [call.args[0] for call in run.call_args_list] == done, run.call_args_list
+        inspector.editing.silence_settings.set_open(False)
+        inspector.select(page); ed.tl.focus_force(); app.update()
         # menú contextual sobre un item: entradas del item primero, después los grupos con aceleradores
         controller.clear_selection()
         cx = x_of((cut0["t_ini"] + cut0["t_fin"]) / 2)
