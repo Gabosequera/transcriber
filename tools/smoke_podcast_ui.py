@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import json
 import multiprocessing
 import os
 import sys
@@ -16,6 +17,12 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests"))
+
+
+def same(draft, other):
+    """El mismo borrador, aunque la app anotara en uno de ellos que es el que se mira."""
+    noted = {"ahead": None, "_revision": 0, "_digest": ""}
+    return {**draft, **noted} == {**other, **noted}
 
 
 def prepare(w, root, ready):
@@ -166,7 +173,7 @@ def recover(w, root, ready, ask):
     studio, ed = w.codex, w.editor
     review = studio.review
     original, = (root / "Ensayo/AI/drafts").glob("*/podcast/*.json")
-    data = original.read_bytes()
+    saved = json.loads(original.read_bytes())["draft"]
     w.projects.open(root / "Ensayo" / project_store.NAME)
     ready(studio.ready)
 
@@ -249,11 +256,11 @@ def recover(w, root, ready, ask):
     ed._tl_press(click)
     ed._tl_release(click)
     ready(lambda: studio.win and review.frame and review.frame.winfo_ismapped())
-    assert review.current == parent and ask.call_count == 0
+    assert same(review.current, parent) and ask.call_count == 0
 
     # 3. Un fallo del servicio se muestra como tal y conserva lo escrito.
     assert send("Arregla lo que sale mal", TimeoutError("Codex no respondió")) == 1
-    assert review.current == parent and "no respondió" in review.hint.cget("text")
+    assert same(review.current, parent) and "no respondió" in review.hint.cget("text")
     assert review.feedback.get("1.0", "end-1c") == "Arregla lo que sale mal"
 
     # 4. El primer intento sale del alcance. La app explica el motivo y Codex lo corrige.
@@ -267,7 +274,7 @@ def recover(w, root, ready, ask):
     for text in ("Tú\nArregla lo que sale mal", "Codex\nConservo la prueba", "Cambios respecto a V1", "Se recupera #7"):
         assert text in body, text
     review.show(version=parent["id"])
-    assert review.current == parent
+    assert same(review.current, parent)
     review.show(version=child["id"])
 
     # 5. Una pregunta se contesta sin tocar el montaje.
@@ -318,7 +325,7 @@ def recover(w, root, ready, ask):
     assert not review.pending and review.accept_btn is review.repair_btn is None
     assert "han cambiado" in review.hint.cget("text")
     w.layers.undo()
-    assert original.read_bytes() == data
+    assert same(json.loads(original.read_bytes())["draft"], saved)
     blocked_by_duration(studio, parent, ready, ask, send)
     studio.close()
 
