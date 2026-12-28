@@ -223,17 +223,20 @@ class App(ctk.CTk):
             self.menu_panel, text=f"Versión {self._app_version()}", anchor="w",
             text_color="#aeb8b2", font=ctk.CTkFont(size=11),
         )
-        self.version_label.grid(row=5, column=0, sticky="ew", padx=14, pady=(9, 2))
+        updates = app_paths.MANAGED_INSTALL or sys.platform == "win32"  # Fuera de ahí la app no se actualiza sola.
+        self.version_label.grid(row=5, column=0, sticky="ew", padx=14, pady=(9, 2 if updates else 9))
         self.update_status_label = ctk.CTkLabel(
             self.menu_panel, text=self._update_status_text(), anchor="w", justify="left",
             wraplength=238, text_color="#7e8a83", font=ctk.CTkFont(size=10),
         )
-        self.update_status_label.grid(row=6, column=0, sticky="ew", padx=14, pady=(0, 5))
+        if updates:
+            self.update_status_label.grid(row=6, column=0, sticky="ew", padx=14, pady=(0, 5))
         self.update_button = ctk.CTkButton(
             self.menu_panel, text="Buscar actualización", anchor="w", height=34,
             fg_color="transparent", hover_color="#2a322d", command=self._buscar_actualizacion,
         )
-        self.update_button.grid(row=7, column=0, sticky="ew", padx=8, pady=(0, 8))
+        if updates:
+            self.update_button.grid(row=7, column=0, sticky="ew", padx=8, pady=(0, 8))
 
     def _abrir_agente(self):
         if self._vista_actual != "automatico":

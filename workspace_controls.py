@@ -4,7 +4,11 @@ import tkinter as tk
 
 import customtkinter as ctk
 
+import app_paths
 import keymap
+
+# Ya las atiende la ventana o el editor. El menú solo las enseña: registrarlas otra vez las haría dos veces.
+SHOWN = {"view.inspector", "view.program", "view.transcript", "edit.undo", "edit.redo", "edit.split"}
 
 
 def project_commands(file, projects, command):
@@ -83,7 +87,7 @@ def install_menus(app, w):
         if control is not None:
             mirrors[menu, menu.index("end")] = control
         if key:
-            if key not in ("view.inspector", "view.program"):  # Ya los atiende la ventana o el editor.
+            if key not in SHOWN:
                 shortcuts[key] = run
             accelerators[menu, menu.index("end")] = key
 
@@ -93,8 +97,8 @@ def install_menus(app, w):
         for (menu, index), control in mirrors.items():
             menu.entryconfigure(index, state=control.cget("state"))
         for (menu, index), action in accelerators.items():
-            chords = keymap.current().chords(action)
-            first = chords[0] if chords else ""
+            chords = [c for c in keymap.current().chords(action) if "Ctrl+" in c]  # Una tecla suelta no va en el menú.
+            first = "Ctrl+Shift+Z" if "Ctrl+Shift+Z" in chords else chords[0] if chords else ""
             menu.entryconfigure(index, accelerator=first.replace("Ctrl+", "Command+").replace("Alt+", "Option+"))
 
     def project_command(event):
@@ -134,9 +138,9 @@ def install_menus(app, w):
         ("Borrar y cerrar hueco", "montage.ripple_delete"),
         ("Cerrar huecos de pista", "montage.close_gaps"),
         ("Imán de montaje", "montage.snap"),
-        ("Añadir carril de notas", "layers.new_lane"),
+        ("Añadir capa…", "layers.new_lane"),
     ]:
-        command(edit, title, lambda a=action: w.editor.ejecutar(a))
+        command(edit, title, lambda a=action: w.editor.ejecutar(a), action if action in SHOWN else None)
     edit.add_separator()
     for label, event in [
         ("Cortar", "Cut"),
@@ -186,7 +190,7 @@ def install_menus(app, w):
     command(view, "Por revisar…", lambda: w.review_list.open())
     command(view, "Mostrar u ocultar inspector", w.inspector.toggle, "view.inspector")
     command(view, "Registro de actividad…", w.activity.show)
-    command(view, "Buscar en la transcripción…", control=w.view_button)
+    command(view, "Buscar en la transcripción…", key="view.transcript", control=w.view_button)
     for label, action in [
         ("Fuente", lambda: w.set_mode("source")),
         ("Montaje", lambda: w.set_mode("montage")),
@@ -209,14 +213,15 @@ def install_menus(app, w):
     )
     view.add_separator()
     view.add_command(label="Ajustes…", command=app._abrir_ajustes)
-    view.add_command(label="Buscar actualización…", command=app._buscar_actualizacion)
+    if app_paths.MANAGED_INSTALL:  # Las demás se actualizan descargando la versión nueva.
+        view.add_command(label="Buscar actualización…", command=app._buscar_actualizacion)
     ai = submenu("IA")
     command(ai, "Agente…", w.agent.open)
     command(ai, "Enviar zonas…", control=w.zone_button)
-    command(ai, "Edición y Premiere…", control=w.ai_button)
+    command(ai, "Abrir conversación…", control=w.ai_button)
     for btn in w.direct_buttons:
         command(ai, btn.cget("text") + "…", control=btn)
-    for target in (file, view, ai, tracks):
+    for target in (file, edit, view, ai, tracks):
         target.configure(postcommand=refresh_shortcuts)
     refresh_shortcuts()
     tk.Tk.configure(app, menu=bar)
