@@ -357,6 +357,15 @@ class CloseTests(unittest.TestCase):
                 app.App._cerrar(w)
             self.assertEqual((ask.called, destroy.called), (asked, closed))
 
+    def test_closing_stops_if_the_script_of_marcar_cannot_be_saved(self):
+        import app
+        for leave in (False, True):
+            marcar, destroy = Mock(puede_dejar=lambda: leave), Mock()
+            app.App._cerrar(SimpleNamespace(
+                worker=None, gate_worker=None, destroy=destroy, wizard=None, marcar=marcar,
+                automatico=SimpleNamespace(projects=SimpleNamespace(current=None), cerrar=lambda: None)))
+            self.assertEqual((marcar.cerrar.called, destroy.called), (leave, leave))
+
 
 class OutputFolderTests(unittest.TestCase):
     """OBS deja todos los videos en la misma carpeta: lo extraído de uno no reemplaza lo de otro."""
@@ -435,6 +444,61 @@ class LoadErrorTests(unittest.TestCase):
             editor_medios.EditorMedios._pump(editor)
             editor.status.assert_called_once_with("✗ no hay más procesos")
             self.assertEqual(editor.on_load_error.call_count, failed)
+
+
+@UI
+class GuionTests(unittest.TestCase):
+    """El guion .md lo edita también la IA: si cambia fuera, ni eso ni lo que se escribe en la app se pierde."""
+
+    def setUp(self):
+        import guion
+        import marcar
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        store = patch.object(guion, "STORE_DIR", Path(folder.name) / "store")
+        store.start()
+        self.addCleanup(store.stop)
+        doc = guion.Documento(Path(folder.name) / "uno.mkv", {"hash_muestreado": "1"})
+        self.path, self.text, doc.texto = guion.sidecar_path(doc.video), "Lo de siempre", "Lo de siempre"
+        doc.guardar()
+        self.tab = marcar.TabMarcar.__new__(marcar.TabMarcar)
+        vars(self.tab).update(
+            doc=doc, tab=Mock(), txt=Mock(get=lambda *_: self.text), lbl_aviso=Label(), lbl_guion=Label(),
+            lbl_paquete=Label(), btn_reparar=Mock(), ed=SimpleNamespace(reg=None, info=None), master=None,
+            _guardado=self.text, _externo=False, _autosave_after=None, _calcular_ghost=lambda: None)
+
+    def outside(self):
+        self.path.write_text(self.path.read_text(encoding="utf-8") + "\nLo de fuera", encoding="utf-8")
+
+    def leave(self, answer=None):
+        with patch("tkinter.messagebox.askyesno", return_value=answer) as ask:
+            return self.tab.puede_dejar(), ask.called
+
+    def test_save_keeps_what_is_written_and_sets_the_other_aside(self):
+        self.outside()
+        self.text += " y algo más"
+        self.assertFalse(self.tab._guardar_guion())
+        self.assertIn("Lo último que escribiste NO se ha guardado", self.tab.lbl_aviso.cget("text"))
+        self.tab.btn_reparar.grid.assert_called_once_with()
+        self.assertIn("Lo de fuera", self.path.read_text(encoding="utf-8"))
+        self.tab._guardar_a_mano()
+        self.assertIn(self.text, self.path.read_text(encoding="utf-8"))
+        copy, = self.path.parent.glob("*.bak-*")
+        self.assertIn("Lo de fuera", copy.read_text(encoding="utf-8"))
+        self.assertIn(copy.name, self.tab.lbl_aviso.cget("text"))
+        self.text += " y más"
+        self.assertTrue(self.tab._guardar_guion())
+
+    def test_leaving_asks_only_if_something_written_would_be_lost(self):
+        self.assertEqual(self.leave(), (True, False))
+        self.outside()
+        self.assertEqual(self.leave(), (True, False))  # Aquí no se había escrito nada.
+        self.text += " y algo más"
+        self.tab._autosave_after = "pausa"
+        self.assertEqual(self.leave(False), (False, True))
+        self.assertEqual(self.leave(True), (True, True))  # El guardado ya falló: antes se perdía sin preguntar.
+        self.tab._guardar_a_mano()
+        self.assertEqual(self.leave(), (True, False))
 
 
 class PackageTests(unittest.TestCase):

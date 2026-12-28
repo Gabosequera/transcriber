@@ -185,7 +185,9 @@ dos pestañas abiertas a la vez.
 
 El panel derecho es el **guion** (`<video>.guion.md`): texto libre más los bloques de cada
 marca, que la app regenera desde las marcas (ahí no se editan; se editan desde el
-timeline). **Preparar paquete para la AI** regenera master y vistas con las marcas al día.
+timeline). Si el archivo cambia fuera de la app, por ejemplo porque lo edita la IA, el panel lo
+avisa: **Guardar** deja lo que ves y aparta lo de fuera en una copia `.bak-…`, y **Recargar** trae
+lo de fuera y descarta lo que ves. **Preparar paquete para la AI** regenera master y vistas con las marcas al día.
 El paquete final para la IA que edita es `master.json` + `guion.md` (más `marcas.json` y
 `vistas/`).
 

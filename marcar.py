@@ -21,6 +21,7 @@ import json
 import queue
 import threading
 from pathlib import Path
+from tkinter import messagebox
 
 import customtkinter as ctk
 
@@ -202,6 +203,8 @@ class TabMarcar:
         self.doc: guion_mod.Documento | None = None
         self._sync_interno = False             # guard de reentrada del Text (r2.5)
         self._autosave_after = None
+        self._guardado = ""                    # el guion como quedó al cargarlo o al guardarlo
+        self._externo = False                  # el .md cambió fuera de la app, y ya se ha dicho
         self._derivados_vivo = False
         self._deriv_job = 0                    # id del JOB de derivados (r1.11: separado
                                                # de _gen — el fin SIEMPRE limpia el estado)
@@ -261,7 +264,7 @@ class TabMarcar:
         ctk.CTkLabel(barra, text="GUION", font=ctk.CTkFont(size=13, weight="bold")).grid(
             row=0, column=0, padx=(6, 10))
         self.btn_guardar = ctk.CTkButton(barra, text="Guardar", width=76,
-                                         command=self._guardar_guion, state="disabled")
+                                         command=self._guardar_a_mano, state="disabled")
         self.btn_guardar.grid(row=0, column=1, padx=3)
         self.btn_reparar = ctk.CTkButton(barra, text="Reparar", width=76,
                                          fg_color="#7a5a1e", hover_color="#8f6a24",
@@ -293,14 +296,12 @@ class TabMarcar:
         self.ed.activar()
         # cambio externo del guion al volver a la tab (h.9)
         if self.doc is not None and self.doc.cambio_externo():
-            self._aviso("El guion cambió FUERA de la app — «Guardar» lo pisaría. "
-                        "Recargá con el botón Reparar→Recargar o revisá el archivo.")
+            self._avisar_externo()
 
     def desactivar(self):
         self.ed.desactivar()
 
     def cerrar(self):
-        self._guardar_pendiente()
         if self.ed.reg is not None:
             self.ed.reg.desuscribir(self._al_cambiar_marcas)
         self.ed.cerrar()
@@ -329,7 +330,7 @@ class TabMarcar:
         f = dialogs.open_file("Video procesado",
                               [("Video", ["*.mp4", "*.mov", "*.mkv", "*.avi", "*.webm"]),
                                ("Todos", ["*"])], remember="marcar_video")
-        if not f or not self._guardar_pendiente():   # sin poder guardarlo, se queda a la vista con su aviso
+        if not f or not self.puede_dejar():
             return
         self._gen += 1
         if self.ed.reg is not None:            # instancia compartida: soltar suscripción
@@ -339,6 +340,7 @@ class TabMarcar:
         self.doc = None
         self.btn_paquete.configure(state="disabled")
         self.btn_guardar.configure(state="disabled")
+        self.btn_reparar.grid_remove()
         self.lbl_paquete.configure(text="")
         self.lbl_master.configure(text="Inspeccionando…")
         self._aviso("")
@@ -708,6 +710,9 @@ class TabMarcar:
             self._sync_interno = False
         self.lbl_guion.configure(
             text=f"rev {self.doc.guion_revision} · {self.doc.origen or 'nuevo'}")
+        self._guardado = self._texto_widget()
+        self._externo = False
+        self.btn_reparar.configure(text="Reparar")
         self.btn_reparar.grid() if self.doc.roto else self.btn_reparar.grid_remove()
         if self.doc.avisos:
             self._aviso(" · ".join(self.doc.avisos[-2:]))
@@ -726,32 +731,58 @@ class TabMarcar:
                 pass
         self._autosave_after = self.tab.after(1500, self._guardar_guion)
 
-    def _guardar_pendiente(self) -> bool:
-        """Guarda lo escrito que aún esperaba a la pausa. False si no se pudo."""
-        if not self._autosave_after:
-            return True
-        self.tab.after_cancel(self._autosave_after)
-        return self._guardar_guion()
+    def puede_dejar(self) -> bool:
+        """Antes de cambiar de video o cerrar la app: guarda lo escrito. Si no se puede, decide la persona."""
+        if self._autosave_after:
+            self.tab.after_cancel(self._autosave_after)
+            self._guardar_guion()
+        return self.doc is None or self._texto_widget() == self._guardado or messagebox.askyesno(
+            "Guion sin guardar", f"Lo último que escribiste en el guion de «{self.doc.video.name}» no se ha guardado. "
+            "El motivo está en Manual → Marcar, debajo del guion. Si sigues, se pierde.\n\n¿Seguir sin guardarlo?",
+            icon="warning", default="no")
 
     def _texto_widget(self) -> str:
         return self.txt.get("1.0", "end-1c")
 
-    def _guardar_guion(self) -> bool:
+    def _avisar_externo(self):
+        """El .md cambió fuera de la app: «Guardar» y «Recargar» son las dos salidas."""
+        self._externo = True
+        self.btn_reparar.configure(text="Recargar")
+        self.btn_reparar.grid()
+        self._aviso("⚠ El guion cambió fuera de la app."
+                    + (" Lo último que escribiste NO se ha guardado." if self._texto_widget() != self._guardado else "")
+                    + " «Guardar» deja lo que ves y aparta lo de fuera en una copia; «Recargar» trae lo de fuera "
+                      "y descarta lo que ves.")
+
+    def _guardar_a_mano(self):
+        """El botón «Guardar». Si ya se avisó de un cambio de fuera, manda lo que se ve aquí."""
+        externo = self._externo
+        if self._guardar_guion(forzar=externo) and externo:
+            self._al_cambiar_marcas()          # repinta las marcas que cambiaron mientras no se podía guardar
+            copia = self.doc.backup
+            self._aviso("✓ Guion guardado." + (f" Lo de fuera queda en «{copia.name}»." if copia else ""))
+
+    def _guardar_guion(self, forzar=False) -> bool:
         """True si el guion quedó GUARDADO (r1.8: «Preparar paquete» aborta si no).
         El guard de cambio externo vive en Documento.guardar (r1.3)."""
         self._autosave_after = None
         if self.doc is None:
             return False
-        self.doc.texto = self._texto_widget()
+        self.doc.texto = texto = self._texto_widget()
         try:
-            destino = self.doc.guardar()
+            destino = self.doc.guardar(forzar)
         except guion_mod.CambioExterno:
-            self._aviso("⚠ el guion cambió fuera de la app — NO guardé. «Reparar» "
-                        "recarga del disco; guardar de nuevo tras revisar lo pisa.")
+            self._avisar_externo()
             return False
         except Exception as e:
             self._aviso(f"✗ no pude guardar el guion: {e}")
             return False
+        self._guardado = texto
+        if self._externo:
+            self._externo = False
+            self._aviso("")
+            self.btn_reparar.configure(text="Reparar")
+            self.btn_reparar.grid() if self.doc.roto else self.btn_reparar.grid_remove()
         self.lbl_guion.configure(
             text=f"rev {self.doc.guion_revision} · guardado en {destino}")
         return True
@@ -759,9 +790,10 @@ class TabMarcar:
     def _reparar_guion(self):
         if self.doc is None or self.ed.reg is None:
             return
-        if self.doc.roto is not None:
+        if self.doc.roto is not None and not self._externo:
             self.doc.reparar(self.ed.reg)
         else:
+            self._aviso("")
             self.doc.recargar()                # doble uso: recargar tras cambio externo
             if self.doc.roto is None:
                 try:
@@ -789,9 +821,7 @@ class TabMarcar:
                 self.doc.sincronizar(self.ed.reg, marcas_sha256=self._sha_marcas())
                 self.doc.guardar()
             except guion_mod.CambioExterno:
-                self._aviso("⚠ el guion cambió fuera de la app — la marca quedó "
-                            "guardada en su sidecar, pero el .md NO se pisó. Tocá "
-                            "«Reparar» para recargar y re-sincronizar.")
+                self._avisar_externo()         # la marca ya está en su archivo; entra al guardar o recargar
                 return
             except guion_mod.SentinelasRotos:
                 self._refrescar_guion()
@@ -847,8 +877,7 @@ class TabMarcar:
             self._aviso(f"✗ no se puede preparar: {reg.estado_error}")
             return
         if not self._guardar_guion():
-            self._aviso("✗ paquete NO preparado: el guion no quedó guardado (mirá el "
-                        "aviso de arriba).")
+            self._aviso("✗ Paquete NO preparado: el guion no se ha guardado.\n" + self.lbl_aviso.cget("text"))
             return
         outdir = self.master_path.parent
         fuente_actual = self.ed.info["path"] if self.ed.info else None

@@ -403,9 +403,12 @@ class Documento:
         cambio externo (r1.3): si el disco difiere de como la app lo dejó, lanza
         CambioExterno — TODOS los caminos (autosave, sync por marca, preparar
         paquete) quedan protegidos; solo «Sobrescribir»/reparar usa forzar=True."""
-        if not forzar and self.cambio_externo():
+        externo = self.cambio_externo()
+        if externo and not forzar:
             raise CambioExterno("el guion cambió fuera de la app — Recargar o "
                                 "Sobrescribir, no pisar en silencio")
+        if forzar:
+            self.backup = self._backup() if externo else None      # lo de fuera no se pierde
         self.guion_revision += 1
         contenido = (self._header() + "\n" + self.texto.lstrip("\n")).rstrip() + "\n"
         sp = sidecar_path(self.video)

@@ -400,6 +400,9 @@ class App(ctk.CTk):
                 "Cerrar", f"En Manual hay {busy} en marcha. Si cierras, habrá que empezarla otra vez.\n\n¿Cerrar?",
                 default="no"):
             return
+        marcar = getattr(self, "marcar", None)
+        if marcar and not marcar.puede_dejar():
+            return
         projects = self.automatico.projects
         if (projects.current and not self.automatico.sources.loading and not projects.pending
                 and not projects.flush(leave="Cerrar sin guardar")):
