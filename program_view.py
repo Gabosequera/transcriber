@@ -495,6 +495,10 @@ class ProgramView:
             loop = source[2] if ed.loop == line[2] else loop
         return t, view, loop
 
+    def loop(self):
+        """The repeated range in seconds of Fuente, the same in both views, or None."""
+        return self._source()[2]
+
     def _install(self, new, at=None):
         """Change the clock of the timeline without losing the instant, the zoom or the playback."""
         ed, old = self.editor, self.editor.mapa_tiempo

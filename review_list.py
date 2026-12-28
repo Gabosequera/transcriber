@@ -284,12 +284,13 @@ class ReviewList:
         item, w = self._known(identifier), self.w
         if self.kind not in (None, item["type"]):
             self.kind = None
-        if identifier != self.selected:  # Si no, al reproducir volvería a sonar la fila de antes.
-            w.voices.unloop()
+        other = identifier != self.selected
         self.selected, self._place = identifier, (list(KINDS).index(item["type"]), item["t"])
         self.settled = None
         if w.montage.mode == "montage":
             w.set_mode("source")
+        if other:  # Si no, al reproducir volvería a sonar la fila de antes. Fuente recupera su rango al volver.
+            w.voices.unloop()
         self._frame(item)
         self._select(item)
         self._update(show=True)

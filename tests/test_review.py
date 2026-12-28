@@ -1383,6 +1383,36 @@ class ReviewListTests(Workspace):
         rows.go(voice)
         self.assertEqual(editor.loop, (5.0, 9.0))
 
+    def test_another_row_ends_that_loop_also_after_changing_the_view(self):
+        self.propose()
+        rows, editor, program, montage = self.w.review_list, self.w.editor, self.w.program, self.w.montage
+        editor._play = Mock()
+        voice, other = [i["id"] for i in rows.items() if i["type"] == "voice"][:2]
+        end = program.cuts[0][1]
+
+        def back(mode):
+            montage.mode, editor.loop = mode, montage.kept  # Fuente recupera el rango que tenía.
+
+        self.w.set_mode.side_effect = back
+        for start in (False, True):
+            program.set(start)
+            rows.go(voice)
+            self.assertTrue(self.w.voices.listen({"t_ini": end + 1, "t_fin": end + 2}))
+            heard = editor.loop
+            program.toggle()
+            self.assertNotIn(editor.loop, (None, heard))  # El mismo rango, en el reloj de la otra vista.
+            rows.go(other)
+            self.assertIsNone(editor.loop)
+            program.toggle()
+            self.assertIsNone(editor.loop)
+        program.set(False)
+        for looped, kept in ((None, None), ((5.0, 9.0), (5.0, 9.0))):  # El segundo lo fija la persona.
+            rows.go(voice)
+            self.w.voices.listen({"t_ini": end + 1, "t_fin": end + 2})
+            montage.mode, montage.kept, editor.loop = "montage", looped or editor.loop, None
+            rows.go(other)
+            self.assertEqual((montage.mode, editor.loop), ("source", kept))
+
     def test_what_the_person_decides_stays_seen_and_another_proposal_does_not(self):
         self.propose()
         rows, lane = self.w.review_list, self.review.lane
