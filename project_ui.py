@@ -123,6 +123,17 @@ class Projects:
             title="Elige o crea una carpeta vacía para el proyecto",
         )
 
+    def fresh(self):
+        """Un proyecto recién creado, sin abrirlo, o None. Una carpeta que no vale se vuelve a pedir."""
+        while path := self.choose():
+            project = storage.Project(path)
+            try:
+                project.create()
+                return project
+            except (OSError, ValueError) as error:
+                messagebox.showerror("Carpeta de proyecto", explain(error))
+        return None
+
     def leaving(self, then):
         """True si «Preparar episodio» está en marcha. Al aceptar, se detiene y después sigue `then`."""
         flow = self.w.flow

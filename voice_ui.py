@@ -246,8 +246,6 @@ class Microphones:
         )
 
     def sync(self):
-        import project_store
-
         w = self.w
         if not w.projects.ready() or not w.projects.flush():
             return
@@ -274,14 +272,8 @@ class Microphones:
             video = videos[0]  # a single multitrack video retains its picture
         project = w.projects.current
         if not project:
-            chosen = w.projects.choose()
-            if not chosen:
-                return
-            project = project_store.Project(chosen)
-            try:
-                project.create()
-            except (ValueError, OSError) as error:
-                self.message.configure(text=str(error))
+            project = w.projects.fresh()
+            if not project:
                 return
         ext = ".mkv" if video else ".mka"
         out = filedialog.asksaveasfilename(

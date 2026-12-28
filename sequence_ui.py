@@ -183,7 +183,7 @@ class Sources:
             return
         # Opening an old .tseq remains explicit. All new imports use a project.
         legacy = single and (legacy or seq.is_sequence(files[0]))
-        from project_store import Project, sequence_owner
+        from project_store import sequence_owner
 
         if legacy and (owner := sequence_owner(files[0])):
             target = owner.file if owner.file.is_file() else owner.recovery
@@ -194,14 +194,8 @@ class Sources:
             return
         project = w.projects.current
         if not legacy and (not project or replace):
-            chosen = w.projects.choose()
-            if not chosen:
-                return
-            project = Project(chosen)
-            try:
-                project.create()
-            except (ValueError, OSError) as error:
-                messagebox.showerror("Carpeta de proyecto", str(error))
+            project = w.projects.fresh()
+            if not project:
                 return
         if base:  # The position and the range that are kept are seconds of Fuente.
             w.program.set(False)
