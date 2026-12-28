@@ -447,6 +447,21 @@ class LoadErrorTests(unittest.TestCase):
 
 
 @UI
+class PreparedPackageTests(unittest.TestCase):
+    def test_the_master_just_made_is_the_one_that_is_opened(self):
+        """Tras renombrar el video el master lleva el nombre nuevo, y el de antes sigue al lado sin las marcas."""
+        import marcar
+        tab = marcar.TabMarcar.__new__(marcar.TabMarcar)
+        vars(tab).update(q=queue.Queue(), tab=Mock(), btn_paquete=Label(), lbl_aviso=Label(), doc=None,
+                         _deriv_job=1, _gen=1, master_path=Path("metadata/uno.master.json"), _usar_master=Mock(),
+                         _estado_paquete=Mock())
+        report = {"status": "ok", "outputs": {"master": str(Path("metadata/dos.master.json"))}}
+        tab.q.put(("deriv_fin", 1, 1, report, None, False))
+        tab._pump()
+        tab._usar_master.assert_called_once_with(Path("metadata/dos.master.json"), fuerte=True)
+
+
+@UI
 class GuionTests(unittest.TestCase):
     """El guion .md lo edita también la IA: si cambia fuera, ni eso ni lo que se escribe en la app se pierde."""
 

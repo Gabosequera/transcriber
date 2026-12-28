@@ -961,8 +961,8 @@ class TabMarcar:
                             except Exception:
                                 self.doc.paquete_estado = "stale_legacy"  # sigue en disco
                                 limpio = False
-                        if self.master_path:   # recargar el master fresco
-                            self._usar_master(self.master_path, fuerte=True)
+                        if self.master_path:   # el recién hecho: si el video se renombró, lleva otro nombre
+                            self._usar_master(Path(rep["outputs"]["master"]), fuerte=True)
                         self._aviso("✓ paquete al día: master + vistas regenerados con "
                                     "tus marcas." if limpio else
                                     "✓ master + vistas regenerados — pero no pude "
