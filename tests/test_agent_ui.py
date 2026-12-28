@@ -135,7 +135,7 @@ class Workspace:
         self.open = True
         self.sources = SimpleNamespace(loading=False)
         self.flow = SimpleNamespace(running=False, opening=False, question=None, assigned=False, covered=False, doc=None,
-                                    pace="balanced", cancel=Mock(), strip=Mock())
+                                    pace="balanced", chosen_minimum=None, cancel=Mock(), strip=Mock())
         self.review_list = Mock()
         self.shorts = SimpleNamespace(vertical=False, refresh=Mock())
         self.projects = SimpleNamespace(current=SimpleNamespace(root=Path(folder)), pending=None, create=Mock())
@@ -1448,7 +1448,7 @@ class WindowTests(Case):
         window.least.get.return_value, window._filled = "", None
 
         def shown(pace, target=None):
-            flow.pace, flow.doc = pace, {"options": {"target_seconds": target}}
+            flow.pace, flow.chosen_minimum = pace, target
             window.refresh()
             return window.pace.get(), window.least.get()
 

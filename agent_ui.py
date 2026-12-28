@@ -1924,9 +1924,9 @@ class Window(ctk.CTkToplevel):
     def _fill(self):
         """El ritmo y la duración mínima del episodio abierto. Lo que se cambia aquí se queda, salvo en otro proyecto."""
         w = self.d.w
-        target = w.flow.doc and w.flow.doc["options"]["target_seconds"]
+        least = w.flow.chosen_minimum
         found = (w.projects.current, episode_flow.PACES[w.flow.pace],
-                 format_time(target).removeprefix("00:").removesuffix(".000") if target else "")
+                 format_time(least).removeprefix("00:").removesuffix(".000") if least else "")
         if found == self._filled:
             return
         project, pace, least = self._filled or (None, self.pace.get(), "")

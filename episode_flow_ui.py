@@ -1746,6 +1746,18 @@ class Flow:
         return name if name in flow.PACES else "balanced"
 
     @property
+    def chosen_minimum(self):
+        """La duración mínima que la persona eligió para este episodio, aquí o en IA → Podcast. None si no eligió."""
+        least, target = (self.doc["least"], self.doc["options"]["target_seconds"]) if self.doc else (None, None)
+        if target or not self.w.codex.ready():
+            return target
+        try:
+            prefs = self._chosen()[3]
+        except (OSError, ValueError):
+            return None
+        return flow.chosen(float(self.w.layers.store.master["media"]["duration"]), least, prefs.get("target_seconds"))
+
+    @property
     def remembered(self):
         """El último agente que se usó en este Mac. `ai_agents.DEFAULT` no se toca: dice de quién son los chats antiguos."""
         return ai_agents.known(self._recalled().get("agent"))

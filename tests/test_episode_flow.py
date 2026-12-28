@@ -1512,6 +1512,20 @@ class FlowTests(unittest.TestCase):
         self.assertEqual((w.flow.outpaced, w.buttons()), (True, ["resume", "review"]))
         self.check_clean()
 
+    def test_the_minimum_chosen_in_the_window_is_the_one_of_the_episode(self):
+        """Es la que propone el formulario de Agente."""
+        w = self.w
+        self.assertIsNone(w.flow.chosen_minimum)
+        w = self.prepared()
+        self.assertIsNone(w.flow.chosen_minimum)
+        self.prefs["target_seconds"] = w.flow.doc["least"]  # Podcast recuerda la de la app, que nadie eligió.
+        self.assertIsNone(w.flow.chosen_minimum)
+        self.prefs["target_seconds"] = 1500
+        self.assertEqual(w.flow.chosen_minimum, 1500)
+        w.flow.doc["options"]["target_seconds"] = 1800
+        self.assertEqual(w.flow.chosen_minimum, 1800)
+        self.check_clean()
+
     def test_the_pace_sent_from_the_window_is_the_one_of_the_episode(self):
         w = self.prepared()
 

@@ -357,7 +357,7 @@ agente aplica los cortes para poder exportar, y después puedes deshacerlo todo 
 |---|---|
 | **Micros y cámaras** y **Carpeta del proyecto** | Todos los archivos a la vez y una carpeta vacía. Si el proyecto ya tiene pistas, no lo pregunta |
 | **Qué quieres que haga** | Ya viene escrito. Añade lo que deba respetar, por ejemplo «No quites la historia de la mudanza» |
-| **Ritmo** y **Duración mínima** | El [ritmo de las pausas](#el-ritmo-de-las-pausas) y, si quieres, un mínimo como `45:00` |
+| **Ritmo** y **Duración mínima** | El [ritmo de las pausas](#el-ritmo-de-las-pausas) y, si quieres, un mínimo como `45:00`. Salen los que ya elegiste para este episodio |
 | **Shorts** | Si los quieres, cuántos, de qué duración y si van en vertical |
 | **Con** | Claude o Codex, el modelo y el razonamiento |
 
