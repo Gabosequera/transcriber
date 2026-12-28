@@ -1021,6 +1021,24 @@ class RequestTests(Workspace):
         atomic_write_json(w.codex.pref_path, {"agent": "codex"})  # Lo que se elige con esta manda.
         self.assertEqual(flow.agent, "codex")
 
+    def test_another_transcription_goes_on_with_the_same_chat(self):
+        w, master = self.w, self.w.layers.store.master
+        w.projects.current, w.info["path"] = SimpleNamespace(root=self.root / "proyecto", gone=False), "ensayo.wav"
+        for n in range(1, 4):
+            self.assertIsNone(self.propose(instruction=f"Encargo {n}")[1])
+            self.assertEqual([f"Encargo {i}" in self.ask.call_args_list[0].args[2] for i in range(1, 4)],
+                             [i <= n for i in range(1, 4)])
+            self.assertTrue(self.review.accept(ask=False))
+            self.ask.reset_mock()
+            w.layers.store = LayerStore(self.root / f"otra{n}", {**master, "project": {"name": f"Otra {n}"}})
+            w.codex._attach()
+            path, turns = w.codex._chat("Podcast")[1:3]
+            self.assertEqual([turn["feedback"] for turn in turns], [f"Encargo {i}" for i in range(1, n + 1)])
+        self.assertEqual([p.name for p in (self.root / "proyecto/AI/chats").rglob("chat-*.json")], [path.name])
+        w.projects.current = None  # Sin proyecto, cada medio tiene los suyos.
+        w.codex._attach()
+        self.assertEqual(w.codex._chat("Podcast")[1:3], (None, []))
+
     def test_a_request_from_outside_respects_what_is_being_typed(self):
         codex = self.w.codex
         codex._attach()

@@ -612,7 +612,9 @@ class Studio:
         """(carpeta, {nombre: archivo}, el que estaba en uso) de un modo."""
         root = self.base / chat_origin(self.store) / mode.lower()
         paths = {"Nuevo": None}
-        for path in sorted(root.glob("chat-*.json"), reverse=True):
+        # Al volver a transcribir, lo hablado en el proyecto sigue siendo la conversación.
+        folders = self.base.glob("*/" + mode.lower()) if self.w.projects.current else [root]
+        for path in sorted((p for folder in folders for p in folder.glob("chat-*.json")), key=lambda p: p.name, reverse=True):
             if not path.is_symlink() and len(path.stem) == 29:
                 name = (
                     path.stem[11:13]
@@ -632,7 +634,7 @@ class Studio:
 
     def _turns(self, path, mode):
         chat = read_json(path)
-        if chat["source"] != chat_origin(self.store) or chat["mode"] != mode:
+        if chat["source"] != path.parent.parent.name or chat["mode"] != mode:
             raise ValueError("El chat no corresponde al proyecto.")
         return chat["turns"]
 
@@ -1255,7 +1257,7 @@ class Studio:
         try:
             if stamp(path) != pending["stamp"] or path.is_symlink():
                 raise ValueError("Cambió la conversación.")
-            atomic_write_json(path, {"source": chat_origin(self.store), "mode": mode, "turns": pending["turns"] + [turn]})
+            atomic_write_json(path, {"source": path.parent.parent.name, "mode": mode, "turns": pending["turns"] + [turn]})
             self.prefs.setdefault("active", {})[mode] = path.name
             atomic_write_json(self.pref_path, self.prefs)
             if self.win:
