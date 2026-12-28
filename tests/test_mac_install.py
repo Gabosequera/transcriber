@@ -10,6 +10,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
+INSTALLER = unittest.skipUnless(
+    shutil.which("ffplay", path=f"/opt/homebrew/bin:/usr/local/bin:{os.environ['PATH']}")
+    and sys.platform == "darwin" and os.uname().machine == "arm64", "requiere FFmpeg y Apple Silicon")
+
 
 @unittest.skipUnless(sys.platform == "darwin", "solo macOS")
 class MacInstallTests(unittest.TestCase):
@@ -57,8 +61,18 @@ class MacInstallTests(unittest.TestCase):
         self.assertEqual((said.returncode, said.stderr), (1, ""))
         self.assertRegex(said.stdout, "^Transcriptor no puede escribir en su carpeta.*\n$")
 
-    @unittest.skipUnless(shutil.which("ffplay", path=f"/opt/homebrew/bin:/usr/local/bin:{os.environ['PATH']}")
-                         and os.uname().machine == "arm64", "requiere FFmpeg y Apple Silicon")
+    @INSTALLER
+    def test_an_environment_whose_python_is_gone_is_made_again(self):
+        """La carpeta traída de otro Mac: el enlace a su Python no lleva a ninguna parte."""
+        python = self.root / ".venv/bin/python"
+        python.parent.mkdir(parents=True)
+        python.symlink_to("/Users/otra/python3.12")
+        self.script(".bootstrap/bin/uv", """[[ $1 == venv ]] || { echo sigue; exit 2; }
+if [[ -e .venv ]]; then echo 'A virtual environment already exists'; exit 2; fi
+mkdir -p .venv/bin; cp /usr/bin/true .venv/bin/python""")
+        self.assertIn("sigue", self.open().stdout.splitlines())
+
+    @INSTALLER
     def test_the_installer_says_it_has_not_finished_until_it_has(self):
         self.script(".venv/bin/python", "exit 0")
         self.script(".bootstrap/bin/uv", "echo 'sin red'; exit 2")

@@ -17,6 +17,7 @@ if [[ ! -x .bootstrap/bin/uv ]]; then
     .bootstrap/bin/python -m pip install uv
 fi
 if [[ ! -x .venv/bin/python ]]; then
+    rm -rf .venv  # Si está, su Python ya no existe (carpeta traída de otro Mac), y uv no lo reemplaza.
     .bootstrap/bin/uv venv --python 3.12 .venv
 fi
 .venv/bin/python -c 'import tkinter, sys; assert sys.version_info[:2] == (3,12), "Se necesita un .venv de Python 3.12 con Tk"'
