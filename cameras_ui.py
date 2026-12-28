@@ -54,7 +54,7 @@ def describe(info, state):
                          f"  ·  error máximo {max(m['error_ms'] for m in measured):.1f} ms")
         entries.append({"title": f"V{n}   " + "  +  ".join(p["label"] for p in parts), "lines": lines,
                         "warning": bool(gaps)})
-    by_hand = "Si quieres usarlo, añádelo con Secuencia → Añadir pistas de video y colócalo a mano."
+    by_hand = "Si quieres usarlo, añádelo desde el menú Secuencia, en la barra del Mac, y colócalo a mano."
     for entry in report.values():
         if entry.get("role") == "mic":
             lines = _microphone(entry)
@@ -72,7 +72,7 @@ def describe(info, state):
         # A file that was never compared is unreadable, and placing it by hand would not help.
         status = report.get(entry["path"], {}).get("status")
         advice = {None: "Comprueba que se abre en otro programa y vuelve a importarlo.", "copy": None,
-                  "mix": "Si la quieres como otra voz, añádela con Secuencia → Añadir pistas de audio."}.get(status, by_hand)
+                  "mix": "Si la quieres como otra voz, añádela desde el menú Secuencia, en la barra del Mac."}.get(status, by_hand)
         entries.append({"title": entry["label"], "warning": status not in ("copy", "mix"),
                         "lines": ["Apartado del episodio. " + entry["reason"], *filter(None, [advice])]})
     return entries
@@ -148,6 +148,9 @@ class Cameras:
         win.geometry("760x480")
         win.minsize(640, 340)
         win.protocol("WM_DELETE_WINDOW", self.close)
+        win.transient(w.f.winfo_toplevel())  # Un clic en la app no la esconde detrás.
+        for keys in ("<Escape>", "<Command-w>" if w.editor.aqua else "<Control-w>"):
+            win.bind(keys, lambda _e: self.close())
         entries = describe(w.info, state)
         ctk.CTkLabel(win, text="Sincronía del episodio", font=ctk.CTkFont(size=17, weight="bold")).pack(
             anchor="w", padx=16, pady=(14, 2))
@@ -155,8 +158,10 @@ class Cameras:
             fill="x", padx=16, pady=(0, 8))
         foot = ctk.CTkFrame(win, fg_color="transparent")
         foot.pack(side="bottom", fill="x", padx=16, pady=12)
-        ctk.CTkButton(foot, text="Listo", width=90, fg_color="#343d49", command=self.close).pack(side="right")
-        self.export_button = ctk.CTkButton(foot, text="Exportar a Premiere (.xml)…", width=210, command=self.export)
+        # En verde, lo que toca aquí: mirar y cerrar. Exportar casi siempre es para después de revisar.
+        ctk.CTkButton(foot, text="Listo", width=90, command=self.close).pack(side="right")
+        self.export_button = ctk.CTkButton(foot, text="Exportar a Premiere (.xml)…", width=210, fg_color="#343d49",
+                                           command=self.export)
         self.export_button.pack(side="right", padx=8)
         if w.angles.available:
             ctk.CTkButton(foot, text="Elegir quién sale en cada una…", width=210, fg_color="#343d49",

@@ -1341,7 +1341,7 @@ class SummaryTests(unittest.TestCase):
         self.assertIn("otra grabación", entries[4]["lines"][0])
         self.assertIn("primeros 3.0 s", entries[4]["lines"][1])
         self.assertIn("Deja de oírse en 1:10.0 y no vuelve.", entries[7]["lines"][0])
-        self.assertIn("pistas de audio", entries[8]["lines"][1])
+        self.assertIn("añádela desde el menú Secuencia", entries[8]["lines"][1])
         self.assertIn("Parece la mezcla de a, b y c. Si no es otra voz, quítala", entries[5]["lines"][0])
         self.assertIn("Suena casi igual que a.", entries[6]["lines"][0])
         self.assertEqual(len(entries[9]["lines"]), 1)

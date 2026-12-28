@@ -270,9 +270,14 @@ class Output(unittest.TestCase):
             w.timing.busy.return_value = w.codex.busy = w.codex.review.pending = False
             w.editor.reg, w.angles.frozen.return_value = None, None
             w._background = lambda work, label: work()
-            with patch("timeline_exchange.write", return_value=Path("/x/u9.xml")):
-                project_ui.Projects(w).write_timeline("/x/u9.xml")
-        self.assertEqual(w.events.get_nowait()["missing"], ["b.mov"])
+            w.montage.doc = {"clips": [1]}
+            for mode, program in (("source", True), ("montage", False)):  # Un short abierto también es un montaje.
+                w.montage.mode = mode
+                with patch("timeline_exchange.write", return_value=Path("/x/u9.xml")):
+                    project_ui.Projects(w).write_timeline("/x/u9.xml")
+                event = w.events.get_nowait()
+                self.assertEqual((event["missing"], event["program"]), (["b.mov"], program))
+                self.assertIs(event["edition"], w.flow._signature.return_value)
 
     def test_the_draft_is_asked_before_rendering_with_trims(self):
         def cuts(*enabled):
@@ -417,7 +422,7 @@ class Output(unittest.TestCase):
 
     def test_a_timeline_with_originals_that_are_gone_says_which(self):
         def say(*missing):
-            event = {"tipo": "timeline_done", "path": Path("/x/u9.xml"), "missing": list(missing)}
+            event = {"tipo": "timeline_done", "path": Path("/x/u9.xml"), "program": True, "missing": list(missing)}
             return self.drain(event).editor.status.call_args.args[0]
 
         self.assertEqual(say(), "Timeline exportado · u9.xml")

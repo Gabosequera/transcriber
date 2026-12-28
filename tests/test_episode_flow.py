@@ -29,7 +29,11 @@ class Root:
     """El reloj de Tk, a mano."""
 
     def __init__(self):
-        self.calls, self.last, self.reported = {}, 0, []
+        self.calls, self.last, self.reported, self.focus, self.seen = {}, 0, [], None, True
+
+    def winfo_ismapped(self):
+        """False en Manual y en Ajustes."""
+        return self.seen
 
     def after(self, _ms, action):
         self.last += 1
@@ -43,6 +47,9 @@ class Root:
         return self
 
     winfo_toplevel = _root
+
+    def focus_get(self):
+        return self.focus
 
     def report_callback_exception(self, *error):
         self.reported.append(error)
@@ -87,7 +94,11 @@ class Workspace:
         self.timing = types.SimpleNamespace(busy=lambda: self.processing)
         self.projects = types.SimpleNamespace(current=types.SimpleNamespace(root=Path(folder)), pending=None,
                                               keep=mock.Mock())
-        self.activity = types.SimpleNamespace(request_cancel=lambda: self.cancel.set(), update_progress=mock.Mock())
+        self.activity = types.SimpleNamespace(request_cancel=lambda: self.cancel.set(), update_progress=mock.Mock(),
+                                              hush=mock.Mock())
+        self.inspector = types.SimpleNamespace(visible=True, active="Audio", toggle=mock.Mock(), select=mock.Mock())
+        self.shorts = types.SimpleNamespace(open=mock.Mock())
+        self.montage, self.set_mode = types.SimpleNamespace(mode="source"), mock.Mock()
         self.mics = types.SimpleNamespace(embeddings=True)
         self.run_button = types.SimpleNamespace(configure=lambda command: setattr(self, "press_process", command))
         self._process_tracks = lambda: self.process()
@@ -99,7 +110,7 @@ class Workspace:
         self.angles = Angles(self)
         self.codex = types.SimpleNamespace(
             win=None, store=None, busy=False, signed_out=set(), propose=self.propose, recheck=self.recheck,
-            catalogs={"codex": {"modelo-a": ["Auto", "high"], "modelo-b": ["high"]}},
+            catalogs={"codex": {"modelo-a": ["Auto", "high"], "modelo-b": ["high"]}}, use=mock.Mock(),
             ready=lambda: self.layers.store is not None and self.trims is not None,
             archive=lambda: types.SimpleNamespace(
                 list_recent=lambda: self.drafts, load=lambda i: next(d for d in self.drafts if d["id"] == i)),
@@ -135,6 +146,20 @@ class Workspace:
         """Lo que ofrece la franja, sin lo que siempre está."""
         found = STRIP.visible(types.SimpleNamespace(flow=self.flow))
         return [name for name, on in found.items() if on and name not in ("outsiders", "hide")]
+
+    def titles(self):
+        """El nombre de los botones que lo cambian."""
+        strip = types.SimpleNamespace(flow=self.flow)
+        return STRIP.titles(strip, STRIP.visible(strip))
+
+    def strip(self):
+        """La franja de verdad, sin Tk. Lo pintado queda en `_drawn`: mensaje, estado de cada paso…"""
+        strip = object.__new__(STRIP)
+        strip.flow, strip.frame, strip._said, strip._drawn, strip._alone = self.flow, None, None, None, False
+        strip._draw = strip._fit = lambda *_a: None
+        self.flow.strip = strip
+        strip.refresh()
+        return strip
 
     # ---- lo que hace la app ----
     def media(self, moved=0.0, **program):
@@ -410,7 +435,7 @@ class FlowTests(unittest.TestCase):
             "pause_analysis.fingerprint": lambda master: f"dicho {master['said']}",
             "codex_podcast.speech": lambda master: f"dicho {master['said']}",
             "editorial_pipeline.completed_work": lambda _session: self.w.work,
-            "camera_people.deduce": deduce, "camera_people_ui.CameraQuestion": question,
+            "episode_flow_ui.grid_when": mock.Mock(), "camera_people.deduce": deduce, "camera_people_ui.CameraQuestion": question,
             "codex_ui.settings": lambda _s: Path("no"), "codex_ui.chat_origin": lambda _s: "origen",
             "codex_ui.load": lambda _p, _d: self.prefs,
         }.items():
@@ -686,27 +711,235 @@ class FlowTests(unittest.TestCase):
         w.codex.catalogs.clear()
         account = types.SimpleNamespace(login=mock.Mock(), models=mock.Mock(side_effect=LoginRequired("Sin sesión")))
 
-        def settle(until):
-            for _ in range(400):
-                w.turn()
-                if until():
-                    return
-                threading.Event().wait(0.005)
-            raise AssertionError(w.flow.snapshot())
-
         with mock.patch.dict("ai_agents.TRANSPORTS", codex=account):
             w.flow.start(self.files)
-            settle(lambda: not w.flow.running)
+            self.settle(lambda: not w.flow.running)
             self.assertEqual((w.flow.state["state"], w.flow.state["step"]), ("waiting", "proposal"))
             self.assertTrue(w.flow.snapshot()["pending"]["account"])
             self.assertIn("Conecta tu cuenta", w.flow.message()[0])
-            self.assertEqual(w.buttons(), ["skip", "connect"])
+            self.assertEqual((w.buttons(), w.titles()["connect"], w.titles()["use"]),
+                             (["skip", "connect", "use"], "Conectar y reintentar", "Usar Claude"))
             self.assertNotIn("proposal", w.calls)
             account.models = mock.Mock(return_value={"modelo-a": ["Auto"]})
             w.flow.connect()
-            settle(lambda: not w.flow.running)
+            self.settle(lambda: not w.flow.running)
         account.login.assert_called_once()
         self.assertEqual((w.flow.state["state"], w.calls.count("proposal")), ("done", 1))
+
+    def settle(self, until):
+        """Da vueltas hasta que se cumpla. La cuenta responde desde otro hilo."""
+        for _ in range(400):
+            self.w.turn()
+            if until():
+                return
+            threading.Event().wait(0.005)
+        raise AssertionError(self.w.flow.snapshot())
+
+    def accounts(self, *signed_in, installed=("codex", "claude")):
+        """Las dos cuentas simuladas y `w.codex.use` como lo hace Podcast: guarda el agente en el proyecto."""
+        w, inside = self.w, set(signed_in)
+        w.codex.catalogs.clear()
+        w.codex.use = mock.Mock(side_effect=lambda agent: self.prefs.update(agent=agent))
+        found = {}
+        for agent in ("codex", "claude"):
+            def models(agent=agent):
+                if agent not in installed:
+                    raise ValueError("Instala Codex CLI o la app de ChatGPT para usar Codex.")
+                if agent not in inside:
+                    raise LoginRequired("Sin sesión")
+                return {f"modelo-{agent}": ["Auto"]}
+
+            def login(cancel, agent=agent):
+                if cancel.wait(0.05):
+                    raise LoginRequired("Inicio de sesión cancelado.")
+                inside.add(agent)
+
+            found[agent] = types.SimpleNamespace(login=mock.Mock(side_effect=login), models=mock.Mock(side_effect=models))
+        patcher = mock.patch.dict("ai_agents.TRANSPORTS", found)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return found
+
+    def test_who_only_has_the_other_account_uses_it_from_the_strip(self):
+        for installed in (("codex", "claude"), ("claude",)):  # Sin el programa de Codex no hay ni sesión que abrir.
+            with self.subTest(installed=installed):
+                self.setUp()
+                w = self.w
+                self.accounts("claude", installed=installed)
+                w.flow.start(self.files)
+                self.settle(lambda: not w.flow.running)
+                self.assertIn("use", w.buttons())
+                if len(installed) == 2:
+                    self.assertTrue(w.flow.message()[0].startswith(
+                        "Codex no tiene la sesión iniciada. Conecta tu cuenta de ChatGPT, usa Claude o sigue sin IA."))
+                w.flow.use()
+                self.settle(lambda: not w.flow.running)
+                w.codex.use.assert_called_once_with("claude")
+                self.assertEqual((w.flow.state["state"], w.asked["agent"], w.asked["model"], w.calls.count("proposal")),
+                                 ("done", "claude", "modelo-claude", 1))
+                self.assertEqual(w.calls.count("transcript"), 1)  # Solo se repite ese paso.
+                self.check_clean()
+
+    def test_without_any_session_each_one_offers_the_other(self):
+        w = self.w
+        self.accounts()
+        w.flow.start(self.files)
+        self.settle(lambda: not w.flow.running)
+        w.flow.use()
+        self.settle(lambda: not w.flow.running)
+        self.assertEqual((w.flow.state["state"], w.buttons(), w.titles()["use"]),
+                         ("waiting", ["skip", "connect", "use"], "Usar Codex"))
+        self.assertIn("Claude no tiene la sesión iniciada. Conecta tu cuenta de Claude, usa Codex o sigue sin IA.",
+                      w.flow.message()[0])
+        w.flow.connect()
+        self.settle(lambda: not w.flow.running)
+        self.assertEqual((w.flow.state["state"], w.asked["agent"]), ("done", "claude"))
+
+    def test_choosing_the_other_agent_in_podcast_is_enough_to_go_on(self):
+        w = self.w
+        self.accounts("claude")
+        w.flow.start(self.files)
+        self.settle(lambda: not w.flow.running)
+        self.prefs["agent"] = "claude"
+        self.assertEqual(w.flow.message()[0], "Ahora está elegido Claude. Pulsa Continuar. La transcripción se envía a "
+                                              "Claude con tu cuenta de Claude.")
+        self.assertEqual((w.buttons(), w.titles()["resume"]), (["skip", "resume"], "Continuar"))
+        w.flow.go_on()
+        self.settle(lambda: not w.flow.running)
+        self.assertEqual((w.flow.state["state"], w.asked["agent"]), ("done", "claude"))
+
+    def test_the_last_agent_is_remembered_and_the_project_has_the_last_word(self):
+        w = self.w
+        self.accounts("claude", "codex")
+        w.flow.set_pace("lively")
+        self.assertEqual(w.flow.agent, "codex")  # De fábrica.
+        w.flow.start(self.files)
+        w.flow.use()  # Aún no hay transcripción: no hay dónde guardar lo del proyecto.
+        w.codex.use.assert_not_called()
+        self.settle(lambda: not w.flow.running)
+        w.codex.use.assert_called_once_with("claude")  # Con la transcripción abierta queda en el proyecto.
+        self.assertEqual((w.asked["agent"], self.prefs), ("claude", {"agent": "claude"}))
+        self.prefs.clear()
+        w = self.w = self.open(Workspace(self.root / "otro"))
+        self.accounts("claude", "codex")
+        self.assertEqual((w.flow.agent, w.flow.pace), ("claude", "lively"))
+        self.assertIn("se envía a Claude", w.flow.explain())
+        for prefs, agent in (({"agent": "codex"}, "codex"), ({"model": "modelo-a"}, "codex"), ({"memory": "Ninguna"}, "claude")):
+            with self.subTest(prefs):
+                self.prefs.clear()
+                self.prefs.update(prefs)
+                w.media()
+                w.transcribed()
+                self.assertEqual(w.flow.agent, agent)
+        (self.root / "estado/episode-flow.json").write_text("[]")
+        self.assertEqual((w.flow.pace, w.flow.remembered), ("balanced", "codex"))
+
+    def test_opening_podcast_before_the_cuts_does_not_change_who_makes_them(self):
+        """Podcast enseña el agente del proyecto o el de fábrica. Lo elegido en la franja ya tiene que estar guardado."""
+        for case, picked, prefs in (("elegido", True, {}), ("recordado", False, {}), ("elegido sobre otro", True, {"agent": "codex"})):
+            with self.subTest(case):
+                self.setUp()
+                w = self.w
+                self.accounts("claude", "codex")
+                self.prefs.update(prefs)
+                w.flow._remember(agent="codex" if picked else "claude")
+                w.flow.start(self.files)
+                if picked:
+                    w.flow.use("claude")
+                self.settle(lambda: w.flow.state["step"] == "pauses" and w.codex.ready())
+                w.codex.win, w.codex.store, w.codex.catalog = object(), w.layers.store, {}  # Se abre la ventana.
+                w.codex.agent, w.codex.prefs = self.prefs.get("agent", "codex"), self.prefs
+                self.assertIn("se envía a Claude", w.flow.message()[0])
+                self.settle(lambda: not w.flow.running)
+                self.assertEqual((w.flow.state["state"], w.asked["agent"]), ("done", "claude"))
+        self.setUp()  # Quien usa el de fábrica no necesita que se guarde nada, y un disco lleno no para el episodio.
+        w = self.w
+        self.accounts("codex")
+        w.flow.start(self.files)
+        self.settle(lambda: not w.flow.running)
+        w.codex.use.assert_not_called()
+        self.setUp()
+        w = self.w
+        self.accounts("claude")
+        w.codex.use.side_effect = OSError("Disco lleno")
+        w.flow.start(self.files)
+        w.flow.use("claude")
+        self.settle(lambda: not w.flow.running)
+        self.assertEqual((w.flow.state["state"], w.asked["agent"]), ("done", "claude"))
+        self.assertTrue(any("Disco lleno" in row for row in w.log), w.log)
+
+    def test_a_session_opened_in_podcast_ends_the_warning(self):
+        w = self.w
+        self.accounts()
+        w.flow.start(self.files)
+        self.settle(lambda: w.flow.lacking)
+        self.assertIn("use", w.buttons())
+        w.codex.catalogs["codex"] = {"modelo-codex": ["Auto"]}
+        self.assertEqual(w.buttons(), ["skip", "cancel"])
+        self.assertIn("se envía a Codex", w.flow.message()[0])
+
+    def test_a_missing_session_is_told_while_there_is_time(self):
+        w = self.w
+        accounts = self.accounts("claude")
+        w.flow.start(self.files)
+        first = w.flow.ahead[1]
+        self.assertIn("se envía a Codex", w.flow.message()[0])
+        self.settle(lambda: w.flow.lacking)
+        self.assertTrue(w.flow.running)
+        self.assertTrue(w.flow.message()[0].endswith(
+            ". Codex no tiene la sesión iniciada: conéctala o usa Claude mientras se transcribe"), w.flow.message())
+        self.assertEqual((w.buttons(), w.titles()["connect"]), (["skip", "connect", "use", "cancel"], "Conectar"))
+        w.flow.connect()  # No para nada: el acceso se aprueba mientras tanto.
+        self.assertTrue(w.flow.running and not w.flow.account)
+        self.assertIn("Aprueba el acceso en el navegador", w.flow.message()[0])
+        self.assertEqual(w.buttons(), ["skip", "use", "cancel"])
+        w.flow.event({"tipo": "flow:models", "id": first, "agent": "codex", "signed_out": True})  # De la consulta anterior.
+        self.assertIsNone(w.flow.lacking)
+        self.settle(lambda: not w.flow.running)
+        accounts["codex"].login.assert_called_once()
+        self.assertEqual((w.flow.state["state"], w.asked["agent"], w.calls.count("import")), ("done", "codex", 1))
+        self.assertEqual({e["state"] for e in w.finished}, {"done"})
+        self.check_clean()
+
+    def test_the_early_question_is_only_for_who_will_need_the_account(self):
+        for case in ("driver", "sin IA", "conectada", "después"):
+            with self.subTest(case):
+                self.setUp()
+                w = self.w
+                accounts = self.accounts()
+                if case == "conectada":
+                    w.codex.catalogs["codex"] = {"modelo-a": ["Auto"]}
+                w.flow.start(self.files, {"ai": case != "sin IA"}, driver="agente" if case == "driver" else None)
+                if case == "después":  # Se decide seguir sin IA con la pregunta en el aire.
+                    w.flow.skip_ai()
+                    self.assertEqual((w.flow.ahead, w.buttons()), (None, ["cancel"]))
+                else:
+                    accounts["codex"].models.assert_not_called()
+                self.settle(lambda: not w.flow.running)
+                self.assertEqual(w.flow.state["state"], "done")
+
+    def test_the_step_waits_for_the_access_that_was_being_approved(self):
+        w = self.w
+        accounts, approved = self.accounts(), threading.Event()
+
+        def login(cancel):
+            while not approved.wait(0.005):
+                if cancel.is_set():
+                    raise LoginRequired("Inicio de sesión cancelado.")
+            accounts["codex"].models.side_effect = lambda: {"modelo-a": ["Auto"]}
+
+        w.flow.start(self.files)
+        self.settle(lambda: w.flow.lacking)
+        accounts["codex"].login.side_effect = login
+        w.flow.connect()
+        asked = accounts["codex"].models.call_count
+        self.settle(lambda: w.flow.account)  # Llega a los cortes con el navegador todavía abierto.
+        self.assertEqual((w.flow.state["step"], accounts["codex"].models.call_count), ("proposal", asked))
+        self.assertIn("Aprueba el acceso en el navegador", w.flow.message()[0])
+        approved.set()
+        self.settle(lambda: not w.flow.running)
+        accounts["codex"].login.assert_called_once()
+        self.assertEqual(w.flow.state["state"], "done")
 
     def test_another_job_while_the_account_answers_is_not_of_the_flow(self):
         def waiting(cancelling):
@@ -1146,12 +1379,129 @@ class FlowTests(unittest.TestCase):
         self.assertEqual((w.flow.message()[0], w.buttons()),
                          ("Todo revisado. Faltan por aplicar 2 cortes", ["apply"]))
         w.flow.apply()
-        self.assertEqual((w.flow.message()[0], w.buttons()), ("Todo revisado. Para exportar, abre Salida", []))
+        ready = "Todo revisado. Ya puedes exportar el episodio y sacar los shorts", ["export", "shorts"]
+        self.assertEqual((w.flow.message()[0], w.buttons()), ready)
+        w.inspector.visible = False
+        w.flow.export()
+        w.inspector.toggle.assert_called_once_with()
+        w.inspector.select.assert_called_with("Salida")
+        w.set_mode.assert_not_called()
+        w.montage.mode = "montage"  # Salida exporta lo que se ve, y un montaje no es el episodio.
+        w.flow.export()
+        w.set_mode.assert_called_once_with("source")
+
+        def exported(name, program=True):
+            w.flow.observe({"tipo": "timeline_done", "path": self.root / name, "program": program, "missing": []})
+            return w.flow.message()[0], w.buttons()
+
+        self.assertEqual(exported("Montaje.xml", False), ready)  # Un montaje o un short no son el episodio.
+        done = "Exportado · Episodio.xml. En Premiere: Archivo → Importar", ["finder", "shorts"]
+        self.assertEqual(exported("Episodio.xml"), done)
+        self.assertEqual(exported("Montaje.xml", False), done)
+        self.assertEqual(exported("Episodio.fcpxml"), ("Exportado · Episodio.fcpxml", ["finder", "shorts"]))
+        for change in (lambda: w.trims.update(revision=9), lambda: setattr(w.angles, "doc", dict(w.angles.doc)),
+                       lambda: setattr(w, "trims", dict(w.trims))):
+            self.assertEqual(exported("Episodio.xml"), done)
+            change()
+            self.assertEqual((w.flow.message()[0], w.buttons()), ready)
+        before = w.flow._signature()
+        w.angles.doc = dict(w.angles.doc)  # Las cámaras cambian mientras se escribe el archivo, que lleva las de antes.
+        w.flow.observe({"tipo": "timeline_done", "path": self.root / "Episodio.xml", "program": True, "edition": before})
+        self.assertEqual((w.flow.message()[0], w.buttons()), ready)
+        exported("Episodio.xml")
+        with self.assertRaisesRegex(ValueError, "ya no está en su sitio"):
+            w.flow.reveal()
+        self.assertEqual(w.buttons(), ready[1])  # Se puede exportar otra vez.
+        exported("Episodio.xml")
+        with mock.patch.object(episode_flow_ui.Flow, "question", {"asked": True}):  # Con todos, ✕ no cabe a 1020 px.
+            self.assertEqual(w.buttons(), ["cameras", "finder"])
+        (self.root / "Episodio.xml").touch()
+        with mock.patch("dialogs.subprocess.Popen") as opened:
+            w.flow.reveal()
+        self.assertEqual(opened.call_args.args[0][-1], str(self.root / "Episodio.xml"))
         w.processing = True
         with self.assertRaisesRegex(ValueError, "Espera"):
             w.flow.apply()
         w.trims = None  # Mientras se abre no se sabe qué queda.
         self.assertEqual(w.flow.message()[0], "Listo para revisar")
+
+    def test_cuts_made_by_hand_are_also_exported(self):
+        w = self.w
+        w.flow.start(self.files, {"ai": False})
+        w.run()
+        w.review_list.count = 0
+        self.assertEqual(w.buttons(), ["ai"])  # Sin un solo corte no hay nada que llevarse.
+        w.trims["cuts"].append({"enabled": True, "t_ini": 1.0, "t_fin": 2.0})
+        self.assertEqual(w.buttons(), ["ai", "export", "shorts"])
+
+    def test_the_last_step_is_not_done_while_there_is_something_to_see(self):
+        w = self.prepared()
+        w.codex.review.report = types.SimpleNamespace(document={"cuts": []}, pieces=[{"enabled": True, "type": "content"}],
+                                                      pauses=[])
+        strip = w.strip()
+        self.assertEqual((strip._drawn[0][0], strip._drawn[1]["review"]),
+                         ("Listo para revisar · 7 cosas. Aún no se ha cortado nada", "running"))
+        self.assertIn("Revisar · en marcha", strip._about("review"))
+        self.assertEqual(self.states()["review"], "done")  # El archivo no cambia.
+        w.trims["cuts"].append({"enabled": True, "t_ini": 1.0, "t_fin": 2.0})
+        strip.refresh()
+        self.assertEqual(strip._drawn[0][0], "Listo para revisar · 7 cosas")
+        w.review_list.count = 0
+        strip.refresh()
+        self.assertEqual(strip._drawn[1]["review"], "done")
+
+    def test_the_button_counts_what_was_left_out(self):
+        w = self.prepared()
+        self.assertEqual(w.titles()["outsiders"], "1 archivo apartado")
+        w.flow.doc["import"]["outsiders"] *= 2
+        self.assertEqual(w.titles()["outsiders"], "2 archivos apartados")
+        w.flow.doc["import"]["outsiders"] = []
+        self.assertEqual(w.titles()["outsiders"], "Ver sincronía")
+
+    def test_there_is_only_one_progress_and_one_cancel(self):
+        w = self.w
+        strip, hush = w.strip(), w.activity.hush
+        w.process()  # A mano, sin el flujo, manda la cabecera.
+        w.turn()
+        strip.refresh()
+        hush.assert_not_called()
+        w.flow.start(self.files)
+        w.run(until=lambda: w.codex.busy)
+        strip.refresh()
+        self.assertEqual(hush.mock_calls, [mock.call(True)])  # Se dice una vez, no cada segundo.
+        w.flow.covered = True  # La franja del agente enseña lo mismo.
+        strip.refresh()
+        hush.assert_called_once()
+        for seen in (False, True):  # En Manual y en Ajustes no se ve ninguna de las dos.
+            w.f.seen = seen
+            strip.refresh()
+            self.assertEqual(hush.mock_calls[-1], mock.call(seen))
+        hush.reset_mock()
+        hush(True)
+        w.run()
+        self.assertEqual(hush.mock_calls, [mock.call(True), mock.call(False)])
+        # Un trabajo aparte mientras se espera a la cuenta se sigue y se cancela arriba.
+        hush.reset_mock()
+        w.flow.running, w.flow.account = True, "a1"
+        strip.refresh()
+        w.processing = True
+        strip.refresh()
+        self.assertEqual(hush.mock_calls, [mock.call(True), mock.call(False)])
+
+    def test_at_the_end_the_panel_shows_what_there_is_to_see(self):
+        entry = object.__new__(episode_flow_ui.tk.Entry)
+        for case, shown in (("en Audio", True), ("otra pestaña", False), ("escribiendo", False), ("cerrado", False),
+                            ("agente", False), ("nada por ver", False)):
+            with self.subTest(case):
+                self.setUp()
+                w = self.w
+                w.inspector.active = "Edición" if case == "otra pestaña" else "Audio"
+                w.inspector.visible, w.f.focus = case != "cerrado", entry if case == "escribiendo" else None
+                w.review_list.count = 0 if case == "nada por ver" else 7
+                w.flow.start(self.files, driver="agente" if case == "agente" else None)
+                w.run()
+                self.assertEqual((w.flow.state["state"], w.review_list.open.called), ("done", shown))
+                self.check_clean()
 
     def test_after_stopping_the_ai_the_header_ends_well(self):
         w = self.w
@@ -1482,7 +1832,27 @@ class FlowTests(unittest.TestCase):
                 said("progress", step=step, fraction=part)
         self.assertEqual(seen, sorted(seen))
         self.assertEqual((round(seen[1], 3), round(seen[10], 3), round(seen[-1], 3)), (0.1, 0.25, 0.5))
-        self.assertIn("50 %", w.flow.message()[0])
+        self.assertTrue(w.flow.message()[0].startswith("Guardando la transcripción · 50 % · lleva 0 s"), w.flow.message())
+
+    def test_each_work_of_the_transcription_has_its_words(self):
+        w = self.w
+        names = {0: "Micro A", 1: "Entrevista larga en el estudio"}
+        w._selected_tracks = lambda: [{"stream_index": i, "label": name, "focus": True} for i, name in names.items()]
+        w.flow.start(self.files)
+        w.run(until=lambda: w.task and w.flow.state["steps"]["voices"] == "running")
+        for step, said in {
+            "extract_A": "Preparando el sonido de Micro A", "focus": "Separando las voces",
+            "whisper_A": "Transcribiendo Micro A", "transcribe_A": "Transcribiendo Micro A",
+            "align_B": "Ajustando las palabras de Entrevista larga en el…", "verify": "Repasando las palabras",
+            "diarize_A": "Distinguiendo quién habla en Micro A", "prosody_A": "Midiendo la intensidad de Micro A",
+            "laughter_A": "Buscando risas en Micro A", "master": "Guardando la transcripción",
+            "chunk_plan": "Guardando la transcripción", "chunks": "Guardando la transcripción",
+            "nuevo_A": "Paso nuevo · A",
+        }.items():
+            with self.subTest(step):
+                w.flow.observe({"tipo": "step", "step": step, "label": "Paso nuevo · A", "status": "running"})
+                self.assertEqual(w.flow.detail, said)
+                self.assertTrue(w.flow.message()[0].startswith(said + " · lleva 0 s"), w.flow.message())
 
     def test_the_second_click_of_a_double_click_is_for_nobody(self):
         strip, clock, one, other = object.__new__(STRIP), mock.Mock(return_value=10.0), mock.Mock(), mock.Mock()
@@ -1531,10 +1901,10 @@ class FlowTests(unittest.TestCase):
             if what in on:
                 {"cameras": w.flow.ask, "skip": w.flow.skip_ai, "connect": w.flow.connect, "retry": w.flow.retry,
                  "resume": w.flow.go_on, "ai": w.flow.use_ai, "review": w.review_list.open,
-                 "apply": w.flow.apply}[what]()
+                 "apply": w.flow.apply, "export": w.flow.export, "shorts": w.shorts.open}[what]()
                 if what == "cameras":
                     self.windows[-1].answer(chance.choice((None, [["A"], ["B"]])))
-                elif what not in ("review", "apply"):
+                elif what not in ("review", "apply", "export", "shorts"):
                     self.assertTrue(w.flow.running or w.flow.state["state"] in ("done", "failed", "waiting"), trail)
             elif what == "pace":
                 w.flow.set_pace(chance.choice(list(flow.PACES)))

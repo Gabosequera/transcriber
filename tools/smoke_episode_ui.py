@@ -632,8 +632,10 @@ def directo(s):
     s.responde("askopenfilenames", tuple(files))
     s.responde("askdirectory", str(s.folder))
     s.pulsa(w.prepare_button)
-    preparar(s, contestar=True)
+    with espera(s) as look:
+        preparar(s, contestar=True, mira=look)
     s.igual([name for name, _ in s.dialogs], ["askopenfilenames", "askdirectory"], "Diálogos desde el botón hasta el final")
+    s.igual(w.inspector.active, "Revisar", "Pestaña del panel al terminar")
 
     asked = s.state.get("preguntas", 0)
     if s.full:  # Con el modelo menor puede dudar, y entonces pregunta una vez.
@@ -642,6 +644,7 @@ def directo(s):
         s.igual(asked, 1, "Preguntas de cámaras con los medios cortos")
     text = s.franja()
     s.comprueba(text.startswith("Listo para revisar"), "La franja al terminar", "«Listo para revisar…»", f"«{text}»")
+    s.comprueba("Aún no se ha cortado nada" in text, "La franja dice que falta aplicar", "«Aún no se ha cortado nada»", f"«{text}»")
     s.comprueba(s.ofrece("review"), "La franja ofrece el botón para revisar")
     doc = leer(s.folder / "AI" / "flujo.json") or {}
     states = {step: row["state"] for step, row in doc.get("steps", {}).items()}
@@ -662,7 +665,37 @@ def directo(s):
     s.cerrar()
 
 
-def preparar(s, *, contestar=False, hasta=None, limite=None):
+@contextlib.contextmanager
+def espera(s):
+    """Lo que se lee mientras se prepara: qué hace, con el nombre del micro, y un solo avance con su «Cancelar»."""
+    w, said, twice = s.w, set(), set()
+    strip, refresh = w.flow.strip, w.flow.strip.refresh
+
+    def told():  # Un trabajo corto puede pasar entre dos miradas a la pantalla.
+        refresh()
+        if w.flow.running:
+            said.add(w.flow.message()[0].partition(" · ")[0])
+
+    def look():
+        if w.flow.running:
+            twice.update(name for name, control in (("título", w.pipeline_title), ("porcentaje", w.activity.percent),
+                                                    ("Cancelar", w.activity.cancel))
+                         if control.winfo_ismapped() and control.cget("text"))
+
+    strip.refresh = told
+    try:
+        yield look
+    finally:
+        strip.refresh = refresh
+    wanted = {f"{does} Micro {who}" for who in "AB" for does in (
+        "Preparando el sonido de", "Transcribiendo", "Ajustando las palabras de", "Midiendo la intensidad de", "Buscando risas en")}
+    s.igual(sorted(wanted - said), [], "Lo que la franja no llegó a contar")
+    s.igual([text for text in said if re.search(r"Whisper|MMS|Arousal|Risa", text)], [], "Nombres internos en la franja")
+    s.igual(sorted(twice), [], "Lo que la cabecera repite mientras se ve la franja")
+    s.comprueba(w.pipeline_title.winfo_ismapped() and w.pipeline_title.cget("text"), "El título de la cabecera vuelve al terminar")
+
+
+def preparar(s, *, contestar=False, hasta=None, limite=None, mira=None):
     """Sigue «Preparar episodio» hasta el final, contestando la pregunta de las cámaras si sale."""
     w, seen, start = s.w, {"step": None, "at": time.monotonic()}, time.monotonic()
 
@@ -673,6 +706,8 @@ def preparar(s, *, contestar=False, hasta=None, limite=None):
             if seen["step"]:
                 s.tiempo(f"paso «{seen['step']}»", now - seen["at"])
             seen.update(step=step, at=now)
+        if mira:
+            mira()
 
     def ended():
         if hasta and hasta():
@@ -724,7 +759,8 @@ def importacion(s):
     stranger = next(name for name, row in truth.items() if row["tipo"] == "ajeno")
     s.igual([Path(o["path"]).name for o in w.flow.outsiders], [stranger], "Archivos apartados")
     s.comprueba(all(o["reason"] for o in w.flow.outsiders), "El archivo apartado dice por qué")
-    s.comprueba(s.ofrece("outsiders"), "La franja ofrece «Ver apartados»")
+    s.comprueba(s.ofrece("outsiders"), "La franja ofrece ver lo apartado")
+    s.igual(w.flow.strip.actions["outsiders"].cget("text"), "1 archivo apartado", "Botón de lo apartado")
     rows = seq.tracks(w.info)
     names = {Path(row["path"]).name for row in rows}
     s.igual(names, set(truth) - {stranger}, "Archivos de la secuencia")
@@ -891,13 +927,52 @@ def cierre_transcripcion(s):
     s.cerrar(working=True)
 
 
+def sin_sesion(s, name, other):
+    """Falta la sesión de ese agente. La franja lo dice sin parar nada y con un botón se sigue con el otro."""
+    flow, actions = s.w.flow, s.w.flow.strip.actions
+    s.hasta(lambda: flow.lacking, 10, f"el aviso de que falta la sesión de {name}")
+    text = s.franja()
+    s.comprueba(f"{name} no tiene la sesión iniciada: conéctala o usa {other}" in text, "La franja avisa de la sesión al empezar",
+                f"«{name} no tiene la sesión iniciada…»", f"«{text}»")
+    s.comprueba(flow.running and s.ofrece("connect"), "La franja ofrece «Conectar» sin parar nada")
+    s.exige(s.ofrece("use"), f"La franja no ofrece «Usar {other}».")
+    s.igual([actions[k].cget("text") for k in ("connect", "use")], ["Conectar", f"Usar {other}"], "Botones de la cuenta")
+    s.gira(0.6)  # La cuenta simulada contesta al momento, y otro clic tan seguido cuenta como doble clic.
+    s.pulsa(actions["use"])
+    text = s.franja()
+    s.comprueba(flow.running and f"se envía a {other}" in text, "Al cambiar de agente dice a quién se envía",
+                f"«se envía a {other}»", f"«{text}»")
+
+
+def sin_franja(s):
+    """En Ajustes y en Manual no hay franja: mientras se prepara, el avance y «Cancelar» están en la cabecera."""
+    w = s.w
+    for go, back in ((s.app._abrir_ajustes, s.app._volver_de_ajustes),
+                     (lambda: s.app._cambiar_modo("Manual"), lambda: s.app._cambiar_modo("Automático"))):
+        for move, there in ((go, True), (back, False)):
+            move()
+            s.gira(0.3)
+            s.igual([bool(c.winfo_ismapped()) for c in (w.pipeline_title, w.activity.cancel)], [there] * 2,
+                    f"Título y «Cancelar» en la cabecera {'sin' if there else 'con'} la franja a la vista")
+
+
 def cierre_pausas(s):
-    """4. Al continuar no se repite la sincronía ni el micro ya hecho. Se cierra mientras mide las pausas."""
+    """4. Al continuar no se repite la sincronía ni el micro ya hecho. Se cierra mientras mide las pausas.
+
+    Falta la sesión de Codex y se elige Claude antes de que haya transcripción: queda para el resto del episodio, también
+    si se abre Podcast antes de que se pidan los cortes."""
     continuar(s, "a mitad de la transcripción", "transcript")
-    s.slow = {"pause_analysis.measure": 2}
+    s.slow = {"pause_analysis.measure": 4}
+    s.fake.connected = {"claude"}
     s.pulsa(s.w.flow.strip.actions["resume"])
+    sin_sesion(s, "Codex", "Claude")
+    s.hasta(lambda: s.w.processing and s.w.flow.state["step"] in ("voices", "transcript"), 60, "la transcripción en marcha")
+    sin_franja(s)
     preparar(s, hasta=lambda: ("pause_analysis.measure", "") in s.trabajo(state="empieza"))
+    s.w.codex.open("Podcast")
     s.gira(0.3)
+    s.igual((s.w.codex.agent, s.w.flow.agent), ("claude", "claude"), "Agente al abrir Podcast antes de los cortes")
+    s.w.codex.close()
     s.exige(("pause_analysis.measure", "") not in s.trabajo(), "Las pausas se midieron antes de poder cerrar la app a la mitad.")
     s.igual(s.w.flow.state["step"], "pauses", "Paso en el que se cierra la app")
     s.sin_repetir("al continuar la transcripción")
@@ -905,12 +980,19 @@ def cierre_pausas(s):
 
 
 def cierre_propuesta(s):
-    """4. Al continuar solo se miden las pausas. La app se vuelve a cerrar con la IA respondiendo."""
+    """4. Al continuar solo se miden las pausas. La app se vuelve a cerrar con la IA respondiendo.
+
+    El agente elegido se recuerda. Ahora falta su sesión y se elige el otro con el episodio ya transcrito."""
     continuar(s, "mientras medía las pausas", "pauses")
     w = s.w
+    s.igual(w.flow.agent, "claude", "Agente que se recuerda al volver")
     s.fake.delay = 20
+    s.fake.connected = {"codex"}
+    s.slow = {"pause_analysis.measure": 2}
     s.pulsa(w.flow.strip.actions["resume"])
+    sin_sesion(s, "Claude", "Codex")
     preparar(s, hasta=lambda: w.codex.busy and w.flow.state["step"] == "proposal")
+    s.igual([(c["agent"], c["kind"]) for c in s.fake.calls], [("codex", "podcast")], "A quién se piden los cortes")
     s.gira(1.5)
     s.exige(w.codex.busy, "La propuesta terminó antes de poder cerrar la app a la mitad.")
     s.igual(s.trabajo(), [("pause_analysis.measure", "")], "Trabajo al continuar en las pausas")
@@ -1673,9 +1755,30 @@ def otra_propuesta(s):
         s.gira(0.5)
     s.comprueba(not review.pending, "La propuesta deja de estar pendiente al aplicarla")
     respeta_aplicado(s, total)
+    ver_todo(s)
+    text = s.franja()
+    s.comprueba(text.startswith("Todo revisado. Ya puedes exportar el episodio y sacar los shorts"), "La franja tras aplicar",
+                "«Todo revisado. Ya puedes exportar…»", f"«{text}»")
+    s.exige(s.ofrece("export") and s.ofrece("shorts"), "Tras aplicar, la franja no ofrece «Exportar…» y «Shorts…».")
+    s.pulsa(w.inspector_button)  # Con el panel cerrado también lleva a Salida, y con Montaje a la vista, al episodio.
+    w.set_mode("montage")
+    s.gira(0.2)
+    s.pulsa(w.flow.strip.actions["export"])
+    s.gira(0.2)
+    s.comprueba(not s.oculto(w.exchange_buttons[".xml"]), "«Exportar…» enseña los formatos de Salida")
+    s.igual((w.montage.mode, str(w.exchange_buttons[".xml"].cget("state"))), ("source", "normal"), "Lo que «Exportar…» deja listo")
     s.igual(suyo(s)["zonas"], s.state["suyo"]["zonas"], "Zonas y notas tras aplicar")
     s.comprueba(w.projects.save(), "El proyecto se guarda")
     s.cerrar()
+
+
+def ver_todo(s):
+    """Da por vistas las filas que queden, como los planos que cambian al aplicar los cortes."""
+    lista = s.w.review_list
+    for item in lista.items():
+        if not item["seen"]:
+            lista.mark(item["id"])
+    s.gira(1.2)
 
 
 def respeta_aplicado(s, total):
@@ -1965,6 +2068,7 @@ def exportar(s):
     with s.paso("aplicar y exportar el XML"):
         target = exportar_xml(s, "Aplicar y exportar")
     s.comprueba(not w.codex.review.pending, "El borrador deja de estar pendiente al aplicarlo")
+    exportado(s, target)
     applied = s.cortes()
     parejo(s, activos(), hand["cortes"], margin, "Cortes de trims.json tras aplicar")
     respetar(s, activos(), "Cortes aplicados")
@@ -2011,6 +2115,19 @@ def exportar(s):
     s.cerrar()
 
 
+def exportado(s, target):
+    """La franja dice qué se ha exportado y lo enseña en Finder, que aquí no se abre."""
+    ver_todo(s)
+    text = s.franja()
+    s.comprueba(text.startswith(f"Exportado · {target.name}. En Premiere: Archivo → Importar"), "La franja tras exportar el XML",
+                "«Exportado · Episodio.xml…»", f"«{text}»")
+    s.exige(s.ofrece("finder") and s.ofrece("shorts"), "Tras exportar, la franja no ofrece «Mostrar en Finder» y «Shorts…».")
+    s.comprueba(s.oculto(s.w.flow.strip.actions["export"]), "Con lo mismo ya exportado no se vuelve a ofrecer «Exportar…»")
+    with patch("dialogs.reveal") as shown:
+        s.pulsa(s.w.flow.strip.actions["finder"])
+    s.igual([str(c.args[0]) for c in shown.call_args_list], [str(target)], "Archivo que se enseña en Finder")
+
+
 def exportar_xml(s, answer):
     """Exporta a Premiere con un borrador sin aplicar y contesta el aviso con uno de sus botones."""
     import project_ui
@@ -2051,6 +2168,9 @@ def ajustar_aplicado(s, activos):
         now = next((c for c in s.cortes() if c["cut_id"] == cut["cut_id"]), None)
         s.cerca(now and now["t_ini"], wanted, 1.5 * pixel + 0.002, "Principio del corte aplicado, en trims.json tras arrastrarlo")
         s.igual(now and now["t_fin"], cut["t_fin"], "El otro borde del corte aplicado")
+        ver_todo(s)
+        s.comprueba(s.ofrece("export") and s.oculto(w.flow.strip.actions["finder"]),
+                    "Con un corte cambiado, la franja vuelve a ofrecer «Exportar…»", "«Exportar…»", f"«{s.franja()}»")
         s.pulsa(program.button._buttons_dict["Con cortes"])
         parejo(s, [[p["source_ini"], p["source_fin"]] for p in program.map.pieces],
                [[p["source_ini"], p["source_fin"]] for p in tramos(

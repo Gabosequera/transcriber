@@ -563,7 +563,8 @@ class Projects:
 
         Con un borrador en revisión hay que decidir antes: `draft="apply"` lo aplica, con deshacer, y exporta lo
         que se ve en Con cortes. `draft="ignore"` exporta solo lo aplicado. El final llega por `timeline_done`
-        o `ui_error`."""
+        o `ui_error`. En `timeline_done`, `program` dice si es el episodio y no un montaje o un short, y `edition`, cómo
+        estaba al empezar: las cámaras se pueden cambiar mientras se escribe."""
         import timeline_exchange
 
         w, path = self.w, Path(filename)
@@ -585,12 +586,13 @@ class Projects:
         snapshot = deepcopy((w.info, document, w.trims, marks))
         # Los planos son los de estos cortes, aunque en pantalla se vea el borrador.
         shots = w.angles.frozen(w.angles.unused(document) if document else w._skip_intervals)
+        edition = w.flow._signature()
         w.editor.status("Preparando el timeline…")
 
         def work():
             result = timeline_exchange.write(filename, *snapshot, shots=shots, cancel=w.cancel)
             paths = dict.fromkeys(Path(row["path"]) for row in media_sequence.tracks(snapshot[0]))
-            w.events.put({"tipo": "timeline_done", "path": result,
+            w.events.put({"tipo": "timeline_done", "path": result, "program": document is None, "edition": edition,
                           "missing": [path.name for path in paths if not path.is_file()]})
 
         w._background(work, label="export:timeline")
