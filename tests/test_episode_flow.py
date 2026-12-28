@@ -29,7 +29,7 @@ class Root:
     """El reloj de Tk, a mano."""
 
     def __init__(self):
-        self.calls, self.last, self.reported = {}, 0, []
+        self.calls, self.last, self.reported, self.focus = {}, 0, [], None
 
     def after(self, _ms, action):
         self.last += 1
@@ -43,6 +43,9 @@ class Root:
         return self
 
     winfo_toplevel = _root
+
+    def focus_get(self):
+        return self.focus
 
     def report_callback_exception(self, *error):
         self.reported.append(error)
@@ -1409,6 +1412,21 @@ class FlowTests(unittest.TestCase):
         w.processing = True
         strip.refresh()
         self.assertEqual(hush.mock_calls, [mock.call(True), mock.call(False)])
+
+    def test_at_the_end_the_panel_shows_what_there_is_to_see(self):
+        entry = object.__new__(episode_flow_ui.tk.Entry)
+        for case, shown in (("en Audio", True), ("otra pestaña", False), ("escribiendo", False), ("cerrado", False),
+                            ("agente", False), ("nada por ver", False)):
+            with self.subTest(case):
+                self.setUp()
+                w = self.w
+                w.inspector.active = "Edición" if case == "otra pestaña" else "Audio"
+                w.inspector.visible, w.f.focus = case != "cerrado", entry if case == "escribiendo" else None
+                w.review_list.count = 0 if case == "nada por ver" else 7
+                w.flow.start(self.files, driver="agente" if case == "agente" else None)
+                w.run()
+                self.assertEqual((w.flow.state["state"], w.review_list.open.called), ("done", shown))
+                self.check_clean()
 
     def test_after_stopping_the_ai_the_header_ends_well(self):
         w = self.w

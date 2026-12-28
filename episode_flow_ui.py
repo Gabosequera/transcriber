@@ -12,6 +12,7 @@ import gc
 import sys
 import threading
 import time
+import tkinter as tk
 import uuid
 from pathlib import Path
 from tkinter import filedialog
@@ -1439,8 +1440,21 @@ class Flow:
         self.w.editor.status(said + ".")
         if self.doc["steps"]["proposal"]["state"] == "skipped":  # El fallo o la cancelación de la IA ya no cuentan.
             self.w.pipeline_title.configure(text=said, text_color=SUCCESS)
-        if self.question and not self.question["asked"] and not self.doc.get("driver"):  # Al agente no lo frena.
+        if self.doc.get("driver"):  # Al agente no lo frena nada, y el panel es de quien mira.
+            return
+        self._show_list()
+        if self.question and not self.question["asked"]:
             self.press(self.ask)
+
+    def _show_list(self):
+        """El panel pasa de Audio, donde ya no toca nada, a lo que hay que mirar. Quien esté en otra cosa sigue en ella."""
+        inspector = self.w.inspector
+        try:
+            writing = isinstance(self.w.f.focus_get(), (tk.Entry, tk.Text))
+        except KeyError:  # Un menú abierto: Tk no sabe decir de quién es.
+            writing = True
+        if self.count and inspector.visible and inspector.active == "Audio" and not writing:
+            self.w.review_list.open()
 
     # ---- eventos ----
     def event(self, event):

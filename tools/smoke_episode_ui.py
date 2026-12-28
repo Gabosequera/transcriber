@@ -635,6 +635,7 @@ def directo(s):
     with espera(s) as look:
         preparar(s, contestar=True, mira=look)
     s.igual([name for name, _ in s.dialogs], ["askopenfilenames", "askdirectory"], "Diálogos desde el botón hasta el final")
+    s.igual(w.inspector.active, "Revisar", "Pestaña del panel al terminar")
 
     asked = s.state.get("preguntas", 0)
     if s.full:  # Con el modelo menor puede dudar, y entonces pregunta una vez.
