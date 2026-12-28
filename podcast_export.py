@@ -453,7 +453,8 @@ def export_plan(master_path, document, source, output_dir, *, trims=None, fmt=DE
     blocks = [(float(chunk["t_ini"]), float(chunk["t_fin"])) for chunk in plan["chunks"]]
     if copy_mode and has_video:
         shown = info["videos"][angle]["path"] if angle is not None else info.get("video_path") or source
-        blocks = snap_blocks_to_keyframes(shown, blocks, float(info["t0"]))
+        blocks = snap_blocks_to_keyframes(shown, blocks, float(medios.inspeccionar(shown)["t0"]))
+        blocks[-1] = blocks[-1][0], min(blocks[-1][1], info["duracion"] - medios.previo(shown))
     if log_cb:
         log_cb(f"Formato de salida: {spec['label']}")
     with tempfile.TemporaryDirectory(prefix=".podcast-", dir=output) as temporary:

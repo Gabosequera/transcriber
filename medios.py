@@ -288,6 +288,22 @@ def nominal_rate(average, declared) -> str | None:
     return f"{rate.numerator}/{rate.denominator}"
 
 
+_PREVIO: dict = {}                             # (ruta, tamaño, fecha) → lo que contesta `previo`
+
+
+def previo(path) -> float:
+    """Segundos que un archivo graba antes de su primer fotograma, como un video recortado sin recodificar.
+    La app cuenta desde ese fotograma y `-ss`, desde lo primero que hay en el archivo: al buscar se suman."""
+    try:
+        st = Path(path).stat()
+        key = (str(Path(path)), st.st_size, st.st_mtime_ns)
+        if key not in _PREVIO:
+            inspeccionar(path)
+        return _PREVIO[key]
+    except (OSError, RuntimeError, ValueError, KeyError):
+        return 0.0                             # quien lo abra dirá qué le pasa
+
+
 def inspeccionar(path) -> dict:
     """ffprobe completo de la fuente. Devuelve un dict canónico:
       {path, size, mtime_ns, duracion, t0, video: {width, height, rotacion, fps, codec},
@@ -361,6 +377,7 @@ def inspeccionar(path) -> dict:
         aidx += 1
 
     st = path.stat()
+    _PREVIO[str(path), st.st_size, st.st_mtime_ns] = max(0.0, t0 - float(fmt.get("start_time") or t0))
     return {"path": str(path), "size": st.st_size, "mtime_ns": st.st_mtime_ns,
             "duracion": dur, "t0": t0, "video": video, "pistas": pistas,
             "frame_rate": frame_rate, "timecode": ((vs or {}).get("tags") or {}).get("timecode")
@@ -543,7 +560,7 @@ def frame_preview(video, t: float, info: dict | None = None, max_w: int = 1024):
             return None
         part, t = found
         video = part["path"]
-    cmd = ["ffmpeg", "-v", "error", "-nostdin", "-ss", f"{max(0.0, t):.3f}", "-i", str(video),
+    cmd = ["ffmpeg", "-v", "error", "-nostdin", "-ss", f"{max(0.0, t) + previo(video):.3f}", "-i", str(video),
            "-frames:v", "1", "-an", "-sn", "-dn",
            "-vf", f"scale='min({int(max_w)},iw)':-2",
            "-f", "image2pipe", "-c:v", "mjpeg", "-q:v", "4", "-"]
@@ -616,7 +633,7 @@ class FrameWorker:
             t0 = time.monotonic()
             img = None
             try:
-                cmd = ["ffmpeg", "-v", "error", "-nostdin", "-ss", f"{max(0.0, t):.3f}",
+                cmd = ["ffmpeg", "-v", "error", "-nostdin", "-ss", f"{max(0.0, t) + previo(video):.3f}",
                        "-i", video, "-frames:v", "1", "-an", "-sn", "-dn",
                        "-vf", f"scale='min({max_w},iw)':-2",
                        "-f", "image2pipe", "-c:v", "mjpeg", "-q:v", "4", "-"]
@@ -694,7 +711,7 @@ def comando_stream(video, t0: float, w: int, h: int, fps: float, dur: float | No
     cmd = ["ffmpeg", "-v", "error", "-nostdin"]
     if skip:
         cmd += ["-skip_frame", skip]
-    cmd += ["-ss", f"{max(0.0, float(t0)):.3f}", "-i", str(video), "-an", "-sn", "-dn"]
+    cmd += ["-ss", f"{max(0.0, float(t0)) + previo(video):.3f}", "-i", str(video), "-an", "-sn", "-dn"]
     if dur is not None:
         cmd += ["-t", f"{max(0.0, float(dur)):.3f}"]
     cmd += ["-vf", f"fps={float(fps):g},scale={int(w)}:{int(h)},setsar=1",
@@ -1241,12 +1258,12 @@ def comando_mezcla(video, pistas_activas: list[int], t: float = 0.0, rate: float
     """La línea de ffmpeg que MEZCLA las pistas (amix) desde `t` como WAV por pipe,
     estirada a `rate`. Pura: los tests la comparan sin lanzar nada. A ×1 es exactamente
     la mezcla de siempre (sin filtro de velocidad)."""
-    mix = ["ffmpeg", "-v", "error", "-nostdin", "-ss", f"{max(0.0, t):.3f}",
-           "-i", str(video)]
     speed = filtro_velocidad(rate, rubberband=rubberband, max_rate=max_rate)
     if str(video).lower().endswith(".tseq"):
         import media_sequence
         return media_sequence.mix(video, pistas_activas, t, speed)
+    mix = ["ffmpeg", "-v", "error", "-nostdin", "-ss", f"{max(0.0, t) + previo(video):.3f}",
+           "-i", str(video)]
     if len(pistas_activas) == 1:
         mix += ["-map", f"0:a:{pistas_activas[0]}"]
         if speed:

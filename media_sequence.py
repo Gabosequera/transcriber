@@ -146,7 +146,7 @@ def locate(camera, t):
     for part, start, end in spans(camera["parts"]):
         if start <= t < end:
             # Seeking inside the last frame of a file finds nothing, so that frame is held.
-            return part, max(0.0, min(t - start, part["duration"] - HOLD)) / part["scale"]
+            return part, max(0.0, min(t - start, part["duration"] - part.get("lead", 0.0) - HOLD)) / part["scale"]
     return None
 
 
@@ -471,6 +471,7 @@ def compose(path, doc, *, cached=None):
                 "path": file,
                 "label": row["label"],
                 "duration": source["duracion"] * scale,
+                "lead": medios.previo(file) * scale,  # The length of a file also counts what precedes its picture.
                 "offset": offset,
                 "scale": scale,
                 "has_audio": bool(source["pistas"]),
@@ -554,12 +555,15 @@ def audio_refs(path):
     return [(row["path"], row["stream"]) for row in read(path)["tracks"] if row["kind"] == "audio"]
 
 
-def input_args(rows, start=0.0, duration=None):
+def input_args(rows, start=0.0, duration=None, *, copying=False):
     """Seek each file at the local time of the requested timeline window."""
+    import medios
+
     args, inputs, streams = [], {}, []
     for row in rows:
         offset, scale = timing(row)
-        seek = max(0.0, (start - offset) / scale)
+        # Up to the first picture there is nowhere to seek: FFmpeg would skip sound. `audio_filter` trims it.
+        seek = (start - offset) / scale + medios.previo(row["path"]) if start > offset or copying else 0.0
         key = (row["path"], seek, scale)
         if key not in inputs:
             inputs[key] = len(inputs)
@@ -576,6 +580,8 @@ def audio_filter(row, start, duration):
     offset, scale = timing(row)
     delay = offset + row.get("source_delta", 0) * scale - start
     filters = ["asetpts=PTS-STARTPTS", *drift_filters(scale)]
+    if delay < 0 and start <= offset:
+        filters.append(f"atrim=start={-delay:.8f},asetpts=PTS-STARTPTS")
     if delay > 0:
         if scale == 1:
             filters.append("aresample=48000")
@@ -630,7 +636,7 @@ def export_inputs(info, start, duration, script=None, *, cameras=None, hold=Fals
             rows += [dict(part, kind="video", stream=0) for part, _, _ in angles[-1]]
     pictures = len(rows)
     rows += sound
-    args, streams = input_args(rows, start, duration)
+    args, streams = input_args(rows, start, duration, copying=script is None)
     if script is None:
         if any(timing(row) != (0, 1) for row in rows):
             raise ValueError("Para conservar la sincronía elige un formato con recodificación.")
@@ -677,7 +683,7 @@ def _picture_filters(info, window, streams, tag, start, duration, reframe, hold=
             if reframe:
                 filters += (f",scale={width}:{height}:force_original_aspect_ratio=decrease,"
                             f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1")
-            held = max(0.0, end - part["offset"] - part["duration"])
+            held = max(0.0, end - part["offset"] - part["duration"] + part.get("lead", 0.0))
             if hold or held > 1e-6:
                 filters += f",tpad=stop_mode=clone:stop_duration={held + HOLD:.8f}"
             filters += f",tpad=start_duration={delay:.8f}:stop_duration={length:.8f},trim=duration={length:.8f}"

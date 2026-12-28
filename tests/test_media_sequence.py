@@ -385,6 +385,69 @@ class SequenceTests(unittest.TestCase):
             pixel = medios.frame_preview(target, 12 + n / 30).getpixel((9, 9))
             self.assertGreater(max(pixel[0], pixel[2]), 200, n)
 
+    def late_picture(self):
+        """A recording trimmed without encoding: its sound starts 0.4 s before the picture, and a tone and the blue
+        come together 1 s after the first picture."""
+        whole, trimmed = self.root / "whole.mkv", self.root / "trimmed.mkv"
+        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=red:size=64x48:rate=25:d=1",
+                        "-f", "lavfi", "-i", "color=blue:size=64x48:rate=25:d=3",
+                        "-f", "lavfi", "-i", "aevalsrc='gte(t,1.4)*sin(2764*t)/2':s=48000:d=4.4",
+                        "-filter_complex", "[0][1]concat=n=2:v=1:a=0[v]", "-map", "[v]", "-map", "2:a",
+                        "-c:v", "mpeg4", "-g", "25", "-c:a", "pcm_s16le", str(whole)],
+                       check=True, **medios.flags_subprocess())
+        subprocess.run(["ffmpeg", "-v", "error", "-itsoffset", "0.4", "-i", str(whole), "-i", str(whole),
+                        "-map", "0:v", "-map", "1:a", "-c", "copy", str(trimmed)],
+                       check=True, **medios.flags_subprocess())
+        return trimmed
+
+    @staticmethod
+    def tone(path):
+        """Second in which the first track of a file starts to sound."""
+        raw = subprocess.check_output(["ffmpeg", "-v", "error", "-i", str(path), "-map", "0:a:0", "-ac", "1",
+                                       "-ar", "8000", "-f", "u8", "-"], **medios.flags_subprocess())
+        return next(n for n, value in enumerate(raw) if abs(value - 128) > 2) / 8000
+
+    def test_a_picture_that_starts_after_its_sound_keeps_every_clock(self):
+        import podcast_export as export
+
+        camera = self.late_picture()
+        self.assertAlmostEqual(medios.previo(camera), 0.4, delta=.002)
+        self.assertEqual(medios.previo(self.a), 0)
+        script, target, heard = self.root / "graph.txt", self.root / "program.mov", self.root / "heard.flac"
+        # Without moving, moved less than what precedes the picture, moved more, and started before the program.
+        for offset, start in ((0, 0), (0, .5), (.2, 0), (1, 0), (-.5, 0), (-.5, .2)):
+            rows = sequence.collect([camera])
+            for row in rows:
+                row["offset"] = offset
+            info = sequence.compose(self.root / "x.tseq", {"schema": sequence.SCHEMA, "tracks": rows, "camera": 0,
+                                                           "program": 3.0})
+            medios.extraer_pista(camera, info["pistas"][0], heard, mono=True)
+            self.assertAlmostEqual(self.tone(heard), 1 + offset, delta=.002)
+            script.write_text(export.filter_script([(0, 3 - start)], 1, True, clock="25"))
+            inputs = sequence.export_inputs(info, start, 3 - start, script, hold=True)
+            subprocess.run(["ffmpeg", "-v", "error", "-y", *inputs, export.filter_script_option(), str(script),
+                            "-map", "[vout]", "-map", "[ac0]", "-c:v", "mpeg4", "-c:a", "pcm_s16le", str(target)],
+                           check=True, **medios.flags_subprocess())
+            change = 1 + offset - start
+            self.assertAlmostEqual(self.tone(target), change, delta=.002, msg=(offset, start))
+            for t, channel in ((change - .06, 0), (change + .06, 2)):
+                self.assertGreater(medios.frame_preview(target, t).getpixel((9, 9))[channel], 200, (offset, start, t))
+
+    def test_the_monitor_shows_a_late_picture_at_the_time_of_its_words(self):
+        camera = self.late_picture()
+        path, info = sequence.publish(sequence.collect([camera]), self.root, "Secuencia")
+        for t, channel in ((.9, 0), (1.1, 2), (info["duracion"] - .01, 2)):
+            self.assertGreater(medios.frame_preview(path, t, info).getpixel((9, 9))[channel], 200, t)
+        stream = subprocess.check_output(medios.comando_stream(str(camera), .5, 64, 48, 25, dur=1),
+                                         **medios.flags_subprocess())
+        first = [stream[at] < 100 for at in range(0, len(stream), 64 * 48 * 3)].index(True)
+        self.assertAlmostEqual(first / 25, .5, delta=.041)
+        for video in (path, camera):
+            played = self.root / "played.wav"
+            played.write_bytes(subprocess.check_output(medios.comando_mezcla(video, [0], .5),
+                                                       **medios.flags_subprocess()))
+            self.assertAlmostEqual(self.tone(played), .5, delta=.002)
+
     def test_a_file_that_starts_in_the_middle_of_a_frame_leaves_no_black(self):
         import podcast_export as export
 
