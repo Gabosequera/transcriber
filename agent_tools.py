@@ -1002,8 +1002,11 @@ class Tools:
     def minimum(self):
         """Lo que debe durar el episodio como poco. Si los cortes de la persona ya dejan menos, lo que dejan."""
         doc, flow, cuts = self.d.doc, self.w.flow.doc, self.w.trims
-        own = trims.merge_intervals((c["t_ini"], c["t_fin"]) for c in cuts["cuts"] if c["enabled"] and edit.preserve(
-            c, {"editorial_pass": "General", "pauses": self._pace() != "none"}))
+        # Los de `editar_cortes` tampoco son de una propuesta, pero son del agente: no bajan lo que ella pidió.
+        made = [name for name in doc["made"]["recortes"] if name not in doc["person"].get("recortes", ())] if doc else ()
+        rules = {"editorial_pass": "General", "pauses": self._pace() != "none"}
+        own = trims.merge_intervals((c["t_ini"], c["t_fin"]) for c in cuts["cuts"]
+                                    if c["enabled"] and c["cut_id"] not in made and edit.preserve(c, rules))
         left = self.total - sum(b - a for a, b in own)
         target = episode_flow.chosen(self.total, flow and flow["least"], doc and doc["order"]["target_seconds"],
                                      cuts.get("target_seconds"))

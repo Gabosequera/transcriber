@@ -739,6 +739,18 @@ class DecisionTests(Case):
         self.assertEqual([row["pause"] for row in self.person()], [None, agent_tools.UNDONE])
         self.refused("de_la_persona", "editar_cortes", cambios=[{"accion": "crear", "primera": 31, "ultima": 34, "motivo": "Otra vez."}])
 
+    def test_the_cuts_of_the_agent_do_not_lower_the_minimum(self):
+        self.applied()
+        self.doc["order"]["target_seconds"] = asked = round(self.t._edition().program.seconds - 1, 3)
+        ref, = self.run_tool("editar_cortes", cambios=[{"accion": "crear", "primera": 30, "ultima": 45, "motivo": "Paja."}])["datos"]["cortes"]
+        for cut in self.w.trims["cuts"]:  # Sin lo de la propuesta, lo del agente es lo único que quita.
+            cut["enabled"] = not cut.get("codex")
+        self.assertEqual(self.t.minimum(), asked)
+        self.assertIn("minimo", [f.code for f in agent_tools.agent_gates.check("cortes", self.t.facts("cortes"))])
+        # El que ella mueve pasa a ser suyo, y entonces sí manda.
+        self.doc["person"]["recortes"] = list(self.doc["made"]["recortes"])
+        self.assertLess(self.t.minimum(), asked)
+
     def test_two_voices_at_once_are_not_lost(self):
         self.applied()
         words = self.t._text()[0]
