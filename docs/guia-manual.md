@@ -141,13 +141,13 @@ Flujo: transcribe el audio crudo → `words.json` → Limpiar audio → **Analiz
 Reemplaza a las viejas pestañas Metadata, Audio de fondo, Cara y Master.
 
 - **Paso 1 · Inputs.** El video en un timeline unificado estilo editor: preview del frame,
-  un carril de forma de onda por pista (picos + RMS), un solo playhead para audio y video,
+  un carril de forma de onda por pista (picos + RMS), un solo cabezal para audio y video,
   reproducción de la mezcla con mute/solo real (el frame se actualiza también durante la
   reproducción). Usa `+`/`−`, Ctrl + rueda o, en Mac, ⌥ + rueda y pellizco para el zoom.
   Desplázate con dos dedos o arrastra con el botón central. Mayús + Z muestra todo.
   Las flechas ← / → mueven un fotograma y con Mayús mueven cinco. Mayús + J / K
   retrocede o avanza cinco segundos. Espacio reproduce o detiene.
-  **Marcas del autor:** `M` deja un punto en el playhead, `I`/`O` (o arrastrar en el
+  **Marcas del autor:** `M` deja un punto en el cabezal, `I`/`O` (o arrastrar en el
   carril de marcas) crean una región, `X` cicla nota → INCLUIR → EXCLUIR (decisiones de
   corte explícitas: qué va sí o sí y qué no va), `Supr` borra; a cada marca se le puede
   escribir un **prompt** para la AI («de aquí a aquí quiero…»). Se guardan solas en

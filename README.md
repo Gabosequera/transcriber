@@ -14,21 +14,28 @@ que una persona revisa sobre un timeline antes de que se corte nada.
 1. Abre **Transcriptor.app** o **Transcriptor.command** y pulsa **Preparar episodio**. Elige juntos
    todos los micrófonos y cámaras, y una carpeta vacía para el proyecto. La app importa, sincroniza,
    transcribe, mide las pausas, pide los cortes a la IA y asigna las cámaras.
-2. Pulsa **Revisar** y recorre la lista. Conserva lo que no quieras perder y mira el resultado con
-   **Original | Con cortes**.
+2. Pulsa **Revisar** y recorre la lista, con el ratón o con el teclado. Conserva lo que no quieras
+   perder y mira el resultado con **Original | Con cortes**.
 3. Pulsa **Aplicar cortes**. Hasta ese momento no se corta nada, y ⌘Z lo deshace.
-4. En **Salida**, pulsa **Premiere / Resolve · XML…** para seguir en tu editor sin render.
-5. En **IA → Shorts**, busca shorts en el episodio ya cortado, revísalos y expórtalos con sus subtítulos.
+4. Pulsa **Exportar…** y, en **Salida**, **Premiere / Resolve · XML…** para seguir en tu editor sin
+   render.
+5. Pulsa **Shorts…**, busca shorts en el episodio ya cortado, revísalos y expórtalos con sus subtítulos.
+
+También puede hacerlo todo un agente. Pulsa **Agente**, elige Claude o Codex y di qué quieres: prepara el
+episodio, juzga y aplica los cortes, saca los shorts y lo exporta para Premiere. Puedes pausarlo y deshacer
+lo suyo. Mira [Encargar el episodio a un agente](docs/guia-automatico.md#encargar-el-episodio-a-un-agente).
 
 El [recorrido en dos minutos](docs/guia-automatico.md#el-recorrido-en-dos-minutos) lo cuenta paso a paso.
 Solo el texto de la transcripción sale del Mac, hacia tu cuenta de Codex o de Claude. Con **Seguir sin
-IA**, la preparación no envía nada. Guarda con ⌘S y vuelve a abrir `Proyecto.transcriptor` con ⌘O.
+IA**, la preparación no envía nada. En los Mac con Apple Silicon, Whisper usa [la GPU](docs/guia-automatico.md#gpu).
+Guarda con ⌘S y vuelve a abrir `Proyecto.transcriptor` con ⌘O.
 
 También puedes hacerlo a mano: importar con ⌘I, sincronizar, procesar las pistas **VOZ**, trabajar por
 rangos con **IA → Abrir conversación** o reordenar tramos en **Montaje**.
 
 El [inspector](docs/guia-automatico.md#el-panel-derecho) reúne **Audio**, **Edición**, **IA**, **Salida** y **Revisar**.
-Usa ⌘4 para ocultarlo o recuperarlo. El progreso y la cancelación siguen en la cabecera.
+Usa ⌘4 para ocultarlo o recuperarlo. El progreso y la cancelación siguen a la vista, en la cabecera o en la
+franja de **Preparar episodio**.
 
 En **IA → Abrir conversación** eliges **Codex** o **Claude**, el modelo y el razonamiento.
 [Conecta tu cuenta](docs/guia-automatico.md#conectar-tu-cuenta) la primera vez. En **Podcast**, cada propuesta queda como [borrador guardado](docs/guia-automatico.md#revisar-un-borrador-de-podcast).
@@ -99,6 +106,7 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 |---|---|
 | [docs/README.md](docs/README.md) | Índice y convenciones de la documentación |
 | [docs/guia-automatico.md](docs/guia-automatico.md) | Modo Automático: el recorrido en dos minutos y, después, cortes, shorts, cámaras, exportación, archivos y CLI |
+| [docs/contrato-agente.md](docs/contrato-agente.md) | La ventana **Agente** por dentro: herramientas, puertas y permisos |
 | [docs/guia-manual.md](docs/guia-manual.md) | Modo Manual: Transcribir, Limpiar audio, Extraer metadata, Marcar, presets |
 | [docs/especificacion-editorial.md](docs/especificacion-editorial.md) | Decisiones vigentes del perfil editorial (Fase 1, releases, recortes) |
 | [docs/referencia-tecnica.md](docs/referencia-tecnica.md) | Referencia técnica del estado actual: módulos, invariantes, entornos, pendientes |
@@ -116,6 +124,7 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 | `codex_ui.py`, `codex_activity.py` | Ventana de edición con IA, contexto del proyecto y actividad del pedido |
 | `ai_agents.py`, `agent_process.py`, `codex_local.py`, `claude_local.py` | Agentes disponibles y conexión con la sesión de Codex y de Claude Code |
 | `episode_flow.py`, `episode_flow_ui.py` | «Preparar episodio»: pasos, estado para retomarlo y franja bajo la barra |
+| `agent_ui.py`, `agent_run.py`, `agent_tools.py`, `agent_gates.py`, `mcp_server.py` | Ventana **Agente**: el encargo, lo que el agente puede hacer, lo que debe cumplir cada fase y su conexión |
 | `review_list.py`, `program_view.py` | Lista **Por revisar** · vista **Con cortes** |
 | `pause_analysis.py`, `draft_edits.py` | Medición y ritmo de las pausas · ajustes de la persona sobre el borrador |
 | `codex_editor.py`, `premiere_json.py` | Selección de palabras, revisión de continuidad y JSON de podcast y shorts |
@@ -132,7 +141,7 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 | `editorial_master.py` · `editorial_chunks.py` · `editorial_trims.py` | Master y vistas · bloques · recortes |
 | `podcast_export.py` | Exportación de bloques con o sin recortes (FFmpeg, frame-accurate) |
 | `editor_medios.py` · `medios.py` | Mini-editor de timeline y reproductor · ffprobe, extracción, waveform |
-| `core.py` · `align.py` · `laughter.py` · `prosodia.py` | Whisper · alineación MMS · risa · arousal e intensidad |
+| `core.py` · `whisper_metal.py` · `align.py` · `laughter.py` · `prosodia.py` | Whisper · Whisper en la GPU del Mac · alineación MMS · risa · arousal e intensidad |
 | `wizard_extraer.py` · `marcar.py` · `pipeline.py` · `marcas.py` · `guion.py` | Modo Manual: wizard multimodal, revisión, pipeline DAG, marcas, guion |
 | `bootstrap.py` · `launcher.py` · `updater.py` · `app_paths.py` | Instalación administrada de Windows y actualizaciones |
 

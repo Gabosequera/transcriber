@@ -297,7 +297,7 @@ capas para la IA que corta. En `~/.codex/skills/clipear/` es un SYMLINK a la de
   foco vuelve al timeline.
 - **Carriles de la AI y lanes** (Fase 7, §9/§10): `trims.json` gana dos campos
   aditivos, `lanes: [{lane_id, name, color}]` (de fábrica `main` «Recortes» y `ai`
-  «Cortes sugeridos (AI)», `DEFAULT_LANES`) y `lane` en cada corte (ausente → derivado
+  «Cortes sugeridos (AI)», `DEFAULT_LANES`; en pantalla, `lane_title` los enseña como «Cortes de la IA») y `lane` en cada corte (ausente → derivado
   del origen; `_normalize_lanes` declara sola las lanes que usan los cortes). `add_lane`,
   `remove_lane(move_to="main"|None)`, `lanes()`; `merge_proposal` escribe en `ai` y
   `apply_silence_analysis` en `main` por el origen. `editorial_layers.adapters` produce
