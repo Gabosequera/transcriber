@@ -1,12 +1,16 @@
 """El modo Manual: transcribir, limpiar, extraer y marcar, con los campos de la ventana simulados."""
 
 import json
+import os
 import tempfile
 import unittest
 from importlib.util import find_spec
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
+
+import core
+import pipeline
 
 UI = unittest.skipUnless(find_spec("customtkinter"), "Requiere la interfaz")
 
@@ -126,6 +130,29 @@ class GateTests(unittest.TestCase):
         for run in (lambda: gate.process(audio, self.words, self.root / "sale.wav"), lambda: gate.analyze(audio, self.words)):
             with self.assertRaisesRegex(RuntimeError, "«voz.m4a».*conviértelo a WAV"):
                 run()
+
+
+@unittest.skipUnless(os.name == "posix" and os.getuid(), "permisos")
+class LockedFolderTests(unittest.TestCase):
+    """Una tarjeta bloqueada o un disco NTFS: se dice antes de trabajar, no al guardar."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.locked = Path(folder.name) / "tarjeta"
+        self.locked.mkdir()
+        self.locked.chmod(0o555)
+        self.addCleanup(self.locked.chmod, 0o755)
+
+    def test_nothing_is_transcribed_if_it_cannot_be_saved(self):
+        with patch.object(core, "run_whisper") as whisper, patch.object(core.torch_worker, "run", whisper), \
+                self.assertRaisesRegex(RuntimeError, "carpeta «tarjeta».*Elige otra carpeta"):
+            core.transcribe(self.locked / "voz.wav", self.locked)
+        whisper.assert_not_called()
+
+    def test_the_wizard_says_the_same(self):
+        with self.assertRaisesRegex(RuntimeError, "carpeta «tarjeta».*Elige otra carpeta"):
+            pipeline.correr({"fuente": str(self.locked / "video.mkv"), "outdir": str(self.locked / "metadata")})
 
 
 if __name__ == "__main__":

@@ -18,6 +18,8 @@ from pathlib import Path
 import numpy as np
 import soundfile as sf
 
+from editorial_io import require_writable
+
 GATE_EXTS = [".wav", ".flac", ".ogg", ".aiff", ".mp3"]
 
 
@@ -388,6 +390,7 @@ def process(audio, words_json, out, *, use_vad=False, breaths_json=None,
         if log_cb:
             log_cb(m)
 
+    require_writable(out.parent)
     words = load_words(words_json)
     breaths = load_breaths(breaths_json) if breaths_json else None
     log(f"Leyendo {audio.name}…")

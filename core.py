@@ -22,6 +22,7 @@ from pathlib import Path
 import align
 import hardware
 import torch_worker
+from editorial_io import require_writable
 
 MODELS = ["tiny", "base", "small", "medium", "large-v3", "large-v3-turbo"]
 AUDIO_EXTS = [".wav", ".mp3", ".flac", ".m4a", ".ogg", ".opus", ".aac", ".wma", ".mp4", ".mov"]
@@ -281,7 +282,7 @@ def transcribe(
     los archivos escritos y metadatos, o None si se canceló."""
     audio = Path(audio)
     outdir = Path(outdir)
-    outdir.mkdir(parents=True, exist_ok=True)
+    require_writable(outdir)
     stem = audio.stem if output_stem is None else output_stem.strip()
     if want_diarization:
         import diarization

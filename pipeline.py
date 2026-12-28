@@ -46,6 +46,7 @@ from pathlib import Path
 import hardware
 import medios
 import app_paths
+from editorial_io import require_writable
 
 SCHEMA_STATE = "extraer-pipeline/1"
 APP_DIR = app_paths.SOURCE_DIR
@@ -1186,12 +1187,7 @@ def correr(spec: dict, event_cb=None, cancel=None) -> dict:
     reporte = {"run_id": ctx.run_id, "status": "failed", "pasos": [], "outputs": {}}
 
     # ---------- preflight ----------
-    ctx.outdir.mkdir(parents=True, exist_ok=True)
-    try:
-        probe = ctx.outdir / ".escribible"
-        probe.write_text("x"); probe.unlink()
-    except Exception as e:
-        raise RuntimeError(f"el destino no es escribible: {e}")
+    require_writable(ctx.outdir)
     if not medios.archivo_estable(ctx.fuente):
         raise RuntimeError("el archivo fuente sigue cambiando de tamaño (¿se está copiando?) "
                            "— esperá a que termine y reintentá")

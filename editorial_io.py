@@ -123,6 +123,15 @@ def make_folder(path: str | Path, mode: int = 0o777) -> Path:
     return path
 
 
+def require_writable(folder: str | Path) -> None:
+    """Crea la carpeta de destino y falla antes de trabajar, no al guardar, si en ella no se puede escribir."""
+    try:
+        make_folder(folder)
+        tempfile.TemporaryFile(dir=folder).close()
+    except OSError as error:
+        raise RuntimeError(f"{explain(error)} Elige otra carpeta de destino.") from error
+
+
 def atomic_write_text(path: str | Path, text: str) -> Path:
     destination = Path(path)
     make_folder(destination.parent)
