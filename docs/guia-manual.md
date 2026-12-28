@@ -70,7 +70,8 @@ cambia**: el mismo `words.json` sigue valiendo para sincronizar.
 Motor: gate/ducker con envolvente asimétrica (no un mute duro). Usa un *release* largo tras
 cada palabra para que las colas mueran naturales y **atenúa** los huecos a un piso en dB en
 vez de silencio absoluto: la respiración queda enterrada pero el audio sigue vivo. Para
-silencio total, baja el nivel a −60 dB.
+silencio total, baja el nivel a −60 dB. El archivo limpio conserva los bits del original (24 bits o
+coma flotante).
 
 Controles (calíbralos con el oído):
 

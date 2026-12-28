@@ -1,5 +1,6 @@
 """El modo Manual: transcribir, limpiar, extraer y marcar, con los campos de la ventana simulados."""
 
+import json
 import tempfile
 import unittest
 from importlib.util import find_spec
@@ -87,6 +88,36 @@ class CleanTests(unittest.TestCase):
         self.pick("dos.wav")
         self.pick("dos.wav")
         self.assertEqual(self.w.g_words.get(), "a mano.json")
+
+
+@unittest.skipUnless(find_spec("soundfile"), "Se necesita soundfile")
+class GateTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        self.words = self.root / "voz.words.json"
+        self.words.write_text(json.dumps([{"word": "hola", "start": .1, "end": .4}]), encoding="utf-8")
+
+    def test_the_clean_file_keeps_the_bits_of_the_original(self):
+        import numpy as np
+        import soundfile as sf
+
+        import gate
+        loud = np.sin(np.arange(8000) * .05) * 1.8  # Una grabadora en coma flotante puede pasar de 0 dB.
+        for subtype, expected in (("PCM_16", "PCM_16"), ("PCM_24", "PCM_24"), ("FLOAT", "FLOAT"), ("DOUBLE", "FLOAT")):
+            audio, out = self.root / f"{subtype}.wav", self.root / f"{subtype}_gated.wav"
+            sf.write(audio, loud, 8000, subtype=subtype)
+            gate.process(audio, self.words, out)
+            self.assertEqual(sf.info(str(out)).subtype, expected)
+            if expected == "FLOAT":
+                self.assertGreater(np.abs(sf.read(out)[0]).max(), 1.7)
+        flac = self.root / "FLOAT.flac"  # FLAC no admite coma flotante.
+        gate.process(self.root / "FLOAT.wav", self.words, flac)
+        self.assertEqual(sf.info(str(flac)).subtype, "PCM_24")
+        # Un WAV no pasa de 4 GB: en una grabación de horas se guarda lo mejor que quepa.
+        for samples, best in ((9e8, "FLOAT"), (1.2e9, "PCM_24"), (1.5e9, None)):
+            self.assertEqual(gate._subtype(self.root / "FLOAT.wav", out, samples), best)
 
 
 if __name__ == "__main__":

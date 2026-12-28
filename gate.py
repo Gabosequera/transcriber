@@ -342,6 +342,16 @@ def _compute(data, sr, words, total, *, use_vad, pre, post, min_gap,
     return _gap_energy(data, sr, gaps)
 
 
+def _subtype(audio, out, samples):
+    """Los bits del original, si la salida los admite. None es lo de siempre: 16 bits."""
+    source = sf.info(str(audio)).subtype
+    if source not in ("PCM_24", "PCM_32", "FLOAT", "DOUBLE"):
+        return None
+    best = "FLOAT" if source == "DOUBLE" else source
+    return next((s for s in (best, "PCM_24") if sf.check_format(out.suffix[1:].upper(), s)
+                 and samples * (3 if s == "PCM_24" else 4) < 4e9), None)  # Un WAV no pasa de 4 GB.
+
+
 # --------------------------------------------------------------------- public --
 def analyze(audio, words_json, *, use_vad=False, breaths_json=None,
             use_shield=True, word_shrink=0.0, spectral_net=False, flatness_thr=0.04,
@@ -384,7 +394,7 @@ def process(audio, words_json, out, *, use_vad=False, breaths_json=None,
 
     log("Construyendo envolvente y aplicando…")
     env = _build_envelope(len(data), sr, gaps, attack, release)
-    sf.write(str(out), data * env[:, None], sr)
+    sf.write(str(out), data * env[:, None], sr, subtype=_subtype(audio, out, data.size))
 
     touched = [g for g in gaps if g["gain_db"] < -0.1]
     muted_total = sum(g["dur"] for g in touched)
