@@ -28,7 +28,7 @@ después los contratos. Los contratos mandan. Quien necesite cambiar uno lo anot
 | 4 | Importación en Premiere 2027, con medios inventados: cortes, cámaras, tamaños y shorts en 9:16, exactos al fotograma. Salió que se perdía el canal derecho de un micro estéreo y la segunda voz de un video de OBS | Hecha y corregida |
 | 4 | Ronda 5: lo cambiado desde la 4, proyectos de la 0.6.0, otros materiales y cierres bruscos | Hecha: 15 fallos, 1 grave (un video con una persona en cada pista solo transcribía a la primera). Todos corregidos, y 3 más que salieron al comprobarlos |
 | 4 | Ronda 6, sobre el resultado: lo cambiado, tiempos y audio, datos y deshacer, y uso real | Hecha: 18 fallos, 4 graves, todos en recorridos poco comunes (un video con voces por pista importado antes, un video recortado sin recodificar, volver a transcribir con Claude y añadir los micros después de transcribir con las cámaras). Todos corregidos, y 5 más que salieron al comprobarlos |
-| 4 | Ronda 7: el recorrido normal entero, lo cambiado en la 6 y los datos | En curso |
+| 4 | Ronda 7: el recorrido normal entero, lo cambiado en la 6 y los datos | Hecha: 7 fallos, ninguno grave, y 2 más que salieron al comprobarlos. Todos corregidos. El recorrido normal salió limpio en los tres ritmos, así que se cierra la fase |
 | 5 | Episodio real en copia aislada, con la IA simulada: de importar a los shorts sin errores, cerrando a mitad sin repetir nada, y la vista, el XML y el video coinciden. Guía y README | Hecho |
 | 6 | Primera versión: commit, push y release | Pendiente |
 | 7 | MCP, avisos y agente orquestador | Escrito entero en la rama `mcp-agente`, con IA simulada. Unido en `version-final` |
@@ -283,7 +283,7 @@ pruebas.
 
 - `w.codex.propose(options, *, agent, model, effort, pauses=None, instruction="", on_done)`: pide una propuesta
   sin abrir la ventana, por el mismo camino que `send`. `on_done(draft | None, error | None)` en Tk.
-  `w.codex.recheck(draft, on_done)` repite solo la revisión de continuidad.
+  `w.codex.recheck(draft, on_done, agent=, model=, effort=)` repite solo la revisión de continuidad.
 - `w.codex.review.proposal`: el documento de cortes con el borrador y los ajustes, o `None`.
   `w.codex.review.report`: el `PodcastPlan` vigente. `set_range(key, a, b)`, `set_keep(key, keep)`,
   `restore_piece(key)`: ajustan una pieza, con historial (`draft`). `accept(ask=True) -> bool`.
@@ -430,7 +430,8 @@ Qué debe quedar:
 - Contenido conservado: corte desactivado con `kept="content"`. Pausa conservada: corte desactivado con
   `pause.action="keep"`.
 - `Request(..., pauses=None, edits=None)`: `pauses` solo en una propuesta nueva y `edits` solo con `parent`. El ritmo va en
-  `options["pauses"]`: se ponen los dos o ninguno.
+  `options["pauses"]`: se ponen los dos o ninguno. `"none"` va solo: es «Sin tocar pausas» y devuelve las que quitó otra
+  propuesta, salvo las que ajustó la persona. Sin nada, las pausas ya quitadas siguen como están.
 - El borrador añade `pauses`, `edits`, `pause_changes: [{"id","key","t_ini","t_fin","previous","action","reason"}]` y, si hace falta,
   `unread: [[a, b]…]`: los tramos de Fuente que cambió la persona y que ninguna revisión ha leído. La siguiente petición los
   suma, y desaparecen con su revisión.
@@ -556,3 +557,13 @@ Qué debe quedar:
 - **Añadir micros a un episodio transcrito por una cámara** no le quita la voz: la ventana de sincronía lo dice y ofrece «Usar solo los micros».
 - Tras descartar la propuesta, la franja ofrece **Pedir a la IA**. «Preparar episodio» sigue sin gastar otra consulta.
 - «Abrir archivo exportado» abre el video fuera de la app si no tiene proyecto hijo.
+
+**Ronda 7 de revisión · reglas que cambian**
+- **Transcribir no coloca nada.** Si todo sigue donde cayó y nadie lo ha comparado (`Sources.loose`), «Preparar episodio» sincroniza, aunque ya esté
+  transcrito. «Procesar pistas» pregunta antes si hay varios micros así y no duran lo mismo. Los de una misma grabadora duran igual.
+- Un micro ya transcrito que suena en otro momento sale como `mismatch`, con `offset` y `at`, su sitio al medirlo. La franja lo dice hasta que alguien lo
+  mueva, y la forma de arreglarlo es quitarlo y añadirlo otra vez.
+- **«Sin tocar pausas» devuelve las que ya se habían quitado** al pedir otra propuesta y aplicarla. Lo ajustado a mano se queda.
+- El ritmo, el agente, el modelo, el razonamiento y la duración mínima que se eligen en IA → Podcast son los del episodio, también si se cierra la ventana
+  sin enviar o si solo se repite la revisión de continuidad.
+- «＋ Importar» y la copia sincronizada vuelven a pedir solo la carpeta si la elegida no está vacía (`Projects.fresh`).

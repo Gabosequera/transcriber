@@ -356,7 +356,11 @@ class Request:
         return [*told, *(text for text in still if text not in told)]
 
     def _measure(self):
-        """El ritmo elegido y la medición viajan juntos. Sin medición, la propuesta no toca las pausas."""
+        """El ritmo elegido y la medición viajan juntos. Sin medición, la propuesta no toca las pausas.
+
+        «none» va solo: es «Sin tocar pausas», y devuelve las que quitó otra propuesta."""
+        if self.options.get("pauses") == "none":
+            return
         pace, options = self.options.get("pauses"), {k: v for k, v in self.options.items() if k != "pauses"}
         if self.pauses:
             import pause_analysis

@@ -85,9 +85,9 @@ class Sources:
     def import_episode(self, files=()):
         """Bring a whole recording at once. Microphones set the clock, cameras follow and strangers stay out.
 
-        Without files it syncs what is already on the timeline, or only the voices without a place once the
-        episode is transcribed. True if the work has started: `on_ready` receives the result, and an error
-        leaves the session as it was."""
+        Without files it syncs what is already on the timeline. Once the episode is transcribed, only the voices
+        without a place, or everything but the transcribed voices if nothing was ever synced. True if the work has
+        started: `on_ready` receives the result, and an error leaves the session as it was."""
         w = self.w
         files = list(files)
         if self.cameras.available:
@@ -97,11 +97,12 @@ class Sources:
                 self.add(files, operation="cameras")
                 return self.loading
             rows = self.snapshot()
-            lost = self.unplaced(rows)
-            if not lost:
+            loose = self.loose()
+            lost = () if loose else self.unplaced(rows)
+            if not loose and not lost:
                 w.editor.status("Este episodio ya está transcrito y sincronizado.")
                 return False
-            if any(row.get("locked") for row in rows if row["path"] in lost):
+            if any(row.get("locked") for row in rows if loose or row["path"] in lost):
                 w.editor.status("Desbloquea las pistas que faltan por colocar.")
                 return False
             self.add([], rows=rows, operation="sync", only=lost)
@@ -117,6 +118,12 @@ class Sources:
             return False
         self.add(files, operation="episode")
         return self.loading
+
+    def loose(self):
+        """Several files, all where every import starts: nobody has synced them or moved any of them."""
+        rows = seq.tracks(self.w.info)
+        return (len({row["path"] for row in rows}) > 1 and "program" not in self.w.info.get("sequence", {})
+                and all(seq.timing(row) == (0, 1) for row in rows))
 
     def unplaced(self, rows):
         """Files of the voices added to a transcribed episode that are still where every import starts."""
@@ -183,7 +190,7 @@ class Sources:
             return
         # Opening an old .tseq remains explicit. All new imports use a project.
         legacy = single and (legacy or seq.is_sequence(files[0]))
-        from project_store import Project, sequence_owner
+        from project_store import sequence_owner
 
         if legacy and (owner := sequence_owner(files[0])):
             target = owner.file if owner.file.is_file() else owner.recovery
@@ -194,14 +201,8 @@ class Sources:
             return
         project = w.projects.current
         if not legacy and (not project or replace):
-            chosen = w.projects.choose()
-            if not chosen:
-                return
-            project = Project(chosen)
-            try:
-                project.create()
-            except (ValueError, OSError) as error:
-                messagebox.showerror("Carpeta de proyecto", str(error))
+            project = w.projects.fresh()
+            if not project:
                 return
         if base:  # The position and the range that are kept are seconds of Fuente.
             w.program.set(False)

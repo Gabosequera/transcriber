@@ -187,7 +187,7 @@ def contains(region, span):
 def preserve(cut, options):
     return (fixed(cut) or not contains(options.get("region"), cut)
             or cut.get("editorial_pass", "General") != options.get("editorial_pass", "General")
-            # Una propuesta que no mira las pausas no puede devolver las que ya se quitaron.
+            # Una propuesta que no mira las pausas no puede devolver las que ya se quitaron. Con «none», la persona lo pide.
             or bool(cut.get("pause") and not options.get("pauses")))
 
 
@@ -782,7 +782,7 @@ def podcast_plan(master, cuts, options, source, zones, items, *, pauses=None, an
     name = options.get("editorial_pass", "General")
     gaps = name == "Silencios"
     edits = draft_edits.changes(edits)
-    if pauses is None:
+    if pauses is None and options.get("pauses") != "none":
         options = {k: v for k, v in options.items() if k != "pauses"}
     material = material or Material(master, source)
     index, laughs = material.index, material.laughs
@@ -1022,6 +1022,8 @@ def podcast_plan(master, cuts, options, source, zones, items, *, pauses=None, an
                 report.intervals.append([cut["t_ini"], cut["t_fin"]])
         report.intervals.sort()
         doc["pauses"] = _kept_pauses(report, pauses, cuts, region)
+    elif options.get("pauses"):
+        doc["pauses"] = _kept_pauses(report, {"pace": "none"}, cuts, region)
     others = trims.merge_intervals([*walls, *saved]) if saved else walls
     for piece in pieces.values():
         a, b = piece["t_ini"], piece["t_fin"]

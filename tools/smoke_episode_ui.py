@@ -1089,6 +1089,32 @@ def cierre_camaras(s):
 
 
 # ---------------------------------------------------------------- otros archivos ----
+def suelto(s):
+    """Con «＋ Importar» y «Procesar pistas» nadie coloca nada. «Preparar episodio» lo sincroniza sin repetir a Whisper."""
+    files = [name for name, row in s.archivos().items() if row["tipo"] != "ajeno"]
+    s.abrir()
+    w = s.w
+    s.responde("askopenfilenames", tuple(row["ruta"] for row in s.truth["archivos"] if Path(row["ruta"]).name in files))
+    s.responde("askdirectory", str(s.folder))
+    s.pulsa(w.import_button)
+    s.listo(lambda: w.info and len(w.info["pistas"]) == 2, 90, "los medios importados")
+    s.gira(1.0)
+    s.pulsa(w.run_button)
+    s.gira(0.5)
+    s.listo(lambda: w.codex.ready() and w.trims is not None, 600, "la transcripción hecha a mano")
+    s.gira(1.0)
+    s.comprueba({at for _, at, _ in puesto(s)["pistas"]} == {0.0}, "Transcribir a mano no coloca las cámaras")
+    said = dicho(s)
+    s.pulsa(w.prepare_button)
+    preparar(s, contestar=True)
+    colocados(s)
+    s.igual(dicho(s), said, "Lo dicho tras sincronizar")
+    s.igual([part for name, part in s.trabajo(state="empieza") if name == "core.transcribe"], ["A", "B"],
+            "Veces que se ha transcrito cada micro")
+    s.comprueba(s.franja().startswith("Listo para revisar"), "La franja al terminar", "«Listo para revisar…»", s.franja())
+    s.cerrar()
+
+
 def importar_y_preparar(s, files):
     """Del botón «Preparar episodio» hasta el final, sin que salga ninguna pregunta de cámaras."""
     s.responde("askopenfilenames", tuple(files))
@@ -2684,6 +2710,7 @@ PARTS = {
     "directo": ((directo,), None, "listo"),
     "cierres": ((cierre_sincronia, cierre_transcripcion, cierre_pausas, cierre_propuesta, cierre_fallos, cierre_camaras),
                 None, None),
+    "suelto": ((suelto,), None, None),
     "partidos": ((partidos, partidos_reabrir), None, None),
     "anadido": ((mudo, anadir, anadido), None, None),
     "antes": ((tarde, antes, antes_seguir), None, None),

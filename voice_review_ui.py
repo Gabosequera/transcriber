@@ -22,7 +22,7 @@ class VoiceLanes:
         self.selected_track = None
         self.window = None
         self.preview = None
-        self.looped = None  # El rango que puso «Escuchar en bucle».
+        self.looped = None  # El rango que puso «Escuchar en bucle», en segundos de Fuente.
 
     def load(self, review):
         self.close()
@@ -236,14 +236,14 @@ class VoiceLanes:
             editor.status("Este tramo está recortado. Vuelve a Original para escucharlo.")
             return False
         editor._set_loop(start, end)
-        self.looped = editor.loop
+        self.looped = self.w.program.loop()
         editor._play(reiniciar=True, desde=start)
         return True
 
     def unloop(self):
         """Quita el rango de «Escuchar en bucle». El que alguien fijó en la regla se queda."""
         editor, looped, self.looped = self.w.editor, self.looped, None
-        if looped and editor.loop == looped:
+        if looped and self.w.program.loop() == looped:
             editor.loop = None
             editor._dibujar_timeline()
 

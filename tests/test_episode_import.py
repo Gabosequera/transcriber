@@ -470,6 +470,30 @@ class ImportTests(EpisodeCase):
                 self.sources.finish()
         return logs
 
+    def test_a_folder_with_things_asks_only_for_another_folder(self):
+        import project_ui
+        import voice_ui
+
+        busy, projects = self.folder(), self.w.projects
+        (busy / "notas.txt").touch()
+        projects.fresh.side_effect = lambda: project_ui.Projects.fresh(projects)
+        with mock.patch.object(project_ui, "messagebox") as box, mock.patch.object(voice_ui, "filedialog") as dialog:
+            projects.choose.side_effect = [str(busy), str(self.folder())]
+            self.sources.add([str(self.mic_a)])  # Lo elegido con «＋ Importar» sigue ahí.
+            self.assertEqual(self.drain(), [])
+            self.assertEqual([p["titulo"] for p in self.w.info["pistas"]], ["Micro 1"])
+            projects.choose.side_effect = [str(busy), str(self.folder())]  # Y con «Crear copia sincronizada…».
+            dialog.askopenfilenames.return_value, dialog.asksaveasfilename.return_value = [str(self.mic_a)], ""
+            mics = voice_ui.Microphones(self.w)
+            mics.win = mics.message = mock.Mock()
+            mics.sync()
+            dialog.asksaveasfilename.assert_called_once()
+            projects.choose.side_effect = [str(busy), ""]
+            self.assertIsNone(projects.fresh())
+        self.assertEqual(box.showerror.call_count, 3)
+        self.assertIn("carpeta vacía", box.showerror.call_args.args[1])
+        self.assertEqual([path.name for path in busy.iterdir()], ["notas.txt"])
+
     def test_one_selection_reaches_a_synced_episode(self):
         root = self.folder()
         broken = root / "Rota.mov"

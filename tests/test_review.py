@@ -523,6 +523,21 @@ class AdjustTests(Workspace):
         self.renumbered(1, -1)
         self.assertEqual(self.review.touched(), {}, "Ya se aplicaron.")
 
+    def test_giving_a_word_back_keeps_what_was_adjusted_without_it(self):
+        self.propose()
+        self.review.set_keep("w24-26", True)
+        self.review.set_range("p10-11", 5.9, None)
+        self.w.voices.change(["1"], "!false-positive")
+        self.renumbered(1, -1)
+        self.review.set_keep("p39-40", True)
+        self.review.set_range("p9-10", 5.8, None)
+        self.w.voices.change(["1"], None)
+        self.renumbered(1, 1)
+        kept = {"w24-26": {"keep": True}, "p40-41": {"keep": True}, "p10-11": {"t_ini": 5.8}}
+        self.assertEqual(self.review.touched(), kept)
+        self.reopen()
+        self.assertEqual((self.review.touched(), self.shown("p40-41")["kept"]), (kept, True))
+
     def test_adjustments_follow_their_cut_after_transcribing_again(self):
         self.propose()
         self.review.set_keep("w24-26", True)
@@ -938,6 +953,24 @@ class RequestTests(Workspace):
                 codex._pace_menu()
             codex.pace.set.assert_called_once_with(codex_ui.PACES.get(label, codex_ui.UNTOUCHED))
 
+    def test_the_window_brings_the_pauses_back_only_if_the_episode_goes_untouched(self):
+        codex = self.w.codex
+        for name in ("mode", "pace", "pass_name", "region_only"):
+            setattr(codex, name, Mock())
+        codex.entries, codex.store = {"target_seconds": Mock()}, self.w.layers.store
+        codex.entries["target_seconds"].get.return_value = "0:05"
+        codex.mode.get.return_value, codex.region_only.get.return_value = "Podcast", False
+        for doc, pace, name, label, sent in (
+                ({}, "none", "General", "", "none"), ({}, "none", "General", "Ágil", "lively"),
+                ({}, "none", "Muletillas", "", ""), ({}, "balanced", "General", "", ""), (None, "none", "General", "", "")):
+            with self.subTest(doc=doc, pace=pace, name=name, label=label):
+                self.w.flow = SimpleNamespace(doc=doc if doc is None else {"options": {}}, pace=pace)
+                codex.pass_name.get.return_value, codex.pace.get.return_value = name, label or codex_ui.UNTOUCHED
+                self.assertEqual(codex.options()["pauses"], sent)
+        self.assertEqual(codex._podcast_options({"target_seconds": 5, "pauses": "none"}, None)["pauses"], "none")
+        with self.assertRaisesRegex(ValueError, "Ese ritmo no existe"):
+            codex._podcast_options({"target_seconds": 5, "pauses": "rápido"}, None)
+
     def test_exporting_says_which_cuts_premiere_does_not_admit(self):
         codex, target = self.w.codex, Path(self.enterContext(TemporaryDirectory())).resolve() / "episodio.cuts.json"
         codex.win, codex.mode, codex.status, codex.store = Mock(), Mock(), Mock(), self.w.layers.store
@@ -972,6 +1005,47 @@ class RequestTests(Workspace):
         self.assertTrue(self.w.voices.listen({"t_ini": piece["t_fin"], "t_fin": piece["t_fin"] + 1}))
         self.assertAlmostEqual(editor._play.call_args.kwargs["desde"], joint, places=3)
 
+    def test_what_is_chosen_in_the_window_counts_without_sending_it(self):
+        w, codex, flow = self.w, self.w.codex, object.__new__(episode_flow_ui.Flow)
+        flow.w, w.info["path"], root = w, "ensayo.wav", self.root / "proyecto"
+        root.mkdir()
+        w.projects.current = SimpleNamespace(root=root, gone=False)
+        used = lambda: (*(found := flow._chosen())[:3], found[3].get("target_seconds"))
+        self.assertIsNone(self.propose(options={"target_seconds": 9})[1])
+        codex.catalogs = {"claude": {"opus": ["high"], "haiku": ["medium", "low"]}}
+
+        class Menu(Mock):
+            """Un menú o un campo con lo que se ve en él."""
+
+            def set(self, value):
+                self.get = lambda: value
+
+        def window(typed):
+            codex._attach()
+            codex.win, codex.model, codex.effort, codex.draft_key = Mock(), Menu(), Menu(), None
+            codex.entries, codex.typed = {"target_seconds": Menu()}, "00:09"
+            codex.entries["target_seconds"].set(typed)
+            codex.model.set("opus")
+            codex.set_model("opus")
+
+        with patch("codex_ui.destroy_view"):
+            window("0:07")
+            codex.model.set("haiku")
+            codex.pick_model("haiku")
+            codex.effort.set("low")
+            codex.keep_model("low")
+            codex.close()
+            self.assertEqual((codex.win, used()), (None, ("claude", "haiku", "low", 7)))
+            window("0:99")  # No es una duración. Solo mirar no elige nada.
+            codex.close()
+            self.assertEqual(used(), ("claude", "haiku", "low", 7))
+            del codex.catalogs["claude"]["haiku"]  # «Elige otro modelo en IA → Podcast», y ya sale otro elegido.
+            window("0:07")
+            codex.close()
+            self.assertEqual(used(), ("claude", "opus", "high", 7))
+        self.assertTrue(self.review.accept(ask=False))
+        self.assertEqual(used()[3], 9)
+
     def test_every_ending_calls_once(self):
         self.assertEqual(self.propose(ValueError("Sin red.")), (None, "Sin red."))
         full = OSError(28, "No space left on device", "/x/chat.json")
@@ -999,11 +1073,16 @@ class RequestTests(Workspace):
         draft, error = self.propose(copy.deepcopy(PROPOSAL), cancel)
         self.assertEqual((draft["status"], "cancelada" in error, self.review.pending), ("failed", True, True))
 
-        done = Mock()
-        self.ask.side_effect = [APPROVED]
-        self.w.codex.recheck(draft, done)
-        self.pump()
-        self.assertEqual((done.call_args.args[0]["status"], done.call_args.args[0]["parent"]), ("approved", draft["id"]))
+        for chosen in ({}, {"agent": "codex", "model": "gpt", "effort": "low"}):  # Sin elegir otro, el que la hizo.
+            done = Mock()
+            self.ask.side_effect = [APPROVED]
+            self.w.codex.catalogs["codex"] = {"gpt": ["low"]}
+            self.w.codex.recheck(draft, done, choice=chosen or None)
+            self.pump()
+            after = done.call_args.args[0]
+            self.assertEqual((after["status"], after["parent"]), ("approved", draft["id"]))
+            self.assertEqual({k: after["turn"][k] for k in CHOICE}, chosen or CHOICE)
+            self.assertEqual(self.ask.call_args.args[0], after["turn"]["agent"])
 
     def test_another_transcription_goes_to_the_agent_chosen_in_the_project(self):
         """Al añadir o quitar un micro, volver a lo de fábrica enviaría el texto a otra empresa."""
@@ -1383,6 +1462,36 @@ class ReviewListTests(Workspace):
         editor.loop = (5.0, 9.0)  # La fija la persona.
         rows.go(voice)
         self.assertEqual(editor.loop, (5.0, 9.0))
+
+    def test_another_row_ends_that_loop_also_after_changing_the_view(self):
+        self.propose()
+        rows, editor, program, montage = self.w.review_list, self.w.editor, self.w.program, self.w.montage
+        editor._play = Mock()
+        voice, other = [i["id"] for i in rows.items() if i["type"] == "voice"][:2]
+        end = program.cuts[0][1]
+
+        def back(mode):
+            montage.mode, editor.loop = mode, montage.kept  # Fuente recupera el rango que tenía.
+
+        self.w.set_mode.side_effect = back
+        for start in (False, True):
+            program.set(start)
+            rows.go(voice)
+            self.assertTrue(self.w.voices.listen({"t_ini": end + 1, "t_fin": end + 2}))
+            heard = editor.loop
+            program.toggle()
+            self.assertNotIn(editor.loop, (None, heard))  # El mismo rango, en el reloj de la otra vista.
+            rows.go(other)
+            self.assertIsNone(editor.loop)
+            program.toggle()
+            self.assertIsNone(editor.loop)
+        program.set(False)
+        for looped, kept in ((None, None), ((5.0, 9.0), (5.0, 9.0))):  # El segundo lo fija la persona.
+            rows.go(voice)
+            self.w.voices.listen({"t_ini": end + 1, "t_fin": end + 2})
+            montage.mode, montage.kept, editor.loop = "montage", looped or editor.loop, None
+            rows.go(other)
+            self.assertEqual((montage.mode, editor.loop), ("source", kept))
 
     def test_what_the_person_decides_stays_seen_and_another_proposal_does_not(self):
         self.propose()

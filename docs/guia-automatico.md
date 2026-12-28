@@ -127,7 +127,7 @@ a él, la app se para y te pide que los quites antes.
 | Al empezar, si no hay nada importado | Los archivos y, si aún no hay proyecto, la carpeta | Elige todos los archivos a la vez. La carpeta debe estar vacía |
 | Al sincronizar, si no sabe dónde va un micro | «No se sabe dónde va…» | Arrastra esa pista a su sitio o añade una cámara que grabara a la vez. Después pulsa **Continuar** |
 | Al sincronizar, si un archivo parece la suma de otros | «… parece la mezcla de…» | Quítalo en **Pistas**. Si es otra voz, pulsa **Continuar** y no vuelve a preguntar por él |
-| Al pulsar **Procesar pistas**, si has añadido archivos después de sincronizar | «Falta sincronizar 2 archivos» | Pulsa **Sincronizar antes**, que hace lo mismo que **Continuar**. **Procesar así** los deja donde están |
+| Al pulsar **Procesar pistas**, si has añadido archivos después de sincronizar, o si nadie ha sincronizado los micros y no duran lo mismo | «Falta sincronizar 2 archivos» | Pulsa **Sincronizar antes**, que hace lo mismo que **Continuar**. **Procesar así** los deja donde están |
 | Mientras transcribe, si va a faltar la sesión | «… no tiene la sesión iniciada: conéctala o usa… mientras se transcribe» | Pulsa **Conectar** o usa el otro agente. El trabajo sigue mientras tanto |
 | Al pedir los cortes, si falta la sesión | «… no tiene la sesión iniciada» | Pulsa **Conectar y reintentar** y aprueba el acceso en el navegador. Si solo tienes el otro agente, pulsa **Usar Claude** o **Usar Codex**. Con **Seguir sin IA** no se pide nada |
 | Al final, si no está claro | «¿Quién sale en cada cámara?» | Marca quién aparece en cada imagen y pulsa **Usar estas cámaras** |
@@ -680,7 +680,8 @@ No requiere instalar nada, ejecutar scripts ni volver a procesar las voces.
   de autor con **Incluir** protege ese tramo. Escucha el resultado con **Saltar recortes
   al reproducir**. Elige **General**, **Silencios**, **Muletillas**, **Ritmo**,
   **Desvíos**, **Duración**, **Continuidad** o **Empalmes**. Si las pausas ya están medidas, en
-  **Pausas medidas** eliges su [ritmo](#el-ritmo-de-las-pausas) o **Sin tocar pausas**.
+  **Pausas medidas** eliges su [ritmo](#el-ritmo-de-las-pausas) o **Sin tocar pausas**. Al enviar, pasa a
+  ser el ritmo de este episodio.
   El agente recibe los intervalos de risa detectados. Un recorte de Podcast que parta
   una risa queda apartado hasta que decidas. En **Silencios** se comprueban todas las
   pistas transcritas y se dejan 250 ms de margen alrededor de cada risa detectada.
