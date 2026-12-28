@@ -171,6 +171,8 @@ class App(ctk.CTk):
         self._mostrar_vista("automatico")
 
         self.bind("<Configure>", self._on_resize)
+        for gesto in ("<Escape>", "<Button-1>"):
+            self.bind(gesto, self._fuera_del_menu, add=True)
         self.protocol("WM_DELETE_WINDOW", self._cerrar)
         self.after(120, self._pump)
         self.after(120, self._on_resize)
@@ -295,6 +297,11 @@ class App(ctk.CTk):
             self.menu_panel.lift()
         else:
             self.menu_panel.place_forget()
+
+    def _fuera_del_menu(self, event):
+        """Esc o un clic fuera lo cierran. El botón ⋮ ya lo abre y lo cierra él."""
+        if self._menu_abierto and not str(event.widget).startswith((str(self.menu_panel), str(self.menu_btn))):
+            self._cerrar_menu()
 
     def _cerrar_menu(self):
         self._menu_abierto = False

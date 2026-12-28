@@ -1,0 +1,60 @@
+"""La ventana de verdad, recién abierta y sin proyecto, en otro proceso y con otra carpeta personal."""
+
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+import medios
+
+OPEN = """
+import os, sys
+def audit(event, args):
+    if event == "subprocess.Popen" and str(args[1][0]).rsplit("/")[-1] in ("claude", "codex"):
+        raise PermissionError("Las pruebas no abren ningún agente.")
+sys.addaudithook(audit)
+from app import App
+app = App()
+app.geometry("1180x760+20+40")
+app.update()
+errors = []
+app.report_callback_exception = lambda *error: errors.append(repr(error[1]))
+def send(widget, *events, **options):
+    widget.focus_force()
+    app.update()
+    for event in events:
+        widget.event_generate(event, **options)
+    app.update()
+"""
+
+
+@unittest.skipUnless(sys.platform == "darwin", "solo macOS")
+class AppWindowTests(unittest.TestCase):
+    def run_app(self, code):
+        """Las líneas que imprime `code`, que se ejecuta con la app abierta."""
+        with tempfile.TemporaryDirectory() as folder:
+            env = {**os.environ, "HOME": folder, "TRANSCRIPTOR_ROOT": folder, "PYTHONDONTWRITEBYTECODE": "1"}
+            run = subprocess.run([sys.executable, "-c", OPEN + code + "\nprint(errors, flush=True)\nos._exit(0)"], env=env,
+                                 cwd=Path(medios.__file__).parent, capture_output=True, text=True, timeout=120)
+        *said, errors = run.stdout.splitlines() or [""]
+        self.assertEqual(errors, "[]", run.stderr[-2000:])
+        return said
+
+    def test_the_menu_of_the_header_closes_with_escape_and_outside_it(self):
+        said = self.run_app("""
+button, timeline, click = app.menu_btn._canvas, app.automatico.editor.tl, ("<Enter>", "<ButtonPress-1>", "<ButtonRelease-1>")
+for widget, events in ((button, click), (timeline, ["<Escape>"]), (timeline, click), (app.automatico.editor.canvas, click),
+                       (app.version_label._label, click)):
+    if not app.menu_panel.winfo_ismapped():
+        send(button, *click, x=9, y=9)
+    assert app.menu_panel.winfo_ismapped()
+    send(widget, *events, x=9, y=9)
+    print(app.menu_panel.winfo_ismapped())
+""")
+        self.assertEqual(said, ["0", "0", "0", "0", "1"])  # Dentro de él sigue abierto.
+
+
+if __name__ == "__main__":
+    unittest.main()
