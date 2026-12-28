@@ -423,6 +423,20 @@ class OutputFolderTests(unittest.TestCase):
         self.assertEqual([p.parent.name for p in strong], ["metadata", "dos"])
 
 
+@UI
+class LoadErrorTests(unittest.TestCase):
+    def test_a_late_error_does_not_say_that_the_video_could_not_be_opened(self):
+        """Si el video no se abre, Marcar vacía el guion. Con el video abierto borraría el que se está escribiendo."""
+        import editor_medios
+        for info, failed in ((None, 1), ({"path": "video.mkv"}, 0)):
+            editor = SimpleNamespace(q=queue.Queue(), _gen=1, info=info, status=Mock(), on_load_error=Mock(),
+                                     f=Mock(), _pump=None)
+            editor.q.put(("err1", 1, "no hay más procesos"))
+            editor_medios.EditorMedios._pump(editor)
+            editor.status.assert_called_once_with("✗ no hay más procesos")
+            self.assertEqual(editor.on_load_error.call_count, failed)
+
+
 class PackageTests(unittest.TestCase):
     def test_what_was_done_on_another_device_is_still_valid(self):
         with tempfile.TemporaryDirectory() as folder:

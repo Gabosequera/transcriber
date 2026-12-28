@@ -3022,7 +3022,7 @@ class EditorMedios:
                 elif k == "err1":
                     if m[1] == self._gen:
                         self.status(f"✗ {m[2]}")
-                        if self.on_load_error:
+                        if self.on_load_error and self.info is None:   # con el video ya abierto falló solo el sonido
                             self.on_load_error()
         except queue.Empty:
             pass
