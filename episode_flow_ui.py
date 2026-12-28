@@ -1185,9 +1185,7 @@ class Flow:
             # Los cortes ya están pagados. Solo falta leer la continuidad.
             w.codex.recheck(draft, done, agent=agent, model=model, effort=effort)
             return
-        options = {"editorial_pass": "General"}
-        if pace != "none":
-            options["pauses"] = pace
+        options = {"editorial_pass": "General", "pauses": pace}
         options["target_seconds"] = self._minimum(options, prefs)
         w.codex.propose(options, agent=agent, model=model, effort=effort,
                         pauses=self.analysis[1] if pace != "none" else None, on_done=done)

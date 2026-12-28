@@ -745,7 +745,9 @@ class Studio:
         if mode == "Podcast":
             opts = {"target_seconds": self._minimum(), "editorial_pass": self.pass_name.get()}
             if self.pace:
-                opts["pauses"] = next((k for k, v in PACES.items() if v == self.pace.get()), "")
+                # Si el episodio va así, otra propuesta general devuelve las pausas que quitó la anterior.
+                untouched = bool(self.w.flow.doc) and self.w.flow.pace == "none" and opts["editorial_pass"] == "General"
+                opts["pauses"] = next((k for k, v in PACES.items() if v == self.pace.get()), "none" if untouched else "")
             if self.region_only.get():
                 area = self.marked()
                 if not area:
@@ -1033,8 +1035,8 @@ class Studio:
             raise ValueError("Indica una duración mínima en segundos que quepa en el episodio.")
         if options["editorial_pass"] not in edit.PASSES:
             raise ValueError("Esa pasada no existe. Elige " + ", ".join(edit.PASSES) + ".")
-        if options.get("pauses") and options["pauses"] not in PACES:
-            raise ValueError("Ese ritmo no existe. Elige " + ", ".join(PACES) + ".")
+        if options.get("pauses") and options["pauses"] not in (*PACES, "none"):
+            raise ValueError("Ese ritmo no existe. Elige " + ", ".join((*PACES, "none")) + ".")
         if pauses:
             options["pauses"] = options.get("pauses") or pauses["pace"]
         return options
@@ -1141,7 +1143,7 @@ class Studio:
                     w.events.put({"tipo": "codex_models", "agent": agent, "catalog": catalog})
                     self._offered(catalog, agent, model, effort)
                 if request:
-                    if options.get("pauses") and not parent and not request.pauses:
+                    if options.get("pauses") in PACES and not parent and not request.pauses:
                         import pause_analysis
 
                         request.pauses = pause_analysis.load(measured, store.master)

@@ -407,6 +407,19 @@ class ApplyTests(Episode):
         redone = self.plan(answers=[answer("P001", "keep")])
         self.assertEqual([c["pause"]["id"] for c in redone.document["cuts"]], ["P004"])
 
+    def test_untouched_pauses_bring_back_the_ones_already_removed(self):
+        self.cuts = self.apply(self.plan([item(50, 52)], [answer("P002", "remove")], edits={"p40-41": {"t_ini": self.end(40) + 1}}))
+        self.assertEqual([c.get("pause", {}).get("id") for c in self.cuts["cuts"]], ["P001", "P002", "P004", None])
+        self.options["pauses"] = "none"
+        part = self.plan([item(50, 52)], measured=False, options={**self.options, "region": [0, 12]}).document
+        self.assertEqual([c.get("pause", {}).get("id") for c in part["cuts"]][:2], ["P002", "P004"])
+        self.assertEqual(part["pauses"]["pace"], "balanced")  # Lo demás sigue con el suyo.
+        self.cuts = self.apply(self.plan([item(50, 52)], measured=False))
+        self.assertEqual([c.get("pause", {}).get("id") for c in self.cuts["cuts"]], ["P004", None])  # La ajustó la persona.
+        self.assertEqual(self.cuts["pauses"], {"pace": "none", "kept": []})
+        self.options["pauses"] = "balanced"
+        self.assertEqual(self.plan().document["pauses"]["pace"], "balanced")
+
     def test_a_pass_on_a_range_only_updates_its_own_reasons(self):
         self.cuts = self.apply(self.plan())
         self.options["region"] = [0, self.end(22)]
@@ -540,6 +553,19 @@ class ProposalTests(RequestTests):
         self.assertFalse({"pauses", "edits"} & draft.keys())
         self.assertNotIn("pauses", draft["turn"]["options"])
         self.assertNotIn("pauses", draft["document"])
+
+    def test_untouched_pauses_are_a_pace_of_the_request(self):
+        self.cuts = self.propose([item(50, 52)])["document"]
+        self.options["pauses"] = "none"
+        draft = self.propose([item(50, 52)])  # Aunque llegue la medición, no se usa.
+        self.assertNotIn("[P0", self.prompt())
+        self.assertIn('"seconds_already_removed":0', self.prompt())
+        self.assertEqual((draft["turn"]["options"]["pauses"], draft.get("pauses")), ("none", None))
+        self.assertEqual(draft["intervals"], [[self.start(50), self.end(52) + 0.02]])
+        child = self.talk(draft, text="No cambio nada.")
+        for version in (draft, child):
+            self.assertEqual(self.inspect(version).document["pauses"], {"pace": "none", "kept": []})
+            self.assertEqual(self.inspect(version).intervals, draft["intervals"])
 
     def test_range_and_decided_pauses_are_not_asked(self):
         self.options["region"] = [0, self.end(35)]

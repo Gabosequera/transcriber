@@ -947,6 +947,24 @@ class RequestTests(Workspace):
                 codex._pace_menu()
             codex.pace.set.assert_called_once_with(codex_ui.PACES.get(label, codex_ui.UNTOUCHED))
 
+    def test_the_window_brings_the_pauses_back_only_if_the_episode_goes_untouched(self):
+        codex = self.w.codex
+        for name in ("mode", "pace", "pass_name", "region_only"):
+            setattr(codex, name, Mock())
+        codex.entries, codex.store = {"target_seconds": Mock()}, self.w.layers.store
+        codex.entries["target_seconds"].get.return_value = "0:05"
+        codex.mode.get.return_value, codex.region_only.get.return_value = "Podcast", False
+        for doc, pace, name, label, sent in (
+                ({}, "none", "General", "", "none"), ({}, "none", "General", "Ágil", "lively"),
+                ({}, "none", "Muletillas", "", ""), ({}, "balanced", "General", "", ""), (None, "none", "General", "", "")):
+            with self.subTest(doc=doc, pace=pace, name=name, label=label):
+                self.w.flow = SimpleNamespace(doc=doc if doc is None else {"options": {}}, pace=pace)
+                codex.pass_name.get.return_value, codex.pace.get.return_value = name, label or codex_ui.UNTOUCHED
+                self.assertEqual(codex.options()["pauses"], sent)
+        self.assertEqual(codex._podcast_options({"target_seconds": 5, "pauses": "none"}, None)["pauses"], "none")
+        with self.assertRaisesRegex(ValueError, "Ese ritmo no existe"):
+            codex._podcast_options({"target_seconds": 5, "pauses": "rápido"}, None)
+
     def test_exporting_says_which_cuts_premiere_does_not_admit(self):
         codex, target = self.w.codex, Path(self.enterContext(TemporaryDirectory())).resolve() / "episodio.cuts.json"
         codex.win, codex.mode, codex.status, codex.store = Mock(), Mock(), Mock(), self.w.layers.store

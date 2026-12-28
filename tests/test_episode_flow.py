@@ -1046,12 +1046,15 @@ class FlowTests(unittest.TestCase):
         self.assertIn("Pide otra propuesta", w.flow.message()[0])
         w.flow.set_pace("lively")
         self.assertEqual(w.flow.state["state"], "done")
+        w.accept()
         w.flow.set_pace("none")
         w.flow.resume()
         w.run()
         self.assertEqual(w.calls, ["proposal", "review"])
-        self.assertNotIn("pauses", w.asked)
-        self.assertIsNone(w.asked["measured"])
+        self.assertEqual((w.asked["pauses"], w.asked["measured"]), ("none", None))
+        w.accept()  # Los de antes se aplicaron con otro ritmo. Con estos, la franja ya no pide otra propuesta.
+        w.turn()
+        self.assertEqual((w.flow.outpaced, w.flow.used, w.flow.state["state"]), (False, "none", "done"))
         w.projects.current = types.SimpleNamespace(root=self.root / "otro")
         w.flow.reset()
         self.assertEqual(self.open(w).flow.pace, "none")
@@ -1159,13 +1162,14 @@ class FlowTests(unittest.TestCase):
 
     def test_cuts_removed_by_hand_are_not_asked_again(self):
         w = self.w
-        w.flow.set_pace("none")  # Con un ritmo, los recortes recuerdan las pausas aunque no quede ninguno.
+        w.flow.set_pace("none")
         w.flow.start(self.files)
         w.run()
         w.calls.clear()
         w.accept()
         w.turn()
-        before = w.trims
+        # Con el ritmo anotado, los recortes lo recuerdan aunque no quede ninguno. Los de versiones anteriores no lo llevan.
+        before = {k: v for k, v in w.trims.items() if k != "pauses"}
         w.trims = dict(before, cuts=[], revision=before["revision"] + 1)
         w.turn()
         self.assertEqual((w.flow.state["state"], w.buttons()), ("done", ["review"]))

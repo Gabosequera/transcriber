@@ -419,7 +419,8 @@ Qué debe quedar:
 - Contenido conservado: corte desactivado con `kept="content"`. Pausa conservada: corte desactivado con
   `pause.action="keep"`.
 - `Request(..., pauses=None, edits=None)`: `pauses` solo en una propuesta nueva y `edits` solo con `parent`. El ritmo va en
-  `options["pauses"]`: se ponen los dos o ninguno.
+  `options["pauses"]`: se ponen los dos o ninguno. `"none"` va solo: es «Sin tocar pausas» y devuelve las que quitó otra
+  propuesta, salvo las que ajustó la persona. Sin nada, las pausas ya quitadas siguen como están.
 - El borrador añade `pauses`, `edits`, `pause_changes: [{"id","key","t_ini","t_fin","previous","action","reason"}]` y, si hace falta,
   `unread: [[a, b]…]`: los tramos de Fuente que cambió la persona y que ninguna revisión ha leído. La siguiente petición los
   suma, y desaparecen con su revisión.
