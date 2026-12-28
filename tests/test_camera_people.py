@@ -73,6 +73,10 @@ class Pictures(unittest.TestCase):
         cls.folder = tempfile.TemporaryDirectory()
         cls.addClassCleanup(cls.folder.cleanup)
         cls.root = Path(cls.folder.name)
+        # These people have no face: the result must not depend on whether this Mac has the face model.
+        without = patch("cara.MODEL_PATH", cls.root / "sin-modelo.task")
+        without.start()
+        cls.addClassCleanup(without.stop)
         words = cls.words = speech()
         jobs = {
             "ana": (0, LENGTH, {"A": CENTER}, {}),
