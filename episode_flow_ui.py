@@ -21,6 +21,7 @@ import customtkinter as ctk
 import ai_agents
 import app_paths
 import cameras_ui
+import dialogs
 import editorial_pipeline
 import episode_flow as flow
 import media_sequence as seq
@@ -106,6 +107,7 @@ class Flow:
         self._timer = self._clock = self._idle = None
         self._speech = self._pauses = (None, None)
         self._edition = None  # Cómo estaban el borrador, los cortes y las cámaras al mirarlos por última vez.
+        self.exported = None  # (el archivo del episodio, cómo estaba todo eso al exportarlo)
         self.strip = Strip(self, workspace.f)
         workspace.sources.on_ready = self.imported
         workspace.run_button.configure(command=self.process)
@@ -129,7 +131,7 @@ class Flow:
     def reset(self):
         """Otro proyecto. Lo que estuviera en marcha queda anotado en el suyo para continuarlo."""
         self._interrupt()
-        self.doc = self.path = self.analysis = self.then = None
+        self.doc = self.path = self.analysis = self.then = self.exported = None
         self.strip.refresh()
 
     def close(self):
@@ -409,6 +411,18 @@ class Flow:
 
         tally = codex_editor.tally(report)
         return tally["content"] + tally["pauses"]
+
+    @property
+    def concluded(self):
+        """Todo está visto y aplicado, y hay cortes: queda exportar el episodio y sacar los shorts."""
+        return bool(self.reviewing and self.doc["finished_at"] and not self.count and not self.unapplied
+                    and (self.cuts or any(cut.get("enabled", True) for cut in self.w.trims.get("cuts", ()))))
+
+    @property
+    def delivered(self):
+        """El archivo exportado, mientras los cortes, las cámaras y el borrador sigan como al exportarlo."""
+        path, edition = self.exported or (None, None)
+        return path if path and self.concluded and edition == self._signature() else None
 
     @property
     def assigned(self):
@@ -1343,6 +1357,10 @@ class Flow:
         elif kind == "trims_loaded":
             self.opening = False
             self._guard(self.look)
+        elif kind == "timeline_done":  # Se puede exportar mientras se espera a la cuenta, así que da igual el trabajo.
+            if event.get("program"):
+                self.exported = Path(event["path"]), self._signature()
+                self.strip.refresh()
         elif kind == "edits_load_failed":
             self.opening = False  # La transcripción nueva no se abrirá.
             if self.running:
@@ -1432,6 +1450,21 @@ class Flow:
         self.w.codex.review.accept()
         self.look()
 
+    def export(self):
+        """El botón «Exportar…»: enseña Salida, donde se elige el formato."""
+        inspector = self.w.inspector
+        if not inspector.visible:
+            inspector.toggle()
+        inspector.select("Salida")
+
+    def reveal(self):
+        """El botón «Mostrar en Finder». Si el archivo ya no está, vuelve a ofrecer exportarlo."""
+        try:
+            dialogs.reveal(self.exported[0])
+        except ValueError:
+            self.exported = None
+            raise
+
     def show_outsiders(self):
         if not self.w.info:
             raise ValueError("Espera a que se abra el episodio.")
@@ -1519,12 +1552,16 @@ class Flow:
         left, cuts = self.count, self.unapplied
         if left or not self.w.codex.ready():
             parts = ["Listo para revisar" + (f" · {count(left, 'cosa', 'cosas')}" if left else "")]
+        elif file := self.delivered:
+            parts = [f"Exportado · {file.name}"]
+            if file.suffix.lower() == ".xml":
+                parts.append("En Premiere: Archivo → Importar")
         else:
             parts = ["Todo revisado"]
             if cuts:
                 parts.append(f"Falta{'' if cuts == 1 else 'n'} por aplicar {count(cuts, 'corte', 'cortes')}")
-            elif self.cuts:
-                parts.append("Para exportar, abre Salida")
+            elif self.concluded:
+                parts.append("Ya puedes exportar el episodio y sacar los shorts")
         if self.question:
             parts.append("Falta decir quién sale en cada cámara")
         if late := self.drifting:
@@ -1574,6 +1611,9 @@ class Strip:
             ("ai", "Pedir a la IA", owner.use_ai, False, "Pide la propuesta de cortes, o termina de revisarla."),
             ("review", "Revisar", lambda: owner.w.review_list.open(), True, "Abre la lista «Por revisar»."),
             ("apply", "Aplicar cortes", owner.apply, True, "Lleva al timeline los cortes propuestos. ⌘Z lo deshace."),
+            ("export", "Exportar…", owner.export, True, "Abre Salida para elegir Premiere, Final Cut o un video ya cortado."),
+            ("finder", "Mostrar en Finder", owner.reveal, False, "Enseña el archivo exportado en su carpeta."),
+            ("shorts", "Shorts…", lambda: owner.w.shorts.open(), False, "Busca los mejores momentos del episodio ya cortado."),
             ("cancel", "Cancelar", owner.cancel, False, "Detiene el paso. Lo terminado se conserva."),
             ("hide", "✕", owner.dismiss, False, "Quitar esta franja. No borra nada."),
         )):
@@ -1581,7 +1621,8 @@ class Strip:
             if primary:
                 control.configure(fg_color=ACCENT, hover_color=ACCENT_HOVER)
             control.place_at = dict(row=0, column=3 + i, padx=(6, 0), pady=4)
-        ctk.CTkFrame(frame, width=6, height=1, fg_color="transparent").grid(row=0, column=15)
+        self.last = 3 + len(self.actions)  # La columna que deja aire tras el último botón.
+        ctk.CTkFrame(frame, width=6, height=1, fg_color="transparent").grid(row=0, column=self.last)
         self._clicked = -1.0
         self._drawn = None  # Lo último que se pintó. Cada segundo se mira y casi nunca cambia.
         self._said = None  # (aviso, cómo estaba el flujo al darlo, hasta cuándo se ve)
@@ -1625,6 +1666,9 @@ class Strip:
             "ai": owner.without_ai,
             "review": owner.count > 0,
             "apply": not owner.count and owner.unapplied > 0,
+            "export": owner.concluded and not owner.delivered,
+            "finder": bool(owner.delivered),
+            "shorts": owner.concluded,
             "cancel": owner.running,
             "hide": not owner.running,
         }
@@ -1674,8 +1718,8 @@ class Strip:
             return
         self.below = below
         if below:
-            self.text.grid(row=1, column=0, columnspan=16, padx=(10, 188), pady=(0, 4))
-            self.pace.grid(row=1, column=1, columnspan=15, padx=(0, 6), pady=(0, 4), sticky="e")
+            self.text.grid(row=1, column=0, columnspan=self.last + 1, padx=(10, 188), pady=(0, 4))
+            self.pace.grid(row=1, column=1, columnspan=self.last, padx=(0, 6), pady=(0, 4), sticky="e")
         else:
             self.text.grid(row=0, column=1, columnspan=1, padx=0, pady=4)
             self.pace.grid(row=0, column=2, columnspan=1, padx=(8, 0), pady=4, sticky="")

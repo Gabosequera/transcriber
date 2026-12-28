@@ -87,7 +87,10 @@ class Workspace:
         self.timing = types.SimpleNamespace(busy=lambda: self.processing)
         self.projects = types.SimpleNamespace(current=types.SimpleNamespace(root=Path(folder)), pending=None,
                                               keep=mock.Mock())
-        self.activity = types.SimpleNamespace(request_cancel=lambda: self.cancel.set(), update_progress=mock.Mock())
+        self.activity = types.SimpleNamespace(request_cancel=lambda: self.cancel.set(), update_progress=mock.Mock(),
+                                              hush=mock.Mock())
+        self.inspector = types.SimpleNamespace(visible=True, active="Audio", toggle=mock.Mock(), select=mock.Mock())
+        self.shorts = types.SimpleNamespace(open=mock.Mock())
         self.mics = types.SimpleNamespace(embeddings=True)
         self.run_button = types.SimpleNamespace(configure=lambda command: setattr(self, "press_process", command))
         self._process_tracks = lambda: self.process()
@@ -1146,12 +1149,50 @@ class FlowTests(unittest.TestCase):
         self.assertEqual((w.flow.message()[0], w.buttons()),
                          ("Todo revisado. Faltan por aplicar 2 cortes", ["apply"]))
         w.flow.apply()
-        self.assertEqual((w.flow.message()[0], w.buttons()), ("Todo revisado. Para exportar, abre Salida", []))
+        ready = "Todo revisado. Ya puedes exportar el episodio y sacar los shorts", ["export", "shorts"]
+        self.assertEqual((w.flow.message()[0], w.buttons()), ready)
+        w.inspector.visible = False
+        w.flow.export()
+        w.inspector.toggle.assert_called_once_with()
+        w.inspector.select.assert_called_with("Salida")
+
+        def exported(name, program=True):
+            w.flow.observe({"tipo": "timeline_done", "path": self.root / name, "program": program, "missing": []})
+            return w.flow.message()[0], w.buttons()
+
+        self.assertEqual(exported("Montaje.xml", False), ready)  # Un montaje o un short no son el episodio.
+        done = "Exportado · Episodio.xml. En Premiere: Archivo → Importar", ["finder", "shorts"]
+        self.assertEqual(exported("Episodio.xml"), done)
+        self.assertEqual(exported("Montaje.xml", False), done)
+        self.assertEqual(exported("Episodio.fcpxml"), ("Exportado · Episodio.fcpxml", ["finder", "shorts"]))
+        for change in (lambda: w.trims.update(revision=9), lambda: setattr(w.angles, "doc", dict(w.angles.doc)),
+                       lambda: setattr(w, "trims", dict(w.trims))):
+            self.assertEqual(exported("Episodio.xml"), done)
+            change()
+            self.assertEqual((w.flow.message()[0], w.buttons()), ready)
+        exported("Episodio.xml")
+        with self.assertRaisesRegex(ValueError, "ya no está en su sitio"):
+            w.flow.reveal()
+        self.assertEqual(w.buttons(), ready[1])  # Se puede exportar otra vez.
+        exported("Episodio.xml")
+        (self.root / "Episodio.xml").touch()
+        with mock.patch("dialogs.subprocess.Popen") as opened:
+            w.flow.reveal()
+        self.assertEqual(opened.call_args.args[0][-1], str(self.root / "Episodio.xml"))
         w.processing = True
         with self.assertRaisesRegex(ValueError, "Espera"):
             w.flow.apply()
         w.trims = None  # Mientras se abre no se sabe qué queda.
         self.assertEqual(w.flow.message()[0], "Listo para revisar")
+
+    def test_cuts_made_by_hand_are_also_exported(self):
+        w = self.w
+        w.flow.start(self.files, {"ai": False})
+        w.run()
+        w.review_list.count = 0
+        self.assertEqual(w.buttons(), ["ai"])  # Sin un solo corte no hay nada que llevarse.
+        w.trims["cuts"].append({"enabled": True, "t_ini": 1.0, "t_fin": 2.0})
+        self.assertEqual(w.buttons(), ["ai", "export", "shorts"])
 
     def test_after_stopping_the_ai_the_header_ends_well(self):
         w = self.w
@@ -1531,10 +1572,10 @@ class FlowTests(unittest.TestCase):
             if what in on:
                 {"cameras": w.flow.ask, "skip": w.flow.skip_ai, "connect": w.flow.connect, "retry": w.flow.retry,
                  "resume": w.flow.go_on, "ai": w.flow.use_ai, "review": w.review_list.open,
-                 "apply": w.flow.apply}[what]()
+                 "apply": w.flow.apply, "export": w.flow.export, "shorts": w.shorts.open}[what]()
                 if what == "cameras":
                     self.windows[-1].answer(chance.choice((None, [["A"], ["B"]])))
-                elif what not in ("review", "apply"):
+                elif what not in ("review", "apply", "export", "shorts"):
                     self.assertTrue(w.flow.running or w.flow.state["state"] in ("done", "failed", "waiting"), trail)
             elif what == "pace":
                 w.flow.set_pace(chance.choice(list(flow.PACES)))

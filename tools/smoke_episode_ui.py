@@ -1673,9 +1673,28 @@ def otra_propuesta(s):
         s.gira(0.5)
     s.comprueba(not review.pending, "La propuesta deja de estar pendiente al aplicarla")
     respeta_aplicado(s, total)
+    ver_todo(s)
+    text = s.franja()
+    s.comprueba(text.startswith("Todo revisado. Ya puedes exportar el episodio y sacar los shorts"), "La franja tras aplicar",
+                "«Todo revisado. Ya puedes exportar…»", f"«{text}»")
+    s.exige(s.ofrece("export") and s.ofrece("shorts"), "Tras aplicar, la franja no ofrece «Exportar…» y «Shorts…».")
+    s.pulsa(w.inspector_button)  # Con el panel cerrado también lleva a Salida.
+    s.gira(0.2)
+    s.pulsa(w.flow.strip.actions["export"])
+    s.gira(0.2)
+    s.comprueba(not s.oculto(w.exchange_buttons[".xml"]), "«Exportar…» enseña los formatos de Salida")
     s.igual(suyo(s)["zonas"], s.state["suyo"]["zonas"], "Zonas y notas tras aplicar")
     s.comprueba(w.projects.save(), "El proyecto se guarda")
     s.cerrar()
+
+
+def ver_todo(s):
+    """Da por vistas las filas que queden, como los planos que cambian al aplicar los cortes."""
+    lista = s.w.review_list
+    for item in lista.items():
+        if not item["seen"]:
+            lista.mark(item["id"])
+    s.gira(1.2)
 
 
 def respeta_aplicado(s, total):
@@ -1965,6 +1984,7 @@ def exportar(s):
     with s.paso("aplicar y exportar el XML"):
         target = exportar_xml(s, "Aplicar y exportar")
     s.comprueba(not w.codex.review.pending, "El borrador deja de estar pendiente al aplicarlo")
+    exportado(s, target)
     applied = s.cortes()
     parejo(s, activos(), hand["cortes"], margin, "Cortes de trims.json tras aplicar")
     respetar(s, activos(), "Cortes aplicados")
@@ -2011,6 +2031,19 @@ def exportar(s):
     s.cerrar()
 
 
+def exportado(s, target):
+    """La franja dice qué se ha exportado y lo enseña en Finder, que aquí no se abre."""
+    ver_todo(s)
+    text = s.franja()
+    s.comprueba(text.startswith(f"Exportado · {target.name}. En Premiere: Archivo → Importar"), "La franja tras exportar el XML",
+                "«Exportado · Episodio.xml…»", f"«{text}»")
+    s.exige(s.ofrece("finder") and s.ofrece("shorts"), "Tras exportar, la franja no ofrece «Mostrar en Finder» y «Shorts…».")
+    s.comprueba(s.oculto(s.w.flow.strip.actions["export"]), "Con lo mismo ya exportado no se vuelve a ofrecer «Exportar…»")
+    with patch("dialogs.reveal") as shown:
+        s.pulsa(s.w.flow.strip.actions["finder"])
+    s.igual([str(c.args[0]) for c in shown.call_args_list], [str(target)], "Archivo que se enseña en Finder")
+
+
 def exportar_xml(s, answer):
     """Exporta a Premiere con un borrador sin aplicar y contesta el aviso con uno de sus botones."""
     import project_ui
@@ -2051,6 +2084,9 @@ def ajustar_aplicado(s, activos):
         now = next((c for c in s.cortes() if c["cut_id"] == cut["cut_id"]), None)
         s.cerca(now and now["t_ini"], wanted, 1.5 * pixel + 0.002, "Principio del corte aplicado, en trims.json tras arrastrarlo")
         s.igual(now and now["t_fin"], cut["t_fin"], "El otro borde del corte aplicado")
+        ver_todo(s)
+        s.comprueba(s.ofrece("export") and s.oculto(w.flow.strip.actions["finder"]),
+                    "Con un corte cambiado, la franja vuelve a ofrecer «Exportar…»", "«Exportar…»", f"«{s.franja()}»")
         s.pulsa(program.button._buttons_dict["Con cortes"])
         parejo(s, [[p["source_ini"], p["source_fin"]] for p in program.map.pieces],
                [[p["source_ini"], p["source_fin"]] for p in tramos(

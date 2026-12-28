@@ -101,6 +101,14 @@ def open_dir(title, start=None, remember=None) -> str | None:
     return _tk("dir", title, None, start)
 
 
+def reveal(path) -> None:
+    """Enseña un archivo en Finder, elegido en su carpeta."""
+    if not Path(path).exists():
+        raise ValueError("Lo exportado ya no está en su sitio.")
+    subprocess.Popen(["/usr/bin/open", "-R", str(path)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                     stderr=subprocess.DEVNULL).wait()
+
+
 # ------------------------------------------------------- hay un diálogo abierto --
 _open = 0
 
