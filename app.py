@@ -80,7 +80,7 @@ import jobs
 import medios  # antes de abrir Tk: quita el `fork` de los procesos que se lanzan en el Mac
 import models
 import presets
-from editorial_io import explain, require_writable
+from editorial_io import explain
 
 CRASH_LOG = app_paths.LOGS_DIR / "crash.log"
 
@@ -1480,7 +1480,7 @@ class App(ctk.CTk):
     def _work_gate(self, *, audio, words_json, out, mode, threshold=0.064, min_length=20, **kw):
         try:
             log = lambda m: self.msgs.put(("g_log", m))
-            require_writable(Path(out).parent)     # antes de buscar respiraciones, que tarda
+            gate.check_output(out)                 # antes de buscar respiraciones, que tarda
             with jobs.heavy(log):
                 models.free_if_tight(log=log)
                 kw.update(self._mode_kwargs(mode, audio, log, threshold, min_length))

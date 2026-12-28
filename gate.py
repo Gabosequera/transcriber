@@ -32,12 +32,7 @@ def find_words_json(audio) -> Path | None:
 
 def default_output(audio) -> Path:
     audio = Path(audio)
-    return audio.with_name(audio.stem + "_gated" + (audio.suffix if _writable(audio) else ".wav"))
-
-
-def _writable(out) -> bool:
-    """soundfile elige el formato por el final del nombre, y no conoce todos los que lee: .aif, .opus…"""
-    return out.suffix[1:].upper() in sf.available_formats()
+    return audio.with_name(audio.stem + "_gated" + (audio.suffix if _format(audio) in sf.available_formats() else ".wav"))
 
 
 def db_to_gain(db: float) -> float:
@@ -369,13 +364,27 @@ def _read(audio):
                            "si es de otro tipo, conviértelo a WAV.") from error
 
 
+def _format(out):
+    kind = out.suffix[1:].upper()
+    return "AIFF" if kind == "AIF" else kind
+
+
+def check_output(out):
+    """Lo que impediría guardar se dice antes de analizar, no al final."""
+    out = Path(out)
+    if _format(out) not in sf.available_formats():
+        raise RuntimeError(f"No se puede guardar como «{out.name}». Limpiar audio guarda en WAV, AIFF, FLAC, MP3 y "
+                           "OGG: cambia el final del nombre de la salida, por ejemplo a .wav.")
+    require_writable(out.parent)
+
+
 def _subtype(audio, out, samples):
     """Los bits del original, si la salida los admite. None es lo de siempre: 16 bits."""
     source = sf.info(str(audio)).subtype
     if source not in ("PCM_24", "PCM_32", "FLOAT", "DOUBLE"):
         return None
     best = "FLOAT" if source == "DOUBLE" else source
-    return next((s for s in (best, "PCM_24") if sf.check_format(out.suffix[1:].upper(), s)
+    return next((s for s in (best, "PCM_24") if sf.check_format(_format(out), s)
                  and samples * (3 if s == "PCM_24" else 4) < 4e9), None)  # Un WAV no pasa de 4 GB.
 
 
@@ -407,10 +416,7 @@ def process(audio, words_json, out, *, use_vad=False, breaths_json=None,
         if log_cb:
             log_cb(m)
 
-    if not _writable(out):
-        raise RuntimeError(f"No se puede guardar «{out.name}»: el nombre de la salida tiene que terminar en "
-                           ".wav, .aiff, .flac, .mp3 u .ogg.")
-    require_writable(out.parent)
+    check_output(out)
     words = load_words(words_json)
     breaths = load_breaths(breaths_json) if breaths_json else None
     log(f"Leyendo {audio.name}…")
@@ -425,7 +431,8 @@ def process(audio, words_json, out, *, use_vad=False, breaths_json=None,
 
     log("Construyendo envolvente y aplicando…")
     env = _build_envelope(len(data), sr, gaps, attack, release)
-    with sf.SoundFile(str(out), "w", sr, data.shape[1], _subtype(audio, out, data.size)) as clean:
+    with sf.SoundFile(str(out), "w", sr, data.shape[1], _subtype(audio, out, data.size),
+                      format=_format(out)) as clean:
         for i in range(0, len(data), 65536):  # Por tramos: de una vez, un OGG de un minuto cierra la app.
             clean.write(data[i:i + 65536] * env[i:i + 65536, None])
 
