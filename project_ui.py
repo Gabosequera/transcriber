@@ -16,7 +16,7 @@ import media_sequence
 import project_store as storage
 import shorts_ui
 from editorial_io import atomic_write_json, explain, forget_project, read_json, watch_project
-from inspector.theme import ACCENT, ACCENT_HOVER, BG, BORDER, MUTED, SURFACE_RAISED, TEXT
+from inspector.theme import ACCENT, ACCENT_HOVER, BG, BORDER, ERROR, MUTED, SURFACE_RAISED, TEXT
 
 LEAVE = "Cerrar sin guardar"
 
@@ -33,7 +33,7 @@ class Question(ctk.CTkToplevel):
                      font=ctk.CTkFont(size=16, weight="bold")).pack(fill="x", padx=20, pady=(18, 4))
         ctk.CTkLabel(self, text=text, text_color=MUTED, wraplength=520, justify="left",
                      anchor="w").pack(fill="x", padx=20)
-        buttons = ctk.CTkFrame(self, fg_color="transparent")
+        buttons = self.buttons = ctk.CTkFrame(self, fg_color="transparent")
         buttons.pack(fill="x", padx=20, pady=(14, 18))
         for n, (label, choice) in enumerate((*answers, ("Cancelar", None))):
             colors = (SURFACE_RAISED, BORDER) if n else (ACCENT, ACCENT_HOVER)
@@ -53,6 +53,34 @@ class Question(ctk.CTkToplevel):
         self.focus_set()
         self.wait_window()
         return self.choice
+
+
+class Prompt(Question):
+    """Pide un dato. `read` lo convierte y, si lanza ValueError, lo explica ahí mismo sin cerrar. None si se cancela."""
+
+    def __init__(self, parent, title, heading, text, initial="", *, read=str.strip):
+        super().__init__(parent, title, heading, text, [("Aceptar", True)])
+        self.read = read
+        self.entry = ctk.CTkEntry(self, width=352)
+        self.entry.insert(0, initial)
+        self.entry.pack(fill="x", padx=20, pady=(12, 0), before=self.buttons)
+        self.error = ctk.CTkLabel(self, text="", text_color=ERROR, wraplength=520, justify="left", anchor="w")
+        self.error.pack(fill="x", padx=20, before=self.buttons)
+        self.bind("<Return>", lambda _e: self.pick(True))
+        self.bind("<KP_Enter>", lambda _e: self.pick(True))
+
+    def focus_set(self):  # Al abrirse se escribe sin tener que pulsar en el campo.
+        self.entry.focus_set()
+        self.entry.select_range(0, "end")
+
+    def pick(self, choice):
+        if choice is not None:
+            try:
+                choice = self.read(self.entry.get())
+            except ValueError as error:
+                self.error.configure(text=str(error))
+                return
+        super().pick(choice)
 
 
 class DraftDialog(Question):

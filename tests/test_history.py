@@ -171,7 +171,7 @@ class DocumentTests(test_review.Workspace):
             with self.subTest(ids=ids):
                 w.voices.change(ids, "A1")
                 shots, before = list(w.angles.track.shots), self.documents()
-                with patch("voice_review_ui.simpledialog.askstring", return_value="Eva"):
+                with patch("project_ui.Prompt", lambda *_, read: Mock(ask=lambda: read("Eva"))):
                     w.voices.rename("A1")
                 names = {row["id"]: row["label"] for row in w.angles.voices}
                 self.assertEqual([[names[voice] for voice in seen] for seen in w.angles.doc["cameras"]],

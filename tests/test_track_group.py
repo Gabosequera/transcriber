@@ -3,7 +3,12 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from timeline_sync import TimelineSync, blocked, group_indices
+from timeline_sync import TimelineSync, blocked, group_indices, seconds
+
+
+def typed(text):
+    """La persona escribe `text` en el cuadro y pulsa Aceptar."""
+    return patch("project_ui.Prompt", lambda *_, read: Mock(ask=lambda: read(text)))
 
 
 class LinkedTracks(unittest.TestCase):
@@ -41,7 +46,7 @@ class LinkedTracks(unittest.TestCase):
     def test_relink_preserves_relative_offset_on_numeric_edit(self):
         self.rows[0]["linked"] = self.rows[1]["linked"] = True
         self.rows[1]["offset"] = 3
-        with patch("timeline_sync.simpledialog.askfloat", return_value=1.25):
+        with typed("1,25"):
             self.sync.precise(1)
         self.assertEqual([r["offset"] for r in self.rows], [0.25, 1.25, 0])
         self.sync.w.sources.add.assert_called_once()
@@ -105,12 +110,25 @@ class EpisodeCameras(unittest.TestCase):
         self.assertEqual(self.sync.w.sources.add.call_args.kwargs["lead"], 0)
 
     def test_exact_position_accepts_a_start_before_the_episode(self):
-        with patch("timeline_sync.simpledialog.askfloat", return_value=-24.1) as ask:
-            self.sync.precise(3)
-        self.assertIsNone(ask.call_args.kwargs["minvalue"])
-        with patch("timeline_sync.simpledialog.askfloat", return_value=-10.4):
+        for text in ("-24,1", "-24.1"):
+            with typed(text):
+                self.sync.precise(2)
+            self.assertEqual(self.moved(), [0, -9.4, -24.1, 1671.0])
+        with typed("-10,4"):
             self.sync.precise(1)
         self.assertEqual(self.moved(), [0, -10.4, -23.1, 1672.0])
+        self.sync.w.sources.add.reset_mock()
+        with typed("-9.4"):  # Aceptar sin cambiar nada no la mueve.
+            self.sync.precise(1)
+        self.sync.w.sources.add.assert_not_called()
+
+    def test_a_position_that_is_not_valid_is_explained_in_spanish(self):
+        for text in ("", "tres", "nan", "1:20"):
+            with self.assertRaisesRegex(ValueError, "Escribe los segundos"):
+                seconds(text)
+        with self.assertRaisesRegex(ValueError, r"antes de -9\.400 s"):
+            seconds("-9,41", -9.4)
+        self.assertEqual(seconds(" -9,4 ", -9.39999), -9.39999)  # Lo que se lee, con sus decimales.
 
     def test_undo_removes_the_cameras_and_redo_brings_them_back(self):
         before = copy.deepcopy(self.rows[:1])

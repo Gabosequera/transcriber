@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import copy
 import math
-from tkinter import messagebox, simpledialog
+from tkinter import messagebox
 
 import media_sequence as seq
 
@@ -39,6 +39,19 @@ def restored(rows, saved):
             row["group"] = old["group"]
         result.append(row)
     return result
+
+
+def seconds(text, floor=None):
+    """Lo que se escribe como posición, con coma o con punto. `floor` es lo más pronto que puede empezar."""
+    try:
+        value = float(text.strip().replace(",", "."))
+    except ValueError:
+        value = math.nan
+    if not math.isfinite(value):
+        raise ValueError("Escribe los segundos con un número, por ejemplo -3,25.")
+    if floor is not None and value < floor - 0.0005:  # Se lee con tres decimales.
+        raise ValueError(f"Esta pista no puede empezar antes de {floor:.3f} s.")
+    return value if floor is None else max(value, floor)
 
 
 def blocked(rows, moving):
@@ -210,14 +223,13 @@ class TimelineSync:
             return
         offset = seq.timing(row)[0]
         lowest = self.lowest(rows, moving)
-        position = simpledialog.askfloat(
-            "Posición de la pista",
-            row["label"] + " · Inicio en segundos",
-            initialvalue=round(offset, 6),
-            minvalue=None if lowest is None else offset + lowest,
-            parent=w.sources.dialog,
-        )
-        if position is None or not math.isfinite(position) or position == offset:
+        from project_ui import Prompt
+
+        shown = f"{offset:.6f}".rstrip("0").rstrip(".")
+        floor = None if lowest is None else offset + lowest
+        position = Prompt(w.sources.dialog, "Posición de la pista", row["label"], "Inicio en segundos.", shown,
+                          read=lambda text: offset if text == shown else seconds(text, floor)).ask()
+        if position is None or position == offset:
             return
         for i in moving:
             start, scale = seq.timing(rows[i])

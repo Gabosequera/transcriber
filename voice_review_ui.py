@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import tkinter as tk
-from tkinter import simpledialog
 
 import customtkinter as ctk
 
@@ -254,12 +253,11 @@ class VoiceLanes:
 
     def rename(self, speaker):
         review = self.review
-        name = simpledialog.askstring(
-            "Nombrar voz",
-            "Se aplicará a todos los tramos de esta voz sin corregir.",
-            initialvalue=review.names[speaker],
-            parent=self.w.f.winfo_toplevel(),
-        )
+        from project_ui import Prompt
+
+        name = Prompt(self.w.f.winfo_toplevel(), "Nombrar voz", "Nombrar voz",
+                      "Se aplicará a todos los tramos de esta voz sin corregir.", review.names[speaker],
+                      read=lambda text: voice_name(text)[1:]).ask()
         if name is not None and self.review is review:
             try:
                 self.commit(review.change_name(speaker, name), (speaker, review.speaker_id(voice_name(name))))

@@ -12,6 +12,7 @@ import time
 import traceback
 import xml.etree.ElementTree as ET
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -218,7 +219,7 @@ def session(root, manifest, phase, shot=None):
 def rename(w, director):
     """A person keeps the cameras when the name changes, and also when it is undone."""
     before, shots = director.doc["cameras"], director.frozen()
-    with patch("voice_review_ui.simpledialog.askstring", return_value="Ana Ruiz"):
+    with patch("project_ui.Prompt", lambda *_, read: SimpleNamespace(ask=lambda: read("Ana Ruiz"))):
         w.voices.rename("A-MIC")
     who = director.voices[0]
     assert (who["label"], who["id"]) != ("Ana", "A-MIC") and director.doc["cameras"][0] == [who["id"]]
