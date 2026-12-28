@@ -1589,6 +1589,7 @@ class SeenTests(Case):
     def test_what_is_copied_points_to_the_launcher_of_this_app(self):
         path = str(self.state / mcp_server.COMMAND)
         claude, codex, desktop = (row[2] for row in agent_ui.commands())
+        self.assertIn("otros servidores", agent_ui.commands()[2][1])  # Es un archivo entero: encima de otro lo borra.
         self.assertEqual(claude, f'claude mcp add --scope user transcriptor -- "{path}"')
         self.assertEqual(codex, f'codex mcp add transcriptor -- "{path}"')
         self.assertEqual(json.loads(desktop)["mcpServers"]["transcriptor"]["command"], path)

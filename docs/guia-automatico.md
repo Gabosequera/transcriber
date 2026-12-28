@@ -407,6 +407,8 @@ pueden llevar un encargo entero.
 
 1. En la ventana **Agente**, pulsa **Conectar un agente externo…** y marca **Permitir agentes externos**.
 2. Copia la orden de tu programa y pégala donde dice su fila. La app no la ejecuta. Solo hace falta una vez.
+   Lo de la app de Claude es un archivo entero: si el tuyo ya tiene otros servidores en `mcpServers`, no lo
+   sustituyas y añade solo «transcriptor» entre ellos.
 3. Para que lleve el episodio, crea el encargo con **Otro agente** en **Dirige**. Después vuelve a tu agente y
    escribe «continúa».
 4. Cada vez que acabe un trabajo largo, se renueve el uso o contestes una pregunta, el Mac te avisa. Haz lo mismo.

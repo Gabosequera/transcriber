@@ -1600,7 +1600,8 @@ def commands():
     path = str(app_paths.STATE_DIR / mcp_server.COMMAND)
     return (("Claude Code", "Pégalo en Terminal.", f'claude mcp add --scope user transcriptor -- "{path}"'),
             ("Codex", "Pégalo en Terminal.", f'codex mcp add transcriptor -- "{path}"'),
-            ("App de Claude", "Pégalo en Ajustes → Desarrollador → Editar configuración.",
+            ("App de Claude", "Pégalo en Ajustes → Desarrollador → Editar configuración. Si ya hay "
+             "otros servidores, añade solo «transcriptor» entre ellos.",
              json.dumps({"mcpServers": {"transcriptor": {"command": path}}}, ensure_ascii=False, indent=2)))
 
 
