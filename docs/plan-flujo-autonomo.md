@@ -563,7 +563,8 @@ Qué debe quedar:
 
 **Ronda 7 de revisión · reglas que cambian**
 - **Transcribir no coloca nada.** Si todo sigue donde cayó y nadie lo ha comparado (`Sources.loose`), «Preparar episodio» sincroniza, aunque ya esté
-  transcrito. «Procesar pistas» pregunta antes si hay varios micros así y no duran lo mismo. Los de una misma grabadora duran igual.
+  transcrito, y aparta las cámaras que no puede comparar, como al importar. «Procesar pistas» pregunta antes si hay varios micros así y no
+  duran lo mismo. Los de una misma grabadora duran igual.
 - Un micro ya transcrito que suena en otro momento sale como `mismatch`, con `offset` y `at`, su sitio al medirlo. La franja lo dice hasta que alguien lo
   mueva, y la forma de arreglarlo es quitarlo y añadirlo otra vez.
 - **«Sin tocar pausas» devuelve las que ya se habían quitado** al pedir otra propuesta y aplicarla. Lo ajustado a mano se queda.

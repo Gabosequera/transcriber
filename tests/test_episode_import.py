@@ -1330,6 +1330,27 @@ class ImportTests(EpisodeCase):
             self.assertFalse(self.sources.import_episode())
         self.assertIn("ya está", self.w.editor.status.call_args.args[0])
 
+    def by_hand(self, *files):
+        """«＋ Importar» y «Procesar pistas», sin sincronizar nada."""
+        self.new()
+        self.sources.add([str(f) for f in files])
+        self.drain()
+        self.transcribe("Micro 1", "Micro 2")
+        for patch in (mock.patch("sequence_retime.publish_edits"), mock.patch.object(self.sources, "restore")):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def test_a_camera_that_cannot_be_compared_leaves_an_episode_transcribed_by_hand(self):
+        """Se quedaría en 0 mientras las demás van a su sitio, y Premiere la recibiría descuadrada."""
+        self.by_hand(self.mic_a, self.mic_b, self.wide, self.movie("Muda", "gray", None, 3.5, 49), self.stranger)
+        self.assertTrue(self.sources.import_episode())
+        logs = self.drain()
+        self.assertEqual({r["label"]: round(sequence.timing(r)[0], 1) for r in self.w.info["sequence"]["tracks"]},
+                         {"Micro 1": 0, "Micro 2": 0, "Plano": -1.5})
+        self.assertEqual([(o["label"], o["reason"]) for o in self.done[-1]["outsiders"]], [
+            ("Muda", "No grabó audio."), ("Ajeno", "No comparte sonido con el resto de la grabación.")])
+        self.assertIn("Apartado · Muda · No grabó audio.", logs)
+
     def test_a_mix_only_enters_a_transcribed_episode_on_purpose(self):
         mix = self.sound("Mezcla", 0.6 * self.host + 0.45 * self.guest, START, STOP, self.folder())
         self.sources.import_episode([self.mic_a, self.mic_b])

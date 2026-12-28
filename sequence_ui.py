@@ -86,8 +86,9 @@ class Sources:
         """Bring a whole recording at once. Microphones set the clock, cameras follow and strangers stay out.
 
         Without files it syncs what is already on the timeline. Once the episode is transcribed, only the voices
-        without a place, or everything but the transcribed voices if nothing was ever synced. True if the work has
-        started: `on_ready` receives the result, and an error leaves the session as it was."""
+        without a place, or everything but the transcribed voices if nothing was ever synced: a camera that cannot be
+        compared stays out, as in any other import. True if the work has started: `on_ready` receives the result, and an
+        error leaves the session as it was."""
         w = self.w
         files = list(files)
         if self.cameras.available:
@@ -105,7 +106,7 @@ class Sources:
             if any(row.get("locked") for row in rows if loose or row["path"] in lost):
                 w.editor.status("Desbloquea las pistas que faltan por colocar.")
                 return False
-            self.add([], rows=rows, operation="sync", only=lost)
+            self.add([], rows=rows, operation="sync", only=lost, whole=loose)
             return self.loading
         if not files and not w.info:
             w.editor.status("Elige los micros y las cámaras del episodio.")
@@ -155,7 +156,7 @@ class Sources:
                              or w._master_path() or (store.root / "tracks").exists() or w.layers.lane_order))
 
     def add(self, files, kind=None, *, replace=False, rows=None, operation=None, legacy=False, program=None, only=(),
-            lead=0.0):
+            whole=False, lead=0.0):
         if self.loading:
             self.queue.append((files, kind, replace, operation))
             return
@@ -289,7 +290,7 @@ class Sources:
                     fixed = (sequence_retime.transcribed(store.master, base) if carried else
                              seq.microphones(result) if length is not None else set())
                     result = self.align(result, existing, seq.camera_index(result, current), fixed,
-                                        length is not None, state, mixes=not kind, only=only)
+                                        length is not None, state, mixes=not kind, only=only, whole=whole)
                     if operation == "sync" and [(seq.timing(r), r.get("group")) for r in existing] == [
                             (seq.timing(r), r.get("group")) for r in result]:
                         w.events.put({"tipo": "already_synced", "skipped": state["skipped"]})
@@ -513,8 +514,10 @@ class Sources:
             {"label": p["titulo"], "path": p["source_path"], "offset": p["offset"], "duration": p["duracion"]}
             for p, row in zip(info["pistas"], audio) if row.get("voice", True)]
 
-    def align(self, rows, existing, camera, fixed, keep_origin, state, *, mixes=True, only=()):
-        """Worker. Sync by sound and give a single lane to a camera split across files. `only` these files move."""
+    def align(self, rows, existing, camera, fixed, keep_origin, state, *, mixes=True, only=(), whole=False):
+        """Worker. Sync by sound and give a single lane to a camera split across files. `only` these files move.
+
+        In a `whole` episode nobody has synced, the cameras that match nothing are set aside."""
         from voice_sync import align_added, align_tracks, recorder_mixes
 
         w, report = self.w, []
@@ -524,13 +527,17 @@ class Sources:
             new = set(only) or {r["path"] for r in rows} - ({r["path"] for r in existing} if adding else fixed)
             rows, failed = align_added(rows, new, fixed, camera, **heard)
             # A picture without a known position would reach Premiere out of sync. A voice is still wanted.
-            strays = set(failed) - seq.microphones(rows) if adding else set()
-            if new and strays == new:
+            strays = set(failed) - seq.microphones(rows) if adding or whole else set()
+            if adding and new and strays == new:
                 raise ValueError("Ningún archivo comparte sonido con el episodio, así que no se ha añadido nada. "
                                  "Comprueba que son de esa grabación y que la cámara grabó audio. Para colocar una "
                                  "cámara a mano usa Secuencia → Añadir pistas de video.")
             if new and not adding and not only and new == set(failed):
                 raise ValueError("Sin coincidencias fiables. Revisa el sonido de las cámaras o alinea las pistas a mano.")
+            if whole:
+                state["outsiders"] = [{k: e[k] for k in ("path", "label", "reason")} for e in report if e["path"] in strays]
+                for entry in state["outsiders"]:
+                    heard["log"](f"Apartado · {entry['label']} · {entry['reason']}")
             if adding and mixes:
                 mics = {}
                 for row in rows:
