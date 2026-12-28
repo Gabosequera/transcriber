@@ -252,6 +252,12 @@ class SwitchTests(unittest.TestCase):
 
 
 class TransportTests(unittest.TestCase):
+    def test_the_clock_goes_back_to_zero_with_another_file(self):
+        ed = Mock(t_play=72.5, rate=1.0, _reverse=None, _gen=0, _frame_rev=0, _tiles_ver=0)
+        ed._texto_reloj = lambda: editor_medios.EditorMedios._texto_reloj(ed)
+        editor_medios.EditorMedios.cargar(ed, None)
+        ed.lbl_t.configure.assert_called_once_with(text="0:00.0")
+
     def test_a_narrow_row_gives_the_half_second_steps_to_the_clock_and_the_menu(self):
         ed = workspace(episode()).editor
         shown = []

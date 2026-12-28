@@ -527,6 +527,7 @@ class EditorMedios:
         self._carga_t0 = time.monotonic()
         self.btn_reasociar.grid_forget()
         self.btn_adoptar.grid_forget()
+        self.lbl_t.configure(text=self._texto_reloj())  # Hasta mover el cabezal, nada más lo cambia.
         if path is None:
             self._redibujar()
             return
