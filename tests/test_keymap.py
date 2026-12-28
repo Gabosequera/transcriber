@@ -113,6 +113,13 @@ class KeymapTests(unittest.TestCase):
         self.assertEqual(changed.conflicts, [])
         self.assertEqual(km.resolve("space"), "transport.play_pause")
 
+    def test_a_shortcut_chosen_before_the_update_beats_the_new_default(self):
+        self.assertEqual(keymap.Keymap().resolve("Ctrl+Shift+M"), "view.program")
+        for identifier in keymap.ACTIONS:
+            with self.subTest(identifier=identifier):
+                km = keymap.Keymap({identifier: ["Ctrl+Shift+M"]})
+                self.assertEqual(km.resolve("Ctrl+Shift+M"), identifier)
+
     def test_save_writes_only_differences_and_load_reads_them_back(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "keymap.json"
