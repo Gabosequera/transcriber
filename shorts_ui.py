@@ -45,6 +45,7 @@ from toolbar_ui import Tooltip
 KEY = "shorts:"  # Clave del documento prestado a Montaje, seguida del short.
 SEARCH, EXPORT = "shorts", "export:shorts"  # Etiquetas del trabajo en la barra de actividad.
 RUN = "shorts-request/1"
+FOUND = "buscar"  # Cómo se anota en el historial lo que trae una búsqueda.
 STEPS = ("Buscar", "Leer a ciegas", "Corregir", "Releer", "Elegir")
 _STEP = re.compile(r"Pasada (\d) de 5 · ")
 _BATCH = re.compile(r"(?:parte|lote) (\d+) de (\d+)$")
@@ -373,17 +374,14 @@ class Shorts:
 
     def _restore(self, snapshot):
         """Deshacer y rehacer, por el mismo camino que guarda. None es que no había shorts."""
-        def ids(document):
-            return {s["short_id"] for s in (document or {}).get("shorts", ())}
-
-        # Los shorts solo llegan con una búsqueda: si deshacer se lleva alguno, lo deshecho es la búsqueda.
-        unsearched = self.w.layers.undoing and not ids(self.document) <= ids(snapshot)
+        layers = self.w.layers
+        unsearched = layers.undoing and layers.history.peek_redo().label == "shorts: " + FOUND
         if snapshot is None:
             self.path.unlink(missing_ok=True)
             self.document = None
         else:
             self._save(snapshot)
-        if self.window and not self.w.layers.undoing:
+        if self.window and not layers.undoing:
             self.window.say("")  # Rehacer deja sin sentido lo que se dijo al deshacer.
         self._changed()
         if unsearched and self.window:  # En lugar de decir que el short abierto se ha cerrado.

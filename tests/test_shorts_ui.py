@@ -9,7 +9,7 @@ import unittest
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 from test_editorial_shorts import FP, episode
 from test_editorial_shorts import document as shorts_document
@@ -33,7 +33,7 @@ class Layers:
     """El historial de la app con lo que usan los shorts: registrar, anotar y deshacer por el camino del dueño."""
 
     def __init__(self, store):
-        self.store, self.documents, self.done, self.undone = store, {}, [], []
+        self.store, self.documents = store, {}
         self.history, self.origins, self.undoing = HistoryStack(), [], False
 
     def register(self, name, read, restore):
@@ -44,14 +44,14 @@ class Layers:
         read = self.documents[names[0]][0]
         before = copy.deepcopy(read())
         run()
-        self.done.append((label, before, copy.deepcopy(read())))
+        self.history.record(label, {names[0]: before}, {names[0]: copy.deepcopy(read())}, {})
         self.origins.append(self.history.origin)
 
     def undo(self, redo=False):
-        source, target = (self.undone, self.done) if redo else (self.done, self.undone)
-        entry, self.undoing = source.pop(), not redo
-        target.append(entry)
-        self.documents["shorts"][1](copy.deepcopy(entry[2 if redo else 1]))
+        entry = self.history.redo({}) if redo else self.history.undo({})
+        self.undoing = not redo
+        for name, snapshot in (entry.after if redo else entry.before).items():
+            self.documents[name][1](copy.deepcopy(snapshot))
 
     def all(self):
         return [{"layer_id": "autor", "items": []}]
@@ -522,6 +522,16 @@ class ShortsTests(unittest.TestCase):
         self.s.show(first)
         self.w.layers.undo(redo=True)
         self.assertIn(lost, window.say.call_args.args[0])
+        # «Deshacer lo del agente» también se lleva shorts. Con ⌘Z vuelven los suyos y no se ha deshecho ninguna búsqueda.
+        document = self.s.document
+        self.w.layers.undo()
+        before = self.s.document
+        self.w.layers.undo(redo=True)
+        self.w.layers.transact("deshacer lo del agente", ["shorts"], lambda: self.s._restore(before))
+        window.say.reset_mock()
+        self.w.layers.undo()
+        self.assertEqual({s["short_id"] for s in self.s.document["shorts"]}, {s["short_id"] for s in document["shorts"]})
+        self.assertNotIn(undone, [call.args[0] for call in window.say.call_args_list])
 
     def test_another_project_never_receives_the_result(self):
         self.s.request(limits=LIMITS)
