@@ -55,6 +55,23 @@ for widget, events in ((button, click), (timeline, ["<Escape>"]), (timeline, cli
 """)
         self.assertEqual(said, ["0", "0", "0", "0", "1"])  # Dentro de él sigue abierto.
 
+    def test_escape_still_reaches_the_timeline_and_the_settings(self):
+        said = self.run_app("""
+editor = app.automatico.editor
+editor.info = {"duracion": 1.0}
+editor.ejecutar = lambda action, event=None: print(action) or True
+for _ in range(2):  # Antes y después de abrir y cerrar el menú ⋮.
+    send(editor.tl, "<Escape>")
+    app._toggle_menu()
+    send(editor.tl, "<Escape>")
+    print(app.menu_panel.winfo_ismapped())
+app._abrir_ajustes()
+app.keymap_settings.record("view.fit")
+send(app, "<Escape>")
+print(app.keymap_settings.recording)
+""")
+        self.assertEqual(said, ["edit.deselect", "0", "edit.deselect", "0", "False"])
+
     def test_the_help_of_every_setting_fits_in_the_smallest_window(self):
         said = self.run_app("""
 app.mode_switch.set("Manual")

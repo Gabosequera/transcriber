@@ -171,8 +171,7 @@ class App(ctk.CTk):
         self._mostrar_vista("automatico")
 
         self.bind("<Configure>", self._on_resize)
-        for gesto in ("<Escape>", "<Button-1>"):
-            self.bind(gesto, self._fuera_del_menu, add=True)
+        self.bind("<Button-1>", self._fuera_del_menu, add=True)
         self.protocol("WM_DELETE_WINDOW", self._cerrar)
         self.after(120, self._pump)
         self.after(120, self._on_resize)
@@ -291,12 +290,13 @@ class App(ctk.CTk):
         threading.Thread(target=work, daemon=True, name="update-check").start()
 
     def _toggle_menu(self):
-        self._menu_abierto = not self._menu_abierto
         if self._menu_abierto:
-            self.menu_panel.place(relx=1, x=-12, y=39, anchor="ne")
-            self.menu_panel.lift()
-        else:
-            self.menu_panel.place_forget()
+            self._cerrar_menu()
+            return
+        self._menu_abierto = True
+        self.menu_panel.place(relx=1, x=-12, y=39, anchor="ne")
+        self.menu_panel.lift()
+        self.bind("<Escape>", self._fuera_del_menu)  # Solo mientras está abierto: tapa los <Key> de la ventana.
 
     def _fuera_del_menu(self, event):
         """Esc o un clic fuera lo cierran. El botón ⋮ ya lo abre y lo cierra él."""
@@ -306,6 +306,7 @@ class App(ctk.CTk):
     def _cerrar_menu(self):
         self._menu_abierto = False
         self.menu_panel.place_forget()
+        self.unbind("<Escape>")
 
     def _mostrar_vista(self, vista):
         if self._vista_actual == "automatico" and vista != "automatico":
