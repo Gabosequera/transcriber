@@ -65,6 +65,10 @@ def count(n, one, many):
     return f"{n} {one if n == 1 else many}"
 
 
+def apart(outsiders):
+    return count(len(outsiders), "archivo apartado", "archivos apartados") if outsiders else ""
+
+
 def named(names):
     """«A», «B» y «C»."""
     *rest, last = [f"«{name}»" for name in names]
@@ -1064,8 +1068,8 @@ class Flow:
 
     def _remarks(self):
         """Lo que conviene saber de la sincronía aunque haya terminado bien."""
-        apart, gone = len(self.outsiders), (self.doc["import"] or {}).get("gone")
-        return ([count(apart, "archivo apartado", "archivos apartados")] if apart else []) + [
+        gone = (self.doc["import"] or {}).get("gone")
+        return ([apart(self.outsiders)] if self.outsiders else []) + [
             *map(drifted, self.drifting), *map(silenced, self.silent), *([gone] if gone else [])]
 
     def _unmoved(self, event):
@@ -1853,7 +1857,7 @@ class Strip:
     def titles(self, visible):
         """Los nombres que dependen de lo que hay."""
         owner = self.flow
-        found = {"outsiders": "Ver apartados" if owner.outsiders else "Ver sincronía",
+        found = {"outsiders": apart(owner.outsiders) or "Ver sincronía",
                  "resume": "Pedir otra propuesta" if owner.again and not owner.switched else "Continuar",
                  "connect": "Conectar" if owner.running else "Conectar y reintentar"}
         if visible["use"]:

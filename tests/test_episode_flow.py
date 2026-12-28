@@ -1389,6 +1389,14 @@ class FlowTests(unittest.TestCase):
         strip.refresh()
         self.assertEqual(strip._drawn[1]["review"], "done")
 
+    def test_the_button_counts_what_was_left_out(self):
+        w = self.prepared()
+        self.assertEqual(w.titles()["outsiders"], "1 archivo apartado")
+        w.flow.doc["import"]["outsiders"] *= 2
+        self.assertEqual(w.titles()["outsiders"], "2 archivos apartados")
+        w.flow.doc["import"]["outsiders"] = []
+        self.assertEqual(w.titles()["outsiders"], "Ver sincronía")
+
     def test_there_is_only_one_progress_and_one_cancel(self):
         w = self.w
         strip, hush = w.strip(), w.activity.hush

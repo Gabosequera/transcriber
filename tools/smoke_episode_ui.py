@@ -759,7 +759,8 @@ def importacion(s):
     stranger = next(name for name, row in truth.items() if row["tipo"] == "ajeno")
     s.igual([Path(o["path"]).name for o in w.flow.outsiders], [stranger], "Archivos apartados")
     s.comprueba(all(o["reason"] for o in w.flow.outsiders), "El archivo apartado dice por qué")
-    s.comprueba(s.ofrece("outsiders"), "La franja ofrece «Ver apartados»")
+    s.comprueba(s.ofrece("outsiders"), "La franja ofrece ver lo apartado")
+    s.igual(w.flow.strip.actions["outsiders"].cget("text"), "1 archivo apartado", "Botón de lo apartado")
     rows = seq.tracks(w.info)
     names = {Path(row["path"]).name for row in rows}
     s.igual(names, set(truth) - {stranger}, "Archivos de la secuencia")
