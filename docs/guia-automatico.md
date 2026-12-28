@@ -90,6 +90,10 @@ toma larga una acaba antes que la otra. Si se nota, la franja dice «… no va a
 **Ver sincronía** cuenta cuánto. Escucha el principio y el final. Si oyes eco, ajusta la velocidad de esa
 pista en Premiere: la app la coloca, pero no cambia su velocidad.
 
+**Si un micro se queda sin batería.** Si uno se apaga más de un minuto antes que los demás, la franja dice
+«… deja de oírse en…» y el momento. Desde ahí faltan sus palabras y su voz solo suena por los otros micros.
+Si tienes otra grabación de esa persona, añádela.
+
 **Si quitas el micro que empezaba antes.** El episodio pasa a empezar con el siguiente micro: al pulsar
 **Continuar** o, si acababas de añadirlo a un episodio ya transcrito, al quitarlo. Los cortes, las marcas, las
 zonas y los shorts se mueven con las voces que quedan. Los cortes, los shorts y los planos corregidos que

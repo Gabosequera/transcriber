@@ -8,6 +8,7 @@ from editorial_layers import clock
 
 WARNING, MUTED = "#e6bc6a", "#a6b3c5"
 DRIFTED = "Revisa el principio y el final. Si se nota, ajusta la velocidad de esa pista en Premiere."
+STOPPED = "Desde ahí faltan sus palabras. Si tienes otra grabación de esa voz, añádela."
 
 
 def coverage(camera, end):
@@ -59,7 +60,7 @@ def describe(info, state):
             lines = _microphone(entry)
             if lines:
                 entries.append({"title": entry["label"], "lines": lines, "warning": entry["status"] != "moved"
-                                or "drift" in entry or "parts" in entry})
+                                or not entry.keys().isdisjoint(("drift", "stops", "parts"))})
         elif entry["status"] == "failed" and entry["path"] not in outside:
             entries.append({"title": entry["label"], "warning": True, "lines": [
                 "No se ha añadido. " + entry["reason"], by_hand]})
@@ -89,6 +90,8 @@ def _microphone(entry):
         lines.append(f"Sus primeros {-entry['offset']:.1f} s son anteriores al episodio y no se transcriben.")
     if "drift" in entry:
         lines.append(f"Su reloj se separa {entry['drift']:.2f} s a lo largo de la toma. {DRIFTED}")
+    if "stops" in entry:
+        lines.append(f"Deja de oírse en {clock(entry['offset'] + entry['stops'])} y no vuelve. {STOPPED}")
     if parts := entry.get("parts"):
         *names, last = [part["label"] for part in parts]
         lines.append((f"Parece la mezcla de {', '.join(names)} y {last}." if names else f"Suena casi igual que {last}.")

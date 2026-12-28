@@ -23,6 +23,7 @@ STEADY = 0.75  # Part of a mix that its tracks explain with the same gain all al
 CLOSE = 0.01  # The same part, between two recordings that are explained equally well.
 APART = 10.0  # dB. From here, a track hears another person from afar. Two microphones of a camera differ in 6.
 SHARED = 0.25  # Correlation of a voice with a mix where a game is as loud. Two microphones of a camera, 0.17.
+GONE = 60  # s. A microphone that stops this long before the others did not stop with the recording.
 
 
 @dataclass(frozen=True)
@@ -534,6 +535,20 @@ def align_tracks(rows, camera=0, *, fixed=(), only=None, keep_origin=False, repo
     return aligned, skipped
 
 
+def _end(sound):
+    """Second where a microphone goes quieter than the room it was in and stays so: no battery, or a loose cable.
+
+    The end of the file if that never happens. Somebody who only listens still has the noise of the room."""
+    energy = sound.energy()
+    level = energy[: len(energy) // 50 * 50].reshape(-1, 50).mean(axis=1)
+    if len(level) >= GONE:
+        top = np.maximum.accumulate(level[::-1])[::-1]  # The loudest second from each one to the end.
+        for at in np.flatnonzero(np.diff(top) < 0) + 1:
+            if at >= 10 and top[at] < np.percentile(energy[: at * 50], 1) - 6:  # Between two words there is only the room.
+                return float(at)
+    return len(sound) / RATE
+
+
 def _place_microphones(files, voices, tmp, report, cancel, log, adrift=()):
     """Microphones of one recorder share its clock and stay together. Only a clear lag, repeated along
     the take, places another recorder. Returns the ones with sound, to compare the cameras with them.
@@ -543,7 +558,7 @@ def _place_microphones(files, voices, tmp, report, cancel, log, adrift=()):
     from media_sequence import retime, timing
 
     origin, base, heard = timing(files[voices[0]][0])[0], None, []
-    assumed, other, split = [], None, False
+    assumed, other, split, ends = [], None, False, []
     for path in voices:
         check(cancel)
         group = files[path]
@@ -560,6 +575,7 @@ def _place_microphones(files, voices, tmp, report, cancel, log, adrift=()):
             log(f"{label} · Se conserva sin comparar · {error}")
             continue
         heard.append(path)
+        ends.append((entry, delta + _end(sound), delta + len(sound) / RATE))
         if base is None:
             base = sound, start + delta
             entry["status"] = "reference"
@@ -606,6 +622,10 @@ def _place_microphones(files, voices, tmp, report, cancel, log, adrift=()):
     for entry in assumed if split else ():
         entry["status"] = "unplaced"
         log(f"{entry['label']} · Se queda en su sitio · {entry['reason']}")
+    last = max((entry["offset"] + end for entry, end, _ in ends), default=0.0)
+    for entry, end, length in ends:
+        if min(length - end, last - entry["offset"] - end) >= GONE:
+            entry["stops"] = round(end, 1)
     return heard
 
 

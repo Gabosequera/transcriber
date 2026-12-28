@@ -272,6 +272,22 @@ class AlignTests(EpisodeCase):
         self.assertEqual({r["status"] for r in report if r["label"] in ("A1", "B1")}, {"kept"})
         self.assertAlmostEqual(clocks["Toma 2"], 21.02, delta=0.01)
 
+    def test_a_microphone_that_stops_before_the_others_is_told(self):
+        """Somebody who only listens, or leaves with the rest, still has the noise of the room."""
+        after = lambda t, sound, level: np.where(np.arange(len(sound)) < t * RATE, sound,
+                                                 self.rng.standard_normal(len(sound)) * level)
+        for name, sounds, expected in (("sin batería", (self.host, after(28, self.guest, 0.5)), {"1": 24}),
+                                       ("sin señal", (after(28, self.host, 0), self.guest), {"0": 24}),
+                                       ("callado", (self.host, after(28, self.guest, 8)), {}),
+                                       ("los dos", (after(28, self.host, 0), after(30, self.guest, 0)), {})):
+            with self.subTest(name), mock.patch("voice_sync.GONE", 10):
+                root = self.folder()
+                report = self.align(*(self.sound(str(i), data, START, STOP, root) for i, data in enumerate(sounds)))[2]
+                found = {label: entry["stops"] for label, entry in report.items() if "stops" in entry}
+                self.assertEqual(found.keys(), expected.keys())
+                for label, at in expected.items():
+                    self.assertAlmostEqual(found[label], at, delta=1.1)
+
     def test_the_mix_of_the_recorder_is_not_another_voice(self):
         root = self.folder()
         mix = self.sound("Mezcla", 0.6 * self.host + 0.45 * self.guest, START, STOP, root)
@@ -1312,21 +1328,23 @@ class SummaryTests(unittest.TestCase):
             dict(mic, path="h", label="h", status="mix", reason="Es la mezcla."),
             dict(mic, path="j", label="j", status="same", parts=[dict(path=k, label=k) for k in "abc"]),
             dict(mic, path="k", label="k", status="same", parts=[dict(path="a", label="a")]),
+            dict(mic, path="l", label="l", status="same", stops=70.0),
             dict(path="i", label="i", status="copy", reason="Es una copia.")],
             "outsiders": [dict(path="h", label="h", reason="Es la mezcla."),
                           dict(path="i", label="i", reason="Es una copia.")]}
         entries = describe({"videos": [], "duracion": 100}, state)
         self.assertEqual([(e["title"], e["warning"]) for e in entries],
-                         [("c", False), ("d", True), ("e", True), ("f", True), ("g", False), ("j", True), ("k", True), ("h", False),
-                          ("i", False)])
+                         [("c", False), ("d", True), ("e", True), ("f", True), ("g", False), ("j", True), ("k", True), ("l", True),
+                          ("h", False), ("i", False)])
         self.assertIn("ajusta la velocidad de esa pista en Premiere", entries[3]["lines"][0])
         self.assertIn("+2.400", entries[0]["lines"][0])
         self.assertIn("otra grabación", entries[4]["lines"][0])
         self.assertIn("primeros 3.0 s", entries[4]["lines"][1])
-        self.assertIn("pistas de audio", entries[7]["lines"][1])
+        self.assertIn("Deja de oírse en 1:10.0 y no vuelve.", entries[7]["lines"][0])
+        self.assertIn("pistas de audio", entries[8]["lines"][1])
         self.assertIn("Parece la mezcla de a, b y c. Si no es otra voz, quítala", entries[5]["lines"][0])
         self.assertIn("Suena casi igual que a.", entries[6]["lines"][0])
-        self.assertEqual(len(entries[8]["lines"]), 1)
+        self.assertEqual(len(entries[9]["lines"]), 1)
 
     def test_an_episode_that_starts_earlier_is_explained(self):
         from cameras_ui import _explain
