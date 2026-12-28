@@ -677,7 +677,8 @@ class Studio:
                     + {
                         "Zonas": "Arrastra en el carril ámbar y deja tus comentarios. Aquí verás las respuestas.",
                         "Podcast": "Define la duración mínima. Recibirás qué quitar y una revisión de la continuidad.",
-                        "Shorts": "Pide piezas autónomas. Cada propuesta conserva los fragmentos en orden de reproducción.",
+                        "Shorts": "Esta es la búsqueda anterior. Para sacar los shorts del episodio, usa la ventana Shorts: "
+                                  "pestaña IA → Shorts.",
                     }[self.mode.get()],
                 )
         except (KeyError, OSError, TypeError, ValueError):
