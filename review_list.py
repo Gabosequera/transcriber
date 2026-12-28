@@ -284,6 +284,8 @@ class ReviewList:
         item, w = self._known(identifier), self.w
         if self.kind not in (None, item["type"]):
             self.kind = None
+        if identifier != self.selected:  # Si no, al reproducir volvería a sonar la fila de antes.
+            w.voices.unloop()
         self.selected, self._place = identifier, (list(KINDS).index(item["type"]), item["t"])
         self.settled = None
         if w.montage.mode == "montage":

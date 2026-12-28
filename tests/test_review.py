@@ -1366,6 +1366,23 @@ class ReviewListTests(Workspace):
         self.cut_by_hand(pause["t_ini"] + 0.4, pause["t_fin"] - 0.4)
         self.assertEqual([i["id"] for i in rows.items() if i["type"] == "pause"], [])
 
+    def test_another_row_ends_the_loop_of_the_voice_heard_and_not_the_one_of_the_ruler(self):
+        self.propose()
+        rows, editor = self.w.review_list, self.w.editor
+        editor._play, editor._dibujar_timeline = Mock(), Mock()
+        editor._set_loop = lambda a, b: setattr(editor, "loop", (a, b))
+        voice, other = [i["id"] for i in rows.items() if i["type"] == "voice"][:2]
+        rows.go(voice)
+        self.assertTrue(self.w.voices.listen({"t_ini": 1.0, "t_fin": 2.0}))
+        rows.go(voice)
+        self.assertEqual(editor.loop, (1.0, 2.0))
+        rows.go(other)
+        self.assertIsNone(editor.loop)
+        self.w.voices.listen({"t_ini": 1.0, "t_fin": 2.0})
+        editor.loop = (5.0, 9.0)  # La fija la persona.
+        rows.go(voice)
+        self.assertEqual(editor.loop, (5.0, 9.0))
+
     def test_what_the_person_decides_stays_seen_and_another_proposal_does_not(self):
         self.propose()
         rows, lane = self.w.review_list, self.review.lane
