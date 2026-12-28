@@ -277,6 +277,7 @@ class Output(unittest.TestCase):
                     project_ui.Projects(w).write_timeline("/x/u9.xml")
                 event = w.events.get_nowait()
                 self.assertEqual((event["missing"], event["program"]), (["b.mov"], program))
+                self.assertIs(event["edition"], w.flow._signature.return_value)
 
     def test_the_draft_is_asked_before_rendering_with_trims(self):
         def cuts(*enabled):

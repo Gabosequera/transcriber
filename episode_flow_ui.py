@@ -1503,7 +1503,7 @@ class Flow:
             self._guard(self.look)
         elif kind == "timeline_done":  # Se puede exportar mientras se espera a la cuenta, así que da igual el trabajo.
             if event.get("program"):
-                self.exported = Path(event["path"]), self._signature()
+                self.exported = Path(event["path"]), event.get("edition") or self._signature()
                 self.strip.refresh()
         elif kind == "edits_load_failed":
             self.opening = False  # La transcripción nueva no se abrirá.

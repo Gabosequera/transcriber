@@ -1404,6 +1404,10 @@ class FlowTests(unittest.TestCase):
             self.assertEqual(exported("Episodio.xml"), done)
             change()
             self.assertEqual((w.flow.message()[0], w.buttons()), ready)
+        before = w.flow._signature()
+        w.angles.doc = dict(w.angles.doc)  # Las cámaras cambian mientras se escribe el archivo, que lleva las de antes.
+        w.flow.observe({"tipo": "timeline_done", "path": self.root / "Episodio.xml", "program": True, "edition": before})
+        self.assertEqual((w.flow.message()[0], w.buttons()), ready)
         exported("Episodio.xml")
         with self.assertRaisesRegex(ValueError, "ya no está en su sitio"):
             w.flow.reveal()
