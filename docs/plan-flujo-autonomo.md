@@ -30,7 +30,7 @@ después los contratos. Los contratos mandan. Quien necesite cambiar uno lo anot
 | 4 | Ronda 6, sobre el resultado: lo cambiado, tiempos y audio, datos y deshacer, y uso real | Hecha: 18 fallos, 4 graves, todos en recorridos poco comunes (un video con voces por pista importado antes, un video recortado sin recodificar, volver a transcribir con Claude y añadir los micros después de transcribir con las cámaras). Todos corregidos, y 5 más que salieron al comprobarlos |
 | 4 | Ronda 7: el recorrido normal entero, lo cambiado en la 6 y los datos | Hecha: 7 fallos, ninguno grave, y 2 más que salieron al comprobarlos. Todos corregidos. El recorrido normal salió limpio en los tres ritmos, así que se cierra la fase |
 | 5 | Episodio real en copia aislada, con la IA simulada: de importar a los shorts sin errores, cerrando a mitad sin repetir nada, y la vista, el XML y el video coinciden. Guía y README | Hecho |
-| 6 | Primera versión: commit, push y release | Pendiente |
+| 6 | Primera versión: commit, push y release | Hecha: `macos-v0.7.0`. Cierre con 1138 pruebas, seis ensayos y el episodio con 1466 comprobaciones |
 | 7 | MCP, avisos y agente orquestador | Escrito entero en la rama `mcp-agente`, con IA simulada. Otro agente rompe y cierra herramientas e interfaz. Se une tras la primera versión |
 | 8 | Whisper en la GPU del Mac y optimización, en un clon aparte | Hecho en la rama del clon. Se une tras la primera versión |
 | 9 | Interfaz ordenada y auditoría de toda la app | Pendiente |
