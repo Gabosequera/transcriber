@@ -76,7 +76,7 @@ import diarization
 import gate
 import hardware
 import jobs
-import medios  # noqa: F401 · antes de abrir Tk: quita el `fork` de los procesos que se lanzan en el Mac
+import medios  # antes de abrir Tk: quita el `fork` de los procesos que se lanzan en el Mac
 import models
 import presets
 from editorial_io import explain
@@ -1089,14 +1089,26 @@ class App(ctk.CTk):
         self.worker = threading.Thread(target=self._work_tx, kwargs=args, daemon=True)
         self.worker.start()
 
+    @staticmethod
+    def _count_tracks(path):
+        try:
+            return len(medios.inspeccionar(path)["pistas"])
+        except (RuntimeError, OSError, ValueError):
+            return 1  # Si no se puede leer, lo explica Whisper.
+
     def _work_tx(self, **kw):
         t0 = time.time()
         try:
             log = lambda m: self.msgs.put(("tx_log", m))
             with jobs.heavy(log, cancel=self.cancel):   # serializa jobs pesados (no sobre-suscribir)
                 models.free_if_tight(log=log)
+                audio = kw.pop("audio")
+                tracks = self._count_tracks(audio)
+                if tracks > 1:
+                    log(f"⚠ Este archivo tiene {tracks} pistas de audio y aquí solo se transcribe la primera. "
+                        "Para transcribirlas todas, ábrelo en Automático.")
                 res = core.transcribe(
-                    kw.pop("audio"), kw.pop("outdir"),
+                    audio, kw.pop("outdir"),
                     progress_cb=lambda f, eta: self.msgs.put(("tx_progress", f, eta)),
                     log_cb=log, cancel=self.cancel, **kw)
             self.msgs.put(("tx_done", res, time.time() - t0))

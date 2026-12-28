@@ -22,7 +22,8 @@ gate de bordes, render y revisión del rough cut), `consolidar.py`, `ava.py`, `c
 
 1. Si aparece el selector de **dispositivo**, elige GPU o CPU. En Mac lo
    decide **Ajustes → GPU**.
-2. **Importar audio** (wav, mp3, flac, m4a, mp4…).
+2. **Importar audio** (wav, mp3, flac, m4a, mp4…). De un archivo con varias pistas se transcribe la
+   primera, y el registro lo avisa. Para transcribirlas todas, usa Automático.
 3. **Modelo** (`tiny` → `large-v3-turbo`; por defecto el elegido en Ajustes) e **idioma**, con su
    código: `es`, `en`, `fr`…
 4. Marca las **salidas** que quieras (`words.json` siempre sale).

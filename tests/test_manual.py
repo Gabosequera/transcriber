@@ -51,6 +51,7 @@ class TranscribeTests(unittest.TestCase):
         self.app = app
         self.w = SimpleNamespace(audio_entry=Field(), out_entry=Field(), _out_auto="")
         self.w._propose_out = lambda audio: app.App._propose_out(self.w, audio)
+        self.w._count_tracks = lambda audio: 1
 
     def pick(self, path):
         with patch.object(self.app.dialogs, "open_file", return_value=str(path)):
@@ -89,6 +90,15 @@ class TranscribeTests(unittest.TestCase):
         self.assertEqual(said, [("tx_log", "Cancelado."), ("tx_done", None, 0)])
         _, said = self.work(broken)
         self.assertEqual(said, [("tx_error", "roto")])
+
+    def test_a_file_with_several_tracks_says_which_one_is_transcribed(self):
+        for tracks, notes in ((1, 0), (3, 1)):
+            self.w._count_tracks = lambda audio: tracks
+            _, said = self.work(lambda *_args, **_options: None)
+            self.assertEqual(sum("pistas de audio" in str(message[1]) for message in said), notes)
+        with patch.object(self.app.medios, "inspeccionar", return_value={"pistas": [{}, {}]}):
+            self.assertEqual(self.app.App._count_tracks("video.mp4"), 2)
+        self.assertEqual(self.app.App._count_tracks("no existe.wav"), 1)
 
     def test_it_can_be_cancelled_while_it_waits_for_another_job(self):
         with self.app.jobs.heavy():
