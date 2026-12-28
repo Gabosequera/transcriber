@@ -64,6 +64,11 @@ def track_id(number: int) -> str:
     return f"V{int(number)}"
 
 
+def clip_name(clip: dict) -> str:
+    """Cómo se le llama en la app: su etiqueta o, si no tiene, su número."""
+    return clip.get("label") or f"Clip {int(clip['clip_id'][5:])}"
+
+
 def seq_fin(clip: dict) -> float:
     return _round(clip["seq_ini"] + clip["source_fin"] - clip["source_ini"])
 
@@ -162,7 +167,7 @@ def validate_document(document: dict, *, fingerprint: dict | None = None,
     for clip in normalized:
         last = previous.get(clip["track_id"])
         if last is not None and clip["seq_ini"] < seq_fin(last) - EPS:
-            raise ValueError(f"{clip['clip_id']} se solapa con {last['clip_id']} en {clip['track_id']}")
+            raise ValueError(f"«{clip_name(clip)}» se solapa con «{clip_name(last)}» en {clip['track_id']}")
         previous[clip["track_id"]] = clip
     used = [int(c["clip_id"][5:]) for c in normalized]
     next_id = max(int(document.get("next_id") or 1), (max(used) + 1) if used else 1)
@@ -459,7 +464,7 @@ def _check_track_free(document: dict, clip: dict, *, exclude: str | None = None)
     end = seq_fin(clip)
     for other in track_clips(document, clip["track_id"], exclude=exclude or clip["clip_id"]):
         if other["seq_ini"] < end - EPS and seq_fin(other) > clip["seq_ini"] + EPS:
-            raise ValueError(f"el clip se solaparía con {other['clip_id']} en {clip['track_id']}")
+            raise ValueError(f"el clip se solaparía con «{clip_name(other)}» en {clip['track_id']}")
 
 
 def add_clip(document: dict, source_ini: float, source_fin: float, *, at: float | None = None,

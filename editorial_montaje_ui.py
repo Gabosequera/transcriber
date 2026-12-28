@@ -378,7 +378,7 @@ class MontageController:
                                     dash=(3, 2) if clip["state"] == "disabled" else ())
             if b - a > 40:
                 camera = f"V{clip['camera'] + 1} · " if clip.get("camera") is not None else ""
-                text = ("✓ " if accepted else "") + camera + (clip["label"] or clip["clip_id"])
+                text = ("✓ " if accepted else "") + camera + montaje.clip_name(clip)
                 canvas.create_text(a + 4, y + self.lane_height * .64, anchor="w", fill="#ffffff",
                                    text=text[:int((b - a) / 7)], font=("TkDefaultFont", 8))
             if selected:
@@ -496,7 +496,7 @@ class MontageController:
         topics = self._topic_labels(clip)
         comment = " · ".join(filter(None, (source, ("temas: " + ", ".join(topics)) if topics else "",
                                            clip.get("reason") or "", clip.get("junction_note") or "")))
-        return {"item_id": clip["clip_id"], "label": clip["label"] or clip["clip_id"], "comment": comment,
+        return {"item_id": clip["clip_id"], "label": montaje.clip_name(clip), "comment": comment,
                 "state": clip["state"], "origin": clip["origin"], "parent_id": None,
                 "ranges": [{"t_ini": seq_a, "t_fin": seq_b}]}
 
@@ -848,7 +848,7 @@ class MontageController:
         clip = self._selected_clip()
         self.w.set_mode("source")
         self.w.editor._mover_playhead(clip["source_ini"])
-        self.w.editor.status(f"fuente del clip {clip['label'] or clip['clip_id']}: "
+        self.w.editor.status(f"fuente del clip {montaje.clip_name(clip)}: "
                              f"{format_time(clip['source_ini'])[:-4]}–{format_time(clip['source_fin'])[:-4]}")
         return True
 
@@ -873,8 +873,8 @@ class MontageController:
             return True
         if action in ("edit.undo", "edit.redo", "tools.cut", "tools.select", "tools.hand", "tools.select_all",
                       "layers.new_lane"):
-            if action == "tools.select_all" and self.doc:
-                self.select([c["clip_id"] for c in self.doc["clips"]])
+            if action == "tools.select_all":
+                self.select([c["clip_id"] for c in (self.doc or {}).get("clips") or []])
                 self._redraw()
                 return True
             if action == "layers.new_lane":
@@ -1138,7 +1138,7 @@ class MontageController:
         self._redraw()
         self.sync_detail()
         import keymap
-        menu.add_command(label=f"{track} · {clip['label'] or clip['clip_id']}", state="disabled")
+        menu.add_command(label=f"{track} · {montaje.clip_name(clip)}", state="disabled")
         cameras = self.w.info.get("videos", [])
         if len(cameras) > 1:
             angles = tk.Menu(menu, tearoff=False)

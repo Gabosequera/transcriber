@@ -1714,6 +1714,10 @@ class LayersController:
         toca el status del pie: su wrap cambiaba la altura y movía todo el layout."""
         if self.detail is None:
             return
+        montage = getattr(self.w, "montage", None)
+        if montage is not None and montage.mode == "montage":  # Lo elegido en Fuente no se ve.
+            montage.sync_detail()
+            return
         hovered = hovered or self.draft.detail()
         if hovered is None and self.store and self.selected and self.selected[1]:
             try:

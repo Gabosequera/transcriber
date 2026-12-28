@@ -259,7 +259,10 @@ class ModelTests(unittest.TestCase):
     def test_validation_rejects_overlap_in_the_same_track_and_bad_ids(self):
         doc = doc_with((10, 20))
         bad = {**doc, "clips": doc["clips"] + [{**doc["clips"][0], "clip_id": "clip-000009", "seq_ini": 5.0}]}
-        with self.assertRaisesRegex(ValueError, "se solapa"):
+        with self.assertRaisesRegex(ValueError, "^«Clip 9» se solapa con «Clip 1» en V1$"):
+            montaje.validate_document(bad)
+        bad["clips"][-1]["label"] = "Cierre"
+        with self.assertRaisesRegex(ValueError, "^«Cierre» se solapa con «Clip 1» en V1$"):
             montaje.validate_document(bad)
         for clip in ({"clip_id": "c1"}, {**doc["clips"][0], "track_id": "A1"},
                      {**doc["clips"][0], "state": "raro"}, {**doc["clips"][0], "topic_ids": "t1"}):
@@ -438,6 +441,24 @@ class LoanTests(unittest.TestCase):
             text, = drawn(width)
             self.assertEqual(text["text"], said)
             self.assertLessEqual(lane + text["width"], width, "Se parte antes de salirse del carril.")
+
+    def test_the_bar_and_select_all_do_not_reach_what_fuente_has_chosen(self):
+        self.w.layers.detail = bar = Mock()
+        self.w.layers.select_all, self.w.layers.store.visible = Mock(), lambda: []
+        self.w.codex, self.w.layers._cursor = Mock(), None
+        self.m.sync_detail()
+        self.assertEqual(bar.show.call_args.args[1]["label"], "Clip 1")
+        self.m.clear_selection()
+        bar.reset_mock()
+        self.w.layers.leave()  # Lo llama la app al cambiar de vista.
+        bar.show.assert_not_called()
+        bar.clear.assert_called_once_with()
+        self.assertTrue(self.m.action("tools.select_all"))
+        self.assertEqual(self.m.selection, ["clip-000001", "clip-000002"])
+        self.m.own = None
+        self.assertTrue(self.m.action("tools.select_all"))
+        self.assertEqual(self.m.selection, [])
+        self.w.layers.select_all.assert_not_called()
 
     def open(self, key="S1"):
         self.m.open_document(self.shorts[key], key=key, title="Short " + key[1:], save=self.save(key), history="shorts")
