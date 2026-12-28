@@ -1,10 +1,15 @@
+import queue
+import tempfile
 import unittest
 from dataclasses import replace
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import automatico_ui
 import podcast_export
+from editor_medios import EditorMedios
+from inspector.activity import Activity
 from inspector.ai import AIView
 from inspector.export import ExportView
 from inspector.state import DEFAULT_WIDTH, MIN_WIDTH, Availability, fitted_width
@@ -149,3 +154,92 @@ class InspectorTests(unittest.TestCase):
         w.codex.open.assert_not_called()
         made["Podcast"][0]()
         w.codex.open.assert_called_once_with("Podcast")
+
+    def test_transcribing_again_is_only_a_step_if_something_is_missing(self):
+        workspace = automatico_ui.AutomaticWorkspace
+
+        def state(result, words, voices=(0, 1)):
+            tracks = {str(n): {"stream_index": n} for n in words}
+            return workspace.transcribed.fget(SimpleNamespace(
+                result=result, info={"path": "/x/Episodio.tseq"}, _session_dir=lambda: root,
+                _master_path=lambda: None, layers=SimpleNamespace(store=SimpleNamespace(master={"tracks": tracks})),
+                _selected_tracks=lambda: [{"stream_index": n} for n in voices]))
+
+        with tempfile.TemporaryDirectory() as root:
+            self.assertIsNone(state(None, ()))
+            manifests = Path(root) / "editorial" / ".work" / "manifests"
+            manifests.mkdir(parents=True)
+            self.assertIsNone(state(None, ()))
+            (manifests / "extract.json").write_text("{}")
+            self.assertEqual(state(None, ()), "partial")  # Se cortó antes de acabar.
+            done = {"master": "/x/m.json"}
+            self.assertEqual(state(done, (0, 1)), "done")
+            self.assertEqual(state(done, (0, 1), (0,)), "done")  # Desmarcar VOZ no deja nada por hacer.
+            self.assertEqual(state(done, (0,)), "partial")  # Un micro marcado después.
+            self.assertEqual(state(done, ()), "done")  # La transcripción aún se está abriendo.
+
+    def test_the_header_is_quiet_while_a_strip_tells_the_same(self):
+        shown = {}
+
+        class Control:
+            def __init__(self, name):
+                self.name = name
+
+            def winfo_manager(self):
+                return "grid" if shown.get(self.name) else ""
+
+            def grid(self, **_):
+                shown[self.name] = True
+
+            def grid_forget(self):
+                shown[self.name] = False
+
+            def configure(self, **_):
+                pass
+
+            set = configure
+
+        view = Activity.__new__(Activity)
+        view.hushed = view.stoppable = view.measured = False
+        view.percent, view.cancel, view.codex = Control("percent"), Control("cancel"), Control("codex")
+        view.w = SimpleNamespace(pipeline_title=Control("title"), progress=SimpleNamespace(
+            **{n: getattr(Control("progress"), n) for n in ("winfo_manager", "grid", "grid_forget", "configure")},
+            set=lambda _: None), codex=SimpleNamespace(busy=False, win=None), processing=True, _worker_label="pipeline")
+        view.set_busy(True)
+        view.update_progress(0.4)
+        heard = {"title": True, "percent": True, "progress": True, "cancel": True}
+        self.assertEqual({k: shown[k] for k in heard}, heard)
+        view.hush(True)
+        view.update_progress(0.5)
+        self.assertFalse(any(shown[k] for k in heard))
+        view.hush(False)
+        self.assertEqual({k: shown[k] for k in heard}, heard)
+        view.hush(True)
+        view.set_busy(False)
+        view.hush(False)  # Lo que acabó mientras tanto no vuelve.
+        self.assertEqual({k: shown[k] for k in heard}, {**dict.fromkeys(heard, False), "title": True})
+
+    def test_the_flow_learns_that_the_sequence_was_exported(self):
+        w = MagicMock(events=queue.Queue(), listeners={}, _poll_counter=0)
+        event = {"tipo": "timeline_done", "path": Path("/x/Episodio.xml"), "missing": ["A001.mov"], "program": True}
+        w.events.put(event)
+        automatico_ui.AutomaticWorkspace._drain(w)
+        w.flow.observe.assert_called_once_with(event)
+        self.assertIn("«A001.mov»", w.editor.status.call_args.args[0])
+
+    def test_playing_without_the_disk_of_an_original_names_it(self):
+        with tempfile.TemporaryDirectory() as root:
+            files = [Path(root) / name for name in ("A001.mov", "A002.mov", "Micro.wav")]
+            for path in files:
+                path.write_bytes(b"x")
+            ed = SimpleNamespace(_program=None, _activas=lambda: heard, info={
+                "path": f"{root}/Episodio.tseq", "video_path": str(files[0]),
+                "sequence": {"tracks": [{"path": str(path)} for path in files]}})
+            heard = [0, 1]
+            self.assertIsNone(EditorMedios._missing(ed))
+            files[1].unlink()
+            self.assertIn("«A002.mov»", EditorMedios._missing(ed))
+            heard = []  # Sin sonido solo hace falta la cámara que se ve.
+            self.assertIsNone(EditorMedios._missing(ed))
+            files[0].unlink()
+            self.assertIn("«A001.mov». Conecta el disco", EditorMedios._missing(ed))

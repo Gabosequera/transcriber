@@ -1164,6 +1164,7 @@ class AutomaticWorkspace:
                         said += (". Falta el original " if len(names) == 1 else ". Faltan los originales ") + ", ".join(
                             names[:3]) + (f" y {len(names) - 3} más" if len(names) > 3 else "") + "."
                     self.editor.status(said)
+                    self.flow.observe(event)
                 elif kind == "export_done":
                     self._background_done()
                     self.inspector.export.show_result(False)
