@@ -1051,7 +1051,7 @@ class AutomaticWorkspace:
                     self._load_trims_async()
                     self._append_log(f"Listo: {self.result['master']}")
                     self.editor.status("Transcripción lista." + (
-                        "" if self.flow.running else " Para sincronizar y cortar, pulsa Preparar episodio."))
+                        " Para sincronizar y cortar, pulsa Preparar episodio." if self.flow.doc is None else ""))
                     self.flow.observe(event)
                 elif kind == "review_ready":
                     self._background_done()
