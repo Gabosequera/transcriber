@@ -96,11 +96,11 @@ class ServerTests(unittest.TestCase):
             with self.subTest(headers):
                 self.assertEqual(self.send(order, key=key, **headers), (403, None))
         self.assertEqual(self.send(order, key=key, **BRIDGE)[0], 200)
-        self.assertEqual(self.calls, [(Client("p-81220", "externo", "claude-code", None), "estado", {})])
+        self.assertEqual(self.calls, [(Client("p-81220", "externo", "claude-code", None), "estado", {"guia": False})])
 
     def test_the_own_agent_is_its_turn(self):
         self.tool("estado", **BRIDGE)  # Con su clave, decir otro nombre no cambia quién es.
-        self.assertEqual(self.calls, [(Client("turno-5", "propio", "claude", 5), "estado", {})])
+        self.assertEqual(self.calls, [(Client("turno-5", "propio", "claude", 5), "estado", {"guia": False})])
 
     def test_a_revoked_key_is_worth_nothing(self):
         other = self.server.grant("propio", turn=6, name="claude")

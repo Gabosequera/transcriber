@@ -29,7 +29,7 @@ RIGHT = {  # Una orden mínima y válida de cada herramienta que lleva argumento
 WORD, TEXT, NO = "integer 1..", "string 1..", "boolean = false"
 RANGE, CURSOR = {"primera": WORD, "ultima": WORD}, {"cursor?": TEXT}
 CONTRACT = {
-    "estado": ("L", {}),
+    "estado": ("L", {"guia?": NO}),
     "esperar_aviso": ("L", {"desde?": "integer 0.. = 0", "segundos?": "integer 0..45 = 45"}),
     "leer_guion": ("L", {"version?": 'original|programa = "programa"', "desde?": WORD, "hasta?": WORD, "buscar?": TEXT,
                          "solo_sin_leer?": NO, "numerada?": NO, **CURSOR}),
@@ -150,7 +150,7 @@ class CheckTests(unittest.TestCase):
                     self.wrong(name, {}, "Falta")
 
     def test_defaults_are_filled_and_the_rest_does_not_appear(self):
-        self.assertEqual(catalog.check("estado", {}), {})
+        self.assertEqual(catalog.check("leer_voces", {}), {})
         self.assertEqual(catalog.check("esperar_aviso", {}), {"desde": 0, "segundos": 45})
         self.assertEqual(catalog.check("leer_guion", {}),
                          {"version": "programa", "solo_sin_leer": False, "numerada": False})

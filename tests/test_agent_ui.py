@@ -389,6 +389,21 @@ class PermissionTests(Case):
             self.assertTrue(self.ask(ELSE, "pedir_propuesta")["ok"])
         self.assertEqual(self.d.leader[0], ELSE)
 
+    def test_the_instructions_come_with_each_order_and_when_asked(self):
+        def told(**args):
+            return "guia" in self.ask(OUT, "estado", args)["datos"]
+
+        self.d.allow(True)
+        self.begin(gates=["preparar"], driver="externo")
+        self.assertEqual([told(), told(), told(guia=True), told()], [True, False, True, False])
+        self.d.pause()
+        self.d.resume()
+        self.quiet()
+        self.assertEqual([told(), told()], [True, False])
+        self.d.pause()
+        self.begin(gates=["preparar"], driver="externo")  # Otro encargo, sin cerrar el programa.
+        self.assertEqual([told(), told()], [True, False])
+
     def test_who_directs_keeps_the_pen_while_its_job_runs(self):
         self.d.allow(True)
         self.begin(gates=["preparar"], driver="externo")

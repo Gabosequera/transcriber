@@ -122,7 +122,7 @@ Da `null` en lo que todavía no existe y en todo mientras `codex.ready()` sea fa
 
 | Herramienta y argumentos | Devuelve | Función de la app |
 |---|---|---|
-| `estado()` | Ver ejemplo. Con un encargo para otro agente, el primer `estado` de cada cliente trae además `guia`: `agent_session.guide()` | `director.doc`, `flow.snapshot()`, `shorts.snapshot()` |
+| `estado(guia:false)` | Ver ejemplo. Con un encargo para otro agente, el primer `estado` de cada cliente tras Empezar o Continuar trae además `guia`: `agent_session.guide()`. Con `guia`, siempre: el puente no sabe si su programa ha abierto otra conversación | `director.doc`, `flow.snapshot()`, `shorts.snapshot()` |
 | `esperar_aviso(desde:entero=0, segundos:0–45=45)` | `{"estado":"hay_aviso"|"sigue_en_curso"|"sin_trabajo"}` y todos los avisos posteriores a `desde`, aunque ya se entregaran. Solo externos | `Director.wait` |
 | `leer_guion(version:"original"|"programa"="programa", desde?, hasta?, buscar?, solo_sin_leer:false, numerada:false, cursor?)` | Líneas por turno de voz, de 25 palabras como mucho | `premiere_json.words`, `codex_editor.projection`, `codex_editor.transcript` |
 | `leer_timeline(desde, hasta, cursor?)` | Pistas, cortes, pausas, planos y zonas de ese tramo | `layers.all()`, `angles.frozen(cortes)` |

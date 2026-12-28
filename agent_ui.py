@@ -127,7 +127,7 @@ class Director:
         self.closed = False
         self.turn = None  # El último turno lanzado, aunque sea de otro proyecto.
         self.leader = None  # (cliente externo que dirige, cuándo dio su última orden)
-        self.guided = set()  # Externos que ya tienen las instrucciones.
+        self.guided = set()  # Externos que ya tienen las instrucciones de este encargo.
         self.early = {}  # {externo que aún no dirige: lo que ha leído}
         self.checking = None  # Lo que espera a la cuenta: (señal, agente, qué hacer después).
         self.want = None  # Lo que hay que hacer cuando el episodio esté abierto: (agente, quién dirige, acceso, desde).
@@ -267,6 +267,7 @@ class Director:
         self._touches.clear()
         self._called.clear()  # Sus trabajos vuelven a empezar por t-01.
         self.early.clear()
+        self.guided.clear()  # El mismo programa puede llevarlo en otra conversación.
         self.save()
         if driver == "externo":
             notify(NOTES["externo"])
@@ -316,6 +317,7 @@ class Director:
             self._guard(self._person)
             agent_run.resume(self.doc, agent=exact, driver=driver)
             self._undone = self.leader = None  # Tras Continuar manda el primer externo que dé una orden.
+            self.guided.clear()
             if self.doc["driver"] == "externo":
                 notify(NOTES["externo"])
             self._told = "activo"
@@ -1073,7 +1075,7 @@ class Director:
             if not result["repetida"]:
                 doc.update(idle=0, wanted=0)
         if name == "estado" and doc and doc["driver"] == "externo" and client.kind == "externo":
-            if client.id not in self.guided:
+            if args.get("guia") or client.id not in self.guided:
                 result["datos"]["guia"] = agent_session.guide()
             self.guided.add(client.id)
         reply = {"ok": True, **{key: result[key] for key in ("datos", "ajeno", "repetida", "trabajo")},

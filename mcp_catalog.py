@@ -67,7 +67,9 @@ def _tools(*rows):
 TOOLS = _tools(
     # Leer
     ("estado", "Dónde está el encargo: lo que pidió la persona, fase, puertas, trabajos en marcha, rondas y topes. "
-     "Léelo al empezar y cuando dudes de qué toca. Sin encargo, dice qué hay abierto.", _object(), "L"),
+     "Léelo al empezar y cuando dudes de qué toca. Sin encargo, dice qué hay abierto.", _object(guia={
+         **_NO, "description": "Trae las instrucciones para dirigir. Pídelas si vas a dirigir y no están en esta "
+                               "conversación."}), "L"),
     ("esperar_aviso", "Espera a que termine un trabajo o a que cambie algo, y da los avisos posteriores a `desde`. "
      "Deja `segundos` sin poner. Si contesta `sigue_en_curso`, haz lo que diga `siguiente`.", _object(
          desde={"type": "integer", "minimum": 0, "default": 0, "description": "El `seq` del último aviso que leíste."},
