@@ -570,7 +570,8 @@ No requiere instalar nada, ejecutar scripts ni volver a procesar las voces.
   de autor con **Incluir** protege ese tramo. Escucha el resultado con **Saltar recortes
   al reproducir**. Elige **General**, **Silencios**, **Muletillas**, **Ritmo**,
   **Desvíos**, **Duración**, **Continuidad** o **Empalmes**. Si las pausas ya están medidas, en
-  **Pausas medidas** eliges su [ritmo](#el-ritmo-de-las-pausas) o **Sin tocar pausas**.
+  **Pausas medidas** eliges su [ritmo](#el-ritmo-de-las-pausas) o **Sin tocar pausas**. Al enviar, pasa a
+  ser el ritmo de este episodio.
   El agente recibe los intervalos de risa detectados. Un recorte de Podcast que parta
   una risa queda apartado hasta que decidas. En **Silencios** se comprueban todas las
   pistas transcritas y se dejan 250 ms de margen alrededor de cada risa detectada.

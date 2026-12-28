@@ -327,6 +327,18 @@ class Flow:
         self._tick()
         return self.snapshot()
 
+    def sent(self, options):
+        """Una propuesta enviada desde IA → Podcast con otro ritmo también lo elige para este episodio.
+
+        La de una zona no dice el ritmo de lo demás. La que no toca las pausas deja las ya cortadas con el suyo."""
+        pace, applied = options.get("pauses") or "none", ((self.w.trims or {}).get("pauses") or {}).get("pace", "none")
+        if (self.doc is None or self.running or "pauses" not in options or options.get("region")
+                or pace == self.doc["options"]["pace"] or pace == "none" != applied):
+            return
+        self.doc["options"]["pace"] = pace
+        self._save()
+        self.look()
+
     def answer_cameras(self, answer):
         """[[id de voz…]…], una lista por cámara. None deja la pregunta para más tarde."""
         w = self.w

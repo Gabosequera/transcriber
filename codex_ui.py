@@ -1227,6 +1227,8 @@ class Studio:
         self.controls()
         try:
             draft = self._deliver(event, pending)
+            if draft and pending["typed"]:
+                w.flow.sent(pending["turn"]["options"])
             if draft and w.cancel.is_set():
                 error = "Revisión cancelada. El borrador está guardado."
         except Exception as problem:

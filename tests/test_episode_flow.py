@@ -1125,6 +1125,26 @@ class FlowTests(unittest.TestCase):
         self.assertEqual((w.flow.state["state"], w.buttons(), w.calls), ("done", ["review"], []))
         self.check_clean()
 
+    def test_the_pace_sent_from_the_window_is_the_one_of_the_episode(self):
+        w = self.prepared()
+
+        def send(**options):
+            w.draft(**{k: v for k, v in options.items() if v})
+            w.flow.sent(options)
+            return w.flow.pace, w.flow.outpaced, w.buttons()
+
+        self.assertEqual(send(pauses="calm"), ("calm", False, ["review"]))
+        self.assertEqual(self.reopen().pace, "calm")
+        self.assertEqual(send(pauses="lively", region=[5.0, 60.0])[0], "calm")  # Solo es de esa zona.
+        self.assertEqual(send(pauses=""), ("none", False, ["review"]))
+        self.assertEqual(send(pauses="lively"), ("lively", False, ["review"]))
+        w.accept()
+        w.flow.look()
+        self.assertEqual(send(pauses="")[0], "lively")  # Las pausas ya cortadas siguen como están.
+        self.assertEqual(send(editorial_pass="Muletillas")[0], "lively")  # Sin medir, la ventana no pregunta el ritmo.
+        self.assertFalse((self.root / "estado").exists(), "El próximo episodio no lo hereda.")
+        self.check_clean()
+
     def test_a_proposal_for_a_part_does_not_change_the_pace_of_the_episode(self):
         for applied in (False, True):
             for options in ({}, {"pauses": "lively"}):
