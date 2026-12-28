@@ -227,6 +227,15 @@ class PodcastExportTests(unittest.TestCase):
                     self.assertEqual(exported["video"]["pix_fmt"], "yuv422p10le")
                     self.assertEqual(exported["pistas"][0]["codec"], "pcm_s24le")
 
+    def test_a_full_disk_is_said_in_plain_words(self):
+        full = "import sys; sys.stderr.write('[mp4] Error muxing: No space left on device\\nError closing file\\n'); sys.exit(228)"
+        other = "import sys; sys.stderr.write('Invalid argument'); sys.exit(1)"
+        with self.assertRaises(OSError) as caught:
+            podcast_export._encode([sys.executable, "-c", full], threading.Event(), lambda fraction: None, 1)
+        self.assertEqual(editorial_io.explain(caught.exception), "No queda espacio en el disco.")
+        with self.assertRaisesRegex(RuntimeError, "FFmpeg: Invalid argument"):
+            podcast_export._encode([sys.executable, "-c", other], threading.Event(), lambda fraction: None, 1)
+
     def test_failed_encoder_never_publishes_partial_files(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

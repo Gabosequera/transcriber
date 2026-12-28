@@ -774,7 +774,9 @@ def _encode(command, cancel, progress, duration):
             if process.returncode:
                 errors.seek(0, os.SEEK_END)
                 errors.seek(max(0, errors.tell() - 2000))
-                raise RuntimeError("FFmpeg: " + errors.read().decode("utf-8", errors="replace"))
+                output = errors.read().decode("utf-8", errors="replace")
+                medios.exige_espacio(output)
+                raise RuntimeError("FFmpeg: " + output)
         finally:
             if process.poll() is None:
                 process.kill()

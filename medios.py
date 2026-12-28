@@ -474,9 +474,11 @@ def extraer_pista(video, pista: dict, destino, *, mono=False, sample_rate=None, 
             p.wait()
             p.stdout.close()
         errors.seek(0)
-        extraction_error = errors.read(2000).decode("utf-8", errors="replace").strip().partition("\n")[0][:300]
+        extraction_error = errors.read(2000).decode("utf-8", errors="replace").strip()
     nombre = Path(pista.get("source_path") or video).name
     if p.returncode != 0:
+        exige_espacio(extraction_error)
+        extraction_error = extraction_error.partition("\n")[0][:300]
         raise RuntimeError(f"ffmpeg falló extrayendo la pista a:{pista['idx']} de «{nombre}»: {extraction_error}")
     # validación mínima acá (el validador del pipeline decodifica ventanas además)
     if not destino.exists() or destino.stat().st_size == 0:
@@ -488,6 +490,12 @@ def extraer_pista(video, pista: dict, destino, *, mono=False, sample_rate=None, 
                            "Puede estar dañado o a medio copiar.")
     return {"delta_aplicado": delta, "operacion": op, "duracion": dur,
             "sha256": hash_archivo(destino), "mono": bool(mono)}
+
+
+def exige_espacio(salida: str) -> None:
+    """FFmpeg dice que el disco está lleno en inglés y entre otras líneas. Pasa a ser el error de siempre."""
+    if "No space left on device" in salida:
+        raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
 
 
 def _dur_audio(path) -> float:
