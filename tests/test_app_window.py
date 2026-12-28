@@ -37,7 +37,7 @@ class AppWindowTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             env = {**os.environ, "HOME": folder, "TRANSCRIPTOR_ROOT": folder, "PYTHONDONTWRITEBYTECODE": "1"}
             run = subprocess.run([sys.executable, "-c", OPEN + code + "\nprint(errors, flush=True)\nos._exit(0)"], env=env,
-                                 cwd=Path(medios.__file__).parent, capture_output=True, text=True, timeout=120)
+                                 cwd=Path(medios.__file__).parent, capture_output=True, text=True, timeout=40)
         *said, errors = run.stdout.splitlines() or [""]
         self.assertEqual(errors, "[]", run.stderr[-2000:])
         return said
@@ -69,6 +69,23 @@ for slider in (app.g_pre, app.g_post, app.g_mingap, app.g_attack, app.g_release,
         print(hint.cget("text"))
 """)
         self.assertEqual(said, [])
+
+    def test_a_shortcut_of_the_menus_can_be_recorded_for_another_action(self):
+        said = self.run_app("""
+import keymap
+from tkinter import filedialog
+filedialog.askopenfilename = lambda **options: print(options["title"])
+app._abrir_ajustes()
+app.update()
+settings = app.keymap_settings
+settings.record("view.fit")
+app.focus_force()
+app.update()
+app.event_generate("<Command-o>")
+app.update()
+print(settings.recording, *keymap.current().chords("view.fit"))
+""")
+        self.assertEqual(said, ["False Ctrl+O"])
 
     def test_without_media_a_button_says_what_is_missing(self):
         said = self.run_app("""

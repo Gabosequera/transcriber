@@ -108,6 +108,11 @@ class KeymapSettings:
         top.focus_set()
         self.refresh()
 
+    @property
+    def recording(self):
+        """Espera la tecla de una acción: es para ella, aunque ya haga otra cosa."""
+        return self._recording is not None
+
     def _capture(self, e):
         if self._recording is None:
             return None

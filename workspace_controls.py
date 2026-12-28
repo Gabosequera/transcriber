@@ -125,7 +125,8 @@ def install_menus(app, w):
             menu.entryconfigure(index, accelerator=first.replace("Ctrl+", "Command+").replace("Alt+", "Option+"))
 
     def project_command(event):
-        if not w.editor._foco_permite_teclas(event.widget, app):
+        settings = getattr(app, "keymap_settings", None)  # Ajustes se construye al abrirlo.
+        if settings and settings.recording or not w.editor._foco_permite_teclas(event.widget, app):
             return
         command = shortcuts.get(keymap.resolve_event(event.keysym, event.state))
         if command:
