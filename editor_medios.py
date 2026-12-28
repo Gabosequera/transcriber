@@ -2593,7 +2593,7 @@ class EditorMedios:
             if not listo:
                 self._stop_preview()
                 self.btn_play.configure(text="▶")
-                self.status("No se pudo preparar el video; reproducción detenida.")
+                self.status(self._missing() or "No se pudo preparar el video; reproducción detenida.")
                 return
             ta = time.monotonic()
             pistas = self._activas()           # mute/solo DURANTE el warm-up vale (r3.5)
@@ -2699,7 +2699,7 @@ class EditorMedios:
             if self._vses.fallida:
                 self._stop_preview()
                 self.btn_play.configure(text="▶")
-                self.status("El video no pudo seguir al audio; reproducción detenida.")
+                self.status(self._missing() or "El video no pudo seguir al audio; reproducción detenida.")
                 return
         self.f.after(16, self._anim_tick, tok)
 
@@ -2757,6 +2757,17 @@ class EditorMedios:
         return [self.info["pistas"][i]["idx"] for i, w in enumerate(self._pista_ui)
                 if not w["_mute"]]
 
+    def _missing(self):
+        """Qué original falta para reproducir, o None. Sin esto se esperan segundos a un video que no va a llegar.
+
+        La mezcla de sonido los pide todos. Sin sonido basta con la cámara del monitor."""
+        monitor = self._program or self.info
+        paths = [monitor.get("video_path") or monitor["path"]]
+        if self._activas():
+            paths += [row["path"] for row in (self.info.get("sequence") or {}).get("tracks", ())]
+        lost = next((Path(path).name for path in paths if not Path(path).is_file()), None)
+        return lost and f"No se encuentra «{lost}». Conecta el disco donde está o elige el original al abrir el proyecto."
+
     def _play(self, reiniciar=False, desde=None, rate=None):
         """Play/stop de la sesión (diseño v2 B): arranca PRIMERO el stream de video
         continuo; el audio y el ancla se fijan en el warm-up de _anim_tick (al llegar
@@ -2807,6 +2818,11 @@ class EditorMedios:
             self._chain_first, self._chain_starts = piece["index"], [p["seq_ini"] for p in self._chain]
         self._program_camera(piece, src)
         monitor = self._program or self.info
+        if lost := self._missing():
+            self._stop_preview()
+            self.btn_play.configure(text="▶")
+            self.status(lost)
+            return
         if not self._picture_available(src):
             self._clear_picture()
         # Prepare a delayed camera at frame zero, but display it only at its start.
