@@ -622,6 +622,17 @@ class RenamedVideoTests(unittest.TestCase):
         self.video = self.video.rename(self.root / "cuatro.mkv")
         self.assertEqual(self.streams(pipeline.actualizar_derivados(spec["outdir"], fuente=self.video)), both)
 
+    def test_a_folder_that_now_belongs_to_another_video_is_named(self):
+        """Hasta la 0.7.0 los dos se extraían en metadata/: este video no ha cambiado, la carpeta es del último."""
+        folder = self.root / "metadata"
+        work = folder / ".pipeline-work" / "2"
+        work.mkdir(parents=True)
+        (work / "spec.resuelto.json").write_text('{"fuente": "dos.mkv", "outdir": "metadata"}', encoding="utf-8")
+        (folder / "pipeline.state.json").write_text(json.dumps(
+            {"status": "ok", "fuente": {"path": "dos.mkv", "hash_muestreado": "2"}}), encoding="utf-8")
+        with self.assertRaisesRegex(RuntimeError, "«metadata» ya guarda lo extraído de «dos.mkv».*Extraer metadata"):
+            pipeline.actualizar_derivados(folder, fuente=self.video)
+
 
 @unittest.skipUnless(shutil.which("ffmpeg"), "FFmpeg")
 class FaceRegionTests(unittest.TestCase):

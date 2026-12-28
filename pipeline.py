@@ -1386,6 +1386,10 @@ def actualizar_derivados(outdir, event_cb=None, cancel=None, fuente=None) -> dic
     ctx.fuente = fuente
     ctx.info = medios.inspeccionar(fuente)
     ctx.fp = medios.fingerprint(fuente, ctx.info)
+    otro = video_de(outdir, fuente, ctx.fp)
+    if otro:
+        raise RuntimeError(f"la carpeta «{outdir.name}» ya guarda lo extraído de «{otro}». Vuelve a extraer este video "
+                           "en «Extraer metadata»: irá a su propia carpeta y se aprovecha lo que ya estaba hecho.")
     for k in ("size", "hash_muestreado", "inventario_sha256"):
         if ctx.fp.get(k) != state["fuente"].get(k):
             raise RuntimeError("el video cambió desde la extracción (fingerprint "
