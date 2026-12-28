@@ -1390,6 +1390,32 @@ class ReviewListTests(Workspace):
         self.w.layers.action("edit.accept")
         self.assertEqual(rows.count, everything)
 
+    def test_with_the_cuts_view_the_keys_follow_the_list_too(self):
+        """La unión elegida, la barra de detalle y las teclas al volver a Original señalan la misma fila."""
+        self.propose()
+        rows, lane, program = self.w.review_list, self.review.lane, self.w.program
+        rows.go("cut:w3-5")
+        program.set(True)
+        for identifier, joint in (("cut:w24-26", True), ("pause:p20-21", False)):  # La segunda se queda: no hay unión.
+            rows.go(identifier)
+            self.assertEqual((lane.selected, program.selected is not None), (identifier.partition(":")[2], joint))
+        program.set(False)
+        self.assertTrue(self.w.layers.action("edit.accept"))
+        self.assertEqual([i["id"] for i in rows.items() if i["seen"]], ["pause:p20-21"])
+
+    def test_nothing_left_in_a_filter_is_not_nothing_left(self):
+        self.propose()
+        rows, said = self.w.review_list, self.w.editor.said
+        rows.show("pause")
+        rows.mark_shown()
+        self.assertIsNone(rows.next())
+        self.assertEqual(said[-1], "En Pausas ya está todo visto. Elige Todo para ver lo demás.")
+        rows.show()
+        rows.mark_shown()
+        rows.show("pause")
+        rows.next()
+        self.assertEqual((rows.count, said[-1]), (0, "No queda nada por revisar."))
+
     def test_the_list_says_where_the_cuts_are_applied(self):
         self.propose()
         rows = self.w.review_list
@@ -1408,6 +1434,9 @@ class ReviewListTests(Workspace):
         for flow in ({"doc": None}, {"doc": {"seen": True}}, {"covered": True}, {"unapplied": 0}):
             with self.subTest(flow):
                 self.assertEqual(said(**flow), plain)
+        for item in [i for i in rows.items() if not i["seen"]][1:]:
+            rows.mark(item["id"])
+        self.assertTrue(said(unapplied=0).startswith(f"Queda 1 de {waiting}. "))
 
     def test_the_buttons_say_the_same_as_the_keys(self):
         self.propose()

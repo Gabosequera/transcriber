@@ -385,14 +385,15 @@ class ReviewList:
             # las teclas no actúen sobre ello.
             w.layers.clear_selection()
             w.layers.sync_detail()
-        elif w.program.on:
-            joints = w.program.map.joints
-            index = bisect_right(joints, middle, key=lambda joint: joint[1]) - 1
-            w.program.select(index if index >= 0 and middle < joints[index][2] else None)
-            w.editor.ver_carril("program:cuts")
-            return
         else:
+            # También en Con cortes: la barra de detalle y, al volver a Original, las teclas van a lo que señala la lista.
             w.codex.review.lane.select(item["id"].partition(":")[2])
+            if w.program.on:
+                joints = w.program.map.joints
+                index = bisect_right(joints, middle, key=lambda joint: joint[1]) - 1
+                w.program.select(index if index >= 0 and middle < joints[index][2] else None)
+                w.editor.ver_carril("program:cuts")
+                return
             w.editor.ver_carril("codex:draft")
         w.editor._dibujar_timeline()
 
@@ -424,7 +425,8 @@ class ReviewList:
         start = at + here
         item = next((row for row in rows[start:] + rows[:start] if not row["seen"]), None)
         if item is None:
-            self.w.editor.status("No queda nada por revisar.")
+            self.w.editor.status(f"En {KINDS[self.kind]} ya está todo visto. Elige Todo para ver lo demás."
+                                 if self.kind and self.count else "No queda nada por revisar.")
             return None
         return self.go(item["id"])
 
@@ -535,7 +537,7 @@ class ReviewList:
         # Solo si la franja está a la vista y tiene qué aplicar.
         strip = flow and flow.doc and not flow.doc["seen"] and not flow.covered and flow.unapplied
         self.summary.configure(text=(
-            f"Quedan {waiting} de {len(items)}. Pulsa una para ir a ese punto."
+            f"Queda{'n' * (waiting > 1)} {waiting} de {len(items)}. Pulsa una para ir a ese punto."
             + " Con todo visto, arriba sale Aplicar cortes." * bool(strip) if waiting else
             "Todo visto." if items else "No hay nada por revisar." if self.ready() else
             "Procesa las voces o abre un proyecto para ver qué conviene revisar."))
