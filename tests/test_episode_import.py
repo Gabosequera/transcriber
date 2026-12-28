@@ -723,6 +723,33 @@ class ImportTests(EpisodeCase):
         self.assertEqual([p["titulo"] for p in self.w.info["pistas"]], ["Plano"])
         self.assertEqual([v["label"] for v in self.w.info["videos"]], ["Plano", "Toma 1"])
 
+    def test_microphones_that_reach_a_transcribed_camera_may_take_its_place(self):
+        from cameras_ui import _explain, heard
+
+        w, false = self.w, "el de cámara solo ha servido para sincronizar"
+        self.sources.import_episode([self.wide])
+        self.drain()
+        self.transcribe("Plano")
+        with mock.patch("sequence_retime.publish_edits"), mock.patch.object(self.sources, "restore"), \
+                mock.patch.object(self.sources.cameras, "show"):
+            self.sources.add([str(self.mic_a), str(self.mic_b)])
+            self.assertIsInstance(self.drain(), list)
+            self.assertEqual(heard(w.info), ["Plano"])  # Its words are still here, and removing the microphones keeps them.
+            said = _explain(self.done[-1], heard(w.info))
+            self.assertIn("El sonido de Plano es voz del episodio.", said)
+            self.assertNotIn(false, said)
+            w.info["sequence"]["tracks"][1]["locked"] = True
+            self.sources.cameras.only_microphones()
+            self.assertIn("Desbloquea", w.editor.status.call_args.args[0])
+            w.info["sequence"]["tracks"][1]["locked"] = False
+            self.transcribe("Plano")
+            self.sources.cameras.only_microphones()
+            self.assertIsInstance(self.drain(), list)
+        self.assertEqual([p["titulo"] for p in w.info["pistas"]], ["Micro 1", "Micro 2"])
+        self.assertEqual([v["label"] for v in w.info["videos"]], ["Plano"])
+        self.assertEqual(heard(w.info), [])
+        self.assertIn(false, _explain({"operation": "cameras"}, heard(w.info)))
+
     def test_cancel_and_failure_leave_the_session_as_it_was(self):
         self.new()
         self.sources.add([str(self.mic_a)])

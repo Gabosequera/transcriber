@@ -85,6 +85,10 @@ una meta.
 
 Si se ha apartado algo, la franja enseña **Ver apartados**, que nombra cada archivo y dice el motivo.
 
+**Si añades los micros después de transcribir solo con cámaras.** La cámara que daba la voz sigue contando como
+una voz más. Si los micros graban a las mismas personas, pulsa **Usar solo los micros** en la ventana **Sincronía
+del episodio**, que se abre al añadirlos, y después **Continuar**. Si no, cada frase saldrá dos veces.
+
 **Si el reloj de un micro se separa.** Dos grabadoras no cuentan el tiempo exactamente igual, y en una
 toma larga una acaba antes que la otra. Si se nota, la franja dice «… no va a la vez toda la toma» y
 **Ver sincronía** cuenta cuánto. Escucha el principio y el final. Si oyes eco, ajusta la velocidad de esa

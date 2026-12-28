@@ -99,8 +99,17 @@ def _microphone(entry):
     return lines
 
 
-def _explain(state):
-    """Where the sound comes from, and whether earlier work moved."""
+def heard(info):
+    """The names of the camera tracks that are voices of the episode."""
+    import media_sequence as seq
+
+    rows = seq.tracks(info)
+    mics = seq.microphones(rows)
+    return [r["label"] for r in rows if r["kind"] == "audio" and r.get("voice", True) and r["path"] not in mics]
+
+
+def _explain(state, cameras=()):
+    """Where the sound comes from, and whether earlier work moved. `cameras` are the ones that are voices."""
     if state.get("operation") == "episode":
         leads = any(e["status"] == "reference" and e.get("role") != "mic" for e in state.get("sync", ()))
         return ("No hay micros sueltos, así que la voz sale de la cámara con mejor sonido." if leads else
@@ -115,7 +124,13 @@ def _explain(state):
     voices = any(e.get("role") == "mic" and e["status"] != "mix" for e in state.get("sync", ()))
     return (start + (f"La transcripción, los recortes, las zonas y las marcas {place}. " if kept else "")
             + ("Procesa las pistas para incluir las voces nuevas. " if voices else "")
-            + "Se usa el audio de los micrófonos; el de cámara solo ha servido para sincronizar. ⌘Z quita lo añadido.")
+            + (f"El sonido de {_and(cameras)} es voz del episodio." if cameras else
+               "Se usa el audio de los micrófonos; el de cámara solo ha servido para sincronizar.") + " ⌘Z quita lo añadido.")
+
+
+def _and(names):
+    *rest, last = names
+    return f"{', '.join(rest)} y {last}" if rest else last
 
 
 class Cameras:
@@ -148,10 +163,10 @@ class Cameras:
         win.geometry("760x480")
         win.minsize(640, 340)
         win.protocol("WM_DELETE_WINDOW", self.close)
-        entries = describe(w.info, state)
+        entries, cameras = describe(w.info, state), heard(w.info)
         ctk.CTkLabel(win, text="Sincronía del episodio", font=ctk.CTkFont(size=17, weight="bold")).pack(
             anchor="w", padx=16, pady=(14, 2))
-        ctk.CTkLabel(win, text=_explain(state), text_color=MUTED, anchor="w", justify="left", wraplength=715).pack(
+        ctk.CTkLabel(win, text=_explain(state, cameras), text_color=MUTED, anchor="w", justify="left", wraplength=715).pack(
             fill="x", padx=16, pady=(0, 8))
         foot = ctk.CTkFrame(win, fg_color="transparent")
         foot.pack(side="bottom", fill="x", padx=16, pady=12)
@@ -167,6 +182,13 @@ class Cameras:
             ctk.CTkLabel(win, text="Hay un borrador de Podcast sin aplicar. Aplícalo antes de exportar si quieres "
                          "que el timeline salga con sus recortes.", text_color=WARNING, anchor="w", justify="left",
                          wraplength=715).pack(side="bottom", fill="x", padx=16)
+        if cameras and any(e.get("role") == "mic" and e["status"] in ("moved", "same") for e in state.get("sync", ())):
+            line = ctk.CTkFrame(win, fg_color="transparent")
+            line.pack(side="bottom", fill="x", padx=16, pady=(8, 0))
+            ctk.CTkButton(line, text="Usar solo los micros", width=160, command=self.only_microphones).pack(side="right")
+            ctk.CTkLabel(line, text=f"Si los micros graban a las mismas personas que {_and(cameras)}, cada frase saldrá dos "
+                         "veces en el texto y en lo que exportes.", text_color=WARNING, anchor="w", justify="left",
+                         wraplength=540).pack(side="left", fill="x", expand=True)
         body = ctk.CTkScrollableFrame(win, fg_color="#111317")
         body.pack(fill="both", expand=True, padx=14)
         for entry in entries:
@@ -178,6 +200,20 @@ class Cameras:
             ctk.CTkLabel(card, text="\n".join(entry["lines"]), anchor="w", justify="left", wraplength=670,
                          text_color="#d5dde7").pack(fill="x", padx=11, pady=(1, 8))
         win.after(120, lambda: self.win is win and win.lift())
+
+    def only_microphones(self):
+        """Take away the sound of the cameras, as when the microphones are there from the beginning."""
+        import media_sequence as seq
+
+        if not self.w.projects.ready():
+            return
+        rows = self.sources.snapshot()
+        kept = seq.without_guides(rows)
+        if any(row.get("locked") for row in rows if row not in kept):
+            self.w.editor.status("Desbloquea la pista antes de modificarla.")
+            return
+        self.close()
+        self.sources.add([], rows=kept)
 
     def export(self):
         self.close()
