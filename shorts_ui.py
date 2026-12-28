@@ -1427,10 +1427,10 @@ class ShortsWindow(ctk.CTkToplevel):
         self.selected = short_id
         self.focus_set()  # Las teclas pasan a la lista.
         self.refresh()
-        self._reveal()
 
     def _reveal(self):
-        """Trae a la vista la fila elegida. Con la ventana baja no caben todas."""
+        """Trae a la vista la fila elegida, que con la ventana baja no caben todas. Con el ratón no se llama: la fila se iría
+        de debajo del cursor a mitad de un doble clic."""
         row = next((row for row in self.rows if row.short_id == self.selected), None)
         if row:
             canvas = self.scroll._parent_canvas
@@ -1446,6 +1446,7 @@ class ShortsWindow(ctk.CTkToplevel):
         elif rows:
             at = rows.index(self.selected) if self.selected in rows else -1
             self._pick(rows[max(0, min(len(rows) - 1, at + delta))])
+            self._reveal()
 
     def _click(self, state):
         """El segundo clic de un doble clic no decide el short siguiente ni quita lo que decidió el primero."""
@@ -1469,6 +1470,7 @@ class ShortsWindow(ctk.CTkToplevel):
         waiting = {s["short_id"] for s in self.s.document["shorts"] if s["state"] == "proposed"}
         if following := next((i for i in ids[at + 1:] + ids[:at] if i in waiting), None):
             self._pick(following)
+            self._reveal()
 
     def _show(self, short_id):
         if short_id:

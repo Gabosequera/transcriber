@@ -114,16 +114,22 @@ def shorts_follow(w, ready):
         top = canvas.winfo_rooty()
         return top <= row.winfo_rooty() and row.winfo_rooty() + row.winfo_height() <= top + canvas.winfo_height()
 
-    win._pick(ids[0])
-    for following in (*ids[1:], ids[-1]):
+    def press(keys):
         win.focus_force()
         win.update()
-        win.event_generate("e")
+        win.event_generate(keys)
         win.update()
-        assert win.selected == following and seen(), following
+
     win._pick(ids[0])
+    for following in (*ids[1:], ids[-1]):
+        press("e")
+        assert win.selected == following and seen(), following
+    for following in ids[-2::-1]:
+        press("<Up>")
+        assert win.selected == following and seen(), following
+    win._pick(ids[-1])
     win.update()
-    assert seen()
+    assert not seen()  # Al elegir con el ratón la lista no se mueve: se iría la fila a mitad de un doble clic.
     for _ in range(16):
         w.layers.undo()
     assert w.shorts.document is None
