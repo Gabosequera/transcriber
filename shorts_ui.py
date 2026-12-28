@@ -1096,6 +1096,7 @@ class ShortsWindow(ctk.CTkToplevel):
         self.s = controller
         self.selected = None
         self._clicked = -1.0
+        self._advanced = None, -1.0  # (decisión, cuándo) con que se pasó al short siguiente.
         self.form_open = False  # «Buscar otra vez», con shorts ya en la lista.
         self.listing = False  # La lista entera, aunque haya un short abierto.
         self.rows, self._timer, self._compact, self._opened, self._seen = [], None, False, None, None
@@ -1256,9 +1257,9 @@ class ShortsWindow(ctk.CTkToplevel):
         self.see = self._button(buttons, "Ver en el timeline", lambda: self._show(self.selected), 140,
                                 tip="Abre el short en el timeline para verlo y ajustarlo. Doble clic en la lista hace lo mismo.")
         self.see.pack(side="left")
-        self.discard = self._button(buttons, "Descartar", lambda: self._decide("disabled"), 90)
+        self.discard = self._button(buttons, "Descartar", lambda: self._click("disabled"), 90)
         self.discard.pack(side="right")
-        self.accept = self._button(buttons, "Aceptar", lambda: self._decide("accepted"), 90, primary=True)
+        self.accept = self._button(buttons, "Aceptar", lambda: self._click("accepted"), 90, primary=True)
         self.accept.pack(side="right", padx=6)
         self.detail = ctk.CTkTextbox(card, wrap="word", fg_color=PANEL, state="disabled", font=ctk.CTkFont(size=13))
         self.detail.pack(fill="both", expand=True, padx=8, pady=(4, 0))
@@ -1436,11 +1437,27 @@ class ShortsWindow(ctk.CTkToplevel):
             at = rows.index(self.selected) if self.selected in rows else -1
             self._pick(rows[max(0, min(len(rows) - 1, at + delta))])
 
+    def _click(self, state):
+        """El segundo clic de un doble clic no decide el short que acaba de ocupar el sitio del anterior."""
+        last, at = self._advanced
+        if state != last or time.monotonic() - at > DOUBLE_CLICK:
+            self._decide(state)
+
     def _decide(self, state):
-        """Repetir la misma decisión la quita."""
+        """Repetir la misma decisión la quita. En la lista, decidir pasa al siguiente por decidir."""
         row = self._current()
-        if row:
-            self._act(self.s.set_state, row["short_id"], "proposed" if row["state"] == state else state)
+        if not row:
+            return
+        undo = row["state"] == state
+        done = self._act(self.s.set_state, row["short_id"], "proposed" if undo else state)
+        if undo or not done or self.s.opened:
+            return
+        ids = [s["short_id"] for s in self.s.document["shorts"]]
+        at = ids.index(row["short_id"])
+        waiting = {s["short_id"] for s in self.s.document["shorts"] if s["state"] == "proposed"}
+        if following := next((i for i in ids[at + 1:] + ids[:at] if i in waiting), None):
+            self._advanced = state, time.monotonic()
+            self._pick(following)
 
     def _show(self, short_id):
         if short_id:

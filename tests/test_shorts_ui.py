@@ -751,6 +751,42 @@ class ShortsTests(unittest.TestCase):
                 shorts_ui.ShortsWindow._once(window, lambda n=name: done.append(n))
         self.assertEqual(done, ["Cancelar", "Continuar"])
 
+    def test_deciding_goes_to_the_next_one(self):
+        class Listed(shorts_ui.ShortsWindow):
+            """La lista sin Tk: solo qué short está elegido."""
+
+            def __init__(self, controller, selected):
+                self.s, self.selected, self._compact, self._advanced = controller, selected, False, (None, -1.0)
+
+            say = refresh = focus_set = lambda self, *_a, **_k: None
+
+        self.with_shorts(*(short((i * 50, i * 50 + 30, "A")) for i in range(4)))
+        ids = [s["short_id"] for s in self.s.document["shorts"]]
+        window = Listed(self.s, ids[1])
+
+        def states():
+            return [s["state"][0] for s in self.s.document["shorts"]]
+
+        with patch("shorts_ui.time.monotonic", side_effect=[10.0, 10.2, 11.0, 11.0, 11.1]):
+            window._click("accepted")
+            self.assertEqual((states(), window.selected), (["p", "a", "p", "p"], ids[2]))
+            window._click("accepted")  # El segundo clic de un doble clic.
+            self.assertEqual(states(), ["p", "a", "p", "p"])
+            window._click("accepted")
+            window._click("disabled")
+        self.assertEqual((states(), window.selected), (["p", "a", "a", "d"], ids[0]), "Vuelve al que quedaba arriba.")
+        window.selected = ids[1]
+        window._decide("accepted")
+        self.assertEqual((states(), window.selected), (["p", "p", "a", "d"], ids[1]), "Quitar una decisión no mueve nada.")
+        self.s.show(ids[0])
+        window.selected, window._compact = ids[0], True
+        window._decide("accepted")
+        self.assertEqual((states(), window.selected, self.s.opened), (["a", "p", "a", "d"], ids[0], ids[0]))
+        self.s.leave()
+        window._compact, window.selected = False, ids[1]
+        window._decide("disabled")
+        self.assertEqual(window.selected, ids[1], "Con todo decidido se queda donde está.")
+
     def test_the_progress_never_goes_back(self):
         self.w.voices.master = self.w.layers.store.master = episode(6000)
         self.w.trims = trims.new_document(FP, 3000)
