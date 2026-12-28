@@ -253,8 +253,10 @@ class Tools:
                           next="Lee mientras tanto y repite la orden después.")
 
     def _wait(self):
-        return ("Llama a `esperar_aviso`." if self.client and self.client.kind == "externo" else
-                "Termina tu turno. La app te avisa al acabar.")
+        if not self.client or self.client.kind != "externo":
+            return "Termina tu turno. La app te avisa al acabar."
+        # Los avisos que hay van en esta respuesta. Sin el número volverían en el acto, como si hubiera algo nuevo.
+        return f"Llama a `esperar_aviso` con `desde` {self.d.doc['next']['notice'] - 1}."
 
     @staticmethod
     def _running(job, state="en_marcha", text=None):

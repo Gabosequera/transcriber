@@ -382,6 +382,16 @@ class OrderTests(Case):
                 self.refused("ocupada", "ajustar_camaras", ritmo="agil", motivo="x")
         self.assertIsNone(self.doc["jobs"]["main"])
 
+    def test_waiting_starts_after_the_last_notice(self):
+        """Sin el número, `esperar_aviso` contestaría en el acto con lo que ya se dijo, una y otra vez."""
+        agent_run.notice(self.doc, "respuesta", "terminado", "La persona amplió 30 consultas", "estado")
+        then = f"Llama a `esperar_aviso` con `desde` {self.doc['notices'][-1]['seq']}."
+        reply = self.run_tool("pedir_analisis", objeto="episodio")
+        self.assertEqual(reply["siguiente"], then)
+        self.assertEqual(self.run_tool("estado")["siguiente"], then)
+        self.assertEqual(self.refused("ocupada", "exportar", que="episodio").next, then)
+        self.wait(reply)
+
     def test_the_person_keeps_her_model_and_her_chat(self):
         self.w.codex.agent = "codex"
         with patch.object(self.w.codex, "record_podcast", create=True) as chat, \
