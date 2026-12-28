@@ -98,11 +98,16 @@ def enabled(control, available):
         control.configure(state=state)
 
 
+def lead(control, on):
+    """Azul si es lo que toca hacer ahora. Gris si solo está disponible."""
+    color = ACCENT if on else SURFACE_RAISED
+    if control.cget("fg_color") != color:
+        control.configure(fg_color=color, hover_color=ACCENT_HOVER if on else BORDER)
+
+
 def primary_enabled(control, available):
     enabled(control, available)
-    color = ACCENT if available else SURFACE_RAISED
-    if control.cget("fg_color") != color:
-        control.configure(fg_color=color)
+    lead(control, available)
 
 
 def check(parent, text, command=None):

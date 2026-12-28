@@ -25,7 +25,7 @@ import timeline_ai
 from editorial_io import explain, format_time, keep_aside, parse_time, read_json
 from editor_medios import EditorMedios
 from inspector.activity import Activity
-from inspector.components import enabled
+from inspector.components import enabled, lead
 from inspector.panel import Inspector
 from inspector.state import Availability
 from inspector.theme import ACCENT, ACCENT_HOVER, BG, BORDER, ERROR, MUTED, SUCCESS, SURFACE, SURFACE_RAISED, TEXT, WARNING
@@ -325,11 +325,11 @@ class AutomaticWorkspace:
             font=ctk.CTkFont(size=10, weight="bold"))
         self.project_status.grid(row=1, column=0, sticky="ew", pady=(2, 0))
         self.prepare_button = ctk.CTkButton(head, text="Preparar episodio", height=28, width=132,
-            fg_color=SURFACE_RAISED, hover_color=BORDER, command=lambda: self.flow.prepare())
+            fg_color=ACCENT, hover_color=ACCENT_HOVER, command=lambda: self.flow.prepare())
         self.prepare_button.grid(row=0, column=1, rowspan=2, padx=(8, 0))
         self.import_button = ctk.CTkButton(
-            bar, text="＋ Importar", width=106, height=28, fg_color=ACCENT,
-            hover_color=ACCENT_HOVER, command=self._pick_media)
+            bar, text="＋ Importar", width=106, height=28, fg_color=SURFACE_RAISED,
+            hover_color=BORDER, command=self._pick_media)
         self.import_button.grid(row=0, column=6, rowspan=2, sticky="e")
         self.tracks_button = ctk.CTkButton(bar, text="Pistas", height=28, width=108,
             fg_color=SURFACE_RAISED, hover_color=BORDER, command=self.sources.manage)
@@ -383,6 +383,7 @@ class AutomaticWorkspace:
         self._line_index = None
         self.editor.audio_preview = self._draw_audio
         self.editor.canvas.configure(bg="#0b0d10")
+        self.editor.status("Pulsa Preparar episodio para empezar.")  # Manual usa el mismo editor y no tiene ese botón.
         # las marcas que escribe el editor (M, I/O, X, prompt, arrastre) entran al
         # historial de deshacer del proyecto (diseño §4)
         self.editor.transaccion = self.layers.transact_marks
@@ -970,6 +971,8 @@ class AutomaticWorkspace:
     def _pump(self):
         try:
             self._drain()
+            # Sin nada preparado, el paso siguiente es ese botón. Después, el azul lo lleva la franja.
+            lead(self.prepare_button, not self.processing and self.flow.doc is None)
         finally:  # Si falla la respuesta a un aviso, por ejemplo con el disco lleno, los demás siguen llegando.
             self._pump_timer = self.f.after(100, self._pump)
 
@@ -1022,7 +1025,7 @@ class AutomaticWorkspace:
                     self.result = event["result"]
                     self._set_processing(False)
                     self.progress.set(1)
-                    self.pipeline_title.configure(text="Paquete editorial listo")
+                    self.pipeline_title.configure(text="Transcripción lista")
                     planner = self.result.get("chunk_planner", "desconocido")
                     planner_status = ("CODEX GLOBAL" if planner == "codex-global-semantic/1"
                                       else "FALLBACK LOCAL" if planner == "local-fallback/1"
@@ -1032,7 +1035,8 @@ class AutomaticWorkspace:
                     self._refresh_plan_buttons()
                     self._load_trims_async()
                     self._append_log(f"Listo: {self.result['master']}")
-                    self.editor.status("Transcripción lista.")
+                    self.editor.status("Transcripción lista." + (
+                        "" if self.flow.running else " Para sincronizar y cortar, pulsa Preparar episodio."))
                     self.flow.observe(event)
                 elif kind == "review_ready":
                     self._background_done()
@@ -1886,26 +1890,20 @@ class AutomaticWorkspace:
         width, height = canvas.winfo_width(), canvas.winfo_height()
         if width < 100 or height < 50:
             return
-        cx, cy = width / 2, height / 2
+        cy = height / 2
         self._line_index = self._audio_index(self.editor.t_play)
         if self._line_index is None:
             if self._lines:
                 return
-            if not self.info:
-                heading = "Importa audio y video"
-                hint = "Pulsa «Preparar episodio» y elige todos los archivos, o añádelos uno por uno con ⌘ I."
+            if self.info:
+                self._draw_notice("Audio listo para revisar",
+                                  "Pulsa Espacio para escuchar o procesa las pistas para ver el texto.")
             else:
-                heading = "Audio listo para revisar"
-                hint = "Pulsa Espacio para escuchar o procesa las pistas para ver el texto."
-            if height > 160:
-                for i, amplitude in enumerate((4, 9, 16, 8, 20, 27, 12, 18, 7, 11, 4)):
-                    x = cx + (i - 5) * 7
-                    canvas.create_line(x, cy-46-amplitude, x, cy-46+amplitude,
-                                       width=4, fill=ACCENT, capstyle="round")
-            canvas.create_text(cx, cy+4, text=heading, font=("TkDefaultFont", 19, "bold"), fill=TEXT)
-            if height > 110:
-                canvas.create_text(cx, cy+38, text=hint, width=width-44, justify="center",
-                                   font=("TkDefaultFont", 12), fill="#aabbb1")
+                self._draw_notice(
+                    "Empieza por Preparar episodio",
+                    "Elige de una vez todos los micros y las cámaras. La app los sincroniza, los transcribe y propone "
+                    "los cortes. Tú decides.",
+                    *(["Si prefieres que lo haga todo un agente, pulsa Agente."] if sys.platform == "darwin" else []))
             return
         i = self._line_index
         line = self._lines[i]
@@ -1935,6 +1933,28 @@ class AutomaticWorkspace:
             font = Font(family="TkDefaultFont", size=12)
             canvas.create_text(24, height-26, anchor="w", fill="#9bab9f",
                                font=("TkDefaultFont", 12), text=editorial_layers.elide(font.measure, hint, width-54))
+
+    def _draw_notice(self, heading, *lines):
+        """Un título y sus líneas en el centro del monitor. Si es bajo, sobra antes el dibujo que el texto."""
+        canvas = self.editor.canvas
+        width, height = canvas.winfo_width(), canvas.winfo_height()
+        for waves, size, gap, shown in ((64, 12, 10, lines), (0, 12, 10, lines), (0, 11, 5, lines), (0, 11, 5, lines[:1]),
+                                        (0, 11, 5, ())):
+            canvas.delete("notice")
+            y = waves
+            for text, points, weight, color in ((heading, 19, "bold", TEXT), *((line, size, "normal", "#aabbb1")
+                                                                               for line in shown)):
+                item = canvas.create_text(width / 2, y, anchor="n", text=text, width=min(560, width - 44), fill=color,
+                                          justify="center", font=("TkDefaultFont", points, weight), tags="notice")
+                y = canvas.bbox(item)[3] + gap
+            if y - gap <= height - 16:
+                break
+        if waves:
+            for i, amplitude in enumerate((4, 9, 16, 8, 20, 27, 12, 18, 7, 11, 4)):
+                x = width / 2 + (i - 5) * 7
+                canvas.create_line(x, 27 - amplitude, x, 27 + amplitude, width=4, fill=ACCENT, capstyle="round",
+                                   tags="notice")
+        canvas.move("notice", 0, (height - (y - gap)) / 2)
 
     def _prepare_topics(self):
         """«Preparar para la AI → Solo temas»: Tarea 3 (ámbito = bloque seleccionado)."""
