@@ -138,16 +138,35 @@ def smoke(root):
         run(videos[1], "metadata", answer=True)
         assert runs[3:] == ["metadata"]
 
+    def preset():
+        """Un preset del paso 2 trae sus regiones, y sin confirmarlas no se llega a extraer."""
+        wizard._mostrar_paso(0)
+        load(wizard.ed, wizard._pick_video, videos[0])
+        wizard.btn_sig.invoke()
+        assert wizard.paso == 0 and "Confirmá las regiones" in wizard.ed.lbl_status.cget("text")
+        wizard.chk_conf.toggle()
+        wizard.btn_sig.invoke()
+        config = wizard._config_actual()
+        wizard._set_cfg({"config": config, "rects": wizard.rects, "rects_ref": {"width": 640, "height": 360}})
+        wizard.btn_sig.invoke()
+        update()
+        assert wizard.paso == 0 and "Confirmá las regiones" in wizard.ed.lbl_status.cget("text")
+        wizard.chk_conf.toggle()
+        wizard.btn_sig.invoke()
+        wizard.btn_sig.invoke()
+        assert wizard.paso == 2 and all(rect["confirmado"] for rect in wizard.rects.values())
+
     try:
         update()
         room()
         folders()
+        preset()
         script()
     finally:
         app._cerrar()
     assert "Y adiós" in guion.sidecar_path(videos[0]).read_text(encoding="utf-8")
     assert not failures, failures
-    print("MANUAL OK · sitio para el video, carpetas de salida y guion guardado")
+    print("MANUAL OK · sitio para el video, carpetas de salida, regiones y guion guardado")
 
 
 if __name__ == "__main__":

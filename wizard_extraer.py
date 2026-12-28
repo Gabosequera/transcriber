@@ -137,9 +137,11 @@ class WizardExtraer:
 
     def _nav(self, delta):
         n = self.paso + delta
-        if delta > 0 and self.paso == 0:
-            err = self._validar_paso1()
+        if delta > 0:
+            err = self._validar_paso1()        # también al salir del 2: un preset cambia las regiones
             if err:
+                if self.paso:
+                    self._mostrar_paso(0)
                 self._log1(f"⚠ {err}")
                 return
             self._recordar_fuente()
