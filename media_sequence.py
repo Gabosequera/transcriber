@@ -568,7 +568,7 @@ def input_args(rows, start=0.0, duration=None, *, copying=False):
         if key not in inputs:
             inputs[key] = len(inputs)
             if seek:
-                args += ["-ss", f"{seek:.8f}"]
+                args += ["-ss", f"{seek:.8f}"] if copying else medios.desde(row["path"], seek, 8)
             if duration is not None:
                 args += ["-t", f"{duration / scale:.8f}"]
             args += ["-i", row["path"]]

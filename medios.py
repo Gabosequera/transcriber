@@ -304,6 +304,16 @@ def previo(path) -> float:
         return 0.0                             # quien lo abra dirá qué le pasa
 
 
+MARGEN_TS = 3.0                                # s. Una cámara AVCHD pone un fotograma clave cada medio segundo
+
+
+def desde(path, t: float, decimales: int = 3) -> list[str]:
+    """Opciones para que ffmpeg lea la imagen de un archivo desde `t`, contado desde su principio. En un .MTS `-ss`
+    cae en el fotograma clave SIGUIENTE: se busca antes, y con `-itsoffset` ffmpeg tira lo que sobra."""
+    margen = min(t, MARGEN_TS) if str(path).lower().endswith((".mts", ".m2ts", ".ts")) else 0.0
+    return ["-ss", f"{t - margen:.{decimales}f}", *(["-itsoffset", f"{-margen:.{decimales}f}"] if margen else [])]
+
+
 def inspeccionar(path) -> dict:
     """ffprobe completo de la fuente. Devuelve un dict canónico:
       {path, size, mtime_ns, duracion, t0, video: {width, height, rotacion, fps, codec},
@@ -560,7 +570,7 @@ def frame_preview(video, t: float, info: dict | None = None, max_w: int = 1024):
             return None
         part, t = found
         video = part["path"]
-    cmd = ["ffmpeg", "-v", "error", "-nostdin", "-ss", f"{max(0.0, t) + previo(video):.3f}", "-i", str(video),
+    cmd = ["ffmpeg", "-v", "error", "-nostdin", *desde(video, max(0.0, t) + previo(video)), "-i", str(video),
            "-frames:v", "1", "-an", "-sn", "-dn",
            "-vf", f"scale='min({int(max_w)},iw)':-2",
            "-f", "image2pipe", "-c:v", "mjpeg", "-q:v", "4", "-"]
@@ -633,7 +643,7 @@ class FrameWorker:
             t0 = time.monotonic()
             img = None
             try:
-                cmd = ["ffmpeg", "-v", "error", "-nostdin", "-ss", f"{max(0.0, t) + previo(video):.3f}",
+                cmd = ["ffmpeg", "-v", "error", "-nostdin", *desde(video, max(0.0, t) + previo(video)),
                        "-i", video, "-frames:v", "1", "-an", "-sn", "-dn",
                        "-vf", f"scale='min({max_w},iw)':-2",
                        "-f", "image2pipe", "-c:v", "mjpeg", "-q:v", "4", "-"]
@@ -711,7 +721,7 @@ def comando_stream(video, t0: float, w: int, h: int, fps: float, dur: float | No
     cmd = ["ffmpeg", "-v", "error", "-nostdin"]
     if skip:
         cmd += ["-skip_frame", skip]
-    cmd += ["-ss", f"{max(0.0, float(t0)) + previo(video):.3f}", "-i", str(video), "-an", "-sn", "-dn"]
+    cmd += [*desde(video, max(0.0, float(t0)) + previo(video)), "-i", str(video), "-an", "-sn", "-dn"]
     if dur is not None:
         cmd += ["-t", f"{max(0.0, float(dur)):.3f}"]
     cmd += ["-vf", f"fps={float(fps):g},scale={int(w)}:{int(h)},setsar=1",

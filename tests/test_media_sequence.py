@@ -448,6 +448,33 @@ class SequenceTests(unittest.TestCase):
                                                        **medios.flags_subprocess()))
             self.assertAlmostEqual(self.tone(played), .5, delta=.002)
 
+    def test_an_avchd_camera_that_started_earlier_does_not_begin_frozen(self):
+        """In an .MTS FFmpeg seeks to the next keyframe, here at 2 s, when the picture is already blue."""
+        import podcast_export as export
+
+        camera = self.root / "00001.MTS"
+        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=red:size=64x48:rate=25:d=1.72",
+                        "-f", "lavfi", "-i", "color=blue:size=64x48:rate=25:d=3", "-filter_complex",
+                        "[0][1]concat=n=2:v=1:a=0", "-c:v", "libx264", "-g", "25", "-keyint_min", "25",
+                        "-sc_threshold", "0", "-f", "mpegts", str(camera)], check=True, **medios.flags_subprocess())
+        rows = sequence.collect([self.b, camera])
+        rows[1]["offset"] = -1.5
+        info = sequence.compose(self.root / "x.tseq", {"schema": sequence.SCHEMA, "tracks": rows, "camera": 0,
+                                                       "program": 2.0})
+        script, target = self.root / "graph.txt", self.root / "program.mov"
+        script.write_text(export.filter_script([(0, 2)], 1, True, clock="25"))
+        inputs = sequence.export_inputs(info, 0, 2, script, hold=True)
+        subprocess.run(["ffmpeg", "-v", "error", *inputs, export.filter_script_option(), str(script),
+                        "-map", "[vout]", "-map", "[ac0]", "-c:v", "mpeg4", "-c:a", "pcm_s16le", str(target)],
+                       check=True, **medios.flags_subprocess())
+        for t, channel in ((0, 0), (.17, 0), (.29, 2), (1.9, 2)):
+            self.assertGreater(medios.frame_preview(target, t).getpixel((9, 9))[channel], 200, t)
+            self.assertGreater(medios.frame_preview(camera, 1.5 + t).getpixel((9, 9))[channel], 200, t)
+        stream = subprocess.check_output(medios.comando_stream(str(camera), 1.5, 64, 48, 25, dur=1),
+                                         **medios.flags_subprocess())
+        first = [stream[at] < 100 for at in range(0, len(stream), 64 * 48 * 3)].index(True)
+        self.assertAlmostEqual(first / 25, .22, delta=.041)
+
     def test_a_file_that_starts_in_the_middle_of_a_frame_leaves_no_black(self):
         import podcast_export as export
 
