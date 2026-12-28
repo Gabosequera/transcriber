@@ -4,6 +4,7 @@ import json
 import queue
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import unittest
@@ -15,11 +16,12 @@ import editorial_layers
 import media_sequence as sequence
 import medios
 import project_store
+from editorial_io import explain
 
 try:
     import numpy as np
 
-    from voice_sync import RATE, align_added, align_episode
+    from voice_sync import RATE, align_added, align_episode, own_voices
 except ImportError:
     np = None
 
@@ -534,6 +536,22 @@ class ImportTests(EpisodeCase):
                 rows = [r for r in sequence.read(self.w.info["path"])["tracks"] if r["kind"] == "audio"]
                 self.assertEqual("".join("V" if r["voice"] else "=" if r.get("repeats") else "+" for r in rows), expected)
                 self.assertEqual([bool(r.get("focus")) for r in rows], [r["voice"] and expected.count("V") > 1 for r in rows])
+
+    def test_without_room_to_compare_the_tracks_it_is_told(self):
+        """A full disk is not a track that cannot be read. Going on would transcribe only one person, and say nothing."""
+        real = subprocess.Popen
+
+        def failing(text):
+            script = f"import sys; sys.stderr.write({text!r}); sys.exit(1)"
+            return mock.patch.multiple(subprocess, Popen=lambda _args, **k: real([sys.executable, "-c", script], **k))
+
+        two = {"pistas": [{"delta": 0}, {"delta": 0}]}
+        with mock.patch("medios.inspeccionar", return_value=two):
+            with failing("Error writing trailer: No space left on device"), self.assertRaises(OSError) as full:
+                own_voices(self.wide, 0)
+            self.assertEqual(explain(full.exception), "No queda espacio en el disco.")
+            with failing("Decoder not found"):
+                self.assertEqual(own_voices(self.wide, 0), ([0], []))
 
     def test_the_other_tracks_of_an_imported_video_are_heard_where_they_are(self):
         """Importing marks only the first one. What somebody marked, compared or moved stays."""

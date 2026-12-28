@@ -194,6 +194,8 @@ def check(cancel):
 
 
 def _ffmpeg(args, cancel):
+    from medios import exige_espacio
+
     with (
         tempfile.TemporaryFile() as errors,
         subprocess.Popen(
@@ -216,7 +218,9 @@ def _ffmpeg(args, cancel):
                 p.wait()
         if p.returncode:
             errors.seek(0)
-            raise ValueError(errors.read(1024).decode(errors="replace") or "Falló FFmpeg.")
+            said = errors.read(1024).decode(errors="replace")
+            exige_espacio(said)
+            raise ValueError(said or "Falló FFmpeg.")
 
 
 def assemble(inputs, destination, *, video=None, cancel=None, log=lambda text: None):
