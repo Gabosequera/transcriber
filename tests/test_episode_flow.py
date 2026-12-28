@@ -480,6 +480,27 @@ class FlowTests(unittest.TestCase):
         self.assertEqual(w.sources.cameras.show.call_args[0][0]["operation"], "episode")
         self.check_clean()
 
+    def test_what_stayed_out_is_still_told_after_adding_a_forgotten_microphone(self):
+        w = self.w
+        w.flow.start(self.files)
+        w.run()
+        roto = copy.deepcopy(w.flow.outsiders)
+        lejos = {"path": "/medios/lejos.mov", "label": "lejos.mov", "reason": "r"}
+        w.flow.doc["import"]["outsiders"].append(lejos)
+        w.flow.doc["import"]["sync"].append({"path": "/medios/lejos.mov", "label": "lejos.mov", "status": "failed"})
+        again = {"operation": "episode", "sync": w.report(["a.wav", "b.wav"]), "outsiders": []}
+
+        def told(**more):
+            w.flow._note({**again, "before": [{"path": "a.wav"}], **more})
+            return w.flow.outsiders, [entry["path"] for entry in w.flow.doc["import"]["sync"]]
+
+        measured = [entry["path"] for entry in again["sync"]]
+        self.assertEqual(told(), ([*roto, lejos], [*measured, "/medios/lejos.mov"]))  # Su medida decide el consejo que se lee.
+        w.pictures.append("lejos.mov")
+        w.media(program=3600.0)
+        self.assertEqual(told(), (roto, measured))  # Se trajo a mano.
+        self.assertEqual(told(before=[]), ([], measured))  # Se eligió todo otra vez.
+
     def test_each_step_can_fail_and_be_retried_without_losing_the_others(self):
         for step in WORK:
             with self.subTest(step):

@@ -953,12 +953,19 @@ class Flow:
         for entry in found.get("sync", ()):
             if entry["path"] in parts:
                 entry.setdefault("parts", parts[entry["path"]])
-        if known and state.get("operation") != "episode":
+        whole = state.get("operation") == "episode"
+        if known and not (whole and not state.get("before")):
             here = {row["path"] for row in seq.tracks(self.w.info)}
             sync, outsiders = ({entry["path"]: entry for entry in (*known.get(name, ()), *found.get(name, ()))}
                                for name in ("sync", "outsiders"))
-            found = {**known, "gone": found.get("gone", ""), "sync": list(sync.values()),
-                     "outsiders": [entry for path, entry in outsiders.items() if path not in here]}
+            apart = [entry for path, entry in outsiders.items() if path not in here]
+            if whole:  # Lo que está en el timeline se ha medido entero otra vez. Lo que se apartó antes, no.
+                left = {entry["path"] for entry in apart}
+                fresh = {entry["path"] for entry in found.get("sync", ())}
+                found["sync"] = [entry for path, entry in sync.items() if path in fresh or path in left]
+                found["outsiders"] = apart
+            else:
+                found = {**known, "gone": found.get("gone", ""), "sync": list(sync.values()), "outsiders": apart}
         self.doc["import"] = found
 
     def _gathered(self, state):
