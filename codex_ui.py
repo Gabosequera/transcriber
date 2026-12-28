@@ -27,6 +27,7 @@ from codex_review_ui import DraftReview, destroy_view
 from editorial_io import (
     atomic_write_json, atomic_write_text, digest_json, explain, format_time, make_folder, parse_time, read_json,
 )
+from editorial_layers import clock
 import editorial_trims as trims
 import premiere_json as cep
 import timeline_ai
@@ -676,7 +677,8 @@ class Studio:
                     + {
                         "Zonas": "Arrastra en el carril ámbar y deja tus comentarios. Aquí verás las respuestas.",
                         "Podcast": "Define la duración mínima. Recibirás qué quitar y una revisión de la continuidad.",
-                        "Shorts": "Pide piezas autónomas. Cada propuesta conserva los fragmentos en orden de reproducción.",
+                        "Shorts": "Esta es la búsqueda anterior. Para sacar los shorts del episodio, usa la ventana Shorts: "
+                                  "pestaña IA → Shorts.",
                     }[self.mode.get()],
                 )
         except (KeyError, OSError, TypeError, ValueError):
@@ -798,23 +800,44 @@ class Studio:
         )
 
     def set_agent(self, name):
-        """Cambiar de agente conserva el chat, el borrador abierto y las opciones del modo."""
+        """El conmutador de la ventana."""
         agent = next(key for key, value in ai_agents.NAMES.items() if value == name)
         if agent == self.agent or self.busy:
             return
-        self.cancel_sign_in()
-        self.auto = False
-        self.agent = self.prefs["agent"] = agent
-        self.guide_status()
-        if self.catalog:
-            self.connected()
-        else:
-            self.connect()
-        self.review.renamed()
         try:
-            atomic_write_json(self.pref_path, self.prefs)
+            self.use(agent)
         except OSError:
             self.status("No se pudo guardar el agente elegido. Se usará en esta ventana.", True)
+
+    def use(self, agent):
+        """Elige el agente del proyecto, con la ventana abierta o cerrada, y lo guarda. Lanza ValueError si no se puede
+        y OSError si no se guardó.
+
+        Conserva el chat, el borrador abierto y las opciones del modo."""
+        if agent not in ai_agents.TRANSPORTS:
+            raise ValueError("Elige Codex o Claude.")
+        if self.busy:
+            raise ValueError("Espera a que termine el trabajo en curso.")
+        if not self.ready():
+            raise ValueError("Primero procesa las pistas de voz o abre un proyecto.")
+        if not self.win:
+            self._attach()
+        elif self.store is not self.w.layers.store:
+            raise ValueError("Vuelve a abrir la conversación.")
+        changed = agent != self.agent
+        if self.win and changed:
+            self.cancel_sign_in()
+        self.agent = self.prefs["agent"] = agent  # Se anota aunque ya fuera ese: puede que nadie lo hubiera elegido.
+        if self.win and changed:
+            self.auto = False
+            self.agents.set(self.agent_name)
+            self.guide_status()
+            if self.catalog:
+                self.connected()
+            else:
+                self.connect()
+            self.review.renamed()
+        atomic_write_json(self.pref_path, self.prefs)
 
     def connect(self, *, cancel=None):
         """Con `cancel`, antes de pedir los modelos espera a que apruebes el acceso en el navegador."""
@@ -1252,10 +1275,13 @@ class Studio:
         self._record(pending, event["summary"], report)
         return None
 
-    def _record(self, pending, summary, report):
+    def _record(self, pending, summary, report, lasts="", cut=True):
+        """Lo anota en el chat y dice qué ha pasado. Al aplicar un borrador, `lasts` es lo que dura el episodio y `cut`,
+        si tiene algún corte: la persona puede haberlos conservado todos."""
         mode, path = pending["mode"], pending["path"]
         name = ai_agents.name(pending["turn"])
-        self.w.pipeline_title.configure(text=f"{name} · {report}", text_color="#98daba")
+        done = "Cortes aplicados" if cut else "Sin cortes"
+        self.w.pipeline_title.configure(text=f"{done} · {lasts}" if lasts else f"{name} · {report}", text_color="#98daba")
         if self.live:
             self.live.append(Update("success", "Timeline actualizado · " + report), time.monotonic())
             self.show_activity(False)
@@ -1270,8 +1296,8 @@ class Studio:
                 if mode != "Podcast":
                     self.feedback.delete("1.0", "end")
                 self.list_chats()
-            hint = "Para exportar, abre Salida." if mode == "Podcast" else "Revisa el timeline."
-            self.status(f"{name} · {report}. {hint} ⌘Z deshace esta ronda.")
+            self.status(f"{done} · el episodio dura {lasts}. {'Míralo en Con cortes. ' * cut}⌘Z lo deshace." if lasts else
+                        f"{name} · {report}. Revisa el timeline. ⌘Z deshace esta ronda.")
         except (OSError, ValueError):
             self.status("Timeline actualizado. No se pudo guardar el historial del chat.", True)
 
@@ -1282,7 +1308,8 @@ class Studio:
         root, path, turns, now = self._chat("Podcast")
         saved = tuple(draft["chat_stamp"]) if draft["chat_stamp"] else None
         same = path and path.name == draft["chat"] and now == saved
-        report = "Duración final · " + format_time(podcast.duration(doc)).removeprefix("00:")
+        length = podcast.duration(doc)
+        report = "Duración final · " + format_time(length).removeprefix("00:")
         if self.win and self.mode.get() == "Podcast":
             target = self.entries["target_seconds"]
             target.delete(0, "end")
@@ -1296,7 +1323,7 @@ class Studio:
             "path": path if same else new_chat_path(root), "stamp": saved if same else None,
         }
         try:
-            self._record(self.pending, summary, report)
+            self._record(self.pending, summary, report, clock(int(length))[:-2], any(c["enabled"] for c in doc["cuts"]))
         finally:
             self.pending = None
 

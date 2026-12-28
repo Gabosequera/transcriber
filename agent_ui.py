@@ -10,6 +10,7 @@ from __future__ import annotations
 import gc
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -18,7 +19,7 @@ import uuid
 from concurrent.futures import Future, InvalidStateError
 from contextlib import suppress
 from pathlib import Path
-from tkinter import filedialog, messagebox
+from tkinter import Entry, Text, filedialog, messagebox
 from typing import NamedTuple
 
 import customtkinter as ctk
@@ -30,6 +31,7 @@ import app_paths
 import dialogs
 import editorial_shorts as shorts
 import episode_flow
+import hardware
 import mcp_bridge
 import mcp_server
 import media_sequence as seq
@@ -50,6 +52,7 @@ PATIENCE, LATE, QUICK = 25, 10, 10  # s: lo que se espera a que Tk atienda, a qu
 HANDS = 10  # s que una orden espera a que la persona suelte el ratón o cierre una ventana.
 ALONE = 15 * 60  # s sin órdenes ni trabajos hasta que puede dirigir otro agente externo.
 MUTE = 30 * 60  # s sin señales de un trabajo antes de avisar.
+FEW = 0.2  # Parte del tope de consultas a partir de la que se dice cuántas quedan.
 WORKING = ("activo", "limite")
 REQUEST = "Prepara el episodio completo, saca los shorts y expórtalo todo para Premiere"
 PROGRAMS = {"claude": "Claude Code", "codex": "Codex"}
@@ -1285,11 +1288,14 @@ class Director:
             when = time.localtime(doc["limit"]["until"])
             day = "" if when[:3] == time.localtime()[:3] else time.strftime("el %d/%m ", when)
             return f"Agente · Límite de uso de {ia}. Sigue solo {day}a las {time.strftime('%H:%M', when)}", WARNING
-        phase, spent, caps = agent_run.phase(doc), doc["spent"], doc["caps"]
+        phase, cap = agent_run.phase(doc), doc["caps"]["calls"]
+        left = max(0, cap - doc["spent"]["calls"])
         parts = ["Agente", PHASES[phase]]
         if phase in agent_run.ROUNDS and doc["rounds"][phase]:
             parts.append(f"corrección {doc['rounds'][phase]} de {agent_run.ROUNDS[phase]}")
-        parts += [self.doing(ia), f"{spent['calls']} de {caps['calls']} consultas"]
+        parts.append(self.doing(ia))
+        if left <= cap * FEW:  # Antes no se dice: un tope contado paso a paso parece un avance.
+            parts.append(f"queda{'n' * (left != 1)} {count(left, 'consulta', 'consultas')}")
         if doc["waiting"]:
             parts.append("Falta decir quién sale en cada cámara")
         return " · ".join(parts), WARNING if self.mute else TEXT
@@ -1518,6 +1524,7 @@ MISSING = {  # Los códigos de `agent_gates.RULES`, dichos a la persona.
 }
 ENDS = {"cancelado": "detenido", "limite": "sin uso en la cuenta", "cuenta": "falta la cuenta", "red": "sin conexión",
         "caido": "se cortó", "sesion": "empieza otra conversación", "contexto": "empieza otra conversación"}
+TO_HER = "la persona diga quién", "digas quién"  # El aviso está escrito para el agente.
 ANSWERS = {"ampliar": "Ampliaste el tope.", "exportar": "Pediste exportar lo aplicado.", "parar": "Paraste el encargo."}
 
 
@@ -1533,12 +1540,11 @@ def phrase(row):
         faults = [MISSING.get(code, code) for code in data.get("faults", ())]
         return f"{name}: aprobado." if data["pass"] else f"Devuelta: {join(faults)}." if faults else ""
     if kind == "aviso":
-        return str(data.get("text", "")).rstrip(".") + "."
+        return str(data.get("text", "")).rstrip(".").replace(*TO_HER) + "."
     if kind == "turno":
         ia = ai_agents.NAMES.get(data.get("agent"), "Agente")
         end = ENDS.get(data["end"])
-        used = f"{data['tokens']:,}".replace(",", ".") + " tokens" if data.get("tokens") else ""
-        return f"Turno {data['n']} de {ia}" + "".join(f" · {part}" for part in (end, used) if part) + "."
+        return f"Turno {data['n']} de {ia}" + (f" · {end}" if end else "") + "."
     if kind == "pregunta":
         return ANSWERS.get(data.get("answer"), "Espera a que decidas.")
     if kind == "salida":
@@ -1575,7 +1581,9 @@ class Window(ctk.CTkToplevel):
         w = owner.w
         super().__init__(w.f, fg_color=BG)
         self.d, self.page, self.files, self.folder = owner, None, [], ""
-        self._drawn = self._read = None
+        self._drawn = self._read = self._on = None  # Lo pintado, lo leído y la página que se ve.
+        self._format = None  # (proyecto, formato de sus shorts) con que se marcó «En vertical».
+        self._fresh = self._checked = False  # Hay algo dicho que aún no se ha pintado, y el formulario enseña la espera.
         last = owner.doc["agent"] if owner.doc else shorts_director.DEFAULTS
         self.choice, self._picks = dict(last), {}
         self.title("Agente")
@@ -1586,7 +1594,9 @@ class Window(ctk.CTkToplevel):
         self.minsize(700, 560)
         self.transient(parent)
         self.protocol("WM_DELETE_WINDOW", self.withdraw)
-        self.bind("<Escape>", lambda _e: self.withdraw())
+        self.bind("<Escape>", self._escape)
+        for keys in ("<Command-w>", "<Command-W>") if w.editor.aqua else ("<Control-w>",):
+            self.bind(keys, lambda _e: self.withdraw())
         self.grid_columnconfigure(0, weight=1)
         self.grid_rowconfigure(1, weight=1)
         head = ctk.CTkFrame(self, fg_color="transparent")
@@ -1596,7 +1606,7 @@ class Window(ctk.CTkToplevel):
         self.back = button(head, "Volver", lambda: self.show())
         self.again = button(head, "Nuevo encargo…", lambda: self.show("form"),
                             tip="Este se guarda en el proyecto y empieza otro desde lo que hay.")
-        self.connect = button(head, "Usar otro agente…", lambda: self.show("others"),
+        self.connect = button(head, "Conectar un agente externo…", lambda: self.show("others"),
                               tip="Conecta Claude Code, Codex o la app de Claude para que lean y dirijan Transcriptor.")
         for i, control in enumerate((self.back, self.again, self.connect)):
             control.place_at = dict(row=0, column=1 + i, padx=(6, 0))
@@ -1613,11 +1623,7 @@ class Window(ctk.CTkToplevel):
 
     def _form(self):
         page = self._page()
-        page.grid_rowconfigure(1, weight=1)
-        note(page, "Qué quieres que haga").grid(row=0, column=0, sticky="ew")
-        self.request = ctk.CTkTextbox(page, height=64, wrap="word", fg_color=SURFACE, text_color=TEXT)
-        self.request.grid(row=1, column=0, sticky="nsew", pady=(2, 8))
-        self.request.insert("1.0", REQUEST)
+        page.grid_rowconfigure(9, weight=1)  # Lo que sobra queda debajo de las opciones y no agranda el texto.
 
         def line(row, title):
             line = ctk.CTkFrame(page, fg_color="transparent")
@@ -1642,12 +1648,16 @@ class Window(ctk.CTkToplevel):
         def entry(row, width=48):
             return put(ctk.CTkEntry(row, width=width, height=28, justify="center", fg_color=SURFACE, border_color=BORDER))
 
-        self.files_row = line(2, "Micros y cámaras")
+        self.files_row = line(0, "Micros y cámaras")
         put(button(self.files_row, "Elegir…", self._pick_files))
         self.files_text = word(self.files_row, "")
-        self.folder_row = line(3, "Carpeta del proyecto")
+        self.folder_row = line(1, "Carpeta del proyecto")
         put(button(self.folder_row, "Elegir…", self._pick_folder))
         self.folder_text = word(self.folder_row, "")
+        note(page, "Qué quieres que haga").grid(row=2, column=0, sticky="ew", pady=(6, 0))
+        self.request = ctk.CTkTextbox(page, height=64, wrap="word", fg_color=SURFACE, text_color=TEXT)
+        self.request.grid(row=3, column=0, sticky="ew", pady=(2, 8))
+        self.request.insert("1.0", REQUEST)
         row = line(4, "Ritmo")
         self.pace = put(menu(row, list(episode_flow.PACES.values()), width=150), (0, 20))
         self.pace.set(episode_flow.PACES[self.d.w.flow.pace])
@@ -1661,26 +1671,24 @@ class Window(ctk.CTkToplevel):
         row = line(5, "Shorts")
         self.clips = put(check(row, "Sacar shorts", self.refresh), (0, 16))
         self.clips.select()
-        self.vertical = put(check(row, "En vertical"))
-        self.vertical.select()
+        self.vertical = put(check(row, "En vertical", self._pick_format))
         self.numbers, self.numbers_row = {}, line(6, "")
         for text, key in (("De", "minimum"), ("a", "maximum"), ("shorts, de", "min_seconds"), ("a", "max_seconds")):
             word(self.numbers_row, text)
             self.numbers[key] = entry(self.numbers_row)
             self.numbers[key].insert(0, str(shorts.LIMITS[key]))
         word(self.numbers_row, "segundos")
-        row = line(7, "Dirige")
-        self.driver = choice(row, [self.OWN, self.OTHER], lambda _v: self.refresh())
+        self.driver_row = line(7, "Dirige")
+        self.driver = choice(self.driver_row, [self.OWN, self.OTHER], lambda _v: self.refresh())
         self.driver.set(self.OWN)
-        self.permit = check(row, "Permitir agentes externos", lambda: self._allow(self.permit))
         row = line(8, "Con")
         self.agents = choice(row, list(ai_agents.NAMES.values()), self._pick_agent)
         self.model = put(menu(row, [""], self._pick_model, width=200))
         self.effort = put(menu(row, [""], lambda effort: self.choice.update(effort=effort), width=100))
         self.privacy = note(page, "")
-        self.privacy.grid(row=9, column=0, sticky="ew", pady=(8, 8))
+        self.privacy.grid(row=10, column=0, sticky="ew", pady=(8, 8))
         self.go = button(page, "Empezar", self._start, primary=True, width=150)
-        self.go.grid(row=10, column=0, sticky="e")
+        self.go.grid(row=11, column=0, sticky="e")
         return page
 
     def _run(self):
@@ -1705,7 +1713,7 @@ class Window(ctk.CTkToplevel):
         text = ("Un agente que ya uses puede leer el episodio abierto y, si creas un encargo para él, llevarlo entero. "
                 "Conéctalo una vez con la orden de su fila. La app no la ejecuta.")
         note(page, text).grid(row=0, column=0, sticky="ew", pady=(0, 8))
-        self.outside = check(page, "Permitir agentes externos", lambda: self._allow(self.outside))
+        self.outside = check(page, "Permitir agentes externos", self._allow)
         self.outside.grid(row=1, column=0, sticky="w", pady=(0, 10))
         for i, (name, how, command) in enumerate(commands()):
             row = ctk.CTkFrame(page, fg_color=SURFACE, corner_radius=6)
@@ -1735,8 +1743,17 @@ class Window(ctk.CTkToplevel):
         self.refresh()
 
     def say(self, text):
+        self._fresh = True
         self.message.configure(text=text, text_color=WARNING)
         grid_when(self.message, bool(text), **self.message.place_at)
+
+    def _escape(self, _event):
+        """Mientras se escribe, Esc solo sale del texto."""
+        focus = self.focus_get()
+        if isinstance(focus, (Text, Entry)) and str(focus.cget("state")) != "disabled":
+            self.focus_set()
+        else:
+            self.withdraw()
 
     def _pick_files(self):
         files = filedialog.askopenfilenames(
@@ -1764,8 +1781,13 @@ class Window(ctk.CTkToplevel):
             self.choice.update(model=model, effort=effort if effort in levels else levels[0])
         self.refresh()
 
-    def _allow(self, control):
-        self.d.press(lambda: self.d.allow(bool(control.get())))
+    def _pick_format(self):
+        """Lo que elige la persona se recuerda, también para la ventana Shorts."""
+        hardware.set_(shorts_vertical=bool(self.vertical.get()))
+        self.d.w.shorts.refresh()
+
+    def _allow(self):
+        self.d.press(lambda: self.d.allow(bool(self.outside.get())))
         self.refresh()
 
     def _copy(self, text, name):
@@ -1815,12 +1837,16 @@ class Window(ctk.CTkToplevel):
         now = page if page in ("form", "others") else "run" if run else "form"
         if now == "form" and d.working:
             now = "run"
+        if now != self._on and not self._fresh:
+            self.say("")  # Hablaba de la página anterior. Un error que se acaba de dar se queda.
+        self._on = now
         for name, frame in self.pages.items():
             grid_when(frame, name == now, **frame.place_at)
         grid_when(self.back, page is not None and (page != "form" or run), **self.back.place_at)
         grid_when(self.again, now == "run" and page is None and not d.working and not d.checking, **self.again.place_at)
         grid_when(self.connect, now != "others", **self.connect.place_at)
         {"form": self._draw_form, "run": self._draw_run, "others": self._draw_others}[now]()
+        self._fresh = False
 
     def _draw_form(self):
         d, w = self.d, self.d.w
@@ -1829,7 +1855,14 @@ class Window(ctk.CTkToplevel):
         if catalog:
             with suppress(ValueError):  # Un modelo que la cuenta no ofrece se queda a la vista y no deja empezar.
                 self.choice = d._exact(catalog, self.choice)
-        own, allowed = self.driver.get() == self.OWN, d.outsiders
+        shape = w.projects.current, w.shorts.vertical
+        if shape != self._format:  # Es otro proyecto o se eligió en la ventana Shorts.
+            self._format = shape
+            (self.vertical.select if shape[1] else self.vertical.deselect)()
+        allowed = d.outsiders
+        if not allowed and self.driver.get() != self.OWN:  # Se quitó el permiso: vuelve a dirigir el de la app.
+            self.driver.set(self.OWN)
+        own = self.driver.get() == self.OWN
         look = (bool(w.info), w.projects.current is None, len(self.files), self.folder, bool(self.clips.get()), own, allowed,
                 name, dict(self.choice), tuple(catalog), out, bool(d.checking), bool(d.signing), d.trouble)
         if look == self._drawn:
@@ -1842,11 +1875,7 @@ class Window(ctk.CTkToplevel):
         self.folder_text.configure(text=Path(self.folder).name if self.folder else "Una carpeta vacía")
         for control in (self.vertical, *self.numbers.values()):
             enabled(control, bool(self.clips.get()))
-        if own or allowed:
-            self.permit.pack_forget()
-        elif not self.permit.winfo_manager():
-            self.permit.deselect()
-            self.permit.pack(side="left")
+        grid_when(self.driver_row, allowed, **self.driver_row.place_at)
         self.agents.set(ai_agents.NAMES[name])
         waiting = "Sin sesión" if out else "Cargando…"
         self.model.configure(values=list(catalog) or [self.choice["model"] or waiting])
@@ -1855,9 +1884,11 @@ class Window(ctk.CTkToplevel):
         self.effort.set(self.choice["effort"] or "Auto")
         self.privacy.configure(text=privacy(name, "propio" if own else "externo"))
         self.go.configure(text="Cancelar" if d.checking else "Conectar y empezar" if out else "Empezar")
-        enabled(self.go, own or allowed)
         if d.checking or d.trouble:
             self.say(d.message()[0].removeprefix("Agente · ") if d.checking else d.trouble)
+        elif self._checked:  # Se canceló desde la franja.
+            self.say("")
+        self._checked = bool(d.checking)
 
     def _draw_run(self):
         d, doc = self.d, self.d.doc
@@ -1883,11 +1914,10 @@ class Window(ctk.CTkToplevel):
         if not doc:
             return ""
         spent, caps = doc["spent"], doc["caps"]
-        parts = [f"{ai_agents.NAMES[doc['agent']['agent']]} · {doc['agent']['model']}"]
-        if doc["status"] != "activo":
-            parts.append(f"{spent['calls']} de {caps['calls']} consultas")
+        parts = [f"{ai_agents.NAMES[doc['agent']['agent']]} · {doc['agent']['model']}",
+                 f"{count(spent['calls'], 'consulta usada', 'consultas usadas')} (máximo {caps['calls']})"]
         if doc["driver"] == "propio":
-            parts.append(f"{spent['turns']} de {caps['turns']} turnos")
+            parts.append(f"{count(spent['turns'], 'turno', 'turnos')} (máximo {caps['turns']})")
         return " · ".join(parts)
 
     def _write(self, path):
@@ -1897,7 +1927,7 @@ class Window(ctk.CTkToplevel):
         box.delete("1.0", "end")
         if report:
             with suppress(OSError):
-                box.insert("1.0", path.read_text("utf-8"))
+                box.insert("1.0", re.sub(r"(?m)^#+ ", "", path.read_text("utf-8")))  # Las marcas de título son del archivo.
         elif path:
             for row in agent_run.tail(path.parent, 200):
                 if text := phrase(row):

@@ -370,7 +370,7 @@ class AnglesWindow(ctk.CTkToplevel):
 
         tools = ctk.CTkFrame(self, fg_color="transparent")
         tools.pack(side="bottom", fill="x", padx=16, pady=6)
-        ctk.CTkLabel(tools, text="Ritmo", text_color=MUTED).pack(side="left", padx=(0, 7))
+        ctk.CTkLabel(tools, text="Cambios de plano", text_color=MUTED).pack(side="left", padx=(0, 7))
         self.pace = ctk.CTkSegmentedButton(tools, values=list(PACES.values()), height=26, command=self._pace)
         self.pace.pack(side="left")
         self.variety = ctk.CTkCheckBox(

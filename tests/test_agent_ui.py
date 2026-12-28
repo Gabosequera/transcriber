@@ -18,6 +18,7 @@ import ai_agents
 import app_paths
 import dialogs
 import editorial_io
+import hardware
 import mcp_server
 from agent_process import LoginRequired
 from agent_session import GONE, Result
@@ -135,6 +136,7 @@ class Workspace:
         self.flow = SimpleNamespace(running=False, opening=False, question=None, assigned=False, covered=False, doc=None,
                                     pace="balanced", cancel=Mock(), strip=Mock())
         self.review_list = Mock()
+        self.shorts = SimpleNamespace(vertical=False, refresh=Mock())
         self.projects = SimpleNamespace(current=SimpleNamespace(root=Path(folder)), pending=None, create=Mock())
 
     def _master_path(self):
@@ -1267,6 +1269,98 @@ class CloseTests(Case):
         self.assertEqual(len(self.w.f.errors), 2)
 
 
+class Window(agent_ui.Window):
+    """La ventana de verdad con controles de mentira, que se crean al usarlos."""
+
+    def __init__(self, owner):
+        self.d, self.page, self.files, self.folder = owner, None, [], ""
+        self._drawn = self._read = self._on = self._format = None
+        self._fresh = self._checked = False
+        self.choice, self._picks, self.numbers, self.said = dict(AGENT), {}, {}, ""
+        self.pages = {name: Mock(place_at={}) for name in ("form", "run", "others")}
+        self.driver.get.return_value = self.OWN
+        self.message.configure = lambda text, **_: setattr(self, "said", text)
+
+    def __getattr__(self, name):
+        if name.startswith("__"):
+            raise AttributeError(name)
+        control = self.__dict__[name] = Mock(place_at={})
+        return control
+
+    def state(self):
+        return "normal"
+
+
+class WindowTests(Case):
+    def setUp(self):
+        super().setUp()
+        self.window = self.d.window = Window(self.d)
+        self.window.actions.titles.return_value = {}
+        self.window.refresh()
+
+    def press_start(self):
+        self.window.order = lambda: dict(ORDER)
+        self.window._start()
+
+    def test_the_account_is_not_being_checked_once_it_has_started(self):
+        self.press_start()
+        self.assertEqual((self.window._on, self.window.said), ("form", "Comprobando tu cuenta…"))
+        self.quiet()
+        self.assertEqual((self.window._on, self.d.doc["status"], self.window.said), ("run", "activo", ""))
+
+    def test_calling_it_off_from_the_strip_also_clears_it(self):
+        self.begin()
+        self.d.pause()
+        self.window.page = "form"
+        with patch.object(agent_ui.messagebox, "askokcancel", return_value=True):
+            self.press_start()
+        self.assertEqual(self.window.said, "Comprobando tu cuenta…")
+        self.d.pause()
+        self.assertEqual((self.window._on, self.window.said), ("form", ""))
+
+    def test_the_format_of_the_shorts_is_the_one_she_chose(self):
+        with patch.multiple(hardware, _CONFIG=self.root / "config.json", _cache=None):
+            box, shorts = self.window.vertical, self.w.shorts
+            box.deselect.assert_called_once()
+            box.get.return_value = True
+            self.window._pick_format()
+            self.assertTrue(hardware.load()["shorts_vertical"])
+            shorts.refresh.assert_called_once()
+            self.window.refresh()
+            box.select.assert_not_called()  # El proyecto conserva el suyo, y lo marcado aquí no se toca.
+            shorts.vertical = True
+            self.window.refresh()
+            self.window.refresh()
+            box.select.assert_called_once()
+
+    def test_who_directs_is_only_asked_when_others_are_allowed(self):
+        window, driver = self.window, self.window.driver
+        with patch.object(agent_ui, "grid_when") as place:
+            def asked():
+                window.refresh()
+                return [call.args[1] for call in place.call_args_list if call.args[0] is window.driver_row][-1]
+
+            self.d.allow(True)
+            driver.get.return_value = window.OTHER
+            self.assertTrue(asked())
+            driver.set.assert_not_called()
+            driver.set.side_effect = lambda value: setattr(driver.get, "return_value", value)
+            self.d.allow(False)
+            self.assertFalse(asked())
+            driver.set.assert_called_once_with(window.OWN)  # Un encargo para otro no quedaría sin permiso.
+
+    def test_an_error_just_told_survives_the_change_of_page(self):
+        self.press_start()
+        with patch.object(agent_run, "save", side_effect=OSError(28, "lleno", "encargo.json")):
+            self.quiet()
+        self.assertEqual((self.window._on, self.window.said), ("run", "No queda espacio en el disco."))
+        self.d.refresh()
+        self.assertTrue(self.window.said)
+        self.window.page = "others"
+        self.d.refresh()
+        self.assertEqual(self.window.said, "")
+
+
 class SeenTests(Case):
     def shows(self, text, *buttons, **changes):
         """El texto de la franja y justo esos botones."""
@@ -1279,7 +1373,7 @@ class SeenTests(Case):
     def test_each_state_says_what_happens_and_what_can_be_done(self):
         doc = self.begin(gates=["preparar"])
         doc["rounds"]["cortes"], doc["spent"]["calls"] = 2, 31
-        self.shows("Agente · Cortes · corrección 2 de 3 · Claude va a seguir · 31 de 90 consultas", "pause")
+        self.shows("Agente · Cortes · corrección 2 de 3 · Claude va a seguir", "pause")
         self.d.launch("propuesta", "h", {}, lambda _id: None)
         self.shows("Claude propone los cortes", "pause", "cancel")
         self.shows("Falta decir quién sale en cada cámara", "pause", "cancel", "cameras", waiting=True)
@@ -1302,6 +1396,28 @@ class SeenTests(Case):
         self.shows("Terminado", "hide", "undo", status="terminado", why="")
         doc["exports"]["episodio"] = {"path": "/x.xml"}
         self.shows("Exportado", "hide", "undo", "finder")
+
+    def test_the_limit_is_only_told_when_it_is_near(self):
+        doc = self.begin(gates=["preparar"])
+        for spent, said in ((0, ""), (71, ""), (72, " · quedan 18 consultas"), (89, " · queda 1 consulta"),
+                            (91, " · quedan 0 consultas")):
+            doc["spent"]["calls"] = spent
+            self.assertEqual(self.d.message()[0], "Agente · Cortes · Claude va a seguir" + said)
+        doc["spent"].update(calls=31, turns=1)
+        window = Window(self.d)
+        self.assertEqual(window._numbers(), "Claude · claude-opus-5-6[1m] · 31 consultas usadas (máximo 90) · 1 turno (máximo 60)")
+        doc["driver"] = "externo"
+        self.assertTrue(window._numbers().endswith("(máximo 90)"))
+
+    def test_the_report_is_read_without_its_marks(self):
+        self.begin()
+        path = self.d.folder / "informe.md"
+        path.write_text("Nadie ha escuchado.\n\n## Resumen\n\n- Corte #3\n", "utf-8")
+        window = Window(self.d)
+        window.page = "report"
+        window._write(path)
+        window.diary.insert.assert_called_once_with("1.0", "Nadie ha escuchado.\n\nResumen\n\n- Corte #3\n")
+        self.assertIn("## Resumen", path.read_text("utf-8"))
 
     def test_hiding_it_only_works_when_it_has_stopped(self):
         doc = self.begin()
@@ -1346,7 +1462,9 @@ class SeenTests(Case):
             ("app", "puerta", {"pass": True, "faults": []}, "Cortes: aprobado."),
             ("app", "aviso", {"kind": "propuesta", "result": "terminado", "text": "62 cortes"}, "62 cortes."),
             ("app", "turno", {"n": 5, "end": "red", "tokens": 9120, "agent": "claude", "model": "m"},
-             "Turno 5 de Claude · sin conexión · 9.120 tokens."),
+             "Turno 5 de Claude · sin conexión."),
+            ("app", "aviso", {"text": "12 pausas medidas. Falta que la persona diga quién sale en cada cámara"},
+             "12 pausas medidas. Falta que digas quién sale en cada cámara."),
             ("persona", "pregunta", {"answer": "ampliar"}, "Ampliaste el tope."),
             ("app", "salida", {"phase": "cortes", "items": 2}, "La app cierra cortes. 2 puntos para escuchar."),
             ("persona", "cambio", {"docs": ["trims"], "undone": True, "reopened": []}, "Se deshizo lo del agente."),

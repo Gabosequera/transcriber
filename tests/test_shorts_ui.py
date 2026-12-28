@@ -9,7 +9,7 @@ import unittest
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 from test_editorial_shorts import FP, episode
 from test_editorial_shorts import document as shorts_document
@@ -20,6 +20,7 @@ import editorial_angles as angles
 import editorial_montaje as montaje
 import editorial_shorts as shorts
 import editorial_trims as trims
+import hardware
 import shorts_ui
 from agent_process import LoginRequired
 from editorial_history import HistoryStack
@@ -32,24 +33,25 @@ class Layers:
     """El historial de la app con lo que usan los shorts: registrar, anotar y deshacer por el camino del dueño."""
 
     def __init__(self, store):
-        self.store, self.documents, self.done, self.undone = store, {}, [], []
-        self.history, self.origins = HistoryStack(), []
+        self.store, self.documents = store, {}
+        self.history, self.origins, self.undoing = HistoryStack(), [], False
 
     def register(self, name, read, restore):
         self.documents[name] = read, restore
 
     def transact(self, label, names, run):
+        self.undoing = False
         read = self.documents[names[0]][0]
         before = copy.deepcopy(read())
         run()
-        self.done.append((label, before, copy.deepcopy(read())))
+        self.history.record(label, {names[0]: before}, {names[0]: copy.deepcopy(read())}, {})
         self.origins.append(self.history.origin)
 
     def undo(self, redo=False):
-        source, target = (self.undone, self.done) if redo else (self.done, self.undone)
-        entry = source.pop()
-        target.append(entry)
-        self.documents["shorts"][1](copy.deepcopy(entry[2 if redo else 1]))
+        entry = self.history.redo({}) if redo else self.history.undo({})
+        self.undoing = not redo
+        for name, snapshot in (entry.after if redo else entry.before).items():
+            self.documents[name][1](copy.deepcopy(snapshot))
 
     def all(self):
         return [{"layer_id": "autor", "items": []}]
@@ -150,6 +152,9 @@ class ShortsTests(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
+        patcher = patch.multiple(hardware, _CONFIG=Path(folder.name) / "config.json", _cache=None)
+        patcher.start()
+        self.addCleanup(patcher.stop)
         self.w = Workspace(Path(folder.name))
         self.s = shorts_ui.Shorts(self.w)
         self.agent = Agent([idea((1 + i * 100, 60 + i * 100)) for i in range(5)])
@@ -428,6 +433,48 @@ class ShortsTests(unittest.TestCase):
         self.w.pump()
         self.assertEqual((self.s.vertical, self.s.document["vertical"]), (False, False))
 
+    def test_the_last_format_the_person_chose_is_the_one_of_the_next_episode(self):
+        self.assertFalse(self.s.vertical, "De fábrica, el del episodio.")
+        self.s.choose_vertical(True)
+        hardware._cache = None  # Otro día y otro episodio.
+        self.s.reset()
+        self.s.load()
+        self.assertTrue(self.s.vertical)
+        # Una búsqueda usa lo elegido, y lo que se elija después para otro episodio no la cambia.
+        self.s.request(limits=LIMITS)
+        hardware.set_(shorts_vertical=False)
+        self.w.pump()
+        self.assertTrue(self.s.document["vertical"])
+        # Un proyecto con shorts conserva el suyo.
+        self.s.reset()
+        self.assertFalse(self.s.vertical)
+        self.s.load()
+        self.assertTrue(self.s.vertical)
+        self.s.choose_vertical(False)
+        self.assertEqual((self.s.document["vertical"], hardware.load()["shorts_vertical"]), (False, False))
+
+    def test_the_format_an_agent_asks_for_is_not_remembered(self):
+        self.s.request({"agent": "claude"}, LIMITS, "", True, origin="agente")
+        self.w.pump()
+        self.assertEqual((self.s.vertical, hardware.load()["shorts_vertical"]), (True, False))
+        # Lo que pidió se va con su búsqueda: sin shorts manda otra vez lo que eligió la persona, en las dos ventanas.
+        self.w.layers.undo()
+        self.assertFalse(self.s.vertical)
+        hardware.set_(shorts_vertical=True)
+        self.assertTrue(self.s.vertical)
+        self.w.layers.undo(redo=True)
+        self.s.set_vertical(False)
+        self.assertEqual((self.s.vertical, hardware.load()["shorts_vertical"]), (False, True))
+        # Si se cancela sin nada que continuar, tampoco deja rastro.
+        self.w.layers.undo()
+        self.w.layers.undo()
+        self.agent.answers["explore"] = Mock(side_effect=InterruptedError)
+        hardware.set_(shorts_vertical=False)
+        self.s.request({"agent": "claude"}, LIMITS, "", True, origin="agente")
+        self.assertTrue(self.s.vertical, "Mientras se busca, el formato es el pedido.")
+        self.w.pump()
+        self.assertEqual((self.s.last["result"], self.s.saved, self.s.vertical), ("cancelled", None, False))
+
     def test_an_identifier_never_points_to_another_short(self):
         def broken(_):
             raise ValueError("Límite de uso")
@@ -460,6 +507,42 @@ class ShortsTests(unittest.TestCase):
         self.assertIsNone(self.s.opened)
         self.assertIn("ya no está", self.s.window.say.call_args[0][0])
         self.assertFalse(set(before) & {s["short_id"] for s in self.s.document["shorts"]})
+
+    def test_undoing_the_search_is_not_told_as_a_loss(self):
+        window = self.s.window = MagicMock()
+        lost, undone = "ya no está y se ha cerrado", "Se ha deshecho la búsqueda de shorts. ⇧⌘Z la recupera."
+        self.search()
+        self.s.show(self.s.document["shorts"][0]["short_id"])
+        self.w.layers.undo()
+        self.assertEqual((self.s.opened, window.say.call_args.args[0]), (None, undone))
+        self.w.layers.undo(redo=True)
+        window.say.assert_called_with("")  # Recuperada, ya no se explica cómo recuperarla.
+        window.say.reset_mock()
+        # Deshacer una decisión no se lleva ningún short.
+        first = self.s.document["shorts"][0]["short_id"]
+        self.s.set_state(first, "accepted")
+        self.w.layers.undo()
+        window.say.assert_not_called()
+        # Otra búsqueda reemplaza el short abierto, y rehacerla también: eso sí se dice.
+        self.s.show(first)
+        self.agent.ideas = [idea((401 + i * 100, 470 + i * 100)) for i in range(4)]
+        self.search(again=True)
+        self.assertIn(lost, window.say.call_args.args[0])
+        self.w.layers.undo()
+        self.assertEqual(window.say.call_args.args[0], undone)
+        self.s.show(first)
+        self.w.layers.undo(redo=True)
+        self.assertIn(lost, window.say.call_args.args[0])
+        # «Deshacer lo del agente» también se lleva shorts. Con ⌘Z vuelven los suyos y no se ha deshecho ninguna búsqueda.
+        document = self.s.document
+        self.w.layers.undo()
+        before = self.s.document
+        self.w.layers.undo(redo=True)
+        self.w.layers.transact("deshacer lo del agente", ["shorts"], lambda: self.s._restore(before))
+        window.say.reset_mock()
+        self.w.layers.undo()
+        self.assertEqual({s["short_id"] for s in self.s.document["shorts"]}, {s["short_id"] for s in document["shorts"]})
+        self.assertNotIn(undone, [call.args[0] for call in window.say.call_args_list])
 
     def test_another_project_never_receives_the_result(self):
         self.s.request(limits=LIMITS)
@@ -688,6 +771,44 @@ class ShortsTests(unittest.TestCase):
             for name in ("Cancelar", "Continuar", "Continuar"):
                 shorts_ui.ShortsWindow._once(window, lambda n=name: done.append(n))
         self.assertEqual(done, ["Cancelar", "Continuar"])
+
+    def test_deciding_goes_to_the_next_one(self):
+        class Listed(shorts_ui.ShortsWindow):
+            """La lista sin Tk: solo qué short está elegido."""
+
+            def __init__(self, controller, selected):
+                self.s, self.selected, self._compact, self._decided, self.rows = controller, selected, False, (None, -1.0), ()
+
+            say = refresh = focus_set = lambda self, *_a, **_k: None
+
+        self.with_shorts(*(short((i * 50, i * 50 + 30, "A")) for i in range(4)))
+        ids = [s["short_id"] for s in self.s.document["shorts"]]
+        window = Listed(self.s, ids[1])
+
+        def states():
+            return [s["state"][0] for s in self.s.document["shorts"]]
+
+        with patch("shorts_ui.time.monotonic", side_effect=[10.0, 10.2, 11.0, 11.0, 11.1]):
+            window._click("accepted")
+            self.assertEqual((states(), window.selected), (["p", "a", "p", "p"], ids[2]))
+            window._click("accepted")  # El segundo clic de un doble clic.
+            self.assertEqual(states(), ["p", "a", "p", "p"])
+            window._click("accepted")
+            window._click("disabled")
+        self.assertEqual((states(), window.selected), (["p", "a", "a", "d"], ids[0]), "Vuelve al que quedaba arriba.")
+        window.selected = ids[1]
+        window._decide("accepted")
+        self.assertEqual((states(), window.selected), (["p", "p", "a", "d"], ids[1]), "Quitar una decisión no mueve nada.")
+        self.s.show(ids[0])
+        window.selected, window._compact = ids[0], True
+        window._decide("accepted")
+        self.assertEqual((states(), window.selected, self.s.opened), (["a", "p", "a", "d"], ids[0], ids[0]))
+        self.s.leave()
+        window._compact, window.selected = False, ids[1]
+        window._click("disabled")
+        window._click("disabled")
+        self.assertEqual((states(), window.selected), (["a", "d", "a", "d"], ids[1]),
+                         "Con todo decidido se queda donde está, y un doble clic no quita la decisión.")
 
     def test_the_progress_never_goes_back(self):
         self.w.voices.master = self.w.layers.store.master = episode(6000)

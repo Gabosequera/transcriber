@@ -26,6 +26,7 @@ import ai_agents
 import editorial_angles
 import editorial_montaje
 import editorial_shorts as shorts
+import hardware
 import pause_analysis
 import premiere_json as cep
 import shorts_director as director
@@ -44,6 +45,7 @@ from toolbar_ui import Tooltip
 KEY = "shorts:"  # Clave del documento prestado a Montaje, seguida del short.
 SEARCH, EXPORT = "shorts", "export:shorts"  # Etiquetas del trabajo en la barra de actividad.
 RUN = "shorts-request/1"
+FOUND = "buscar"  # Cómo se anota en el historial lo que trae una búsqueda.
 STEPS = ("Buscar", "Leer a ciegas", "Corregir", "Releer", "Elegir")
 _STEP = re.compile(r"Pasada (\d) de 5 · ")
 _BATCH = re.compile(r"(?:parte|lote) (\d+) de (\d+)$")
@@ -244,7 +246,7 @@ class Shorts:
         self.last = None  # Cómo acabó el último trabajo.
         self.dismissed = False  # La persona ya lo leyó.
         self.choice, self.picks = dict(director.DEFAULTS), {}
-        self.limits, self.instruction, self._vertical = dict(shorts.LIMITS), "", False
+        self.limits, self.instruction = dict(shorts.LIMITS), ""
         self._built = None  # Clips con los que se abrió el short en el timeline.
         self._back = False  # «Con cortes» estaba puesto al abrirlo.
 
@@ -286,7 +288,7 @@ class Shorts:
             request = self.saved["choice"] if self.saved else source["request"]
             if request.get("agent") in ai_agents.TRANSPORTS:
                 self.choice = self._picked({k: request[k] for k in director.DEFAULTS if request.get(k)})
-            self.limits, self._vertical = dict(source["limits"]), bool(source["vertical"])
+            self.limits = dict(source["limits"])
             self.instruction = self.saved["instruction"] if self.saved else source["request"].get("instruction", "")
         self._changed()
 
@@ -309,8 +311,15 @@ class Shorts:
 
     @property
     def vertical(self):
-        """9:16 o el formato del episodio. Es del documento, y sin shorts todavía, lo elegido para cuando los haya."""
-        return self.document["vertical"] if self.document else self._vertical
+        """9:16 o el formato del episodio: el de sus shorts, el de la búsqueda en marcha o a medias, o el último que eligió
+        la persona. Lo que pidió un agente se va con su búsqueda."""
+        source = self.document or self._asked
+        return bool(source["vertical"] if source else hardware.load()["shorts_vertical"])
+
+    @property
+    def _asked(self):
+        """Lo que se pidió en la búsqueda en marcha o a medias, o None."""
+        return self.job.get("saved") if self.job else self.saved
 
     @property
     def draft(self):
@@ -369,12 +378,18 @@ class Shorts:
 
     def _restore(self, snapshot):
         """Deshacer y rehacer, por el mismo camino que guarda. None es que no había shorts."""
+        layers = self.w.layers
+        unsearched = layers.undoing and layers.history.peek_redo().label == "shorts: " + FOUND
         if snapshot is None:
             self.path.unlink(missing_ok=True)
             self.document = None
         else:
             self._save(snapshot)
+        if self.window and not layers.undoing:
+            self.window.say("")  # Rehacer deja sin sentido lo que se dijo al deshacer.
         self._changed()
+        if unsearched and self.window:  # En lugar de decir que el short abierto se ha cerrado.
+            self.window.say("Se ha deshecho la búsqueda de shorts. ⇧⌘Z la recupera.")
         if str(self.w.pipeline_title.cget("text")).startswith("Shorts · "):  # Si no, arriba ya se cuenta otra cosa.
             self.w.pipeline_title.configure(text="Shorts · " + self._standing(), text_color=MUTED)
 
@@ -419,11 +434,14 @@ class Shorts:
             self._commit("formato " + ("vertical" if vertical else "del episodio"),
                          dict(copy.deepcopy(self.document), vertical=bool(vertical)))
             return
-        self._vertical = bool(vertical)
-        run = self.job["saved"] if self.job else self.saved
-        if run:
-            run["vertical"] = self._vertical  # Al continuarla otro día se recuerda.
+        if self._asked:
+            self._asked["vertical"] = bool(vertical)  # Al continuarla otro día se recuerda.
         self.refresh()
+
+    def choose_vertical(self, vertical):
+        """El formato que elige la persona. Se recuerda en este Mac para los próximos episodios y para la ventana Agente."""
+        hardware.set_(shorts_vertical=bool(vertical))
+        self.set_vertical(vertical)
 
     def update(self):
         """Pasa los shorts a los cortes de ahora. Devuelve los que han cambiado, que quedan avisados."""
@@ -644,7 +662,7 @@ class Shorts:
         if origin == "persona":
             self._adopt(choice)
             self.limits, self.instruction = dict(limits), instruction
-        if vertical != self.vertical:
+        if self.document and vertical != self.vertical:
             self.set_vertical(vertical)
         job = self._begin(SEARCH, saved=saved, path=path, origin=origin)
 
@@ -802,8 +820,9 @@ class Shorts:
 
     def _found(self, job, document):
         saved = job["saved"]
-        document = carry(dict(document, vertical=self.vertical), self.document, saved["previous"])
-        self._commit("buscar", document)
+        vertical = (self.document or saved)["vertical"]
+        document = carry(dict(document, vertical=vertical), self.document, saved["previous"])
+        self._commit(FOUND, document)
         self.saved = saved if document["notice"] and saved["checkpoint"] else None
         if not self.saved:
             job["path"].unlink(missing_ok=True)
@@ -1074,6 +1093,7 @@ class ShortsWindow(ctk.CTkToplevel):
         self.s = controller
         self.selected = None
         self._clicked = -1.0
+        self._decided = None, -1.0  # La última decisión y cuándo se tomó.
         self.form_open = False  # «Buscar otra vez», con shorts ya en la lista.
         self.listing = False  # La lista entera, aunque haya un short abierto.
         self.rows, self._timer, self._compact, self._opened, self._seen = [], None, False, None, None
@@ -1130,7 +1150,7 @@ class ShortsWindow(ctk.CTkToplevel):
             "Guarda en Exports/Shorts una secuencia y sus subtítulos por cada short que no hayas descartado."))
         self.export_button.pack(side="right", padx=8)
         self.shape = ctk.CTkSegmentedButton(foot, values=[WHOLE, VERTICAL], height=28,
-                                            command=lambda text: self._act(self.s.set_vertical, text == VERTICAL))
+                                            command=lambda text: self._act(self.s.choose_vertical, text == VERTICAL))
         self.shape.pack(side="right", padx=(0, 6))
         ctk.CTkLabel(foot, text="Formato", text_color=MUTED).pack(side="right", padx=(0, 8))
         Tooltip(self.shape, "Vertical amplía cada cámara hasta llenar la pantalla del móvil. En Premiere puedes recolocarla.")
@@ -1234,9 +1254,9 @@ class ShortsWindow(ctk.CTkToplevel):
         self.see = self._button(buttons, "Ver en el timeline", lambda: self._show(self.selected), 140,
                                 tip="Abre el short en el timeline para verlo y ajustarlo. Doble clic en la lista hace lo mismo.")
         self.see.pack(side="left")
-        self.discard = self._button(buttons, "Descartar", lambda: self._decide("disabled"), 90)
+        self.discard = self._button(buttons, "Descartar", lambda: self._click("disabled"), 90)
         self.discard.pack(side="right")
-        self.accept = self._button(buttons, "Aceptar", lambda: self._decide("accepted"), 90, primary=True)
+        self.accept = self._button(buttons, "Aceptar", lambda: self._click("accepted"), 90, primary=True)
         self.accept.pack(side="right", padx=6)
         self.detail = ctk.CTkTextbox(card, wrap="word", fg_color=PANEL, state="disabled", font=ctk.CTkFont(size=13))
         self.detail.pack(fill="both", expand=True, padx=8, pady=(4, 0))
@@ -1280,6 +1300,8 @@ class ShortsWindow(ctk.CTkToplevel):
         for key in ("z", "Z"):
             self.bind(f"<{'Command' if aqua else 'Control'}-{key}>",
                       lambda event: self._key(event, lambda: self._undo(bool(event.state & 1))))
+        for key in ("<Command-w>", "<Command-W>") if aqua else ("<Control-w>",):  # También mientras se escribe.
+            self.bind(key, lambda _e: self.s.close())
 
     def _key(self, event, act):
         """Mientras se escribe, las teclas son del texto, y Esc solo sale de él."""
@@ -1406,6 +1428,17 @@ class ShortsWindow(ctk.CTkToplevel):
         self.focus_set()  # Las teclas pasan a la lista.
         self.refresh()
 
+    def _reveal(self):
+        """Trae a la vista la fila elegida, que con la ventana baja no caben todas. Con el ratón no se llama: la fila se iría
+        de debajo del cursor a mitad de un doble clic."""
+        row = next((row for row in self.rows if row.short_id == self.selected), None)
+        if row:
+            canvas = self.scroll._parent_canvas
+            step, top = int(canvas.cget("yscrollincrement")), row.winfo_y() - canvas.canvasy(0)
+            below = top + row.winfo_height() - canvas.winfo_height()
+            if away := min(top, 0) or max(below, 0):
+                canvas.yview_scroll(math.floor(away / step) if away < 0 else math.ceil(away / step), "units")
+
     def _move(self, delta):
         rows = [row.short_id for row in self.rows]
         if self._compact:
@@ -1413,12 +1446,31 @@ class ShortsWindow(ctk.CTkToplevel):
         elif rows:
             at = rows.index(self.selected) if self.selected in rows else -1
             self._pick(rows[max(0, min(len(rows) - 1, at + delta))])
+            self._reveal()
+
+    def _click(self, state):
+        """El segundo clic de un doble clic no decide el short siguiente ni quita lo que decidió el primero."""
+        last, at = self._decided
+        if state != last or time.monotonic() - at > DOUBLE_CLICK:
+            self._decide(state)
 
     def _decide(self, state):
-        """Repetir la misma decisión la quita."""
+        """Repetir la misma decisión la quita. En la lista, decidir pasa al siguiente por decidir."""
         row = self._current()
-        if row:
-            self._act(self.s.set_state, row["short_id"], "proposed" if row["state"] == state else state)
+        if not row:
+            return
+        undo = row["state"] == state
+        done = self._act(self.s.set_state, row["short_id"], "proposed" if undo else state)
+        if done:
+            self._decided = state, time.monotonic()
+        if undo or not done or self.s.opened:
+            return
+        ids = [s["short_id"] for s in self.s.document["shorts"]]
+        at = ids.index(row["short_id"])
+        waiting = {s["short_id"] for s in self.s.document["shorts"] if s["state"] == "proposed"}
+        if following := next((i for i in ids[at + 1:] + ids[:at] if i in waiting), None):
+            self._pick(following)
+            self._reveal()
 
     def _show(self, short_id):
         if short_id:

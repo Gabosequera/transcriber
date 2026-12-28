@@ -90,7 +90,10 @@ class Microphones:
         win.title("Micrófonos · Transcriptor")
         win.geometry("764x508")
         win.minsize(718, 400)
+        win.transient(self.w.f.winfo_toplevel())  # Delante de la principal, para marcar rangos sin que se esconda.
         win.protocol("WM_DELETE_WINDOW", self.close)
+        for keys in ("<Escape>", *(("<Command-w>", "<Command-W>") if self.w.editor.aqua else ("<Control-w>",))):
+            win.bind(keys, lambda _e: self.close())
         header = ctk.CTkFrame(win, fg_color="transparent")
         header.pack(fill="x", padx=18, pady=(16, 6))
         ctk.CTkLabel(header, text="Voces por micrófono", font=ctk.CTkFont(size=19, weight="bold")).pack(
@@ -115,23 +118,24 @@ class Microphones:
         for name, state in [("Ninguna", False), ("Todas las VOZ", True)]:
             button(bar, name, lambda s=state: self.toggle_all(s)).pack(side="right", padx=(6, 0))
         self.body = ctk.CTkScrollableFrame(win, fg_color="#141b17")
-        self.body.pack(fill="both", expand=True, padx=14)
+        # Lo de abajo se coloca antes: con la ventana pequeña cede la lista y no el texto ni «Listo».
+        footer = ctk.CTkFrame(win, fg_color="transparent")
+        footer.pack(side="bottom", fill="x", padx=18, pady=(4, 14))
         ctk.CTkLabel(
             win,
-            text="Arrastra con clic derecho sobre la regla del timeline o selecciona una zona. Usa 3–8 s de voz sola.\n«Conservar» protege ese fragmento del filtro. Pulsa Procesar o Reanudar para aplicar los cambios.",
+            text="Arrastra con clic derecho sobre la regla del timeline o selecciona una zona. Usa 3–8 s de voz sola.\n«Conservar» protege ese fragmento del filtro.\nPulsa el botón de transcribir de la pestaña Audio para aplicar los cambios.",
             text_color=DIM,
             justify="left",
             anchor="w",
-        ).pack(fill="x", padx=18, pady=(10, 4))
-        footer = ctk.CTkFrame(win, fg_color="transparent")
-        footer.pack(fill="x", padx=18, pady=(4, 14))
+        ).pack(side="bottom", fill="x", padx=18, pady=(10, 4))
+        self.body.pack(fill="both", expand=True, padx=14)
         self.message = ctk.CTkLabel(
             footer, text="La selección de la regla tiene prioridad sobre la zona.", text_color="#e0bf79"
         )
         self.message.pack(side="left")
         button(footer, "Listo", self.close, color=GREEN).pack(side="right")
         self.rows()
-        win.after(150, win.lift)
+        win.after(150, lambda: win.lift() if self.win is win else None)
 
     def toggle_encoder(self):
         self.embeddings = bool(self.encoder.get())
